@@ -1,0 +1,4026 @@
+{
+  "schema_version": "dual_sprint.spreadsheetbench_split.v1",
+  "dataset": "SpreadsheetBench_verified_400_public",
+  "dataset_root": "C:\\Users\\56279\\Desktop\\pku_internship\\pku_internship\\Dataflow-Table\\data\\SpreadsheetBench_verified_400_public",
+  "records": [
+    {
+      "task_id": "10452",
+      "split": "train",
+      "group_id": "52745fed27353a19",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "105-24",
+      "split": "train",
+      "group_id": "fd61ba201393a94b",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "10747",
+      "split": "train",
+      "group_id": "8bd0efd33ce065c5",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "108-24",
+      "split": "train",
+      "group_id": "9d79b53895f55e8d",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 3,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "109-21",
+      "split": "train",
+      "group_id": "77ae42251f1ffce2",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "11276",
+      "split": "holdout",
+      "group_id": "7602b0ebf0ddc11d",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "118-50",
+      "split": "train",
+      "group_id": "dfa882fd6dc1212c",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "11842",
+      "split": "train",
+      "group_id": "8154c7cf6e160d36",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 13,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "120-24",
+      "split": "train",
+      "group_id": "396a2ff67d978f1e",
+      "workbook_family": "style_copy",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "12307",
+      "split": "train",
+      "group_id": "7e3e1cbd47260caf",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "12864",
+      "split": "train",
+      "group_id": "44d4c7854c0d15d4",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "13-1",
+      "split": "train",
+      "group_id": "ecbad9e1e3236310",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "130-9",
+      "split": "train",
+      "group_id": "e655ea08603f9b8b",
+      "workbook_family": "format_preservation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 3,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "13284",
+      "split": "train",
+      "group_id": "4a2123597355916e",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "141-20",
+      "split": "dev",
+      "group_id": "a1e983f8004f34c5",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "142-12",
+      "split": "train",
+      "group_id": "07d2b92aa1aa1000",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "142-19",
+      "split": "train",
+      "group_id": "c58256603b48fc06",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "14240",
+      "split": "dev",
+      "group_id": "50aafae183b31e7d",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "146-49",
+      "split": "holdout",
+      "group_id": "9436280ce7a606be",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "147-48",
+      "split": "dev",
+      "group_id": "cab0e97ac21ddf0a",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "15380",
+      "split": "train",
+      "group_id": "386f37a2d944cdfb",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "15387",
+      "split": "dev",
+      "group_id": "8fb973a082599637",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "156-14",
+      "split": "train",
+      "group_id": "c4651834ff8870b4",
+      "workbook_family": "table_region_transform",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 3,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "1563",
+      "split": "train",
+      "group_id": "03d8fd9dd24ebe52",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "15671",
+      "split": "dev",
+      "group_id": "9fd6d83829e574d9",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "157-4",
+      "split": "train",
+      "group_id": "11926a866f157ec2",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "160-6",
+      "split": "train",
+      "group_id": "6388deed5f2f0589",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "165-23",
+      "split": "train",
+      "group_id": "a74d60c026588828",
+      "workbook_family": "formula_repair",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 3,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "16511",
+      "split": "train",
+      "group_id": "7bf73f64b92e03c7",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "168-17",
+      "split": "train",
+      "group_id": "5dd512b070e0030e",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "17-35",
+      "split": "holdout",
+      "group_id": "3f3c795e5c86ddca",
+      "workbook_family": "format_preservation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "170-13",
+      "split": "holdout",
+      "group_id": "5c7d5e15d3ae3da1",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 3,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "17111",
+      "split": "holdout",
+      "group_id": "9ce77bbfadd1c3d4",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "177-6",
+      "split": "train",
+      "group_id": "0dcaf293505538a3",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "178-22",
+      "split": "train",
+      "group_id": "e00dda3b4ad65711",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "1818",
+      "split": "train",
+      "group_id": "7270ca31739f1de1",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "183-8",
+      "split": "train",
+      "group_id": "930a31fc3e35cc24",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "18645",
+      "split": "dev",
+      "group_id": "8dee6f4df8d189a6",
+      "workbook_family": "format_preservation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 8,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "188-39",
+      "split": "train",
+      "group_id": "ed2c4d2f8d0b2057",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "18935",
+      "split": "holdout",
+      "group_id": "006d0f33ea0f6b06",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "191-40",
+      "split": "train",
+      "group_id": "db9d2a2cf81ea4af",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "192-22",
+      "split": "train",
+      "group_id": "45b8f40a8bd656df",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "1925",
+      "split": "dev",
+      "group_id": "4d598ff77e09f569",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "194-19",
+      "split": "train",
+      "group_id": "53c6f48338725ccd",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "203-15",
+      "split": "train",
+      "group_id": "b9a19dcc79b076a9",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "208-20",
+      "split": "train",
+      "group_id": "aaf08dcb5f77e6f4",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "209-30",
+      "split": "train",
+      "group_id": "4e320f0f852f4f3e",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 3,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "22-47",
+      "split": "holdout",
+      "group_id": "a4974af36842927b",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "227-40",
+      "split": "train",
+      "group_id": "0306d88a3afa765b",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "23-24",
+      "split": "train",
+      "group_id": "280481f20e88d51f",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "230-16",
+      "split": "train",
+      "group_id": "336edc2a2cb79bc2",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "236-22",
+      "split": "train",
+      "group_id": "844b70e03f0dcd8f",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "24-23",
+      "split": "train",
+      "group_id": "c024660a4d547038",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "247-24",
+      "split": "dev",
+      "group_id": "3197e73f81971150",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "250-20",
+      "split": "train",
+      "group_id": "add6a9e56d30a8c3",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "254-34",
+      "split": "train",
+      "group_id": "0f2fae3aed61ab0c",
+      "workbook_family": "style_copy",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 3,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "262-17",
+      "split": "dev",
+      "group_id": "89e562a5fdc6fc03",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "263-1",
+      "split": "train",
+      "group_id": "23ccddff4669dcaf",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "267-18",
+      "split": "train",
+      "group_id": "2509d2008252f916",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "267-21",
+      "split": "train",
+      "group_id": "c67644319473efc8",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 3,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "269-43",
+      "split": "train",
+      "group_id": "5b4cb3dd0bb25d33",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "269-44",
+      "split": "train",
+      "group_id": "d78ed7e6f5963687",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "2768",
+      "split": "train",
+      "group_id": "108c6d6e6629c4e4",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "279-23",
+      "split": "train",
+      "group_id": "1e3dac9887e0a363",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "28-7",
+      "split": "train",
+      "group_id": "e0c1926e1247a1a1",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "280-17",
+      "split": "holdout",
+      "group_id": "716015bd3a87df7d",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "283-32",
+      "split": "dev",
+      "group_id": "9c094d773dd81573",
+      "workbook_family": "format_preservation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 4,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "290-1",
+      "split": "train",
+      "group_id": "bb7f35b4cbbb1766",
+      "workbook_family": "format_preservation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "290-27",
+      "split": "train",
+      "group_id": "bcbc8f0ddff9fc48",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "297-42",
+      "split": "train",
+      "group_id": "0f0fa70a2311744a",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 5,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "3002",
+      "split": "holdout",
+      "group_id": "d62f10df2018ccd0",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "302-1",
+      "split": "train",
+      "group_id": "91d41915210a14aa",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 5,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "304-35",
+      "split": "dev",
+      "group_id": "7b864e1bb1221a40",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "30930",
+      "split": "train",
+      "group_id": "5bd9c327bb7a880b",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "31011",
+      "split": "dev",
+      "group_id": "ffa766c96efe7524",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "31202",
+      "split": "train",
+      "group_id": "57b05c0f250642d6",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "31628",
+      "split": "train",
+      "group_id": "ec1f65dec51e07b8",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "31746",
+      "split": "train",
+      "group_id": "d6af3421332f9aa0",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "31915",
+      "split": "dev",
+      "group_id": "5e1adbe409c9088f",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "32023",
+      "split": "train",
+      "group_id": "4f1fe19f2df2b7d2",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "32093",
+      "split": "dev",
+      "group_id": "0cb24ce8a58eb4df",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "32255",
+      "split": "train",
+      "group_id": "c59eb1445d75115b",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "32293",
+      "split": "dev",
+      "group_id": "bb01bd6838876efe",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "32337",
+      "split": "train",
+      "group_id": "0c4f366e1b867356",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "32438",
+      "split": "train",
+      "group_id": "f53a057939b626e8",
+      "workbook_family": "format_preservation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "325-44",
+      "split": "dev",
+      "group_id": "26039d54336b8f5f",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "32562",
+      "split": "train",
+      "group_id": "6136b05249aed49b",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "32612",
+      "split": "train",
+      "group_id": "1b098f19cdf09ffd",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "32789",
+      "split": "holdout",
+      "group_id": "744988736a8ea1ff",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "32902",
+      "split": "train",
+      "group_id": "cc203af362634d2f",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "33157",
+      "split": "holdout",
+      "group_id": "4587b27da3b11945",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "333-29",
+      "split": "train",
+      "group_id": "5ccb3fbd8c687809",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "334-11",
+      "split": "train",
+      "group_id": "9f635eadc1b6b5af",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "33722",
+      "split": "train",
+      "group_id": "9baf4b5d9ac8d8b6",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "34033",
+      "split": "train",
+      "group_id": "489ee049420143e1",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "341-14",
+      "split": "dev",
+      "group_id": "5e2d03a34fbd7e66",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "341-40",
+      "split": "train",
+      "group_id": "d991def52bc737cd",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "3413",
+      "split": "dev",
+      "group_id": "64d573b461b33449",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "34210",
+      "split": "train",
+      "group_id": "23c38840b5aa4413",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "343-20",
+      "split": "holdout",
+      "group_id": "3c27a0e2cfd56e7f",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "353-29",
+      "split": "train",
+      "group_id": "05dc2acb208a08f8",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "353-6",
+      "split": "train",
+      "group_id": "f39f28585378be01",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "35739",
+      "split": "dev",
+      "group_id": "7b0315fc0ff1d6f3",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "35742",
+      "split": "holdout",
+      "group_id": "930e9666918448d1",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "35747",
+      "split": "train",
+      "group_id": "b58ce704649026e7",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "359-21",
+      "split": "train",
+      "group_id": "1ca7a336c634a31d",
+      "workbook_family": "table_region_transform",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "36097",
+      "split": "holdout",
+      "group_id": "60494bcdde629f66",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "36191",
+      "split": "dev",
+      "group_id": "69e6c2a1b8e554bf",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "36277",
+      "split": "holdout",
+      "group_id": "a284214d63c2685d",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "367-23",
+      "split": "train",
+      "group_id": "6a28a14459c60af8",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "36764",
+      "split": "holdout",
+      "group_id": "e995c634900b36c6",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "370-43",
+      "split": "train",
+      "group_id": "8137e67b1de6523d",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "37086",
+      "split": "train",
+      "group_id": "9a1d149bc70f4e23",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "37229",
+      "split": "train",
+      "group_id": "fb76a09c389afa95",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "37378",
+      "split": "train",
+      "group_id": "e754aa8697da3b9b",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "374-18",
+      "split": "train",
+      "group_id": "40136b1533a268ce",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "374-31",
+      "split": "train",
+      "group_id": "69d16dabd6247fe3",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "37456",
+      "split": "holdout",
+      "group_id": "28a66b387f44e8a3",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "37462",
+      "split": "dev",
+      "group_id": "c024e381176981bd",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "37554",
+      "split": "dev",
+      "group_id": "afac13c873e8172b",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "379-36",
+      "split": "train",
+      "group_id": "c4e7047ece7bd464",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "37900",
+      "split": "dev",
+      "group_id": "068579816ebd2cdf",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "38074",
+      "split": "train",
+      "group_id": "2463a7de639515a5",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "382-10",
+      "split": "dev",
+      "group_id": "2951b1975ffcb1bf",
+      "workbook_family": "style_copy",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "382-29",
+      "split": "dev",
+      "group_id": "87984b21941d8746",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 4,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "384-4",
+      "split": "train",
+      "group_id": "a7cd280285181419",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 3,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "38462",
+      "split": "train",
+      "group_id": "b6ffa914a9a6ea3c",
+      "workbook_family": "format_preservation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "38537",
+      "split": "train",
+      "group_id": "11f7b5208ce8304c",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "387-16",
+      "split": "dev",
+      "group_id": "493b6288134af6a6",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "38703",
+      "split": "train",
+      "group_id": "e98023060988003c",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "388-47",
+      "split": "train",
+      "group_id": "46ec9d04340b7b69",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "38823",
+      "split": "train",
+      "group_id": "08ac9abfead58c39",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "38969",
+      "split": "dev",
+      "group_id": "c5d878a1df64bc1e",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "38985",
+      "split": "holdout",
+      "group_id": "c3489cc2c8202080",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "39046",
+      "split": "train",
+      "group_id": "ffdfa52c8fbd9ae8",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "3911",
+      "split": "train",
+      "group_id": "23f3cd9d83ee5f4e",
+      "workbook_family": "format_preservation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "39190",
+      "split": "train",
+      "group_id": "041934aab5c7b43a",
+      "workbook_family": "style_copy",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "39432",
+      "split": "train",
+      "group_id": "ddc96594476c5f18",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "395-36",
+      "split": "holdout",
+      "group_id": "f76993fec2a33742",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 3,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "39515",
+      "split": "train",
+      "group_id": "76128e16832c8eeb",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "39667",
+      "split": "train",
+      "group_id": "6f05e3083a647360",
+      "workbook_family": "style_copy",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "398-14",
+      "split": "train",
+      "group_id": "292c36d5c21bcc84",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 5,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "399-14",
+      "split": "train",
+      "group_id": "17b73516a6ffab6a",
+      "workbook_family": "style_copy",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "39903",
+      "split": "dev",
+      "group_id": "4fb864b338cd5986",
+      "workbook_family": "style_copy",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "39931",
+      "split": "train",
+      "group_id": "86a8ea6692c2fba9",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "402-43",
+      "split": "dev",
+      "group_id": "351013d8d86350c5",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "40478",
+      "split": "dev",
+      "group_id": "74ab97fcc84df6cf",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "40757",
+      "split": "train",
+      "group_id": "287f5187d34578c0",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "408-39",
+      "split": "train",
+      "group_id": "7d5cde90bec8d77e",
+      "workbook_family": "format_preservation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "408-5",
+      "split": "train",
+      "group_id": "5caf9682c50f7880",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "40892",
+      "split": "train",
+      "group_id": "c8a63bfad47e759f",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "409-45",
+      "split": "dev",
+      "group_id": "494e2d96f371de0f",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "40959",
+      "split": "train",
+      "group_id": "50cc48026679d427",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "41-47",
+      "split": "train",
+      "group_id": "2b656bda71889bb7",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 4,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "41265",
+      "split": "train",
+      "group_id": "fb548e6416abfe22",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "41348",
+      "split": "train",
+      "group_id": "a240712834514730",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "414-20",
+      "split": "train",
+      "group_id": "a48d74393f9486fb",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "41410",
+      "split": "train",
+      "group_id": "098738da5a50cd10",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "41420",
+      "split": "train",
+      "group_id": "5067f51eb1064484",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "41589",
+      "split": "train",
+      "group_id": "7adb755f7becc937",
+      "workbook_family": "answer_cell_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "416-15",
+      "split": "train",
+      "group_id": "2122cc3338495411",
+      "workbook_family": "format_preservation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "416-27",
+      "split": "train",
+      "group_id": "4cb5f7913f2c02e4",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "41601",
+      "split": "dev",
+      "group_id": "92177cce17bf82e1",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 7,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "41691",
+      "split": "dev",
+      "group_id": "a2bda69568358b2b",
+      "workbook_family": "formula_repair",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "41969",
+      "split": "train",
+      "group_id": "1151a90d22756fd4",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "41978",
+      "split": "train",
+      "group_id": "dd74cc22122a86ad",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "42181",
+      "split": "dev",
+      "group_id": "ea2ff29bb97e979b",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "42198",
+      "split": "dev",
+      "group_id": "d986c8132bad1440",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "42216",
+      "split": "train",
+      "group_id": "c2cafafd9212b7df",
+      "workbook_family": "format_preservation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "423-16",
+      "split": "train",
+      "group_id": "f5c704355d34b8fe",
+      "workbook_family": "style_copy",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "42354",
+      "split": "train",
+      "group_id": "78c7399979a5fed5",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "42515",
+      "split": "train",
+      "group_id": "d72c5d51a66fc24b",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "42526",
+      "split": "dev",
+      "group_id": "ef8bee5ac3c2f421",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "42902",
+      "split": "holdout",
+      "group_id": "bcc12e944edc590d",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "42930",
+      "split": "train",
+      "group_id": "231d7417a74d0628",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "43213",
+      "split": "train",
+      "group_id": "579faa654025a153",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "433-47",
+      "split": "train",
+      "group_id": "f1e6eae1c38b916c",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "43436",
+      "split": "train",
+      "group_id": "09687ae61e56978e",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "43589",
+      "split": "train",
+      "group_id": "cc02cff3a680d587",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "43657",
+      "split": "train",
+      "group_id": "e0fe432b5a43241d",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "438-18",
+      "split": "train",
+      "group_id": "8b26115abf841325",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "440-24",
+      "split": "train",
+      "group_id": "c3473e1cd8221091",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "44017",
+      "split": "train",
+      "group_id": "a6f1bf4d33238187",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "44266",
+      "split": "dev",
+      "group_id": "550c5e1a2ebcd23e",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "44296",
+      "split": "train",
+      "group_id": "f3d82f8bd97e30f6",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "44389",
+      "split": "train",
+      "group_id": "b6f9abc639644610",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "44628",
+      "split": "train",
+      "group_id": "7113bd8841a177b1",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "448-11",
+      "split": "train",
+      "group_id": "43cb999445d262f6",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "44913",
+      "split": "train",
+      "group_id": "13ef3d201cc6f4f4",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "45063",
+      "split": "holdout",
+      "group_id": "6d1aacd1a48743eb",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "45300",
+      "split": "train",
+      "group_id": "efd66748cab885c6",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "45372",
+      "split": "train",
+      "group_id": "e7eb6d62c99eba74",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "455-35",
+      "split": "train",
+      "group_id": "79f9a5a7151e9624",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "45635",
+      "split": "train",
+      "group_id": "7653f9210b0eae07",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "45707",
+      "split": "train",
+      "group_id": "2c450ad7bb73b666",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "45738",
+      "split": "dev",
+      "group_id": "65d60a2262df9dbe",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "45896",
+      "split": "train",
+      "group_id": "0cfe6f928e0ac4be",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "45937",
+      "split": "dev",
+      "group_id": "5607d7128db95dd1",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "45944",
+      "split": "dev",
+      "group_id": "3d6293ee9feb0505",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "46121",
+      "split": "train",
+      "group_id": "930782e62249dfcb",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "46167",
+      "split": "train",
+      "group_id": "d491cc1496740355",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "46240",
+      "split": "dev",
+      "group_id": "cd19c99f6b2d2139",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "463-17",
+      "split": "train",
+      "group_id": "9bb329b56b632f61",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "46646",
+      "split": "train",
+      "group_id": "ccfe3732a771ada5",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "46897",
+      "split": "train",
+      "group_id": "568f141160ea3db2",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "469-9",
+      "split": "train",
+      "group_id": "12e62e9af7de3724",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "4714",
+      "split": "holdout",
+      "group_id": "318caa35d978ead2",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "472-15",
+      "split": "train",
+      "group_id": "3d0aac1627adc92f",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "477-45",
+      "split": "train",
+      "group_id": "05c92a859ad0a035",
+      "workbook_family": "format_preservation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "47766",
+      "split": "train",
+      "group_id": "60236cf4ecfd5aaf",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "47798",
+      "split": "train",
+      "group_id": "3004bb085be03d62",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "47827",
+      "split": "dev",
+      "group_id": "f8704294fa59b7bc",
+      "workbook_family": "style_copy",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "47842",
+      "split": "holdout",
+      "group_id": "a6664d7d6d21ea9e",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "47933",
+      "split": "train",
+      "group_id": "e155379981285363",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 3,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "48080",
+      "split": "train",
+      "group_id": "900d03070ab56873",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "48257",
+      "split": "train",
+      "group_id": "9a94a5d68c4ac6e4",
+      "workbook_family": "format_preservation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "48365",
+      "split": "train",
+      "group_id": "38e9f4868818598c",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "48527",
+      "split": "train",
+      "group_id": "b51d04c53f7c848f",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "48588",
+      "split": "train",
+      "group_id": "d98c29808bd73d89",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "486-17",
+      "split": "train",
+      "group_id": "66c97eaafaf81f2f",
+      "workbook_family": "format_preservation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "48608",
+      "split": "train",
+      "group_id": "5464ffffc1dd8861",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "48620",
+      "split": "holdout",
+      "group_id": "41510453be437905",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "48643",
+      "split": "train",
+      "group_id": "5729212a979ce41f",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "48745",
+      "split": "train",
+      "group_id": "7f3e72a1513b76da",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "488-14",
+      "split": "train",
+      "group_id": "34b66d15fa251723",
+      "workbook_family": "style_copy",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "48921",
+      "split": "train",
+      "group_id": "0b28646f74365953",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "48924",
+      "split": "train",
+      "group_id": "b0a26d67cd1a032d",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "48969",
+      "split": "train",
+      "group_id": "8aa197b550aff4e6",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "48975",
+      "split": "train",
+      "group_id": "a924e9555358e01b",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "48982",
+      "split": "dev",
+      "group_id": "a1b2fd1f4ced3e3e",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "48983",
+      "split": "dev",
+      "group_id": "6bc1f383122d712a",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "49036",
+      "split": "train",
+      "group_id": "6a3312a8532b71ec",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 3,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "49196",
+      "split": "train",
+      "group_id": "554a75f2e3f83444",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "49237",
+      "split": "train",
+      "group_id": "584b918f3e935f1a",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "493-18",
+      "split": "holdout",
+      "group_id": "68989d4e5bd52102",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "493-5",
+      "split": "train",
+      "group_id": "f65bfebb0391c215",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "49300",
+      "split": "train",
+      "group_id": "1845e84084d36697",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "49333",
+      "split": "train",
+      "group_id": "97b1ae0952fe2a43",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 3,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "496-15",
+      "split": "train",
+      "group_id": "698557b4ca8eb740",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "496-34",
+      "split": "train",
+      "group_id": "2a451e8801b354ea",
+      "workbook_family": "style_copy",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "49667",
+      "split": "train",
+      "group_id": "674eac98f3bdbe44",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "49801",
+      "split": "dev",
+      "group_id": "575fcd48c3f3a920",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "49857",
+      "split": "train",
+      "group_id": "d4611e3ec85a64e1",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "49945",
+      "split": "holdout",
+      "group_id": "fb940d1d0d5fece4",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "50051",
+      "split": "train",
+      "group_id": "c9d7630c4ca8c90b",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "50088",
+      "split": "train",
+      "group_id": "1d58cc701018b4a7",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "50193",
+      "split": "train",
+      "group_id": "0584881651a958ba",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "50250",
+      "split": "train",
+      "group_id": "364799d343fd463c",
+      "workbook_family": "answer_cell_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "50324",
+      "split": "train",
+      "group_id": "42163849c9a5bbcf",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "50486",
+      "split": "dev",
+      "group_id": "a5fc760ee37bb5d0",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "50521",
+      "split": "train",
+      "group_id": "3c56d8699fb50d6e",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "50526",
+      "split": "train",
+      "group_id": "ce5807a1de204851",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "50631",
+      "split": "train",
+      "group_id": "87f119e3e84d857f",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "50682",
+      "split": "train",
+      "group_id": "a78406245675721e",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "50683",
+      "split": "train",
+      "group_id": "88f4775ddca226fc",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "50768",
+      "split": "holdout",
+      "group_id": "8e14a4443be41390",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "50796",
+      "split": "train",
+      "group_id": "b991b15bd021cd86",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "50811",
+      "split": "dev",
+      "group_id": "0e27d32df2710b33",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "50916",
+      "split": "train",
+      "group_id": "441ee4de9c572614",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "50952",
+      "split": "train",
+      "group_id": "3a0c23e8be3cd165",
+      "workbook_family": "format_preservation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "50971",
+      "split": "holdout",
+      "group_id": "89f9fc14720a02b9",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "51-12",
+      "split": "train",
+      "group_id": "1729e6270c446c9e",
+      "workbook_family": "answer_cell_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "510-3",
+      "split": "holdout",
+      "group_id": "103149613df47f89",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "51090",
+      "split": "train",
+      "group_id": "182c84a4abbe5c30",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 3,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "51249",
+      "split": "holdout",
+      "group_id": "8c7628cc6f2e13e5",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "51262",
+      "split": "train",
+      "group_id": "4546b4f331d4af3e",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "51289",
+      "split": "dev",
+      "group_id": "2f0dd806a73d7883",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "51354",
+      "split": "train",
+      "group_id": "3126e07e79e99c52",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "51359",
+      "split": "dev",
+      "group_id": "6f4d2025897bc8bf",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "51431",
+      "split": "train",
+      "group_id": "94ba055cf1ef0ab1",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "51556",
+      "split": "dev",
+      "group_id": "e8ca425707ee38a0",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "51586",
+      "split": "holdout",
+      "group_id": "62b0a83e6ed980f7",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "516-46",
+      "split": "train",
+      "group_id": "1365caad5db7cc48",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "51680",
+      "split": "train",
+      "group_id": "6fb524beb4f0d224",
+      "workbook_family": "style_copy",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "52050",
+      "split": "train",
+      "group_id": "2cd461af53e1db27",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "52216",
+      "split": "train",
+      "group_id": "aa28286645171036",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 4,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "52220",
+      "split": "train",
+      "group_id": "3ff3798d3654bf59",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "52233",
+      "split": "train",
+      "group_id": "23115510da89d67e",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "52305",
+      "split": "train",
+      "group_id": "1464becbd075eedb",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "524-31",
+      "split": "train",
+      "group_id": "e04a3c97bc0f8d5f",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "52532",
+      "split": "train",
+      "group_id": "7dcacc01f9fe554a",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "52541",
+      "split": "train",
+      "group_id": "7ad5701e25dde205",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "52575",
+      "split": "train",
+      "group_id": "398e7461d65ec49f",
+      "workbook_family": "format_preservation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "52807",
+      "split": "dev",
+      "group_id": "fb91e0d900a910fb",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "52917",
+      "split": "train",
+      "group_id": "0b4b9364e32c86ac",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "52964",
+      "split": "train",
+      "group_id": "6ea67d885a9cfa41",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "531-18",
+      "split": "train",
+      "group_id": "d3e78ba0397f1e5e",
+      "workbook_family": "format_preservation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "53117",
+      "split": "dev",
+      "group_id": "bd161f3bcbfab0a8",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "53161",
+      "split": "holdout",
+      "group_id": "9611d2a468bf5d73",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "53167",
+      "split": "dev",
+      "group_id": "a6eb2a7f8cb8602b",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "53383",
+      "split": "train",
+      "group_id": "9c5ee6f20a6f004e",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "534-26",
+      "split": "train",
+      "group_id": "8d2ebbeec1bbdaf5",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "53449",
+      "split": "dev",
+      "group_id": "57f54cea0a77d449",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "535-20",
+      "split": "train",
+      "group_id": "02b6369c091a3478",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "53647",
+      "split": "train",
+      "group_id": "8c4795ce2d7a43b5",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "53994",
+      "split": "train",
+      "group_id": "4f5b8b7c0ae9176a",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "54085",
+      "split": "dev",
+      "group_id": "3f73b5658a5e03d2",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "54144",
+      "split": "train",
+      "group_id": "1f39408ff49a225f",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "54196",
+      "split": "train",
+      "group_id": "3b37f391752b5656",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "54242",
+      "split": "dev",
+      "group_id": "a4f37dbc65e1058b",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "54274",
+      "split": "holdout",
+      "group_id": "1fefce2354412274",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "54474",
+      "split": "holdout",
+      "group_id": "bb4d3d1e524dcd4e",
+      "workbook_family": "format_preservation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "545-35",
+      "split": "dev",
+      "group_id": "220bb83ceb3ba3c2",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "54513",
+      "split": "holdout",
+      "group_id": "81282ecf991b4cf8",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "54590",
+      "split": "train",
+      "group_id": "0c22a29937663980",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "54638",
+      "split": "train",
+      "group_id": "5f38f0210399e552",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "54667",
+      "split": "dev",
+      "group_id": "34d3a0eb6bf37895",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "54675",
+      "split": "train",
+      "group_id": "81958a6fc15a520e",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "547-18",
+      "split": "train",
+      "group_id": "0a7c746c099f9ede",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "547-43",
+      "split": "train",
+      "group_id": "c9beb0c657d82276",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 3,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "54717",
+      "split": "train",
+      "group_id": "78814ba03f129ca0",
+      "workbook_family": "style_copy",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "54925",
+      "split": "train",
+      "group_id": "4aab7ded39885662",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "55049",
+      "split": "holdout",
+      "group_id": "40bd64ee88a047b2",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "55060",
+      "split": "train",
+      "group_id": "038e567201c629fc",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "55085",
+      "split": "train",
+      "group_id": "b7d51b3226f050cf",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "55260",
+      "split": "dev",
+      "group_id": "d8c529c1feada719",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "55421",
+      "split": "train",
+      "group_id": "b07f321d4aff5529",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "55427",
+      "split": "holdout",
+      "group_id": "b5beb5e4123eb0ab",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 3,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "55468",
+      "split": "train",
+      "group_id": "059da5a644723904",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "55708",
+      "split": "train",
+      "group_id": "f3da79562917f72d",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "55817",
+      "split": "dev",
+      "group_id": "cdaf71f104ba5702",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "55965",
+      "split": "train",
+      "group_id": "553f63492a3b8ad8",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "55976",
+      "split": "train",
+      "group_id": "1c28a503f9ce628a",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "55977",
+      "split": "dev",
+      "group_id": "117331d8b4126825",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "55979",
+      "split": "train",
+      "group_id": "eec7918ca33c1c92",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 7,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "560-12",
+      "split": "train",
+      "group_id": "992259d8cd3d030c",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "56225",
+      "split": "train",
+      "group_id": "3b5b85cc15905804",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "56274",
+      "split": "train",
+      "group_id": "8067a874d2eba220",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "56378",
+      "split": "train",
+      "group_id": "7b80c8ac1a4baa7f",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "56419",
+      "split": "holdout",
+      "group_id": "b417eab0ffb76208",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "56427",
+      "split": "train",
+      "group_id": "ecf95516e7bf9a39",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "56563",
+      "split": "holdout",
+      "group_id": "d39fedd155132824",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "56599",
+      "split": "train",
+      "group_id": "f32165b83e2cf1ed",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "567-21",
+      "split": "train",
+      "group_id": "9b329454c78f8a9d",
+      "workbook_family": "format_preservation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "56786",
+      "split": "train",
+      "group_id": "13e7a45f78e39fc8",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "56915",
+      "split": "train",
+      "group_id": "fbdd3cb32e5491bc",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 3,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "56920",
+      "split": "dev",
+      "group_id": "46a3b1e778d6795e",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "56921",
+      "split": "train",
+      "group_id": "206271c10a7e62f2",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "56953",
+      "split": "dev",
+      "group_id": "4895378a2157104b",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "57033",
+      "split": "holdout",
+      "group_id": "f28ffbaff21dec24",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "57113",
+      "split": "train",
+      "group_id": "3a0aada566f31583",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "57117",
+      "split": "train",
+      "group_id": "c9b65f6045c5fd82",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "57232",
+      "split": "dev",
+      "group_id": "9e7e6f02753a6b5e",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "57262",
+      "split": "train",
+      "group_id": "90101c0d5c935f0a",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "57354",
+      "split": "train",
+      "group_id": "c91bcb6e444d45dc",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "57445",
+      "split": "train",
+      "group_id": "0533f100b7f5d8c2",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "57558",
+      "split": "holdout",
+      "group_id": "cc0d2d9157006390",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "57590",
+      "split": "train",
+      "group_id": "d3527613d16a7330",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "57612",
+      "split": "train",
+      "group_id": "476e2bf55f9cf4b6",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "57693",
+      "split": "train",
+      "group_id": "c8dea56ee212e104",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "577-40",
+      "split": "train",
+      "group_id": "c46bad94b8a7ee3d",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "57743",
+      "split": "train",
+      "group_id": "4ed157aa26ee8b8e",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "57989",
+      "split": "train",
+      "group_id": "4d8fdb262eee5c47",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "58032",
+      "split": "train",
+      "group_id": "f58413a2a64d5d64",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "58109",
+      "split": "dev",
+      "group_id": "fdfc334d34ceee8e",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "58147",
+      "split": "dev",
+      "group_id": "e1f8bd05f61b0c92",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "5835",
+      "split": "train",
+      "group_id": "f089ec9701dacdd1",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "58484",
+      "split": "train",
+      "group_id": "03706f01bcdff0af",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "58499",
+      "split": "train",
+      "group_id": "282cf76cd15d7500",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "585-41",
+      "split": "train",
+      "group_id": "5dba2cfb8d68af42",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "58687",
+      "split": "train",
+      "group_id": "a55cd9238f8b4e2a",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "58701",
+      "split": "holdout",
+      "group_id": "43110e95bf565ef5",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "58723",
+      "split": "dev",
+      "group_id": "ea28d631bfcbc3c2",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "58904",
+      "split": "train",
+      "group_id": "792ee94d1b460960",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "58942",
+      "split": "train",
+      "group_id": "dbb7da465065b895",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "58949",
+      "split": "holdout",
+      "group_id": "02faea25a73b0233",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "59129",
+      "split": "train",
+      "group_id": "dc26a920d6fcfae0",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "59160",
+      "split": "train",
+      "group_id": "1b1a057d73b29166",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "59196",
+      "split": "train",
+      "group_id": "24c7ff305b556b84",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "59224",
+      "split": "train",
+      "group_id": "284f0b622bf95b41",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "59358",
+      "split": "train",
+      "group_id": "960a42901584b21a",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "59511",
+      "split": "holdout",
+      "group_id": "6722fb9259faeae4",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "59595",
+      "split": "train",
+      "group_id": "5395f221b15e5f9d",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "59639",
+      "split": "train",
+      "group_id": "5f12b62997326576",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "59734",
+      "split": "train",
+      "group_id": "69b6dda36ef82ab6",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "59794",
+      "split": "train",
+      "group_id": "d83ef3b0f8ceb00b",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "59884",
+      "split": "holdout",
+      "group_id": "96783809158b6e0c",
+      "workbook_family": "format_preservation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "599-9",
+      "split": "dev",
+      "group_id": "07fd1952b53f44f3",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "59902",
+      "split": "train",
+      "group_id": "7d2877a0ca9be2ab",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "60-7",
+      "split": "train",
+      "group_id": "a002c70c61ddfe54",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 4,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "61-4",
+      "split": "train",
+      "group_id": "05b39cb265c7690d",
+      "workbook_family": "style_copy",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "6239",
+      "split": "train",
+      "group_id": "282ff7b2e64a817a",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "66-24",
+      "split": "train",
+      "group_id": "8e9a93e0f46c3558",
+      "workbook_family": "format_preservation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "6698",
+      "split": "holdout",
+      "group_id": "7e1104b2587f8eb5",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "73-45",
+      "split": "train",
+      "group_id": "7563e12ded789412",
+      "workbook_family": "style_copy",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "7665",
+      "split": "train",
+      "group_id": "e57ada62064cb019",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "79-7",
+      "split": "dev",
+      "group_id": "5020174458d3b437",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "7902",
+      "split": "dev",
+      "group_id": "85987f8fc7f40d7a",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "80-42",
+      "split": "train",
+      "group_id": "6113c84e9c77ebd8",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 4,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "82-30",
+      "split": "dev",
+      "group_id": "054ce7313eb411f1",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 3,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "82-38",
+      "split": "train",
+      "group_id": "a79845cb15c41fb0",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 3,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "84-40",
+      "split": "dev",
+      "group_id": "0b3a6066c898dccb",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 4,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "8942",
+      "split": "train",
+      "group_id": "c890e5365ee15d74",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "91-34",
+      "split": "train",
+      "group_id": "e768e2d7d9fd82f8",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "9111",
+      "split": "train",
+      "group_id": "138b64a3f7fffc33",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "9391",
+      "split": "train",
+      "group_id": "0cc65c76c278f821",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "9448",
+      "split": "train",
+      "group_id": "8ea682382bc0c4a1",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 2,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "9569",
+      "split": "train",
+      "group_id": "e30fabb608c58f70",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "97-36",
+      "split": "train",
+      "group_id": "1ae2d6c1b71ccafb",
+      "workbook_family": "answer_range_write",
+      "instruction_type": "Sheet-Level Manipulation",
+      "answer_position_pattern": "range",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    },
+    {
+      "task_id": "9726",
+      "split": "train",
+      "group_id": "442c5763d5aa0669",
+      "workbook_family": "formula_generation",
+      "instruction_type": "Cell-Level Manipulation",
+      "answer_position_pattern": "cell",
+      "sheet_count": 1,
+      "input_artifact_type": "xlsx"
+    }
+  ],
+  "split_counts": {
+    "train": 282,
+    "holdout": 46,
+    "dev": 72
+  },
+  "family_counts": {
+    "formula_generation": 272,
+    "answer_range_write": 85,
+    "style_copy": 15,
+    "format_preservation": 21,
+    "table_region_transform": 2,
+    "formula_repair": 2,
+    "answer_cell_write": 3
+  },
+  "instruction_type_counts": {
+    "Cell-Level Manipulation": 275,
+    "Sheet-Level Manipulation": 125
+  },
+  "leakage_warnings": []
+}

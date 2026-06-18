@@ -1,0 +1,18 @@
+paths:
+  task_root_path: "../../data"
+  log_path: "./logs"
+  sqlbot_repo_path: ""
+  sqlbot_python_executable: ""
+
+api:
+  openai:
+    api_url: ""
+    api_key: ""
+    model: "gpt-4o"
+
+defaults:
+  output_mode: "qa"
+  data_format: "json"
+  execution_strategy: "core"
+  disable_bootstrap: true
+  disable_learning: true

@@ -1,0 +1,742 @@
+{
+  "schema_version": "dual_sprint.ritbench_split.v1",
+  "dataset": "RITBench_sample",
+  "dataset_root": "C:\\Users\\56279\\Desktop\\pku_internship\\pku_internship\\Dataflow-Table\\data\\RITBench_sample",
+  "records": [
+    {
+      "task_id": "T001",
+      "split": "dev",
+      "group_id": "477bea936e70b3",
+      "operator_family": "mapping_table",
+      "source_split": "dev",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T002",
+      "split": "train",
+      "group_id": "bd07adb1747029",
+      "operator_family": "multi_table_join",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T003",
+      "split": "train",
+      "group_id": "e3c9f03acc994e",
+      "operator_family": "mixed_complex",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T004",
+      "split": "dev",
+      "group_id": "f943fbff9b2645",
+      "operator_family": "mixed_complex",
+      "source_split": "dev",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T005",
+      "split": "train",
+      "group_id": "49213e6bf2d203",
+      "operator_family": "multi_table_join",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T006",
+      "split": "train",
+      "group_id": "a4ec856bab56e5",
+      "operator_family": "mixed_complex",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T007",
+      "split": "train",
+      "group_id": "418b260760fb96",
+      "operator_family": "mixed_complex",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T008",
+      "split": "train",
+      "group_id": "0561f6c0a4f666",
+      "operator_family": "sort_topk",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T009",
+      "split": "train",
+      "group_id": "cdc7e2082156eb",
+      "operator_family": "mixed_complex",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T010",
+      "split": "train",
+      "group_id": "05a00d4473ee82",
+      "operator_family": "numeric_transform",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T011",
+      "split": "train",
+      "group_id": "39b0ab824542fe",
+      "operator_family": "mixed_complex",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T012",
+      "split": "train",
+      "group_id": "a5af0ff1d2428d",
+      "operator_family": "mixed_complex",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T013",
+      "split": "holdout",
+      "group_id": "03d4b1ad590229",
+      "operator_family": "mixed_complex",
+      "source_split": "test",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T014",
+      "split": "dev",
+      "group_id": "7021786813ed8d",
+      "operator_family": "mixed_complex",
+      "source_split": "dev",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T015",
+      "split": "train",
+      "group_id": "fc718106064ba6",
+      "operator_family": "multi_table_join",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T016",
+      "split": "train",
+      "group_id": "efa80d64af882b",
+      "operator_family": "groupby_aggregation",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T017",
+      "split": "train",
+      "group_id": "d35e4a09694469",
+      "operator_family": "numeric_transform",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T018",
+      "split": "dev",
+      "group_id": "114ab1d2dc5c2a",
+      "operator_family": "mixed_complex",
+      "source_split": "dev",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T019",
+      "split": "train",
+      "group_id": "590284e59c3a77",
+      "operator_family": "mixed_complex",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T020",
+      "split": "dev",
+      "group_id": "b93d14e62e5ad8",
+      "operator_family": "groupby_aggregation",
+      "source_split": "dev",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T021",
+      "split": "train",
+      "group_id": "ab095fb81e8106",
+      "operator_family": "groupby_aggregation",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T022",
+      "split": "holdout",
+      "group_id": "04e090976fd452",
+      "operator_family": "mixed_complex",
+      "source_split": "test",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T023",
+      "split": "train",
+      "group_id": "ad217227b14265",
+      "operator_family": "mixed_complex",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T024",
+      "split": "train",
+      "group_id": "c67de9a1ee48f0",
+      "operator_family": "groupby_aggregation",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T025",
+      "split": "holdout",
+      "group_id": "01c63767893a9c",
+      "operator_family": "mixed_complex",
+      "source_split": "test",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T026",
+      "split": "holdout",
+      "group_id": "bbb90dbcb1c477",
+      "operator_family": "multi_table_join",
+      "source_split": "test",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T027",
+      "split": "train",
+      "group_id": "f20f66bc0acf60",
+      "operator_family": "multi_table_join",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T028",
+      "split": "train",
+      "group_id": "258f934ec1b671",
+      "operator_family": "mixed_complex",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T029",
+      "split": "train",
+      "group_id": "7d6ad30994bb60",
+      "operator_family": "mixed_complex",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T030",
+      "split": "train",
+      "group_id": "2d575f2b9fb000",
+      "operator_family": "groupby_aggregation",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T031",
+      "split": "train",
+      "group_id": "1be982ba4c43b5",
+      "operator_family": "mixed_complex",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T032",
+      "split": "train",
+      "group_id": "bf3317434ef0c5",
+      "operator_family": "multi_table_join",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T033",
+      "split": "dev",
+      "group_id": "f5408f97ab129c",
+      "operator_family": "mixed_complex",
+      "source_split": "dev",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T034",
+      "split": "dev",
+      "group_id": "769022ebe6c3ef",
+      "operator_family": "groupby_aggregation",
+      "source_split": "dev",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T035",
+      "split": "holdout",
+      "group_id": "c2f6cdeaae7801",
+      "operator_family": "mixed_complex",
+      "source_split": "test",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T036",
+      "split": "holdout",
+      "group_id": "d79ba8fd2b18c9",
+      "operator_family": "numeric_transform",
+      "source_split": "test",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T037",
+      "split": "dev",
+      "group_id": "039fab7a2696ce",
+      "operator_family": "multi_table_join",
+      "source_split": "dev",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T038",
+      "split": "train",
+      "group_id": "1981624610a7f5",
+      "operator_family": "mixed_complex",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T039",
+      "split": "dev",
+      "group_id": "4c15734bea9b71",
+      "operator_family": "groupby_aggregation",
+      "source_split": "dev",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T040",
+      "split": "train",
+      "group_id": "680e7bfaca84a6",
+      "operator_family": "mixed_complex",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T041",
+      "split": "train",
+      "group_id": "477d79365cf23e",
+      "operator_family": "mixed_complex",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T042",
+      "split": "train",
+      "group_id": "9e0e48bb1633a0",
+      "operator_family": "mixed_complex",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T043",
+      "split": "dev",
+      "group_id": "66ee6dee0d33a7",
+      "operator_family": "numeric_transform",
+      "source_split": "dev",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T044",
+      "split": "holdout",
+      "group_id": "1b0cbfbc6b817e",
+      "operator_family": "numeric_transform",
+      "source_split": "test",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T045",
+      "split": "train",
+      "group_id": "7ec0cdb22bc5f3",
+      "operator_family": "mixed_complex",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T046",
+      "split": "train",
+      "group_id": "1729823fd00ab6",
+      "operator_family": "numeric_transform",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T047",
+      "split": "train",
+      "group_id": "e4a3db637c8d15",
+      "operator_family": "mixed_complex",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T048",
+      "split": "train",
+      "group_id": "27facc703e15f3",
+      "operator_family": "groupby_aggregation",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T049",
+      "split": "train",
+      "group_id": "366e684ab22c34",
+      "operator_family": "mixed_complex",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T050",
+      "split": "train",
+      "group_id": "fc21e5362f541c",
+      "operator_family": "mixed_complex",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T051",
+      "split": "train",
+      "group_id": "1643605ad1988b",
+      "operator_family": "mixed_complex",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T052",
+      "split": "holdout",
+      "group_id": "15b7b267224a07",
+      "operator_family": "mixed_complex",
+      "source_split": "test",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T053",
+      "split": "dev",
+      "group_id": "9bcd7fb9154533",
+      "operator_family": "mixed_complex",
+      "source_split": "dev",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T054",
+      "split": "train",
+      "group_id": "ca2f96ea002b4f",
+      "operator_family": "mixed_complex",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T055",
+      "split": "train",
+      "group_id": "8479f0c2ce48f0",
+      "operator_family": "groupby_aggregation",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T056",
+      "split": "holdout",
+      "group_id": "3a509dd44a88dc",
+      "operator_family": "mixed_complex",
+      "source_split": "test",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T057",
+      "split": "dev",
+      "group_id": "58810b589ea4d0",
+      "operator_family": "mixed_complex",
+      "source_split": "dev",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T058",
+      "split": "train",
+      "group_id": "a5744ec6502494",
+      "operator_family": "groupby_aggregation",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T059",
+      "split": "holdout",
+      "group_id": "5332e3af586533",
+      "operator_family": "mixed_complex",
+      "source_split": "test",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T060",
+      "split": "holdout",
+      "group_id": "5950c8650c9ac7",
+      "operator_family": "multi_table_join",
+      "source_split": "test",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T061",
+      "split": "train",
+      "group_id": "c73fe3cb4a5002",
+      "operator_family": "groupby_aggregation",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T062",
+      "split": "train",
+      "group_id": "d8c8aa1bfde77e",
+      "operator_family": "groupby_aggregation",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T063",
+      "split": "holdout",
+      "group_id": "688baad016f8a9",
+      "operator_family": "mixed_complex",
+      "source_split": "test",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T064",
+      "split": "holdout",
+      "group_id": "646a446b12c932",
+      "operator_family": "multi_table_join",
+      "source_split": "test",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T065",
+      "split": "train",
+      "group_id": "8e5d9372f926b4",
+      "operator_family": "groupby_aggregation",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T066",
+      "split": "holdout",
+      "group_id": "e1678780f5afd9",
+      "operator_family": "mixed_complex",
+      "source_split": "test",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T067",
+      "split": "train",
+      "group_id": "2fc305d2cd8e68",
+      "operator_family": "numeric_transform",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T068",
+      "split": "holdout",
+      "group_id": "5c6d71acc1224c",
+      "operator_family": "mixed_complex",
+      "source_split": "test",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T069",
+      "split": "train",
+      "group_id": "6156cd79dc692e",
+      "operator_family": "mixed_complex",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T070",
+      "split": "train",
+      "group_id": "f99cd8949b7c9d",
+      "operator_family": "sort_topk",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T071",
+      "split": "train",
+      "group_id": "5c7f27fe4ad56f",
+      "operator_family": "groupby_aggregation",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T072",
+      "split": "train",
+      "group_id": "8f9e22490b0f4e",
+      "operator_family": "sort_topk",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T073",
+      "split": "train",
+      "group_id": "6d5883b1578f95",
+      "operator_family": "numeric_transform",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T074",
+      "split": "dev",
+      "group_id": "62be5196f6f88e",
+      "operator_family": "mixed_complex",
+      "source_split": "dev",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T075",
+      "split": "train",
+      "group_id": "85bfb4abdc102e",
+      "operator_family": "mixed_complex",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T076",
+      "split": "train",
+      "group_id": "ad9167ed2fdb3e",
+      "operator_family": "mixed_complex",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T077",
+      "split": "holdout",
+      "group_id": "2c63d6027a198c",
+      "operator_family": "sort_topk",
+      "source_split": "test",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T078",
+      "split": "train",
+      "group_id": "f17ab640c574af",
+      "operator_family": "numeric_transform",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T079",
+      "split": "train",
+      "group_id": "29ec8cc1c1eb9a",
+      "operator_family": "mixed_complex",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T080",
+      "split": "train",
+      "group_id": "a65f267b315d8f",
+      "operator_family": "rule_table_transform",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T081",
+      "split": "dev",
+      "group_id": "402407cac2759b",
+      "operator_family": "groupby_aggregation",
+      "source_split": "dev",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T082",
+      "split": "dev",
+      "group_id": "c39f42f2a2312f",
+      "operator_family": "mixed_complex",
+      "source_split": "dev",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T083",
+      "split": "dev",
+      "group_id": "4af56231547ea2",
+      "operator_family": "mixed_complex",
+      "source_split": "dev",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T084",
+      "split": "train",
+      "group_id": "3b54b8a4d03410",
+      "operator_family": "numeric_transform",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T085",
+      "split": "train",
+      "group_id": "9fc8f038fd67a3",
+      "operator_family": "multi_table_join",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T086",
+      "split": "holdout",
+      "group_id": "6d74933a6e43d9",
+      "operator_family": "multi_table_join",
+      "source_split": "test",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T087",
+      "split": "train",
+      "group_id": "c94c0576fa1240",
+      "operator_family": "mixed_complex",
+      "source_split": "train",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T088",
+      "split": "holdout",
+      "group_id": "2147c7a785dc75",
+      "operator_family": "mixed_complex",
+      "source_split": "test",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T089",
+      "split": "dev",
+      "group_id": "6e67d0f0f3f0d0",
+      "operator_family": "mixed_complex",
+      "source_split": "dev",
+      "input_artifact_type": "csv"
+    },
+    {
+      "task_id": "T090",
+      "split": "dev",
+      "group_id": "b955eafa50cb78",
+      "operator_family": "groupby_aggregation",
+      "source_split": "dev",
+      "input_artifact_type": "csv"
+    }
+  ],
+  "split_counts": {
+    "dev": 18,
+    "train": 54,
+    "holdout": 18
+  },
+  "family_counts": {
+    "mapping_table": 1,
+    "multi_table_join": 11,
+    "mixed_complex": 47,
+    "sort_topk": 4,
+    "numeric_transform": 10,
+    "groupby_aggregation": 16,
+    "rule_table_transform": 1
+  },
+  "leakage_warnings": []
+}

@@ -1,0 +1,24 @@
+# config.yaml
+paths:
+  task_root_path: "../../data"
+  log_path: "./logs"
+  operator_json_path: "./utils/operators/Operators.json"
+
+api:
+  openai:
+    api_url: "http://123.129.219.111:3000/v1"
+    api_key: ""
+    model: "deepseek-v4-flash"
+
+react:
+  max_steps: 7
+  max_debug_attempts: 5
+  max_generate_attempts: 3
+  think_tag_pattern: "<THINK>(.*?)</THINK>"
+  action_tag_pattern: "<ACTION>(.*?)</ACTION>"
+  answer_tag_pattern: "<ANSWER>(.*?)</ANSWER>"
+  obs_tag_wrapper: "<OBSERVATION>{obs}</OBSERVATION>"
+  generated_script_name: "generated_step.py"
+  eval_result_filename: "eval_result.txt"
+  stdout_log_truncate: 1000
+  code_log_truncate: 1200

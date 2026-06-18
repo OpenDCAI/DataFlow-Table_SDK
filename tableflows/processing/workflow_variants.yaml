@@ -1,0 +1,81 @@
+schema_version: p5.workflow_variants.v1
+
+ablation_ladder:
+  - agent_only
+  - agent_grounding
+  - agent_grounding_plan
+  - agent_grounding_validators
+  - trusted_full
+
+feature_provenance:
+  grounding:
+    stage: P1
+    source: WorkbookProfile + TaskContract
+    contribution: Grounds the SDK Agent in real table structure and public output constraints.
+    public_contract_only: true
+  plan_ir:
+    stage: P2
+    source: deterministic_contract_planner
+    contribution: Turns the public contract into inspect/transform/write/verify/repair control flow.
+    public_contract_only: true
+  agent_runtime_contract:
+    stage: P2
+    source: Claude Agent SDK runtime contract
+    contribution: Defines auditable Planner/Executor/Verifier/Repair stage boundaries and forbidden inputs for SDK node execution.
+    public_contract_only: true
+  public_validators:
+    stage: P3
+    source: answer-free public validators
+    contribution: Checks schema, row counts, join cardinality, sorting, top-k, deduplication, groupby cardinality, workbook structure/formulas, output filenames, and artifact safety without official scores.
+    public_contract_only: true
+  operator_skills:
+    stage: P4
+    source: builtin general table operator skills
+    contribution: Supplies audited preconditions, postconditions, and templates for recurring table operations.
+    public_contract_only: true
+
+workflow_presets:
+  agent_only:
+    description: Strict Claude SDK node replacement baseline with no grounding, PlanIR, validators, or operator skills.
+    contribution_source: Claude SDK runtime
+    agent_runtime_contract: true
+    grounding: false
+    plan_ir: false
+    public_validators: false
+    operator_skills: false
+
+  agent_grounding:
+    description: Adds public workbook/task grounding before SDK code generation.
+    contribution_source: grounding
+    agent_runtime_contract: true
+    grounding: true
+    plan_ir: false
+    public_validators: false
+    operator_skills: false
+
+  agent_grounding_plan:
+    description: Adds auditable PlanIR control flow derived from public contracts.
+    contribution_source: PlanIR
+    agent_runtime_contract: true
+    grounding: true
+    plan_ir: true
+    public_validators: false
+    operator_skills: false
+
+  agent_grounding_validators:
+    description: Adds public validators for answer-free verification and bounded repair signals.
+    contribution_source: public validators
+    agent_runtime_contract: true
+    grounding: true
+    plan_ir: true
+    public_validators: true
+    operator_skills: false
+
+  trusted_full:
+    description: Adds general operator skills and error-rule guidance on top of SDK, grounding, PlanIR, and public validators.
+    contribution_source: operator/error-rule system
+    agent_runtime_contract: true
+    grounding: true
+    plan_ir: true
+    public_validators: true
+    operator_skills: true

@@ -1,0 +1,314 @@
+{
+  "TableAugmentation": {
+    "ColumnAugmentation": [
+      {
+        "name": "add_computed_column",
+        "description": "Add a new column by evaluating a user-defined expression over existing row data. The expression can reference other columns (e.g., 'col1 + col2', 'len(name)'), and error handling strategies control behavior when evaluation fails."
+      },
+      {
+        "name": "derive_column_from_regex_extraction",
+        "description": "Create a new column by extracting substrings from an existing column using a regular expression with capture groups. If multiple groups exist, they can be combined or selected by index. Non-matching rows yield null or empty values."
+      },
+      {
+        "name": "add_constant_column",
+        "description": "Insert a new column filled with a constant value (e.g., a string, number, or boolean) across all rows. Useful for adding metadata like source identifiers or default categories."
+      },
+      {
+        "name": "generate_row_id_column",
+        "description": "Add a new integer column that assigns a unique sequential ID to each row, starting from 1 or a specified offset. Optionally resets the counter based on changes in a key column (e.g., per-group numbering)."
+      }
+    ],
+    "RowPopulation": [
+      {
+        "name": "insert_rows_at_index",
+        "description": "Insert new rows into a table at a specified index. New rows can be explicitly provided as dictionaries, or empty rows (with null values for all columns) can be added by specifying a row count."
+      },
+      {
+        "name": "expand_rows_by_list_column",
+        "description": "For each row containing a list-like value (e.g., JSON array or delimited string) in a specified column, expand it into multiple rows—one per list element—while duplicating other column values. Supports nested expansion and custom delimiters."
+      },
+      {
+        "name": "fill_missing_rows_with_defaults",
+        "description": "Identify gaps in a sequence (e.g., missing dates or IDs) and insert placeholder rows with default or interpolated values for all other columns. Requires a key column defining the expected sequence domain."
+      },
+      {
+        "name": "duplicate_rows_on_condition",
+        "description": "Duplicate rows that satisfy a given condition (e.g., a column value matches a pattern) a specified number of times. Each copy is identical unless post-processing rules are applied."
+      },
+      {
+        "name": "append_rows_by_template_with_contextual_inference",
+        "description": "Append new rows to a table based on a list of record templates, where certain fields are inferred from the existing context of a target subpopulation. New rows are inserted immediately after the last row of the target subpopulation, preserving original order. Inference rules include: (1) sequential ID generation from max existing ID, (2) derived fields using product name and global sequence number, (3) imputation of categorical fields using the most frequent value in the target subpopulation—with tie-breaking by earliest occurrence."
+      }
+    ],
+    "SchemaAugmentation": [
+      {
+        "name": "rename_columns",
+        "description": "Rename one or more columns using a mapping from old names to new names. Columns not in the mapping remain unchanged. Supports regex-based renaming for batch operations."
+      },
+      {
+        "name": "add_missing_columns_with_default",
+        "description": "Ensure the table contains a specified set of columns. Any missing columns are added and filled with a default value (e.g., null, 0, or empty string). Existing columns are left untouched."
+      },
+      {
+        "name": "infer_and_cast_column_types",
+        "description": "Automatically infer the most appropriate data type (e.g., integer, float, datetime, boolean) for each column based on its values and cast the column accordingly. Handles common formats and provides confidence scores."
+      },
+      {
+        "name": "standardize_column_names",
+        "description": "Transform column names to a consistent format (e.g., snake_case, lowerCamelCase) by removing special characters, collapsing whitespace, and applying case rules. Ensures uniqueness by appending suffixes if needed."
+      }
+    ]
+  },
+  "TableCleaning": {
+    "Deduplication": [
+      {
+        "name": "remove_exact_duplicates_by_columns",
+        "description": "Remove rows that are exact duplicates across all or a specified subset of columns. Keeps the first occurrence and removes subsequent duplicates. Values are normalized (e.g., null→empty string, datetime→ISO format) before comparison to match OpenRefine's deduplication behavior."
+      },
+      {
+        "name": "blank_down_redundant_values",
+        "description": "Compress redundant repeated values in a column by replacing consecutive duplicates with blanks. When a key column is provided, the repetition context resets whenever the key column has a non-blank value (i.e., at the start of a new logical record). This mimics OpenRefine's 'Blank down' operation."
+      },
+      {
+        "name": "cluster_and_merge_fuzzy_duplicates",
+        "description": "Group similar but non-identical values (e.g., 'New York' vs 'new york') using fuzzy matching (e.g., Levenshtein distance, n-gram Jaccard), then merge each cluster into a canonical representative value. Operates within a single column."
+      },
+      {
+        "name": "remove_duplicate_records_by_key",
+        "description": "Identify and remove duplicate records based on a composite key (multiple columns). Only the first occurrence is retained; others are dropped. Supports tolerance for near-duplicates via normalization (e.g., case folding, whitespace trimming)."
+      }
+    ],
+    "DataImputation": [
+      {
+        "name": "fill_down_by_key",
+        "description": "Impute blank cells in a column by propagating the last non-blank value downward. When a key column is provided, the fill context resets whenever the key column contains a non-blank value (i.e., at the start of a new logical record). This mimics OpenRefine's 'Fill down' operation."
+      },
+      {
+        "name": "impute_column_with_backward_window",
+        "description": "Impute missing values in a specified column using the mean of up to `window_size` most recent **original** (non-imputed) non-null values before each missing entry, based on chronological order defined by a time column."
+      },
+      {
+        "name": "impute_missing_with_most_frequent_on_condition",
+        "description": "Impute missing values in a specified column using the most frequent value from a conditionally filtered subset of the data."
+      },
+      {
+        "name": "impute_with_global_mode",
+        "description": "Replace all missing values in a column with the globally most frequent (mode) value of that column across the entire table, ignoring any row-level conditions."
+      }
+    ],
+    "ErrorDetectionANDCorrection": [
+      {
+        "name": "mass_edit_values",
+        "description": "Apply batch replacement rules to standardize or correct values in a column. Rules can match specific strings, blank cells, or error values, and replace them with a target value. An optional expression (e.g., 'value.trim()') can preprocess values before matching. This operation is commonly used after error detection to fix inconsistent or invalid entries."
+      },
+      {
+        "name": "flag_outliers_by_iqr",
+        "description": "Detect and flag numeric outliers in a column using the Interquartile Range (IQR) method. Rows with values outside [Q1 - 1.5*IQR, Q3 + 1.5*IQR] are marked in a new boolean column or annotated."
+      },
+      {
+        "name": "validate_against_regex_pattern",
+        "description": "Check whether values in a column conform to a specified regular expression pattern (e.g., email, phone number). Non-conforming values are flagged, optionally replaced, or reported as errors."
+      },
+      {
+        "name": "detect_inconsistent_capitalization",
+        "description": "Identify values in a text column that exhibit inconsistent casing (e.g., 'USA', 'usa', 'Usa') by clustering normalized forms. Outputs a report or adds a flag column indicating potential inconsistencies."
+      }
+    ],
+    "ColumnTypeAnnotation": [
+      {
+        "name": "infer_semantic_type",
+        "description": "Analyze column values to assign a semantic type (e.g., 'country', 'currency', 'email', 'postal_code') using pattern matching, dictionary lookup, and statistical heuristics."
+      },
+      {
+        "name": "detect_mixed_data_types",
+        "description": "Scan a column for mixed data types (e.g., numbers and strings in the same column) and report rows where type inconsistency occurs, which often indicates parsing or ingestion errors."
+      },
+      {
+        "name": "classify_column_by_value_shape",
+        "description": "Classify columns into shape-based categories (e.g., numeric-like, code-like, text-like, identifier-like) by analyzing character composition and pattern regularity."
+      },
+      {
+        "name": "detect_out_of_domain_values",
+        "description": "Identify values that fall outside the expected domain of a column based on predefined domain dictionaries or pattern constraints (e.g., invalid countries, currencies, or codes)."
+      }      
+    ]
+  },
+  "TableTransformation": {
+    "SplittingANDConcatenation": [
+      {
+        "name": "split_multivalued_cells_to_rows",
+        "description": "Split a cell containing multiple logical values (e.g., 'A|B|C') into separate rows, preserving record boundaries using a key column. Extra rows are filled by reusing subsequent blank rows or creating new empty rows."
+      },
+      {
+        "name": "join_multivalued_cells_from_rows",
+        "description": "Join values from consecutive rows belonging to the same logical record (grouped by non-blank key column) into a single delimited string in the first row; other rows have the target column cleared."
+      },
+      {
+        "name": "split_column_into_multiple",
+        "description": "Split a single column into multiple new columns by delimiter (plain or regex) or fixed character lengths. New columns are named automatically (e.g., 'col 1', 'col 2'), and original column can be optionally removed."
+      },
+      {
+        "name": "union_homogeneous_csv_tables",
+        "description": "Vertically concatenate multiple CSV files that share the same schema (identical headers and column order). The output preserves the row order within each file and the file order as provided. All values are treated as strings to prevent automatic type conversion. Empty files or files with only a header are skipped. The column order from the first non-empty file is used as the canonical schema."
+      }
+    ],
+    "RowColumnSwapping": [
+      {
+        "name": "reorder_columns",
+        "description": "Reorder and optionally project columns to match a specified sequence. Only columns listed in the input order are retained; others are dropped."
+      },
+      {
+        "name": "pivot_key_value_to_columns",
+        "description": "Transform a long-format table with key-value pairs into wide format by pivoting: values from the key column become new column names, and corresponding values from the value column populate these new columns. Remaining columns are used as grouping keys. Supports an optional note column to generate annotated side columns (e.g., 'note : age'). Blank key cells trigger new record boundaries."
+      },
+      {
+        "name": "transpose_columns_into_rows",
+        "description": "Convert a wide-format table to long format by transposing a range of columns into rows. Supports two modes: (1) 'combined' mode merges column name and value into a single field (e.g., 'age: 30'), and (2) 'split' mode separates them into key and value columns. Blank cells can be skipped, and leading column values can be filled down to new rows."
+      },
+      {
+        "name": "transpose_rows_into_columns",
+        "description": "Transpose groups of rows into columns (long-to-wide) by taking values from a specified column and spreading them across multiple new columns within each group. Rows are processed in fixed-size groups, with non-transposed columns filled from the first non-empty row in each group. Automatically generates unique column names for transposed values."
+      }
+    ],
+    "RowToRowTransform": [
+      {
+        "name": "transform_row_by_expression",
+        "description": "Apply a user-defined expression to transform a column's values on a row-by-row basis. The expression can reference any column in the current row (e.g., 'value.upper()', 'price * quantity'). Each input row maps to exactly one output row, making this a canonical row-to-row transformation."
+      },
+      {
+        "name": "normalize_text_values",
+        "description": "Apply Unicode normalization (NFC/NFD), trim whitespace, fold case, and collapse internal whitespace in a text column to ensure consistent representation across rows."
+      },
+      {
+        "name": "map_values_via_lookup_table",
+        "description": "Replace values in a column using a dictionary or external lookup table (e.g., code → description). Unmapped values can be left unchanged, set to null, or raise an error."
+      },
+      {
+        "name": "apply_conditional_row_update",
+        "description": "Update a column’s value based on a conditional expression (e.g., 'if status == \"pending\" then \"review\" else status'). Supports multi-branch logic and chaining."
+      }
+    ],
+    "Filtering": [
+      {
+        "name": "filter_rows_by_condition",
+        "description": "Keep only rows that satisfy a boolean expression involving one or more columns (e.g., 'age > 18 AND country == \"US\"'). Non-matching rows are removed."
+      },
+      {
+        "name": "exclude_rows_with_nulls",
+        "description": "Remove rows that contain any null (or blank) values in a specified set of columns. Optionally, treat empty strings as null."
+      },
+      {
+        "name": "retain_top_k_rows_per_group",
+        "description": "Within each group defined by a key column, keep only the top K rows based on a sort criterion (e.g., highest score). Useful for sampling or prioritization."
+      },
+      {
+        "name": "filter_by_value_frequency",
+        "description": "Keep or remove rows based on how frequently their value appears in a target column (e.g., 'keep only values appearing at least 5 times' or 'remove rare outliers')."
+      }
+    ],
+    "Grouping": [
+      {
+        "name": "assign_group_id_by_key",
+        "description": "Assign a unique group ID to each contiguous or logical group of rows sharing the same value(s) in one or more key columns. Resets on change (like SQL PARTITION BY)."
+      },
+      {
+        "name": "collapse_groups_to_summary_row",
+        "description": "Replace each group of rows (defined by key columns) with a single summary row containing aggregated or representative values (e.g., first non-null, mode, or custom function)."
+      },
+      {
+        "name": "detect_group_boundaries",
+        "description": "Identify the start and end of logical groups (e.g., where a key column changes from blank to non-blank) and annotate rows with boundary flags or group indices."
+      },
+      {
+        "name": "sort_within_groups",
+        "description": "Sort rows within each group (defined by key columns) according to a secondary column, without affecting the global group order."
+      }
+    ],
+    "Sorting": [
+      {
+        "name": "move_rows_to_top_by_condition",
+        "description": "Bring rows matching a condition (e.g., 'is_flagged == True') to the top of the table while preserving relative order within matched and unmatched subsets."
+      },
+      {
+        "name": "stable_sort_preserving_original_order",
+        "description": "Perform a stable sort that maintains the original row order for ties, ensuring reproducibility and compatibility with incremental processing."
+      },
+      {
+        "name": "sort_by_custom_value_map",
+        "description": "Sort a column using a user-defined mapping that assigns ordinal ranks to specific values (e.g., 'high' → 1, 'medium' → 2, 'low' → 3)."
+      },
+      {
+        "name": "sort_by_multiple_keys_with_priority",
+        "description": "Sort rows by multiple columns with explicit priority and order direction (e.g., first by 'category' ascending, then by 'score' descending). Supports mixed numeric and categorical keys and preserves stability for equal key tuples."
+      },
+      {
+        "name": "groupwise_sort_preserving_blocks",
+        "description": "Sort rows within each group defined by one or more grouping columns while preserving the original block order of groups, enabling localized reordering without reshuffling group structure."
+      }
+    ],
+    "ListExtraction": [
+      {
+        "name": "extract_first_non_null_from_list",
+        "description": "From a column containing lists or delimited strings, extract the first non-null/non-empty element and place it in a new column."
+      },
+      {
+        "name": "parse_json_array_to_rows",
+        "description": "Parse a column containing JSON arrays into individual rows, with each array element becoming a separate row. Nested objects are flattened if needed."
+      },
+      {
+        "name": "extract_all_matches_from_text",
+        "description": "Apply a regular expression to a text column and extract all matching substrings into a list (or new rows), supporting named groups and multi-line patterns."
+      },
+      {
+        "name": "flatten_nested_lists",
+        "description": "Convert a column of nested lists (e.g., [[1,2], [3]]) into a flat list ([1,2,3]) or separate rows, handling variable depth and mixed types."
+      }
+    ]
+  },
+  "TableMatching": {
+    "SchemaMatching": [
+      {
+        "name": "align_columns_by_name_similarity",
+        "description": "Match columns from two tables based on name similarity (e.g., edit distance, token overlap) and produce a mapping between corresponding columns."
+      },
+      {
+        "name": "infer_column_correspondence_by_type",
+        "description": "Propose matches between columns of two tables based on compatible data types and value distributions (e.g., both are ISO dates or currency amounts)."
+      },
+      {
+        "name": "resolve_schema_conflicts",
+        "description": "When merging tables with conflicting column definitions (e.g., different types or units), apply resolution rules such as type promotion, unit conversion, or annotation."
+      },
+      {
+        "name": "generate_schema_union",
+        "description": "Create a unified schema that includes all columns from multiple input tables, filling missing columns with nulls in respective sources."
+      },
+      {
+        "name": "merge_tables_by_predefined_synonym_keys",
+        "description": "Merge two tables using a predefined mapping of synonymous column names as association keys. The merge is a full outer join, preserving all rows from both tables. Non-key columns with identical names are disambiguated by pandas' default suffix mechanism (e.g., _x/_y). Missing cells are filled with a placeholder. Column names in the output follow the naming convention of the first table (left table)."
+      }
+    ],
+    "EntityMatching": [
+      {
+        "name": "match_entities_by_blocking_keys",
+        "description": "Compare records from two tables using blocking keys (e.g., first 3 letters of name + ZIP) to reduce comparisons, then apply similarity functions (e.g., Jaro-Winkler) to find candidate matches."
+      },
+      {
+        "name": "link_records_via_fuzzy_join",
+        "description": "Perform a join between two tables using approximate string matching on key fields, returning matched pairs with similarity scores above a threshold."
+      },
+      {
+        "name": "deduplicate_across_tables",
+        "description": "Identify and merge duplicate entities that appear in multiple tables, using a combination of key fields and fuzzy matching, producing a unified master record."
+      },
+      {
+        "name": "score_entity_similarity",
+        "description": "Compute a composite similarity score between entity records using weighted features (e.g., name, address, phone), and output a ranked list of candidate matches."
+      },
+      {
+        "name": "nearest_timestamp_join_with_grouping",
+        "description":"Perform a temporal nearest-neighbor join between two tables: for each row in the left table, find the most recent row in the right table such that right_timestamp ≤ left_timestamp and the time difference is within a specified maximum lag. Matching is performed within groups defined by one or more grouping keys. If no valid match exists, right-side columns are filled with nulls. Timestamp columns are preserved in ISO 8601 string format in the output."
+      }
+    ]
+  }
+}

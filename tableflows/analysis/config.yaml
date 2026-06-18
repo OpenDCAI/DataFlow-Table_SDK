@@ -1,0 +1,46 @@
+# config.yaml - DataFlow-Table Analysis Module Configuration
+
+paths:
+  task_root_path: "../../data"
+  log_path: "./logs"
+
+api:
+  openai:
+    api_url: ""
+    api_key: ""
+    model: "gpt-4o"
+
+# Analysis-specific configuration
+analysis:
+  branch_depth: 2              # Depth of deep exploration per dataset
+  max_questions: 2             # Max root questions per iteration
+  output_mode: concise          # concise | detailed
+  score_threshold: 0.6         # Quality threshold for cross-dataset computation
+  background_summary_threshold: 500   # Max chars for background knowledge summarization
+  annotation_max_summary_length: 1000 # Max chars for annotation summary
+  annotation_max_insights_count: 2    # Max insights per annotation
+
+# Scoring weights (objective + semantic + llm)
+scoring_weights:
+  objective: 0.4
+  semantic: 0.3
+  llm: 0.3
+
+# Priority thresholds
+priority_thresholds:
+  high: 0.7
+  medium: 0.4
+
+react:
+  max_steps: 7                  # Max ReAct loop steps
+  max_debug_attempts: 5
+  max_generate_attempts: 3
+  think_tag_pattern: "<THINK>(.*?)</THINK>"
+  action_tag_pattern: "<ACTION>(.*?)</ACTION>"
+  answer_tag_pattern: "<ANSWER>(.*?)</ANSWER>"
+  obs_tag_wrapper: "<OBSERVATION>{obs}</OBSERVATION>"
+  generated_script_name: "generated_insight.py"
+  eval_result_filename: "eval_result.txt"
+  stdout_log_truncate: 1000
+  code_log_truncate: 1200
+  empty_code_fallback: "# Empty code produced by model"
