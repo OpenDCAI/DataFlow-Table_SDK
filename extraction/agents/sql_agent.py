@@ -130,6 +130,10 @@ class ClaudeSQLAgent:
             required_columns=list(required_columns or []),
             preview_rows=self.config.preview_rows,
             sample_values=self.config.sample_values,
+            semantic_judge_mode=self.config.semantic_judge_mode,
+            semantic_judge_api_base=self.config.semantic_judge_api_base,
+            semantic_judge_api_key=self.config.semantic_judge_api_key,
+            semantic_judge_model=self.config.semantic_judge_model,
         )
         sdk = _load_sdk_symbols()
         options = sdk["ClaudeAgentOptions"](**self._options(ctx, level=level))
@@ -166,6 +170,8 @@ class ClaudeSQLAgent:
                 },
                 "error": "",
                 "sql_history": list(ctx.sql_history),
+                "tool_call_history": list(ctx.tool_call_history),
+                "semantic_judge_history": list(ctx.semantic_judge_history),
                 "llm_usage_history": usage_history,
                 **self._usage_fields(usage_total),
             }
@@ -177,6 +183,8 @@ class ClaudeSQLAgent:
             "query_result_data": None,
             "error": ctx.last_error or error or "No successful SQL execution.",
             "sql_history": list(ctx.sql_history),
+            "tool_call_history": list(ctx.tool_call_history),
+            "semantic_judge_history": list(ctx.semantic_judge_history),
             "llm_usage_history": usage_history,
             **self._usage_fields(usage_total),
         }
@@ -211,6 +219,7 @@ class ClaudeSQLAgent:
         optional = {
             "schema": "mcp__table_sql__get_schema_context",
             "semantic": "mcp__table_sql__infer_column_semantics",
+            "query_semantics": "mcp__table_sql__infer_query_semantics",
             "ranker": "mcp__table_sql__rank_datasources",
             "join": "mcp__table_sql__suggest_join_hints",
             "diagnosis": "mcp__table_sql__diagnose_sql_result",
@@ -226,9 +235,13 @@ class ClaudeSQLAgent:
                 optional["diagnosis"],
             ]
         elif policy == "semantic":
-            tools = [*base, optional["semantic"]]
+            tools = [*base, optional["semantic"], optional["query_semantics"]]
+        elif policy == "predicate":
+            tools = [*base, optional["query_semantics"]]
         elif policy == "ranker":
-            tools = [*base, optional["ranker"], optional["join"]]
+            tools = [*base, optional["query_semantics"], optional["ranker"], optional["join"]]
+        elif policy == "coverage":
+            tools = [*base, optional["query_semantics"], optional["ranker"], optional["join"]]
         elif policy == "diagnosis":
             tools = [*base, optional["diagnosis"]]
         elif policy == "all":
@@ -237,11 +250,25 @@ class ClaudeSQLAgent:
             if level in {"l0", "l1"}:
                 tools = list(base)
             elif level == "l2":
-                tools = [*base, optional["semantic"], optional["diagnosis"]]
+                tools = [*base, optional["semantic"], optional["query_semantics"], optional["diagnosis"]]
             elif level == "l3":
-                tools = [*base, optional["semantic"], optional["ranker"], optional["join"], optional["diagnosis"]]
+                tools = [
+                    *base,
+                    optional["semantic"],
+                    optional["query_semantics"],
+                    optional["ranker"],
+                    optional["join"],
+                    optional["diagnosis"],
+                ]
             else:
-                tools = [*base, optional["semantic"], optional["ranker"], optional["join"], optional["diagnosis"]]
+                tools = [
+                    *base,
+                    optional["semantic"],
+                    optional["query_semantics"],
+                    optional["ranker"],
+                    optional["join"],
+                    optional["diagnosis"],
+                ]
         if "mcp__table_sql__execute_sql" not in tools:
             tools.append("mcp__table_sql__execute_sql")
         if self.config.structured_output and "StructuredOutput" not in tools:
@@ -333,6 +360,9 @@ class ClaudeSQLAgent:
             "Use only listed tables and columns. Never invent column names. "
             "Before writing SQL, verify that required output columns can be supported by physical columns; "
             "call infer_column_semantics when available, especially for dirty or ambiguous columns. "
+            "For filters, comparisons, ordering, aggregation, or distinct requirements, call infer_query_semantics "
+            "when available and verify predicate columns before writing WHERE, GROUP BY, ORDER BY, or LIMIT clauses. "
+            "Use high-confidence semantic candidates directly; treat high-risk candidates only as hypotheses. "
             "For multi-datasource tasks, call rank_datasources and suggest_join_hints when available. "
             "You may call validate_sql, execute_sql, and diagnose_sql_result when useful. "
             "If semantic_column_hints appear, treat them as assisted-ablation metadata and use the "

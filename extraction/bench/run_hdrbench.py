@@ -340,6 +340,7 @@ async def run_one(
     l3_top_k: int = 0,
     use_column_mapping_hints: bool = False,
     eval_mode: str = "fair",
+    semantic_judge_mode: str = "off",
     proxy: Optional[AnthropicOpenAIProxy] = None,
 ) -> Dict[str, Any]:
     specs = build_datasource_specs(
@@ -361,6 +362,8 @@ async def run_one(
             "query_result_data": None,
             "error": f"case_timeout_after_{timeout_seconds}s",
             "sql_history": [],
+            "tool_call_history": [],
+            "semantic_judge_history": [],
             "llm_usage_history": [],
             "llm_input_tokens": 0,
             "llm_output_tokens": 0,
@@ -374,6 +377,8 @@ async def run_one(
             "query_result_data": None,
             "error": str(exc),
             "sql_history": [],
+            "tool_call_history": [],
+            "semantic_judge_history": [],
             "llm_usage_history": [],
             "llm_input_tokens": 0,
             "llm_output_tokens": 0,
@@ -391,6 +396,7 @@ async def run_one(
     return {
         "backend": backend,
         "evaluation_mode": eval_mode,
+        "semantic_judge_mode": semantic_judge_mode,
         "level": case["level"],
         "case_id": case["case_id"],
         "question": case["question"],
@@ -405,6 +411,8 @@ async def run_one(
         "execution_time": elapsed,
         "attempts": len(result.get("sql_history") or []),
         "sql_history": result.get("sql_history") or [],
+        "tool_call_history": result.get("tool_call_history") or [],
+        "semantic_judge_history": result.get("semantic_judge_history") or [],
         "llm_usage_history": result.get("llm_usage_history") or [],
         "llm_request_trace": request_trace,
         "llm_input_tokens": int(result.get("llm_input_tokens") or 0),
@@ -448,6 +456,38 @@ def _report(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
         "request_count": request_count,
         "by_level": by_level,
         "request_breakdown": _request_breakdown(rows),
+        "tool_call_breakdown": _tool_call_breakdown(rows),
+        "semantic_judge_breakdown": _semantic_judge_breakdown(rows),
+    }
+
+
+def _tool_call_breakdown(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    calls = [call for row in rows for call in (row.get("tool_call_history") or [])]
+    if not calls:
+        return {}
+    by_tool = Counter(str(call.get("tool")) for call in calls)
+    error_by_tool = Counter(
+        str(call.get("tool")) for call in calls if bool(call.get("is_error"))
+    )
+    return {
+        "calls": len(calls),
+        "by_tool": dict(by_tool),
+        "errors_by_tool": dict(error_by_tool),
+        "avg_calls_per_task": round(len(calls) / max(1, len(rows)), 2),
+    }
+
+
+def _semantic_judge_breakdown(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    calls = [call for row in rows for call in (row.get("semantic_judge_history") or [])]
+    if not calls:
+        return {}
+    return {
+        "calls": len(calls),
+        "applied": sum(1 for call in calls if call.get("applied")),
+        "errors": sum(1 for call in calls if call.get("error")),
+        "input_tokens": sum(int(call.get("input_tokens") or 0) for call in calls),
+        "output_tokens": sum(int(call.get("output_tokens") or 0) for call in calls),
+        "cost": round(sum(float(call.get("cost") or 0.0) for call in calls), 8),
     }
 
 
@@ -528,6 +568,10 @@ async def main_async(args: argparse.Namespace) -> None:
             sample_values=args.sample_values,
             structured_output=bool(args.structured_output),
             tool_policy=args.tool_policy,
+            semantic_judge_mode=args.semantic_judge,
+            semantic_judge_api_base=args.openai_api_base if args.semantic_judge == "llm" else None,
+            semantic_judge_api_key=args.openai_api_key if args.semantic_judge == "llm" else None,
+            semantic_judge_model=args.openai_target_model,
         )
         if args.backend == "openai":
             agent = OpenAISQLAgent(
@@ -582,6 +626,7 @@ async def _run_all(
                 l3_top_k=args.l3_top_k,
                 use_column_mapping_hints=args.use_column_mapping_hints,
                 eval_mode=eval_mode,
+                semantic_judge_mode=args.semantic_judge,
                 proxy=proxy,
             )
             level_rows.append(row)
@@ -610,6 +655,7 @@ async def _run_all(
         "enable_schema_tool": bool(getattr(agent.config, "enable_schema_tool", False)),
         "structured_output": bool(getattr(agent.config, "structured_output", False)),
         "tool_policy": str(getattr(agent.config, "tool_policy", "")),
+        "semantic_judge_mode": str(getattr(agent.config, "semantic_judge_mode", "off")),
     }
     (out_dir / "summary.json").write_text(
         json.dumps(summary, ensure_ascii=False, indent=2, default=str),
@@ -647,9 +693,10 @@ def main() -> None:
     parser.add_argument("--no-structured-output", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
         "--tool-policy",
-        choices=["baseline", "semantic", "ranker", "diagnosis", "combined", "all"],
+        choices=["baseline", "semantic", "predicate", "ranker", "coverage", "diagnosis", "combined", "all"],
         default="baseline",
     )
+    parser.add_argument("--semantic-judge", choices=["off", "llm"], default="off")
     args = parser.parse_args()
     try:
         asyncio.run(main_async(args))

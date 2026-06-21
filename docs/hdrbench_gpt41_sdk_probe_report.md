@@ -283,3 +283,96 @@ The new fair core-tools projection has nearly the same cost as the assisted prob
 - Main 25x4 run dir: `HDRBench-Exp-Results/extraction_sdk/gpt41_claude_proxy_opt_nostruct_top2_25x4`
 - Best 5x4 run dir: `HDRBench-Exp-Results/extraction_sdk/gpt41_claude_proxy_opt_nostruct_top2_5x4`
 - Original baseline report: `docs/hdrbench_gpt41_claude_proxy_probe_5x4_report.json`
+
+## Instrumented Fair Combined 5x4
+
+Run dir:
+
+```text
+HDRBench-Exp-Results/extraction_sdk/gpt41_claude_proxy_fair_combined_instrumented_5x4
+```
+
+JSON report:
+
+```text
+docs/hdrbench_gpt41_claude_proxy_fair_combined_instrumented_5x4_report.json
+```
+
+Summary:
+
+| Metric | Value |
+| --- | ---: |
+| tasks | 20 |
+| success | 17 |
+| exact_match | 12 |
+| input_tokens | 1,108,876 |
+| output_tokens | 2,745 |
+| total_tokens | 1,111,621 |
+| cost | $2.239712 |
+| request_count | 111 |
+
+By level:
+
+| Level | Tasks | Exact | Success | Cost |
+| --- | ---: | ---: | ---: | ---: |
+| l0 | 5 | 5 | 5 | $0.416674 |
+| l1 | 5 | 5 | 5 | $0.417218 |
+| l2 | 5 | 2 | 4 | $0.591706 |
+| l3 | 5 | 0 | 3 | $0.814114 |
+
+Tool-call breakdown:
+
+| Tool | Calls |
+| --- | ---: |
+| `execute_sql` | 21 |
+| `infer_column_semantics` | 8 |
+| `validate_sql` | 4 |
+| `diagnose_sql_result` | 4 |
+
+Interpretation:
+
+- The new tools were actually called, so the lack of exact-match improvement is not caused by non-use.
+- `infer_column_semantics` helped confirm some dirty output-column mappings, but current inference is too narrow: it focuses on required output columns and does not reliably infer predicate/filter columns such as bedroom count, bathroom count, or room count.
+- `diagnose_sql_result` was invoked on empty-result cases, but the current diagnosis is still generic and cannot see the gold row count or gold values.
+- The l3 datasource ranker now emits join/value overlap evidence, but top-k selection still does not guarantee a complete query path with both output columns and filter columns.
+- This run keeps the previous 5x4 fair exact count at `12/20`; it should not trigger a 25x4 expansion yet.
+
+## Predicate / LLM Judge Ablation
+
+Two follow-up 5x4 runs were executed after adding `infer_query_semantics`, predicate-aware ranking/diagnosis, and optional LLM-as-judge reranking.
+
+| Run | semantic_judge_mode | Tasks | Exact | Success | Cost | Notes |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| `gpt41_claude_proxy_fair_predicate_combined_5x4` | off | 20 | 11 | 19 | $2.522156 | Predicate tool was called but did not improve l2/l3 |
+| `gpt41_claude_proxy_fair_predicate_judge_5x4` | llm | 20 | 11 | 19 | $2.448988 | Judge called 8 times, no net accuracy gain |
+
+By level:
+
+| Run | l0 | l1 | l2 | l3 |
+| --- | ---: | ---: | ---: | ---: |
+| predicate combined | 5/5 | 5/5 | 1/5 | 0/5 |
+| predicate + judge | 5/5 | 5/5 | 1/5 | 0/5 |
+
+Judge usage for `gpt41_claude_proxy_fair_predicate_judge_5x4`:
+
+| Metric | Value |
+| --- | ---: |
+| calls | 8 |
+| applied | 8 |
+| errors | 0 |
+| input_tokens | 6,852 |
+| output_tokens | 2,911 |
+| extra_cost | $0.036992 |
+
+Conclusion:
+
+- Predicate semantics and LLM judge are useful for observability, but neither passed the 5x4 gate.
+- The main failure mode is not candidate generation alone. The agent still chooses wrong predicate columns or incomplete join paths, especially in apartment l2/l3 cases.
+- These runs should remain ablations. The default fair baseline should not be replaced, and no 25x4/400-task expansion is recommended from these strategies.
+
+Artifacts:
+
+- Predicate combined JSON report: `docs/hdrbench_gpt41_claude_proxy_fair_predicate_combined_5x4_report.json`
+- Predicate judge JSON report: `docs/hdrbench_gpt41_claude_proxy_fair_predicate_judge_5x4_report.json`
+- Predicate combined run dir: `HDRBench-Exp-Results/extraction_sdk/gpt41_claude_proxy_fair_predicate_combined_5x4`
+- Predicate judge run dir: `HDRBench-Exp-Results/extraction_sdk/gpt41_claude_proxy_fair_predicate_judge_5x4`

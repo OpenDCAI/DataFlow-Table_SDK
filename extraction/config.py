@@ -20,6 +20,7 @@ ALLOWED_TOOLS_DEFAULT: List[str] = [
     "mcp__table_sql__analyze_question",
     "mcp__table_sql__get_schema_context",
     "mcp__table_sql__infer_column_semantics",
+    "mcp__table_sql__infer_query_semantics",
     "mcp__table_sql__rank_datasources",
     "mcp__table_sql__suggest_join_hints",
     "mcp__table_sql__validate_sql",
@@ -45,6 +46,10 @@ class ExtractionConfig:
     sample_values: int = 2
     structured_output: bool = False
     tool_policy: str = "baseline"
+    semantic_judge_mode: str = "off"
+    semantic_judge_api_base: Optional[str] = None
+    semantic_judge_api_key: Optional[str] = None
+    semantic_judge_model: str = "gpt-4.1"
 
     def savedir_for_case(self, run_name: str, level: str, case_id: str) -> Path:
         return Path(self.base_savedir) / run_name / level / case_id

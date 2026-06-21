@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence
 
 import pandas as pd
+import requests
 from claude_agent_sdk import create_sdk_mcp_server, tool
 
 from extraction.core.error_utils import classify_error
@@ -42,6 +44,99 @@ def _json_compact(payload: Dict[str, Any]) -> str:
 
 def _preview_rows(rows: List[Dict[str, Any]], limit: int) -> List[Dict[str, Any]]:
     return rows[: max(0, limit)]
+
+
+def _parse_tool_content(response: Dict[str, Any]) -> Dict[str, Any]:
+    try:
+        content = response.get("content") or []
+        if not content:
+            return {}
+        text = str((content[0] or {}).get("text") or "")
+        parsed = json.loads(text) if text else {}
+        return parsed if isinstance(parsed, dict) else {"value_type": type(parsed).__name__}
+    except Exception:
+        return {"parse_error": True}
+
+
+def _summarize_tool_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
+    summary: Dict[str, Any] = {}
+    for key in (
+        "success",
+        "error_type",
+        "row_count",
+        "columns",
+        "warnings",
+        "repair_reason",
+        "fairness_note",
+    ):
+        if key in payload:
+            value = payload[key]
+            if isinstance(value, list):
+                summary[key] = value[:5]
+                summary[f"{key}_count"] = len(value)
+            else:
+                summary[key] = value
+    if "candidates" in payload and isinstance(payload["candidates"], list):
+        candidates = payload["candidates"]
+        summary["candidate_count"] = len(candidates)
+        summary["top_candidates"] = candidates[:3]
+    if "predicate_requirements" in payload and isinstance(payload["predicate_requirements"], list):
+        summary["predicate_requirement_count"] = len(payload["predicate_requirements"])
+        summary["predicate_requirements"] = payload["predicate_requirements"][:5]
+    if "predicate_candidates" in payload and isinstance(payload["predicate_candidates"], list):
+        candidates = payload["predicate_candidates"]
+        summary["predicate_candidate_count"] = len(candidates)
+        summary["top_predicate_candidates"] = candidates[:5]
+    if "coverage_summary" in payload and isinstance(payload["coverage_summary"], dict):
+        summary["coverage_summary"] = payload["coverage_summary"]
+    if "semantic_judge" in payload and isinstance(payload["semantic_judge"], dict):
+        judge = payload["semantic_judge"]
+        summary["semantic_judge"] = {
+            key: judge.get(key)
+            for key in ("mode", "applied", "error", "input_tokens", "output_tokens", "cost")
+            if key in judge
+        }
+    if "uncertain_candidates" in payload and isinstance(payload["uncertain_candidates"], list):
+        uncertain = payload["uncertain_candidates"]
+        summary["uncertain_candidate_count"] = len(uncertain)
+        summary["top_uncertain_candidates"] = uncertain[:3]
+    if "ranked_datasources" in payload and isinstance(payload["ranked_datasources"], list):
+        ranked = payload["ranked_datasources"]
+        summary["ranked_count"] = len(ranked)
+        summary["top_ranked"] = ranked[:5]
+    if "join_hints" in payload and isinstance(payload["join_hints"], list):
+        summary["join_hint_count"] = len(payload["join_hints"])
+        summary["join_hints"] = payload["join_hints"][:5]
+    if "diagnosis" in payload and isinstance(payload["diagnosis"], list):
+        summary["diagnosis"] = payload["diagnosis"][:5]
+        summary["diagnosis_count"] = len(payload["diagnosis"])
+    if "schema_text" in payload:
+        summary["schema_text_chars"] = len(str(payload.get("schema_text") or ""))
+    if "tables" in payload and isinstance(payload["tables"], list):
+        summary["table_count"] = len(payload["tables"])
+    if "error" in payload:
+        summary["error"] = str(payload.get("error") or "")[:240]
+    return summary
+
+
+def _summarize_tool_args(args: Dict[str, Any]) -> Dict[str, Any]:
+    summary: Dict[str, Any] = {}
+    if "sql" in args:
+        sql = str(args.get("sql") or "")
+        summary["sql"] = sql[:500]
+        summary["sql_chars"] = len(sql)
+    for key, value in args.items():
+        if key == "sql":
+            continue
+        if isinstance(value, (str, int, float, bool)) or value is None:
+            summary[key] = value
+        elif isinstance(value, list):
+            summary[key] = {"type": "list", "len": len(value)}
+        elif isinstance(value, dict):
+            summary[key] = {"type": "dict", "keys": list(value.keys())[:10]}
+        else:
+            summary[key] = {"type": type(value).__name__}
+    return summary
 
 
 def _column_profile(df: pd.DataFrame, *, sample_values: int) -> List[Dict[str, Any]]:
@@ -128,6 +223,11 @@ def _meaning_tokens(text: str) -> set[str]:
         "city": {"city", "town"},
         "status": {"status", "state", "type", "category"},
         "aircraft": {"aircraft", "plane", "airplane", "flight", "model", "fleet"},
+        "bedroom": {"bedroom", "bedrooms", "bed", "beds", "room", "rooms"},
+        "bathroom": {"bathroom", "bathrooms", "bath", "baths"},
+        "apartment": {"apartment", "apartments", "apt", "unit", "units"},
+        "building": {"building", "buildings", "house", "address"},
+        "facility": {"facility", "facilities", "amenity", "amenities"},
     }
     expanded = set(base)
     for token in list(base):
@@ -135,6 +235,229 @@ def _meaning_tokens(text: str) -> set[str]:
             if token in group:
                 expanded.update(group)
     return expanded
+
+
+def _extract_predicate_requirements(question: str) -> List[Dict[str, Any]]:
+    q = str(question or "")
+    q_lower = q.lower()
+    requirements: List[Dict[str, Any]] = []
+    comparison_patterns = [
+        (r"(?:more than|greater than|over|above)\s+(\d+(?:\.\d+)?)\s+([a-zA-Z_ ]{0,35})", ">"),
+        (r"(?:at least|no less than)\s+(\d+(?:\.\d+)?)\s+([a-zA-Z_ ]{0,35})", ">="),
+        (r"(?:less than|fewer than|under|below)\s+(\d+(?:\.\d+)?)\s+([a-zA-Z_ ]{0,35})", "<"),
+        (r"(?:at most|no more than)\s+(\d+(?:\.\d+)?)\s+([a-zA-Z_ ]{0,35})", "<="),
+        (r"(?:exactly|equal to|equals?)\s+(\d+(?:\.\d+)?)\s+([a-zA-Z_ ]{0,35})", "="),
+        (r"([a-zA-Z_ ]{0,35})\s*(?:>|>=|<|<=|=)\s*(\d+(?:\.\d+)?)", ""),
+    ]
+    for pattern, default_op in comparison_patterns:
+        for match in re.finditer(pattern, q_lower):
+            groups = match.groups()
+            if default_op:
+                value = groups[0]
+                phrase = groups[1].strip()
+                operator = default_op
+            else:
+                phrase = groups[0].strip()
+                value = groups[1]
+                operator_match = re.search(r"(>=|<=|>|<|=)", match.group(0))
+                operator = operator_match.group(1) if operator_match else "="
+            if not phrase:
+                window_start = max(0, match.start() - 45)
+                phrase = q_lower[window_start : match.start()].strip()
+            tokens = sorted(_meaning_tokens(phrase))[:12]
+            if not tokens:
+                tokens = sorted(_meaning_tokens(q_lower))[:12]
+            requirements.append(
+                {
+                    "kind": "comparison",
+                    "phrase": phrase or match.group(0),
+                    "operator": operator,
+                    "value": value,
+                    "target_tokens": tokens,
+                    "evidence": match.group(0),
+                }
+            )
+    keyword_groups = {
+        "bedroom": {"bedroom", "bedrooms", "bed", "beds"},
+        "bathroom": {"bathroom", "bathrooms", "bath", "baths"},
+        "room": {"room", "rooms"},
+        "facility": {"facility", "facilities", "amenity", "amenities"},
+        "building": {"building", "buildings", "address"},
+        "aircraft": {"aircraft", "plane", "airplane", "flight"},
+    }
+    seen = {str(req.get("phrase")) + str(req.get("value")) for req in requirements}
+    filter_context = bool(requirements) or any(
+        cue in q_lower for cue in (" with ", " where ", " having ", " have ", " has ", " whose ", " without ")
+    )
+    if filter_context:
+        for label, words in keyword_groups.items():
+            if words & _tokens(q_lower):
+                key = label + "_keyword"
+                if key in seen:
+                    continue
+                requirements.append(
+                    {
+                        "kind": "keyword",
+                        "phrase": label,
+                        "operator": "",
+                        "value": "",
+                        "target_tokens": sorted(_meaning_tokens(label)),
+                        "evidence": "question_keyword",
+                    }
+                )
+    if any(word in q_lower for word in ("distinct", "unique", "different")):
+        requirements.append(
+            {
+                "kind": "distinct",
+                "phrase": "distinct/unique",
+                "operator": "",
+                "value": "",
+                "target_tokens": [],
+                "evidence": "question_distinct",
+            }
+        )
+    if any(word in q_lower for word in ("top", "highest", "lowest", "first", "last", "most", "least")):
+        requirements.append(
+            {
+                "kind": "ordering",
+                "phrase": "order-sensitive",
+                "operator": "",
+                "value": "",
+                "target_tokens": sorted(_meaning_tokens(q_lower))[:12],
+                "evidence": "question_ordering",
+            }
+        )
+    return requirements[:12]
+
+
+def _score_column_for_requirement(
+    column: str,
+    dtype: str,
+    samples: Sequence[str],
+    requirement: Dict[str, Any],
+) -> Dict[str, Any]:
+    req_tokens = set(map(str, requirement.get("target_tokens") or []))
+    column_tokens = _meaning_tokens(str(column))
+    sample_tokens = _meaning_tokens(" ".join(map(str, samples[:5])))
+    dtype_kind = _dtype_kind(dtype, samples)
+    score = 0.0
+    evidence: List[str] = []
+    overlap = req_tokens & column_tokens
+    if overlap:
+        score += 0.45 + 0.08 * len(overlap)
+        evidence.append("column_overlap=" + ",".join(sorted(overlap)[:6]))
+    sample_overlap = req_tokens & sample_tokens
+    if sample_overlap:
+        score += 0.12
+        evidence.append("sample_overlap=" + ",".join(sorted(sample_overlap)[:6]))
+    phrase_norm = _norm(str(requirement.get("phrase") or ""))
+    col_norm = _norm(str(column))
+    if phrase_norm and (phrase_norm in col_norm or col_norm in phrase_norm):
+        score += 0.25
+        evidence.append("normalized_substring")
+    if requirement.get("kind") == "comparison" and dtype_kind == "numeric":
+        score += 0.25
+        evidence.append("numeric_predicate_dtype")
+    if req_tokens & {"bedroom", "bedrooms", "bed", "beds", "room", "rooms"} and any(
+        token in column_tokens for token in ("bedroom", "bedrooms", "bed", "beds", "room", "rooms")
+    ):
+        score += 0.35
+        evidence.append("room_count_semantics")
+    if req_tokens & {"bathroom", "bathrooms", "bath", "baths"} and any(
+        token in column_tokens for token in ("bathroom", "bathrooms", "bath", "baths")
+    ):
+        score += 0.35
+        evidence.append("bathroom_semantics")
+    if req_tokens & {"facility", "facilities", "amenity", "amenities"} and any(
+        token in column_tokens for token in ("facility", "facilities", "amenity", "amenities")
+    ):
+        score += 0.25
+        evidence.append("facility_semantics")
+    confidence = round(max(0.0, min(1.0, score)), 3)
+    risk = "low" if confidence >= 0.75 else ("medium" if confidence >= 0.45 else "high")
+    return {
+        "confidence": confidence,
+        "evidence": evidence[:8],
+        "risk": risk,
+        "dtype_kind": dtype_kind,
+    }
+
+
+def _predicate_candidates(
+    datasource_specs: Sequence[Dict[str, Any]],
+    *,
+    question: str,
+    sample_values: int,
+) -> List[Dict[str, Any]]:
+    requirements = [
+        req for req in _extract_predicate_requirements(question) if req.get("kind") in {"comparison", "keyword"}
+    ]
+    rows: List[Dict[str, Any]] = []
+    for req in requirements:
+        for spec in datasource_specs:
+            source_name = str(spec.get("name") or spec.get("id") or "")
+            try:
+                table_frames = load_native_tables([spec])
+            except Exception:
+                continue
+            for table_name, df in table_frames.items():
+                for column in df.columns:
+                    series = df[column]
+                    samples = series.dropna().astype(str).head(max(1, sample_values)).tolist()
+                    scored = _score_column_for_requirement(str(column), str(series.dtype), samples, req)
+                    if float(scored["confidence"]) < 0.4:
+                        continue
+                    rows.append(
+                        {
+                            "requirement": req,
+                            "source": source_name or str(table_name),
+                            "table": str(table_name),
+                            "physical_column": str(column),
+                            "operator": req.get("operator") or "",
+                            "value": req.get("value") or "",
+                            "dtype": str(series.dtype),
+                            "sample_values": samples[:sample_values],
+                            **scored,
+                        }
+                    )
+    rows.sort(key=lambda item: float(item.get("confidence") or 0), reverse=True)
+    return rows[:30]
+
+
+def _coverage_summary(
+    datasource_specs: Sequence[Dict[str, Any]],
+    *,
+    output_candidates: Sequence[Dict[str, Any]],
+    predicate_candidates: Sequence[Dict[str, Any]],
+    join_candidates_by_source: Optional[Dict[str, int]] = None,
+) -> Dict[str, Any]:
+    selected_sources = {str(spec.get("name") or spec.get("id") or "") for spec in datasource_specs}
+    output_sources = {
+        str(row.get("source"))
+        for row in output_candidates
+        if float(row.get("confidence") or 0) >= 0.75
+    }
+    predicate_sources = {
+        str(row.get("source"))
+        for row in predicate_candidates
+        if float(row.get("confidence") or 0) >= 0.75
+    }
+    join_sources = set(join_candidates_by_source or {})
+    missing: List[str] = []
+    if not output_sources:
+        missing.append("required_output_columns")
+    if predicate_candidates and not predicate_sources:
+        missing.append("predicate_columns")
+    if len(selected_sources) > 1 and not join_sources:
+        missing.append("join_evidence")
+    return {
+        "datasource_count": len(datasource_specs),
+        "covered_output_sources": sorted(output_sources),
+        "covered_predicate_sources": sorted(predicate_sources),
+        "join_sources": sorted(join_sources),
+        "missing": missing,
+        "risk": "high" if missing else "low",
+    }
 
 
 def _column_semantic_candidates(
@@ -213,6 +536,7 @@ def _column_semantic_candidates(
                     {
                         "source": source_name or str(table_name),
                         "table": str(table_name),
+                        "required_column": best_required,
                         "physical_column": str(column),
                         "dtype": str(series.dtype),
                         "sample_values": samples[:sample_values],
@@ -243,17 +567,25 @@ def infer_column_semantics(
     )
     required = [str(col) for col in required_columns or []]
     if not required:
-        return candidates[:30]
+        return [row for row in candidates if float(row.get("confidence") or 0) >= 0.8][:20]
     chosen: List[Dict[str, Any]] = []
     seen: set[tuple[str, str, str]] = set()
     for req in required:
         matched = [row for row in candidates if row.get("matched_required_column") == req]
-        for row in matched[:5]:
+        confident = [row for row in matched if float(row.get("confidence") or 0) >= 0.8]
+        fallback = [row for row in matched if 0.6 <= float(row.get("confidence") or 0) < 0.8][:1]
+        for row in [*confident[:4], *fallback]:
             key = (str(row.get("source")), str(row.get("table")), str(row.get("physical_column")))
             if key not in seen:
+                if float(row.get("confidence") or 0) < 0.8:
+                    row = {
+                        **row,
+                        "risk": "high",
+                        "usage_note": "Low-confidence candidate; verify against sample values before using.",
+                    }
                 chosen.append(row)
                 seen.add(key)
-    for row in candidates:
+    for row in [row for row in candidates if float(row.get("confidence") or 0) >= 0.8]:
         if len(chosen) >= 40:
             break
         key = (str(row.get("source")), str(row.get("table")), str(row.get("physical_column")))
@@ -288,6 +620,71 @@ def _join_candidates_for_frames(frames: Dict[str, pd.DataFrame]) -> List[Dict[st
     return candidates[:12]
 
 
+def _sample_set(series: pd.Series, limit: int) -> set[str]:
+    return {
+        str(value).strip().lower()
+        for value in series.dropna().astype(str).head(max(1, limit)).tolist()
+        if str(value).strip()
+    }
+
+
+def _cross_datasource_join_candidates(
+    loaded_frames: Dict[int, tuple[str, pd.DataFrame]],
+    *,
+    sample_values: int,
+) -> Dict[int, List[Dict[str, Any]]]:
+    by_index: Dict[int, List[Dict[str, Any]]] = {idx: [] for idx in loaded_frames}
+    items = list(loaded_frames.items())
+    sample_limit = max(10, sample_values * 10)
+    for pos, (left_idx, (left_name, left_df)) in enumerate(items):
+        for right_idx, (right_name, right_df) in items[pos + 1 :]:
+            for left_col in left_df.columns:
+                left_tokens = _meaning_tokens(str(left_col))
+                left_values = _sample_set(left_df[left_col], sample_limit)
+                if not left_values:
+                    continue
+                for right_col in right_df.columns:
+                    right_tokens = _meaning_tokens(str(right_col))
+                    right_values = _sample_set(right_df[right_col], sample_limit)
+                    if not right_values:
+                        continue
+                    name_overlap = left_tokens & right_tokens
+                    value_overlap = left_values & right_values
+                    exact_name = str(left_col).lower() == str(right_col).lower()
+                    if not exact_name and not name_overlap and len(value_overlap) < 2:
+                        continue
+                    evidence: List[str] = []
+                    if exact_name:
+                        evidence.append("exact_column_name")
+                    if name_overlap:
+                        evidence.append("column_token_overlap=" + ",".join(sorted(name_overlap)[:5]))
+                    if value_overlap:
+                        evidence.append(f"value_overlap={len(value_overlap)}")
+                    confidence = 0.35
+                    if exact_name:
+                        confidence += 0.25
+                    if name_overlap:
+                        confidence += min(0.2, 0.05 * len(name_overlap))
+                    if value_overlap:
+                        confidence += min(0.3, len(value_overlap) / max(5, min(len(left_values), len(right_values))))
+                    row = {
+                        "left_index": left_idx,
+                        "left": left_name,
+                        "left_column": str(left_col),
+                        "right_index": right_idx,
+                        "right": right_name,
+                        "right_column": str(right_col),
+                        "confidence": round(min(1.0, confidence), 3),
+                        "evidence": evidence,
+                    }
+                    by_index[left_idx].append(row)
+                    by_index[right_idx].append(row)
+    for idx, candidates in by_index.items():
+        candidates.sort(key=lambda item: float(item.get("confidence") or 0), reverse=True)
+        by_index[idx] = candidates[:3]
+    return by_index
+
+
 def rank_datasources(
     datasource_specs: Sequence[Dict[str, Any]],
     *,
@@ -296,7 +693,11 @@ def rank_datasources(
     sample_values: int,
 ) -> List[Dict[str, Any]]:
     query_tokens = _tokens(question + " " + " ".join(map(str, required_columns)))
+    predicate_requirements = [
+        req for req in _extract_predicate_requirements(question) if req.get("kind") in {"comparison", "keyword"}
+    ]
     scores: List[Dict[str, Any]] = []
+    loaded_frames: Dict[int, tuple[str, pd.DataFrame]] = {}
     for idx, spec in enumerate(datasource_specs):
         name = str(spec.get("name") or spec.get("id") or "")
         score = 0.0
@@ -310,20 +711,27 @@ def rank_datasources(
         try:
             table_frames = load_native_tables([spec])
             _table_name, df = next(iter(table_frames.items()))
+            loaded_frames[idx] = (str(_table_name or name), df)
             column_hits = 0
             sample_hits = 0
             dtype_hits = 0
+            predicate_hits = 0
             id_like_cols = 0
             for column in df.columns:
                 col_tokens = _tokens(str(column))
                 column_hits += len(col_tokens & query_tokens)
                 if col_tokens & {"id", "key", "code"} or str(column).lower().endswith("_id"):
                     id_like_cols += 1
-                dtype_kind = _dtype_kind(str(df[column].dtype), df[column].dropna().astype(str).head(sample_values).tolist())
+                samples = df[column].dropna().astype(str).head(sample_values).tolist()
+                dtype_kind = _dtype_kind(str(df[column].dtype), samples)
                 if dtype_kind == "date" and query_tokens & {"date", "time", "year", "month", "day"}:
                     dtype_hits += 1
                 if dtype_kind == "numeric" and query_tokens & {"amount", "total", "sum", "count", "price", "cost", "value"}:
                     dtype_hits += 1
+                for req in predicate_requirements:
+                    scored = _score_column_for_requirement(str(column), str(df[column].dtype), samples, req)
+                    if float(scored.get("confidence") or 0) >= 0.75:
+                        predicate_hits += 1
                 for value in df[column].dropna().astype(str).head(sample_values).tolist():
                     if _tokens(value) & query_tokens:
                         sample_hits += 1
@@ -336,6 +744,9 @@ def rank_datasources(
             if dtype_hits:
                 score += dtype_hits * 1.5
                 reasons.append(f"dtype_hits={dtype_hits}")
+            if predicate_hits:
+                score += predicate_hits * 4.0
+                reasons.append(f"predicate_hits={predicate_hits}")
             if required_columns:
                 lower_cols = {_norm(str(c)) for c in df.columns}
                 req_hits = 0
@@ -377,6 +788,30 @@ def rank_datasources(
                 "reasons": reasons,
             }
         )
+    cross_join_candidates = _cross_datasource_join_candidates(
+        loaded_frames,
+        sample_values=sample_values,
+    )
+    for row in scores:
+        idx = int(row.get("index") or 0)
+        candidates = cross_join_candidates.get(idx, [])
+        if candidates:
+            row["join_candidates"] = candidates
+            row["score"] = round(float(row.get("score") or 0) + min(4.0, len(candidates) * 0.75), 3)
+            row.setdefault("selected_reason", []).append(f"join_candidates={len(candidates)}")
+            if row.get("likely_role") == "distractor":
+                row["likely_role"] = "join_candidate"
+                row["risk"] = "medium"
+        row["coverage_summary"] = {
+            "has_required_column_hint": any(
+                str(reason).startswith("required_hits=") for reason in row.get("selected_reason", [])
+            ),
+            "has_predicate_hint": any(
+                str(reason).startswith("predicate_hits=") for reason in row.get("selected_reason", [])
+            ),
+            "has_join_hint": bool(candidates),
+            "risk": row.get("risk", "medium"),
+        }
     return sorted(scores, key=lambda item: item["score"], reverse=True)
 
 
@@ -387,9 +822,15 @@ class CoreToolContext:
     required_columns: Sequence[str] = field(default_factory=list)
     preview_rows: int = 3
     sample_values: int = 2
+    semantic_judge_mode: str = "off"
+    semantic_judge_api_base: Optional[str] = None
+    semantic_judge_api_key: Optional[str] = None
+    semantic_judge_model: str = "gpt-4.1"
 
     schema_context: Dict[str, Any] = field(init=False)
     sql_history: List[Dict[str, Any]] = field(default_factory=list, init=False)
+    tool_call_history: List[Dict[str, Any]] = field(default_factory=list, init=False)
+    semantic_judge_history: List[Dict[str, Any]] = field(default_factory=list, init=False)
     last_success: Optional[Dict[str, Any]] = field(default=None, init=False)
     last_sql: str = ""
     last_error: str = ""
@@ -467,13 +908,177 @@ class CoreToolContext:
             required_columns=self.required_columns,
             sample_values=self.sample_values,
         )
+        confident_keys = {
+            (str(row.get("source")), str(row.get("table")), str(row.get("physical_column")))
+            for row in candidates
+        }
+        uncertain_candidates: List[Dict[str, Any]] = []
+        for row in _column_semantic_candidates(
+            self.datasource_specs,
+            question=self.question,
+            required_columns=self.required_columns,
+            sample_values=self.sample_values,
+        ):
+            key = (str(row.get("source")), str(row.get("table")), str(row.get("physical_column")))
+            confidence = float(row.get("confidence") or 0)
+            if key in confident_keys or confidence < 0.45:
+                continue
+            uncertain_candidates.append(
+                {
+                    **row,
+                    "risk": "high",
+                    "usage_note": "Uncertain hypothesis only; do not use without validating against samples or execution.",
+                }
+            )
+            if len(uncertain_candidates) >= 8:
+                break
         return {
             "candidates": candidates,
+            "uncertain_candidates": uncertain_candidates,
+            "usage_instruction": (
+                "Use only high-confidence candidates directly. Treat candidates marked high risk "
+                "as hypotheses that must be verified against samples or SQL results."
+            ),
             "fairness_note": (
                 "Candidates are inferred only from exposed table names, physical column names, "
                 "dtypes, row counts, and sample values. No benchmark column mapping is used."
             ),
         }
+
+    def query_semantics_payload(self) -> Dict[str, Any]:
+        output_candidates = infer_column_semantics(
+            self.datasource_specs,
+            question=self.question,
+            required_columns=self.required_columns,
+            sample_values=self.sample_values,
+        )
+        predicate_requirements = _extract_predicate_requirements(self.question)
+        predicate_candidates = _predicate_candidates(
+            self.datasource_specs,
+            question=self.question,
+            sample_values=self.sample_values,
+        )
+        ranked = rank_datasources(
+            self.datasource_specs,
+            question=self.question,
+            required_columns=self.required_columns,
+            sample_values=self.sample_values,
+        )
+        join_counts = {
+            str(row.get("name")): len(row.get("join_candidates") or [])
+            for row in ranked
+            if row.get("join_candidates")
+        }
+        payload: Dict[str, Any] = {
+            "output_candidates": output_candidates,
+            "predicate_requirements": predicate_requirements,
+            "predicate_candidates": predicate_candidates,
+            "coverage_summary": _coverage_summary(
+                self.datasource_specs,
+                output_candidates=output_candidates,
+                predicate_candidates=predicate_candidates,
+                join_candidates_by_source=join_counts,
+            ),
+            "usage_instruction": (
+                "Use output_candidates for SELECT aliases and predicate_candidates for WHERE, "
+                "GROUP BY, ORDER BY, DISTINCT, or LIMIT reasoning. Do not use candidates marked high risk "
+                "without validating against samples or SQL execution."
+            ),
+            "fairness_note": (
+                "Query semantics are inferred only from exposed question text, required columns, table names, "
+                "physical column names, dtypes, row counts, and sample values. No benchmark answer metadata is used."
+            ),
+        }
+        payload["semantic_judge"] = self._semantic_judge(payload)
+        return payload
+
+    def _semantic_judge(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        mode = (self.semantic_judge_mode or "off").strip().lower()
+        if mode != "llm":
+            return {"mode": mode or "off", "applied": False}
+        if not self.semantic_judge_api_base or not self.semantic_judge_api_key:
+            return {
+                "mode": "llm",
+                "applied": False,
+                "error": "missing_semantic_judge_api_config",
+            }
+        judge_input = {
+            "question": self.question,
+            "required_columns": list(self.required_columns),
+            "output_candidates": payload.get("output_candidates", [])[:20],
+            "predicate_requirements": payload.get("predicate_requirements", [])[:12],
+            "predicate_candidates": payload.get("predicate_candidates", [])[:20],
+            "coverage_summary": payload.get("coverage_summary", {}),
+        }
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You judge SQL semantic candidates using only the provided fair schema/sample evidence. "
+                    "Do not invent columns. Do not use benchmark gold answers. Return compact JSON only."
+                ),
+            },
+            {
+                "role": "user",
+                "content": (
+                    "Rerank and annotate these SQL extraction semantic candidates. "
+                    "Return JSON with keys: output_candidate_notes, predicate_candidate_notes, risks. "
+                    "Each note should reference existing physical_column/table/source values only.\n"
+                    + json.dumps(judge_input, ensure_ascii=False, default=str)
+                ),
+            },
+        ]
+        try:
+            response = requests.post(
+                self.semantic_judge_api_base.rstrip("/") + "/chat/completions",
+                headers={"Authorization": f"Bearer {self.semantic_judge_api_key}"},
+                json={
+                    "model": self.semantic_judge_model or "gpt-4.1",
+                    "messages": messages,
+                    "temperature": 0,
+                    "response_format": {"type": "json_object"},
+                },
+                timeout=60,
+            )
+            response.raise_for_status()
+            data = response.json()
+            content = str(data.get("choices", [{}])[0].get("message", {}).get("content") or "{}")
+            try:
+                parsed = json.loads(content)
+            except Exception:
+                parsed = {"raw": content[:1000]}
+            usage = data.get("usage") or {}
+            input_tokens = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
+            output_tokens = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
+            item = {
+                "mode": "llm",
+                "applied": True,
+                "model": self.semantic_judge_model,
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "cost": round(input_tokens * 2.0 / 1_000_000 + output_tokens * 8.0 / 1_000_000, 8),
+                "notes": parsed,
+            }
+            self.semantic_judge_history.append(item)
+            return item
+        except Exception as exc:
+            item = {"mode": "llm", "applied": False, "error": str(exc)[:240]}
+            self.semantic_judge_history.append(item)
+            return item
+
+    def record_tool_call(self, name: str, args: Dict[str, Any], response: Dict[str, Any]) -> Dict[str, Any]:
+        payload = _parse_tool_content(response)
+        self.tool_call_history.append(
+            {
+                "index": len(self.tool_call_history) + 1,
+                "tool": name,
+                "timestamp": round(time.time(), 3),
+                "args": _summarize_tool_args(args),
+                "is_error": bool(response.get("isError")),
+                "summary": _summarize_tool_payload(payload),
+            }
+        )
+        return response
 
     def execute_sql(self, sql: str) -> Dict[str, Any]:
         sql = str(sql or "").strip().rstrip(";")
@@ -528,6 +1133,11 @@ class CoreToolContext:
         row_count = int(self.last_success.get("row_count") or 0)
         sql = str(self.last_success.get("sql") or "")
         sql_lower = sql.lower()
+        predicate_candidates = _predicate_candidates(
+            self.datasource_specs,
+            question=self.question,
+            sample_values=self.sample_values,
+        )[:8]
         hints: List[str] = []
         repair_reason = ""
         if missing:
@@ -541,6 +1151,12 @@ class CoreToolContext:
                     "For string filters, check casing, whitespace, abbreviations, and sample values before relaxing.",
                 ]
             )
+            if predicate_candidates:
+                top_predicates = [
+                    f"{row.get('table')}.{row.get('physical_column')} for {row.get('requirement', {}).get('phrase')}"
+                    for row in predicate_candidates[:4]
+                ]
+                hints.append("Predicate-aware candidates to verify: " + "; ".join(top_predicates))
             repair_reason = repair_reason or "empty_result"
         if " join " in sql_lower and "distinct" not in sql_lower:
             hints.append("Join query may duplicate rows; consider DISTINCT or grouping if the question asks unique entities.")
@@ -559,6 +1175,7 @@ class CoreToolContext:
             "columns": columns,
             "diagnosis": hints,
             "repair_reason": repair_reason or "verify_result",
+            "predicate_candidates": predicate_candidates,
         }
         if self.sql_history:
             self.sql_history[-1]["diagnosis"] = hints
@@ -586,22 +1203,31 @@ def build_core_mcp_server(ctx: CoreToolContext, tool_names: Optional[set[str]] =
     @tool("analyze_question", "Analyze query intent such as join, aggregation, ordering, distinct, and limit.", {})
     async def analyze_question_tool(args: Dict[str, Any]) -> Dict[str, Any]:
         _ = args
-        return _ok(ctx.state_for_sql("").get("analysis_plan", {}))
+        response = _ok(ctx.state_for_sql("").get("analysis_plan", {}))
+        return ctx.record_tool_call("analyze_question", args, response)
 
     @tool("get_schema_context", "Return schema text, table profiles, samples, and join hints.", {})
     async def get_schema_context(args: Dict[str, Any]) -> Dict[str, Any]:
         _ = args
-        return _ok(ctx.schema_payload())
+        response = _ok(ctx.schema_payload())
+        return ctx.record_tool_call("get_schema_context", args, response)
 
     @tool("infer_column_semantics", "Infer physical column meanings from fair schema, dtype, and sample values.", {})
     async def infer_column_semantics_tool(args: Dict[str, Any]) -> Dict[str, Any]:
         _ = args
-        return _ok(ctx.semantic_payload())
+        response = _ok(ctx.semantic_payload())
+        return ctx.record_tool_call("infer_column_semantics", args, response)
+
+    @tool("infer_query_semantics", "Infer output, predicate, ordering, distinct, and coverage semantics from fair schema/sample information.", {})
+    async def infer_query_semantics_tool(args: Dict[str, Any]) -> Dict[str, Any]:
+        _ = args
+        response = _ok(ctx.query_semantics_payload())
+        return ctx.record_tool_call("infer_query_semantics", args, response)
 
     @tool("rank_datasources", "Rank datasources using only fair schema/sample information.", {})
     async def rank_datasources_tool(args: Dict[str, Any]) -> Dict[str, Any]:
         _ = args
-        return _ok(
+        response = _ok(
             {
                 "ranked_datasources": rank_datasources(
                     ctx.datasource_specs,
@@ -611,30 +1237,36 @@ def build_core_mcp_server(ctx: CoreToolContext, tool_names: Optional[set[str]] =
                 )
             }
         )
+        return ctx.record_tool_call("rank_datasources", args, response)
 
     @tool("suggest_join_hints", "Return deterministic join hints inferred from column names and value overlap.", {})
     async def suggest_join_hints(args: Dict[str, Any]) -> Dict[str, Any]:
         _ = args
-        return _ok({"join_hints": list(ctx.schema_context.get("join_hints", []) or [])})
+        response = _ok({"join_hints": list(ctx.schema_context.get("join_hints", []) or [])})
+        return ctx.record_tool_call("suggest_join_hints", args, response)
 
     @tool("validate_sql", "Validate SQL safety and return non-fatal planning warnings.", {"sql": str})
     async def validate_sql(args: Dict[str, Any]) -> Dict[str, Any]:
         sql = str(args.get("sql", "") or "")
-        return _ok(validate_candidate_sql(ctx.state_for_sql(sql)))
+        response = _ok(validate_candidate_sql(ctx.state_for_sql(sql)))
+        return ctx.record_tool_call("validate_sql", args, response)
 
     @tool("execute_sql", "Validate and execute read-only SQL against the datasources.", {"sql": str})
     async def execute_sql(args: Dict[str, Any]) -> Dict[str, Any]:
-        return ctx.execute_sql(str(args.get("sql", "") or ""))
+        response = ctx.execute_sql(str(args.get("sql", "") or ""))
+        return ctx.record_tool_call("execute_sql", args, response)
 
     @tool("diagnose_sql_result", "Diagnose the most recent SQL result using required columns and runtime metadata.", {})
     async def diagnose_sql_result(args: Dict[str, Any]) -> Dict[str, Any]:
         _ = args
-        return _ok(ctx.diagnose())
+        response = _ok(ctx.diagnose())
+        return ctx.record_tool_call("diagnose_sql_result", args, response)
 
     all_tools = [
         ("analyze_question", analyze_question_tool),
         ("get_schema_context", get_schema_context),
         ("infer_column_semantics", infer_column_semantics_tool),
+        ("infer_query_semantics", infer_query_semantics_tool),
         ("rank_datasources", rank_datasources_tool),
         ("suggest_join_hints", suggest_join_hints),
         ("validate_sql", validate_sql),

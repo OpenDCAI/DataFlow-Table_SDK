@@ -141,3 +141,170 @@ $9.954300 / 100 * 400 = $39.82
 - 下一轮优先离线分析 l2/l3 失败 case 的 schema/sample，先改进 column semantic scorer 的 precision，再重新跑 5x4。
 - 可考虑把 `infer_column_semantics` 输出改为“少量高置信候选 + 明确 unsure”，避免把低置信列当 hint。
 - l3 ranking 需要引入跨 datasource join/value overlap，而不是只看单 datasource 与 question overlap。
+
+## 2026-06-21 Push 3：工具调用可观测性与 Fair 推断降噪
+
+### 本次范围
+
+- 新增 `tool_call_history`，每个 Claude SDK MCP tool 被调用时都会记录：
+  - tool 名称
+  - 调用顺序
+  - SQL 参数摘要
+  - 返回 payload 摘要
+  - 是否为 error
+- runner 结果行新增 `tool_call_history`，summary 新增 `tool_call_breakdown`，用于回答“semantic/ranker/diagnosis 到底有没有被 agent 调用、调用后返回了什么”。
+- `infer_column_semantics` 改为更保守：
+  - `candidates` 只放高置信或少量必要 fallback。
+  - 低置信候选放到 `uncertain_candidates`，并明确标注只能作为 hypothesis，不能直接当 column mapping 使用。
+  - 继续只使用 fair 可见信息：表名、物理列名、dtype、样例值、row count。
+- `rank_datasources` 增加跨 datasource join/value overlap：
+  - 检查不同 datasource 之间的列名/token overlap。
+  - 检查样例值 overlap。
+  - 将 join evidence 写入 `join_candidates`，并小幅影响 datasource score。
+- prompt 增加约束：高置信 semantic candidate 可直接使用，高风险候选必须验证后再用。
+
+### 为什么做这一步
+
+上一轮 5x4 ablation 没有提升，一个核心问题是我们无法从结果 JSON 里精确回答“工具是否被调用，以及调用后是否改变了 SQL”。旧的 `llm_request_trace` 只能看到 `tool_use_count`，看不到具体 tool name。  
+
+这一轮先补可观测性，再降低 semantic tool 的噪声，并让 l3 ranking 看跨表 join/value 证据。这样下一轮实验可以分清：
+
+- agent 没有调用工具；
+- agent 调了工具但工具没给出有效证据；
+- 工具给了证据但 agent 没采纳；
+- agent 采纳了证据但证据本身误导。
+
+### 验证
+
+- `python -m compileall extraction` 通过。
+- 本地非 LLM smoke 通过：对真实 l0/l2/l3 case 构造 `CoreToolContext`，调用 semantic/rank deterministic tools。
+- fair 工具实现仍不读取 `column_mapping_by_split`、gold、l3 registry/oracle；这些只存在 runner 的评测或显式 ablation 路径。
+
+### 下一步
+
+- 用 `--tool-policy semantic/ranker/diagnosis/combined` 各跑小规模 5x4，重点查看 `tool_call_breakdown` 和每条 case 的 `tool_call_history`。
+- 若 combined 的 l2/l3 exact 仍不提升，优先分析具体调用链，而不是继续盲目加 prompt。
+- 只有当 5x4 gate 超过或至少不低于 `12/20` 且 l2/l3 有净改善时，再跑 25x4。
+
+### 5x4 Instrumented 实验结果
+
+Run:
+
+```text
+gpt41_claude_proxy_fair_combined_instrumented_5x4
+```
+
+配置：
+
+- `--backend claude`
+- `--claude-openai-proxy`
+- `--openai-target-model gpt-4.1`
+- `--l3-top-k 2`
+- `--tool-policy combined`
+- `evaluation_mode=fair`
+
+结果：
+
+| Metric | Value |
+| --- | ---: |
+| tasks | 20 |
+| success | 17 |
+| exact_match | 12 |
+| cost | $2.239712 |
+| total_tokens | 1,111,621 |
+| request_count | 111 |
+
+分 level：
+
+| Level | Tasks | Exact | Success | Cost | 备注 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| l0 | 5 | 5 | 5 | $0.416674 | 只调用 `execute_sql`，稳定 |
+| l1 | 5 | 5 | 5 | $0.417218 | 只调用 `execute_sql`，稳定 |
+| l2 | 5 | 2 | 4 | $0.591706 | aircraft 两个 exact；apartment 仍主要是 row_count/timeout |
+| l3 | 5 | 0 | 3 | $0.814114 | 仍是 result_empty/partial/row_count mismatch |
+
+工具调用：
+
+| Tool | Calls |
+| --- | ---: |
+| `execute_sql` | 21 |
+| `infer_column_semantics` | 8 |
+| `validate_sql` | 4 |
+| `diagnose_sql_result` | 4 |
+
+结论：
+
+- 没有提升不是因为 agent 完全没有调用新工具；`infer_column_semantics` 和 `diagnose_sql_result` 确实被调用了。
+- l2 aircraft 的 dirty-column 场景中，agent 能在 fair schema 下写出正确 SQL，说明基础迁移方向是有效的。
+- l2/l3 apartment 失败说明当前 semantic tool 只围绕 required output columns 推断，不足以覆盖过滤条件列，例如 bedroom/bathroom/room_count 这类 predicate column。
+- l3 ranker 能给出 join/value overlap evidence，但 top-k 仍可能只选到“看起来相关”的表，不能保证过滤字段和 join path 同时完整。
+- diagnosis 当前能指出 empty result 的一般原因，但它看不到 gold row count/result，因此无法判断 partial/row_count mismatch 的真实修复方向。
+
+下一步优化应从“required-column semantic inference”扩展到“question predicate semantic inference”：从 question 中抽取过滤/聚合/排序字段需求，给 agent 明确的 candidate predicate columns 和风险提示。
+
+## 2026-06-21 Push 4：Predicate Semantics 与 LLM Judge Ablation
+
+### 本次范围
+
+- 新增 `infer_query_semantics` MCP tool，把语义推断从 required output columns 扩展到 query-level semantics。
+- 新增 predicate semantic inference：从 question 中抽取比较、过滤、distinct、ordering 等需求，并基于 fair schema/sample 给出候选 predicate columns。
+- 强化 `rank_datasources`：加入 predicate coverage、join/value overlap evidence 和 `coverage_summary`。
+- 强化 `diagnose_sql_result`：empty result 时返回 predicate-aware candidates，提示 agent 检查具体过滤列。
+- 新增 `--semantic-judge off|llm`，默认 `off`。`llm` 只作为 ablation：它只能重排/标注 deterministic candidates，不生成 SQL，不读取 gold/mapping/oracle。
+- 新增 `semantic_judge_history` 和 `semantic_judge_breakdown`，记录 judge 调用次数、token 和成本。
+
+### Fair 边界
+
+本轮 deterministic tools 与 LLM judge 输入都只使用：
+
+- question
+- required columns
+- 表名、物理列名、dtype
+- row count、sample values
+- deterministic candidates / coverage summary
+
+未使用：
+
+- `gold.sql`
+- `gold.csv`
+- `column_mapping_by_split`
+- l3 registry/oracle/trimmed datasource
+
+### 5x4 实验结果
+
+| Run | Mode | Tasks | Exact | Success | Cost | 结论 |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| `gpt41_claude_proxy_coretools_fair_5x4` | baseline | 20 | 12 | 20 | $2.185388 | 既有 fair baseline |
+| `gpt41_claude_proxy_fair_combined_instrumented_5x4` | instrumentation | 20 | 12 | 17 | $2.239712 | 持平，证明工具确实被调用 |
+| `gpt41_claude_proxy_fair_predicate_combined_5x4` | predicate deterministic | 20 | 11 | 19 | $2.522156 | 未过 gate |
+| `gpt41_claude_proxy_fair_predicate_judge_5x4` | predicate + LLM judge | 20 | 11 | 19 | $2.448988 | judge 调用成功但未提升 |
+
+judge ablation 额外统计：
+
+| Metric | Value |
+| --- | ---: |
+| judge calls | 8 |
+| judge applied | 8 |
+| judge errors | 0 |
+| judge input tokens | 6,852 |
+| judge output tokens | 2,911 |
+| judge extra cost | $0.036992 |
+
+### 观察
+
+- `infer_query_semantics` 确实被 agent 调用：deterministic run 中调用 8 次，judge run 中调用 8 次。
+- LLM judge 也确实被调用且无错误，但没有带来 exact match 提升。
+- l0/l1 仍稳定，都是 `5/5`。
+- l2 从 baseline 的 `2/5` 降到 `1/5`，主要因为 apartment case 中 agent 仍会把 `apt_type_code`、错误 join path 或错误 dirty field 当成有效路径。
+- l3 仍为 `0/5`，失败集中在 `result_empty`、`partial_match`、`row_count_mismatch`。
+- 当前 predicate tool 解决了“看见 predicate 候选”的问题，但没有解决“如何强制 agent 按正确证据选择 predicate/join path”的问题。
+
+### Gate 判断
+
+本轮两个新策略都没有超过 5x4 baseline `12/20`，且 l2/l3 没有净改善，因此不跑 25x4，不建议跑 400-task full run。
+
+### 下一步建议
+
+- 不把 predicate/LLM judge 策略设为默认主线，继续保留为显式实验开关。
+- 下一轮应从“给候选”转向“验证候选”：例如新增 deterministic query plan checker，在执行 SQL 前检查 SELECT aliases、WHERE predicate columns、JOIN keys 是否全部来自高置信候选。
+- 对 l3 需要进一步做 datasource set-level search，而不是让 agent 只看 top-k 单表排序。
