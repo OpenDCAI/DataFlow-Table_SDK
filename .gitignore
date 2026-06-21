@@ -1,0 +1,5 @@
+__pycache__/
+*.py[cod]
+HDRBench-Exp-Results/
+*.tmp
+*_claude_settings.local.json

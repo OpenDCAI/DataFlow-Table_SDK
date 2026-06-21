@@ -1,0 +1,4294 @@
+{
+  "summary": {
+    "tasks": 20,
+    "success": 20,
+    "exact_match": 10,
+    "input_tokens": 2022095,
+    "output_tokens": 5983,
+    "total_tokens": 2028078,
+    "cost": 4.092054,
+    "attempts": 42,
+    "duration_seconds": 754.21,
+    "match_details": {
+      "exact_match": 10,
+      "row_count_mismatch": 6,
+      "missing_required_columns": 2,
+      "result_empty": 2
+    }
+  },
+  "rows": [
+    {
+      "backend": "claude",
+      "level": "l0",
+      "case_id": "spider__aircraft__04821",
+      "question": "Please list the location and the winning aircraft name.",
+      "datasource_source": "directory_scan",
+      "datasource_count": 2,
+      "gold_sql": "SELECT T2.Location ,  T1.Aircraft FROM aircraft AS T1 JOIN MATCH AS T2 ON T1.Aircraft_ID  =  T2.Winning_Aircraft",
+      "generated_sql": "SELECT M.Location, A.Aircraft\nFROM MATCH M\nJOIN aircraft A ON M.Winning_Aircraft = CAST(A.Aircraft_ID AS TEXT)",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 34.74122619628906,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT M.Location, A.Aircraft\nFROM MATCH M\nJOIN aircraft A ON M.Winning_Aircraft = CAST(A.Aircraft_ID AS TEXT)",
+          "row_count": 7,
+          "columns": [
+            "Location",
+            "Aircraft"
+          ],
+          "preview": [
+            {
+              "Location": "Mina' Zayid , Abu Dhabi",
+              "Aircraft": "Robinson R-22"
+            },
+            {
+              "Location": "Swan River , Perth",
+              "Aircraft": "Robinson R-22"
+            },
+            {
+              "Location": "Flamengo Beach , Rio de Janeiro",
+              "Aircraft": "Bell 206B3 JetRanger"
+            },
+            {
+              "Location": "Windsor , Ontario",
+              "Aircraft": "Mil Mi-26"
+            },
+            {
+              "Location": "New York City",
+              "Aircraft": "CH-47D Chinook"
+            },
+            {
+              "Location": "EuroSpeedway Lausitz",
+              "Aircraft": "Mil Mi-26"
+            },
+            {
+              "Location": "River Danube , Budapest",
+              "Aircraft": "CH-53E Super Stallion"
+            }
+          ],
+          "source": "sql_tool"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 19700,
+          "output_tokens": 18,
+          "total_tokens": 19718,
+          "raw": {
+            "input_tokens": 19700,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 18,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20690,
+          "output_tokens": 53,
+          "total_tokens": 20743,
+          "raw": {
+            "input_tokens": 20690,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 53,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20996,
+          "output_tokens": 68,
+          "total_tokens": 21064,
+          "raw": {
+            "input_tokens": 20996,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 68,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21075,
+          "output_tokens": 51,
+          "total_tokens": 21126,
+          "raw": {
+            "input_tokens": 21075,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 51,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.25023300000000004,
+          "duration_ms": 32799,
+          "num_turns": 4
+        }
+      ],
+      "llm_input_tokens": 82461,
+      "llm_output_tokens": 190,
+      "llm_total_tokens": 82651,
+      "cost": 0.166442,
+      "result_match": true,
+      "match_detail": "exact_match",
+      "generated_csv_preview": "[{'Location': \"Mina' Zayid , Abu Dhabi\", 'Aircraft': 'Robinson R-22'}, {'Location': 'Swan River , Perth', 'Aircraft': 'Robinson R-22'}, {'Location': 'Flamengo Beach , Rio de Janeiro', 'Aircraft': 'Bell 206B3 JetRanger'}]"
+    },
+    {
+      "backend": "claude",
+      "level": "l0",
+      "case_id": "spider__aircraft__04822",
+      "question": "What is the location and name of the winning aircraft?",
+      "datasource_source": "directory_scan",
+      "datasource_count": 2,
+      "gold_sql": "SELECT T2.Location ,  T1.Aircraft FROM aircraft AS T1 JOIN MATCH AS T2 ON T1.Aircraft_ID  =  T2.Winning_Aircraft",
+      "generated_sql": "SELECT M.Location, A.Aircraft\nFROM MATCH M\nJOIN aircraft A ON M.Winning_Aircraft = A.Aircraft_ID",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 31.300775051116943,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT M.Location, A.Aircraft\nFROM MATCH M\nJOIN aircraft A ON M.Winning_Aircraft = A.Aircraft_ID",
+          "row_count": 7,
+          "columns": [
+            "Location",
+            "Aircraft"
+          ],
+          "preview": [
+            {
+              "Location": "Mina' Zayid , Abu Dhabi",
+              "Aircraft": "Robinson R-22"
+            },
+            {
+              "Location": "Swan River , Perth",
+              "Aircraft": "Robinson R-22"
+            },
+            {
+              "Location": "Flamengo Beach , Rio de Janeiro",
+              "Aircraft": "Bell 206B3 JetRanger"
+            },
+            {
+              "Location": "Windsor , Ontario",
+              "Aircraft": "Mil Mi-26"
+            },
+            {
+              "Location": "New York City",
+              "Aircraft": "CH-47D Chinook"
+            },
+            {
+              "Location": "EuroSpeedway Lausitz",
+              "Aircraft": "Mil Mi-26"
+            },
+            {
+              "Location": "River Danube , Budapest",
+              "Aircraft": "CH-53E Super Stallion"
+            }
+          ],
+          "source": "sql_tool"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 19700,
+          "output_tokens": 18,
+          "total_tokens": 19718,
+          "raw": {
+            "input_tokens": 19700,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 18,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20691,
+          "output_tokens": 49,
+          "total_tokens": 20740,
+          "raw": {
+            "input_tokens": 20691,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 49,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20991,
+          "output_tokens": 80,
+          "total_tokens": 21071,
+          "raw": {
+            "input_tokens": 20991,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 80,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21083,
+          "output_tokens": 63,
+          "total_tokens": 21146,
+          "raw": {
+            "input_tokens": 21083,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 63,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.250545,
+          "duration_ms": 29590,
+          "num_turns": 4
+        }
+      ],
+      "llm_input_tokens": 82465,
+      "llm_output_tokens": 210,
+      "llm_total_tokens": 82675,
+      "cost": 0.16661,
+      "result_match": true,
+      "match_detail": "exact_match",
+      "generated_csv_preview": "[{'Location': \"Mina' Zayid , Abu Dhabi\", 'Aircraft': 'Robinson R-22'}, {'Location': 'Swan River , Perth', 'Aircraft': 'Robinson R-22'}, {'Location': 'Flamengo Beach , Rio de Janeiro', 'Aircraft': 'Bell 206B3 JetRanger'}]"
+    },
+    {
+      "backend": "claude",
+      "level": "l0",
+      "case_id": "spider__apartment_rentals__01238",
+      "question": "Show the facility codes of apartments with more than 4 bedrooms.",
+      "datasource_source": "directory_scan",
+      "datasource_count": 2,
+      "gold_sql": "SELECT T1.facility_code FROM Apartment_Facilities AS T1 JOIN Apartments AS T2 ON T1.apt_id  =  T2.apt_id WHERE T2.bedroom_count  >  4",
+      "generated_sql": "SELECT af.facility_code\nFROM Apartments a\nJOIN Apartment_Facilities af ON a.apt_id = af.apt_id\nWHERE a.bedroom_count > 4",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 35.83979678153992,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT af.facility_code\nFROM Apartments a\nJOIN Apartment_Facilities af ON a.apt_id = af.apt_id\nWHERE a.bedroom_count > 4",
+          "row_count": 3,
+          "columns": [
+            "facility_code"
+          ],
+          "preview": [
+            {
+              "facility_code": "Gym"
+            },
+            {
+              "facility_code": "Cable TV"
+            },
+            {
+              "facility_code": "Gym"
+            }
+          ],
+          "source": "sql_tool"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 19705,
+          "output_tokens": 18,
+          "total_tokens": 19723,
+          "raw": {
+            "input_tokens": 19705,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 18,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20324,
+          "output_tokens": 57,
+          "total_tokens": 20381,
+          "raw": {
+            "input_tokens": 20324,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 57,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20502,
+          "output_tokens": 100,
+          "total_tokens": 20602,
+          "raw": {
+            "input_tokens": 20502,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 100,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20615,
+          "output_tokens": 83,
+          "total_tokens": 20698,
+          "raw": {
+            "input_tokens": 20615,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 83,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.247308,
+          "duration_ms": 33874,
+          "num_turns": 4
+        }
+      ],
+      "llm_input_tokens": 81146,
+      "llm_output_tokens": 258,
+      "llm_total_tokens": 81404,
+      "cost": 0.164356,
+      "result_match": true,
+      "match_detail": "exact_match",
+      "generated_csv_preview": "[{'facility_code': 'Gym'}, {'facility_code': 'Cable TV'}, {'facility_code': 'Gym'}]"
+    },
+    {
+      "backend": "claude",
+      "level": "l0",
+      "case_id": "spider__apartment_rentals__01239",
+      "question": "What are the facility codes of the apartments with more than four bedrooms?",
+      "datasource_source": "directory_scan",
+      "datasource_count": 2,
+      "gold_sql": "SELECT T1.facility_code FROM Apartment_Facilities AS T1 JOIN Apartments AS T2 ON T1.apt_id  =  T2.apt_id WHERE T2.bedroom_count  >  4",
+      "generated_sql": "SELECT DISTINCT af.facility_code\nFROM Apartments a\nJOIN Apartment_Facilities af ON a.apt_id = af.apt_id\nWHERE a.bedroom_count > 4",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 30.72223162651062,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT DISTINCT af.facility_code\nFROM Apartments a\nJOIN Apartment_Facilities af ON a.apt_id = af.apt_id\nWHERE a.bedroom_count > 4",
+          "row_count": 2,
+          "columns": [
+            "facility_code"
+          ],
+          "preview": [
+            {
+              "facility_code": "Gym"
+            },
+            {
+              "facility_code": "Cable TV"
+            }
+          ],
+          "source": "sql_tool"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 19703,
+          "output_tokens": 18,
+          "total_tokens": 19721,
+          "raw": {
+            "input_tokens": 19703,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 18,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20325,
+          "output_tokens": 58,
+          "total_tokens": 20383,
+          "raw": {
+            "input_tokens": 20325,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 58,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20496,
+          "output_tokens": 78,
+          "total_tokens": 20574,
+          "raw": {
+            "input_tokens": 20496,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 78,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20588,
+          "output_tokens": 20,
+          "total_tokens": 20608,
+          "raw": {
+            "input_tokens": 20588,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 20,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.245946,
+          "duration_ms": 28176,
+          "num_turns": 4
+        }
+      ],
+      "llm_input_tokens": 81112,
+      "llm_output_tokens": 174,
+      "llm_total_tokens": 81286,
+      "cost": 0.163616,
+      "result_match": false,
+      "match_detail": "row_count_mismatch",
+      "generated_csv_preview": "[{'facility_code': 'Gym'}, {'facility_code': 'Cable TV'}]"
+    },
+    {
+      "backend": "claude",
+      "level": "l0",
+      "case_id": "spider__apartment_rentals__01244",
+      "question": "Show the addresses of the buildings that have apartments with more than 2 bathrooms.",
+      "datasource_source": "directory_scan",
+      "datasource_count": 2,
+      "gold_sql": "SELECT T1.building_address FROM Apartment_Buildings AS T1 JOIN Apartments AS T2 ON T1.building_id  =  T2.building_id WHERE T2.bathroom_count  >  2",
+      "generated_sql": "SELECT DISTINCT ab.building_address\nFROM Apartment_Buildings ab\nJOIN Apartments a ON ab.building_id = a.building_id\nWHERE a.bathroom_count > 2",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 30.00597858428955,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT DISTINCT ab.building_address\nFROM Apartment_Buildings ab\nJOIN Apartments a ON ab.building_id = a.building_id\nWHERE a.bathroom_count > 2",
+          "row_count": 2,
+          "columns": [
+            "building_address"
+          ],
+          "preview": [
+            {
+              "building_address": "71537 Gorczany Inlet\nWisozkburgh, AL 08256"
+            },
+            {
+              "building_address": "489 Josh Orchard Apt. 998\nSipesview, DE 69053"
+            }
+          ],
+          "source": "sql_tool"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 19707,
+          "output_tokens": 18,
+          "total_tokens": 19725,
+          "raw": {
+            "input_tokens": 19707,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 18,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20663,
+          "output_tokens": 58,
+          "total_tokens": 20721,
+          "raw": {
+            "input_tokens": 20663,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 58,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20868,
+          "output_tokens": 119,
+          "total_tokens": 20987,
+          "raw": {
+            "input_tokens": 20868,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 119,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21000,
+          "output_tokens": 58,
+          "total_tokens": 21058,
+          "raw": {
+            "input_tokens": 21000,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 58,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.250509,
+          "duration_ms": 28156,
+          "num_turns": 4
+        }
+      ],
+      "llm_input_tokens": 82238,
+      "llm_output_tokens": 253,
+      "llm_total_tokens": 82491,
+      "cost": 0.1665,
+      "result_match": true,
+      "match_detail": "exact_match",
+      "generated_csv_preview": "[{'building_address': '71537 Gorczany Inlet\\nWisozkburgh, AL 08256'}, {'building_address': '489 Josh Orchard Apt. 998\\nSipesview, DE 69053'}]"
+    },
+    {
+      "backend": "claude",
+      "level": "l1",
+      "case_id": "spider__aircraft__04821",
+      "question": "Please list the location and the winning aircraft name.",
+      "datasource_source": "manifest_registry",
+      "datasource_count": 2,
+      "gold_sql": "SELECT T2.Location ,  T1.Aircraft FROM aircraft AS T1 JOIN MATCH AS T2 ON T1.Aircraft_ID  =  T2.Winning_Aircraft",
+      "generated_sql": "SELECT M.Location, a.Aircraft\nFROM MATCH M\nJOIN aircraft a ON M.Winning_Aircraft = a.Aircraft_ID",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 34.03518891334534,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT M.Location, a.Aircraft\nFROM MATCH M\nJOIN aircraft a ON M.Winning_Aircraft = a.Aircraft_ID",
+          "row_count": 7,
+          "columns": [
+            "Location",
+            "Aircraft"
+          ],
+          "preview": [
+            {
+              "Location": "Mina' Zayid , Abu Dhabi",
+              "Aircraft": "Robinson R-22"
+            },
+            {
+              "Location": "Swan River , Perth",
+              "Aircraft": "Robinson R-22"
+            },
+            {
+              "Location": "Flamengo Beach , Rio de Janeiro",
+              "Aircraft": "Bell 206B3 JetRanger"
+            },
+            {
+              "Location": "Windsor , Ontario",
+              "Aircraft": "Mil Mi-26"
+            },
+            {
+              "Location": "New York City",
+              "Aircraft": "CH-47D Chinook"
+            },
+            {
+              "Location": "EuroSpeedway Lausitz",
+              "Aircraft": "Mil Mi-26"
+            },
+            {
+              "Location": "River Danube , Budapest",
+              "Aircraft": "CH-53E Super Stallion"
+            }
+          ],
+          "source": "sql_tool"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 19699,
+          "output_tokens": 18,
+          "total_tokens": 19717,
+          "raw": {
+            "input_tokens": 19699,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 18,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20688,
+          "output_tokens": 49,
+          "total_tokens": 20737,
+          "raw": {
+            "input_tokens": 20688,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 49,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20988,
+          "output_tokens": 157,
+          "total_tokens": 21145,
+          "raw": {
+            "input_tokens": 20988,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 157,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21157,
+          "output_tokens": 140,
+          "total_tokens": 21297,
+          "raw": {
+            "input_tokens": 21157,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 140,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.253056,
+          "duration_ms": 32456,
+          "num_turns": 4
+        }
+      ],
+      "llm_input_tokens": 82532,
+      "llm_output_tokens": 364,
+      "llm_total_tokens": 82896,
+      "cost": 0.167976,
+      "result_match": true,
+      "match_detail": "exact_match",
+      "generated_csv_preview": "[{'Location': \"Mina' Zayid , Abu Dhabi\", 'Aircraft': 'Robinson R-22'}, {'Location': 'Swan River , Perth', 'Aircraft': 'Robinson R-22'}, {'Location': 'Flamengo Beach , Rio de Janeiro', 'Aircraft': 'Bell 206B3 JetRanger'}]"
+    },
+    {
+      "backend": "claude",
+      "level": "l1",
+      "case_id": "spider__aircraft__04822",
+      "question": "What is the location and name of the winning aircraft?",
+      "datasource_source": "manifest_registry",
+      "datasource_count": 2,
+      "gold_sql": "SELECT T2.Location ,  T1.Aircraft FROM aircraft AS T1 JOIN MATCH AS T2 ON T1.Aircraft_ID  =  T2.Winning_Aircraft",
+      "generated_sql": "SELECT m.Location, a.Aircraft\nFROM MATCH m\nJOIN aircraft a ON m.Winning_Aircraft = a.Aircraft_ID",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 32.09451746940613,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT m.Location, a.Aircraft\nFROM MATCH m\nJOIN aircraft a ON m.Winning_Aircraft = a.Aircraft_ID",
+          "row_count": 7,
+          "columns": [
+            "Location",
+            "Aircraft"
+          ],
+          "preview": [
+            {
+              "Location": "Mina' Zayid , Abu Dhabi",
+              "Aircraft": "Robinson R-22"
+            },
+            {
+              "Location": "Swan River , Perth",
+              "Aircraft": "Robinson R-22"
+            },
+            {
+              "Location": "Flamengo Beach , Rio de Janeiro",
+              "Aircraft": "Bell 206B3 JetRanger"
+            },
+            {
+              "Location": "Windsor , Ontario",
+              "Aircraft": "Mil Mi-26"
+            },
+            {
+              "Location": "New York City",
+              "Aircraft": "CH-47D Chinook"
+            },
+            {
+              "Location": "EuroSpeedway Lausitz",
+              "Aircraft": "Mil Mi-26"
+            },
+            {
+              "Location": "River Danube , Budapest",
+              "Aircraft": "CH-53E Super Stallion"
+            }
+          ],
+          "source": "sql_tool"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 19701,
+          "output_tokens": 18,
+          "total_tokens": 19719,
+          "raw": {
+            "input_tokens": 19701,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 18,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20692,
+          "output_tokens": 49,
+          "total_tokens": 20741,
+          "raw": {
+            "input_tokens": 20692,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 49,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20992,
+          "output_tokens": 177,
+          "total_tokens": 21169,
+          "raw": {
+            "input_tokens": 20992,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 177,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21183,
+          "output_tokens": 157,
+          "total_tokens": 21340,
+          "raw": {
+            "input_tokens": 21183,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 157,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.25371900000000003,
+          "duration_ms": 30470,
+          "num_turns": 4
+        }
+      ],
+      "llm_input_tokens": 82568,
+      "llm_output_tokens": 401,
+      "llm_total_tokens": 82969,
+      "cost": 0.168344,
+      "result_match": true,
+      "match_detail": "exact_match",
+      "generated_csv_preview": "[{'Location': \"Mina' Zayid , Abu Dhabi\", 'Aircraft': 'Robinson R-22'}, {'Location': 'Swan River , Perth', 'Aircraft': 'Robinson R-22'}, {'Location': 'Flamengo Beach , Rio de Janeiro', 'Aircraft': 'Bell 206B3 JetRanger'}]"
+    },
+    {
+      "backend": "claude",
+      "level": "l1",
+      "case_id": "spider__apartment_rentals__01238",
+      "question": "Show the facility codes of apartments with more than 4 bedrooms.",
+      "datasource_source": "manifest_registry",
+      "datasource_count": 2,
+      "gold_sql": "SELECT T1.facility_code FROM Apartment_Facilities AS T1 JOIN Apartments AS T2 ON T1.apt_id  =  T2.apt_id WHERE T2.bedroom_count  >  4",
+      "generated_sql": "SELECT af.facility_code\nFROM Apartments a\nJOIN Apartment_Facilities af ON a.apt_id = af.apt_id\nWHERE a.bedroom_count > 4",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 29.84985089302063,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT af.facility_code\nFROM Apartments a\nJOIN Apartment_Facilities af ON a.apt_id = af.apt_id\nWHERE a.bedroom_count > 4",
+          "row_count": 3,
+          "columns": [
+            "facility_code"
+          ],
+          "preview": [
+            {
+              "facility_code": "Gym"
+            },
+            {
+              "facility_code": "Cable TV"
+            },
+            {
+              "facility_code": "Gym"
+            }
+          ],
+          "source": "sql_tool"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 19703,
+          "output_tokens": 18,
+          "total_tokens": 19721,
+          "raw": {
+            "input_tokens": 19703,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 18,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20324,
+          "output_tokens": 57,
+          "total_tokens": 20381,
+          "raw": {
+            "input_tokens": 20324,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 57,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20504,
+          "output_tokens": 91,
+          "total_tokens": 20595,
+          "raw": {
+            "input_tokens": 20504,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 91,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20607,
+          "output_tokens": 33,
+          "total_tokens": 20640,
+          "raw": {
+            "input_tokens": 20607,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 33,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.246399,
+          "duration_ms": 26770,
+          "num_turns": 4
+        }
+      ],
+      "llm_input_tokens": 81138,
+      "llm_output_tokens": 199,
+      "llm_total_tokens": 81337,
+      "cost": 0.163868,
+      "result_match": true,
+      "match_detail": "exact_match",
+      "generated_csv_preview": "[{'facility_code': 'Gym'}, {'facility_code': 'Cable TV'}, {'facility_code': 'Gym'}]"
+    },
+    {
+      "backend": "claude",
+      "level": "l1",
+      "case_id": "spider__apartment_rentals__01239",
+      "question": "What are the facility codes of the apartments with more than four bedrooms?",
+      "datasource_source": "manifest_registry",
+      "datasource_count": 2,
+      "gold_sql": "SELECT T1.facility_code FROM Apartment_Facilities AS T1 JOIN Apartments AS T2 ON T1.apt_id  =  T2.apt_id WHERE T2.bedroom_count  >  4",
+      "generated_sql": "SELECT af.facility_code\nFROM Apartments a\nJOIN Apartment_Facilities af ON a.apt_id = af.apt_id\nWHERE a.bedroom_count > 4",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 26.061787843704224,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT af.facility_code\nFROM Apartments a\nJOIN Apartment_Facilities af ON a.apt_id = af.apt_id\nWHERE a.bedroom_count > 4",
+          "row_count": 3,
+          "columns": [
+            "facility_code"
+          ],
+          "preview": [
+            {
+              "facility_code": "Gym"
+            },
+            {
+              "facility_code": "Cable TV"
+            },
+            {
+              "facility_code": "Gym"
+            }
+          ],
+          "source": "sql_tool"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 19702,
+          "output_tokens": 18,
+          "total_tokens": 19720,
+          "raw": {
+            "input_tokens": 19702,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 18,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20323,
+          "output_tokens": 56,
+          "total_tokens": 20379,
+          "raw": {
+            "input_tokens": 20323,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 56,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20501,
+          "output_tokens": 76,
+          "total_tokens": 20577,
+          "raw": {
+            "input_tokens": 20501,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 76,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20590,
+          "output_tokens": 61,
+          "total_tokens": 20651,
+          "raw": {
+            "input_tokens": 20590,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 61,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.24651299999999998,
+          "duration_ms": 24707,
+          "num_turns": 4
+        }
+      ],
+      "llm_input_tokens": 81116,
+      "llm_output_tokens": 211,
+      "llm_total_tokens": 81327,
+      "cost": 0.16392,
+      "result_match": true,
+      "match_detail": "exact_match",
+      "generated_csv_preview": "[{'facility_code': 'Gym'}, {'facility_code': 'Cable TV'}, {'facility_code': 'Gym'}]"
+    },
+    {
+      "backend": "claude",
+      "level": "l1",
+      "case_id": "spider__apartment_rentals__01244",
+      "question": "Show the addresses of the buildings that have apartments with more than 2 bathrooms.",
+      "datasource_source": "manifest_registry",
+      "datasource_count": 2,
+      "gold_sql": "SELECT T1.building_address FROM Apartment_Buildings AS T1 JOIN Apartments AS T2 ON T1.building_id  =  T2.building_id WHERE T2.bathroom_count  >  2",
+      "generated_sql": "SELECT DISTINCT ab.building_address\nFROM Apartment_Buildings ab\nJOIN Apartments a ON ab.building_id = a.building_id\nWHERE a.bathroom_count > 2",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 32.80083990097046,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT DISTINCT ab.building_address\nFROM Apartment_Buildings ab\nJOIN Apartments a ON ab.building_id = a.building_id\nWHERE a.bathroom_count > 2",
+          "row_count": 2,
+          "columns": [
+            "building_address"
+          ],
+          "preview": [
+            {
+              "building_address": "71537 Gorczany Inlet\nWisozkburgh, AL 08256"
+            },
+            {
+              "building_address": "489 Josh Orchard Apt. 998\nSipesview, DE 69053"
+            }
+          ],
+          "source": "sql_tool"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 19708,
+          "output_tokens": 18,
+          "total_tokens": 19726,
+          "raw": {
+            "input_tokens": 19708,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 18,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20664,
+          "output_tokens": 58,
+          "total_tokens": 20722,
+          "raw": {
+            "input_tokens": 20664,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 58,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20869,
+          "output_tokens": 116,
+          "total_tokens": 20985,
+          "raw": {
+            "input_tokens": 20869,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 116,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20998,
+          "output_tokens": 102,
+          "total_tokens": 21100,
+          "raw": {
+            "input_tokens": 20998,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 102,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.251127,
+          "duration_ms": 31144,
+          "num_turns": 4
+        }
+      ],
+      "llm_input_tokens": 82239,
+      "llm_output_tokens": 294,
+      "llm_total_tokens": 82533,
+      "cost": 0.16683,
+      "result_match": true,
+      "match_detail": "exact_match",
+      "generated_csv_preview": "[{'building_address': '71537 Gorczany Inlet\\nWisozkburgh, AL 08256'}, {'building_address': '489 Josh Orchard Apt. 998\\nSipesview, DE 69053'}]"
+    },
+    {
+      "backend": "claude",
+      "level": "l2",
+      "case_id": "spider__aircraft__04821",
+      "question": "Please list the location and the winning aircraft name.",
+      "datasource_source": "manifest_registry",
+      "datasource_count": 2,
+      "gold_sql": "SELECT T2.Location ,  T1.Aircraft FROM aircraft AS T1 JOIN MATCH AS T2 ON T1.Aircraft_ID  =  T2.Winning_Aircraft",
+      "generated_sql": "SELECT col_741 AS Location, col_724 AS Aircraft FROM MATCH WHERE col_345 = 1.0",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 29.43355679512024,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT col_741 AS Location, col_724 AS Aircraft FROM MATCH WHERE col_345 = 1.0",
+          "row_count": 1,
+          "columns": [
+            "Location",
+            "Aircraft"
+          ],
+          "preview": [
+            {
+              "Location": "Mina' Zayid , Abu Dhabi",
+              "Aircraft": "Hannes Arch"
+            }
+          ],
+          "source": "sql_tool"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 19698,
+          "output_tokens": 18,
+          "total_tokens": 19716,
+          "raw": {
+            "input_tokens": 19698,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 18,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20880,
+          "output_tokens": 43,
+          "total_tokens": 20923,
+          "raw": {
+            "input_tokens": 20880,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 43,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21027,
+          "output_tokens": 79,
+          "total_tokens": 21106,
+          "raw": {
+            "input_tokens": 21027,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 79,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21118,
+          "output_tokens": 33,
+          "total_tokens": 21151,
+          "raw": {
+            "input_tokens": 21118,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 33,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.250764,
+          "duration_ms": 27958,
+          "num_turns": 4
+        }
+      ],
+      "llm_input_tokens": 82723,
+      "llm_output_tokens": 173,
+      "llm_total_tokens": 82896,
+      "cost": 0.16683,
+      "result_match": false,
+      "match_detail": "row_count_mismatch",
+      "generated_csv_preview": "[{'Location': \"Mina' Zayid , Abu Dhabi\", 'Aircraft': 'Hannes Arch'}]"
+    },
+    {
+      "backend": "claude",
+      "level": "l2",
+      "case_id": "spider__aircraft__04822",
+      "question": "What is the location and name of the winning aircraft?",
+      "datasource_source": "manifest_registry",
+      "datasource_count": 2,
+      "gold_sql": "SELECT T2.Location ,  T1.Aircraft FROM aircraft AS T1 JOIN MATCH AS T2 ON T1.Aircraft_ID  =  T2.Winning_Aircraft",
+      "generated_sql": "SELECT M.col_887 AS Location, A.field_572 AS Aircraft\nFROM MATCH M\nJOIN aircraft A ON M.k1 = A.k0\nWHERE M.Winning_Pilot IS NOT NULL",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 30.709036827087402,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT M.col_887 AS Location, A.field_572 AS Aircraft\nFROM MATCH M\nJOIN aircraft A ON M.k1 = A.k0\nWHERE M.Winning_Pilot IS NOT NULL",
+          "row_count": 7,
+          "columns": [
+            "Location",
+            "Aircraft"
+          ],
+          "preview": [
+            {
+              "Location": "Swan River , Perth",
+              "Aircraft": "Robinson R-22"
+            },
+            {
+              "Location": "Flamengo Beach , Rio de Janeiro",
+              "Aircraft": "Bell 206B3 JetRanger"
+            },
+            {
+              "Location": "New York City",
+              "Aircraft": "CH-47D Chinook"
+            },
+            {
+              "Location": "EuroSpeedway Lausitz",
+              "Aircraft": "Mil Mi-26"
+            },
+            {
+              "Location": "River Danube , Budapest",
+              "Aircraft": "CH-53E Super Stallion"
+            },
+            {
+              "Location": "Mina' Zayid , Abu Dhabi",
+              "Aircraft": "Robinson R-22"
+            },
+            {
+              "Location": "Windsor , Ontario",
+              "Aircraft": "Mil Mi-26"
+            }
+          ],
+          "source": "sql_tool"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 19701,
+          "output_tokens": 18,
+          "total_tokens": 19719,
+          "raw": {
+            "input_tokens": 19701,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 18,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20834,
+          "output_tokens": 60,
+          "total_tokens": 20894,
+          "raw": {
+            "input_tokens": 20834,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 60,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21158,
+          "output_tokens": 169,
+          "total_tokens": 21327,
+          "raw": {
+            "input_tokens": 21158,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 169,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21340,
+          "output_tokens": 151,
+          "total_tokens": 21491,
+          "raw": {
+            "input_tokens": 21340,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 151,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.255069,
+          "duration_ms": 29406,
+          "num_turns": 4
+        }
+      ],
+      "llm_input_tokens": 83033,
+      "llm_output_tokens": 398,
+      "llm_total_tokens": 83431,
+      "cost": 0.16925,
+      "result_match": true,
+      "match_detail": "exact_match",
+      "generated_csv_preview": "[{'Location': 'Swan River , Perth', 'Aircraft': 'Robinson R-22'}, {'Location': 'Flamengo Beach , Rio de Janeiro', 'Aircraft': 'Bell 206B3 JetRanger'}, {'Location': 'New York City', 'Aircraft': 'CH-47D Chinook'}]"
+    },
+    {
+      "backend": "claude",
+      "level": "l2",
+      "case_id": "spider__apartment_rentals__01238",
+      "question": "Show the facility codes of apartments with more than 4 bedrooms.",
+      "datasource_source": "manifest_registry",
+      "datasource_count": 2,
+      "gold_sql": "SELECT T1.facility_code FROM Apartment_Facilities AS T1 JOIN Apartments AS T2 ON T1.apt_id  =  T2.apt_id WHERE T2.bedroom_count  >  4",
+      "generated_sql": "SELECT k1 AS facility_code FROM Apartments WHERE k2 > 4",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 29.061363458633423,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT k1 AS facility_code FROM Apartments WHERE k2 > 4",
+          "row_count": 7,
+          "columns": [
+            "facility_code"
+          ],
+          "preview": [
+            {
+              "facility_code": 3
+            },
+            {
+              "facility_code": 4
+            },
+            {
+              "facility_code": 6
+            },
+            {
+              "facility_code": 11
+            },
+            {
+              "facility_code": 12
+            },
+            {
+              "facility_code": 13
+            },
+            {
+              "facility_code": 15
+            }
+          ],
+          "source": "sql_tool"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 19705,
+          "output_tokens": 18,
+          "total_tokens": 19723,
+          "raw": {
+            "input_tokens": 19705,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 18,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20514,
+          "output_tokens": 35,
+          "total_tokens": 20549,
+          "raw": {
+            "input_tokens": 20514,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 35,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20673,
+          "output_tokens": 55,
+          "total_tokens": 20728,
+          "raw": {
+            "input_tokens": 20673,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 55,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20741,
+          "output_tokens": 38,
+          "total_tokens": 20779,
+          "raw": {
+            "input_tokens": 20741,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 38,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.247089,
+          "duration_ms": 27794,
+          "num_turns": 4
+        }
+      ],
+      "llm_input_tokens": 81633,
+      "llm_output_tokens": 146,
+      "llm_total_tokens": 81779,
+      "cost": 0.164434,
+      "result_match": false,
+      "match_detail": "row_count_mismatch",
+      "generated_csv_preview": "[{'facility_code': 3}, {'facility_code': 4}, {'facility_code': 6}]"
+    },
+    {
+      "backend": "claude",
+      "level": "l2",
+      "case_id": "spider__apartment_rentals__01239",
+      "question": "What are the facility codes of the apartments with more than four bedrooms?",
+      "datasource_source": "manifest_registry",
+      "datasource_count": 2,
+      "gold_sql": "SELECT T1.facility_code FROM Apartment_Facilities AS T1 JOIN Apartments AS T2 ON T1.apt_id  =  T2.apt_id WHERE T2.bedroom_count  >  4",
+      "generated_sql": "SELECT extra_440 AS facility_code\nFROM Apartments\nWHERE CAST(room_count AS INTEGER) > 4",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 30.941105365753174,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT extra_440 AS facility_code\nFROM Apartments\nWHERE CAST(room_count AS INTEGER) > 4",
+          "row_count": 13,
+          "columns": [
+            "facility_code"
+          ],
+          "preview": [
+            {
+              "facility_code": 953
+            },
+            {
+              "facility_code": 273
+            },
+            {
+              "facility_code": 848
+            },
+            {
+              "facility_code": 883
+            },
+            {
+              "facility_code": 137
+            },
+            {
+              "facility_code": 712
+            },
+            {
+              "facility_code": 442
+            },
+            {
+              "facility_code": 867
+            },
+            {
+              "facility_code": 403
+            },
+            {
+              "facility_code": 427
+            }
+          ],
+          "source": "sql_tool"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 19702,
+          "output_tokens": 18,
+          "total_tokens": 19720,
+          "raw": {
+            "input_tokens": 19702,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 18,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20608,
+          "output_tokens": 41,
+          "total_tokens": 20649,
+          "raw": {
+            "input_tokens": 20608,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 41,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20806,
+          "output_tokens": 76,
+          "total_tokens": 20882,
+          "raw": {
+            "input_tokens": 20806,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 76,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20898,
+          "output_tokens": 59,
+          "total_tokens": 20957,
+          "raw": {
+            "input_tokens": 20898,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 59,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.248952,
+          "duration_ms": 29708,
+          "num_turns": 4
+        }
+      ],
+      "llm_input_tokens": 82014,
+      "llm_output_tokens": 194,
+      "llm_total_tokens": 82208,
+      "cost": 0.16558,
+      "result_match": false,
+      "match_detail": "row_count_mismatch",
+      "generated_csv_preview": "[{'facility_code': 953}, {'facility_code': 273}, {'facility_code': 848}]"
+    },
+    {
+      "backend": "claude",
+      "level": "l2",
+      "case_id": "spider__apartment_rentals__01244",
+      "question": "Show the addresses of the buildings that have apartments with more than 2 bathrooms.",
+      "datasource_source": "manifest_registry",
+      "datasource_count": 2,
+      "gold_sql": "SELECT T1.building_address FROM Apartment_Buildings AS T1 JOIN Apartments AS T2 ON T1.building_id  =  T2.building_id WHERE T2.bathroom_count  >  2",
+      "generated_sql": "SELECT ab.col_6 AS building_address\nFROM Apartment_Buildings ab\nJOIN Apartments a ON ab.k0 = a.k1\nWHERE a.field_502 > 2",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 45.51172161102295,
+      "attempts": 3,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT ab.col_6 AS building_address\nFROM Apartment_Buildings ab\nJOIN Apartments a ON ab.k0 = a.k2\nWHERE a.field_502 > 2\nGROUP BY ab.col_6",
+          "row_count": 0,
+          "columns": [
+            "building_address"
+          ],
+          "preview": [],
+          "source": "sql_tool"
+        },
+        {
+          "success": true,
+          "sql": "SELECT ab.col_6 AS building_address\nFROM Apartment_Buildings ab\nJOIN Apartments a ON ab.k0 = a.k2\nWHERE a.field_502 > 2",
+          "row_count": 0,
+          "columns": [
+            "building_address"
+          ],
+          "preview": [],
+          "source": "sql_tool"
+        },
+        {
+          "success": true,
+          "sql": "SELECT ab.col_6 AS building_address\nFROM Apartment_Buildings ab\nJOIN Apartments a ON ab.k0 = a.k1\nWHERE a.field_502 > 2",
+          "row_count": 15,
+          "columns": [
+            "building_address"
+          ],
+          "preview": [
+            {
+              "building_address": "354 Otto Villages\nCharliefort, VT 71664"
+            },
+            {
+              "building_address": "71537 Gorczany Inlet\nWisozkburgh, AL 08256"
+            },
+            {
+              "building_address": "0703 Danika Mountains Apt. 362\nMohrland, AL 56839-5028"
+            },
+            {
+              "building_address": "101 Queenie Mountains Suite 619\nNew Korbinmouth, KS 88726-1376"
+            },
+            {
+              "building_address": "1579 Runte Forges Apt. 548\nLeuschkeland, OK 12009-8683"
+            },
+            {
+              "building_address": "601 Graham Roads\nPort Luz, VA 29660-6703"
+            },
+            {
+              "building_address": "1844 Armstrong Stravenue Suite 853\nMyrnatown, CT 13528"
+            },
+            {
+              "building_address": "489 Josh Orchard Apt. 998\nSipesview, DE 69053"
+            },
+            {
+              "building_address": "54686 Christopher Circles Apt. 321\nDaytonland, ID 88081-3991"
+            },
+            {
+              "building_address": "0703 Danika Mountains Apt. 362\nMohrland, AL 56839-5028"
+            }
+          ],
+          "source": "sql_tool"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 19706,
+          "output_tokens": 18,
+          "total_tokens": 19724,
+          "raw": {
+            "input_tokens": 19706,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 18,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20813,
+          "output_tokens": 63,
+          "total_tokens": 20876,
+          "raw": {
+            "input_tokens": 20813,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 63,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20979,
+          "output_tokens": 56,
+          "total_tokens": 21035,
+          "raw": {
+            "input_tokens": 20979,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 56,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21129,
+          "output_tokens": 56,
+          "total_tokens": 21185,
+          "raw": {
+            "input_tokens": 21129,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 56,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21554,
+          "output_tokens": 75,
+          "total_tokens": 21629,
+          "raw": {
+            "input_tokens": 21554,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 75,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21641,
+          "output_tokens": 60,
+          "total_tokens": 21701,
+          "raw": {
+            "input_tokens": 21641,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 60,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.382386,
+          "duration_ms": 44236,
+          "num_turns": 6
+        }
+      ],
+      "llm_input_tokens": 125822,
+      "llm_output_tokens": 328,
+      "llm_total_tokens": 126150,
+      "cost": 0.254268,
+      "result_match": false,
+      "match_detail": "row_count_mismatch",
+      "generated_csv_preview": "[{'building_address': '354 Otto Villages\\nCharliefort, VT 71664'}, {'building_address': '71537 Gorczany Inlet\\nWisozkburgh, AL 08256'}, {'building_address': '0703 Danika Mountains Apt. 362\\nMohrland, AL 56839-5028'}]"
+    },
+    {
+      "backend": "claude",
+      "level": "l3",
+      "case_id": "spider__aircraft__04821",
+      "question": "Please list the location and the winning aircraft name.",
+      "datasource_source": "directory_scan",
+      "datasource_count": 5,
+      "gold_sql": "SELECT T2.Location ,  T1.Aircraft FROM aircraft AS T1 JOIN MATCH AS T2 ON T1.Aircraft_ID  =  T2.Winning_Aircraft",
+      "generated_sql": "SELECT Location, Winning_Aircraft FROM tmp_w12j",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 56.3885772228241,
+      "attempts": 6,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT Location, Winning_Aircraft FROM tmp_w12j",
+          "row_count": 7,
+          "columns": [
+            "Location",
+            "Winning_Aircraft"
+          ],
+          "preview": [
+            {
+              "Location": "New York City",
+              "Winning_Aircraft": 19470
+            },
+            {
+              "Location": "Swan River , Perth",
+              "Winning_Aircraft": 19468
+            },
+            {
+              "Location": "Mina' Zayid , Abu Dhabi",
+              "Winning_Aircraft": 19468
+            },
+            {
+              "Location": "River Danube , Budapest",
+              "Winning_Aircraft": 19472
+            },
+            {
+              "Location": "Flamengo Beach , Rio de Janeiro",
+              "Winning_Aircraft": 19469
+            },
+            {
+              "Location": "Windsor , Ontario",
+              "Winning_Aircraft": 19471
+            },
+            {
+              "Location": "EuroSpeedway Lausitz",
+              "Winning_Aircraft": 19471
+            }
+          ],
+          "source": "sql_tool"
+        },
+        {
+          "success": true,
+          "sql": "SELECT t.Location, d.Aircraft\nFROM tmp_w12j t\nJOIN data_rzqp d\n  ON t.Winning_Aircraft = d.Aircraft_ID",
+          "row_count": 0,
+          "columns": [
+            "Location",
+            "Aircraft"
+          ],
+          "preview": [],
+          "source": "sql_tool"
+        },
+        {
+          "success": true,
+          "sql": "SELECT Location, Winning_Aircraft FROM tmp_w12j",
+          "row_count": 7,
+          "columns": [
+            "Location",
+            "Winning_Aircraft"
+          ],
+          "preview": [
+            {
+              "Location": "New York City",
+              "Winning_Aircraft": 19470
+            },
+            {
+              "Location": "Swan River , Perth",
+              "Winning_Aircraft": 19468
+            },
+            {
+              "Location": "Mina' Zayid , Abu Dhabi",
+              "Winning_Aircraft": 19468
+            },
+            {
+              "Location": "River Danube , Budapest",
+              "Winning_Aircraft": 19472
+            },
+            {
+              "Location": "Flamengo Beach , Rio de Janeiro",
+              "Winning_Aircraft": 19469
+            },
+            {
+              "Location": "Windsor , Ontario",
+              "Winning_Aircraft": 19471
+            },
+            {
+              "Location": "EuroSpeedway Lausitz",
+              "Winning_Aircraft": 19471
+            }
+          ],
+          "source": "sql_tool"
+        },
+        {
+          "success": true,
+          "sql": "SELECT DISTINCT d.Aircraft_ID, d.Aircraft FROM data_rzqp d",
+          "row_count": 5,
+          "columns": [
+            "Aircraft_ID",
+            "Aircraft"
+          ],
+          "preview": [
+            {
+              "Aircraft_ID": 15453,
+              "Aircraft": "CH-47D Chinook"
+            },
+            {
+              "Aircraft_ID": 15455,
+              "Aircraft": "CH-53E Super Stallion"
+            },
+            {
+              "Aircraft_ID": 15451,
+              "Aircraft": "Robinson R-22"
+            },
+            {
+              "Aircraft_ID": 15454,
+              "Aircraft": "Mil Mi-26"
+            },
+            {
+              "Aircraft_ID": 15452,
+              "Aircraft": "Bell 206B3 JetRanger"
+            }
+          ],
+          "source": "sql_tool"
+        },
+        {
+          "success": true,
+          "sql": "SELECT t.Location, d.Aircraft\nFROM tmp_w12j t\nLEFT JOIN data_rzqp d\n  ON t.Winning_Aircraft = d.Aircraft_ID",
+          "row_count": 7,
+          "columns": [
+            "Location",
+            "Aircraft"
+          ],
+          "preview": [
+            {
+              "Location": "New York City",
+              "Aircraft": null
+            },
+            {
+              "Location": "Swan River , Perth",
+              "Aircraft": null
+            },
+            {
+              "Location": "Mina' Zayid , Abu Dhabi",
+              "Aircraft": null
+            },
+            {
+              "Location": "River Danube , Budapest",
+              "Aircraft": null
+            },
+            {
+              "Location": "Flamengo Beach , Rio de Janeiro",
+              "Aircraft": null
+            },
+            {
+              "Location": "Windsor , Ontario",
+              "Aircraft": null
+            },
+            {
+              "Location": "EuroSpeedway Lausitz",
+              "Aircraft": null
+            }
+          ],
+          "source": "sql_tool"
+        },
+        {
+          "success": true,
+          "sql": "SELECT Location, Winning_Aircraft FROM tmp_w12j",
+          "row_count": 7,
+          "columns": [
+            "Location",
+            "Winning_Aircraft"
+          ],
+          "preview": [
+            {
+              "Location": "New York City",
+              "Winning_Aircraft": 19470
+            },
+            {
+              "Location": "Swan River , Perth",
+              "Winning_Aircraft": 19468
+            },
+            {
+              "Location": "Mina' Zayid , Abu Dhabi",
+              "Winning_Aircraft": 19468
+            },
+            {
+              "Location": "River Danube , Budapest",
+              "Winning_Aircraft": 19472
+            },
+            {
+              "Location": "Flamengo Beach , Rio de Janeiro",
+              "Winning_Aircraft": 19469
+            },
+            {
+              "Location": "Windsor , Ontario",
+              "Winning_Aircraft": 19471
+            },
+            {
+              "Location": "EuroSpeedway Lausitz",
+              "Winning_Aircraft": 19471
+            }
+          ],
+          "source": "sql_tool"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 19699,
+          "output_tokens": 18,
+          "total_tokens": 19717,
+          "raw": {
+            "input_tokens": 19699,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 18,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21993,
+          "output_tokens": 32,
+          "total_tokens": 22025,
+          "raw": {
+            "input_tokens": 21993,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 32,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 22249,
+          "output_tokens": 57,
+          "total_tokens": 22306,
+          "raw": {
+            "input_tokens": 22249,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 57,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 22404,
+          "output_tokens": 32,
+          "total_tokens": 22436,
+          "raw": {
+            "input_tokens": 22404,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 32,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 22662,
+          "output_tokens": 38,
+          "total_tokens": 22700,
+          "raw": {
+            "input_tokens": 22662,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 38,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 22880,
+          "output_tokens": 58,
+          "total_tokens": 22938,
+          "raw": {
+            "input_tokens": 22880,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 58,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 23153,
+          "output_tokens": 32,
+          "total_tokens": 23185,
+          "raw": {
+            "input_tokens": 23153,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 32,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.46912499999999996,
+          "duration_ms": 54851,
+          "num_turns": 8
+        }
+      ],
+      "llm_input_tokens": 155040,
+      "llm_output_tokens": 267,
+      "llm_total_tokens": 155307,
+      "cost": 0.312216,
+      "result_match": false,
+      "match_detail": "missing_required_columns",
+      "generated_csv_preview": "[{'Location': 'New York City', 'Winning_Aircraft': 19470}, {'Location': 'Swan River , Perth', 'Winning_Aircraft': 19468}, {'Location': \"Mina' Zayid , Abu Dhabi\", 'Winning_Aircraft': 19468}]"
+    },
+    {
+      "backend": "claude",
+      "level": "l3",
+      "case_id": "spider__aircraft__04822",
+      "question": "What is the location and name of the winning aircraft?",
+      "datasource_source": "directory_scan",
+      "datasource_count": 5,
+      "gold_sql": "SELECT T2.Location ,  T1.Aircraft FROM aircraft AS T1 JOIN MATCH AS T2 ON T1.Aircraft_ID  =  T2.Winning_Aircraft",
+      "generated_sql": "SELECT DISTINCT t.Location, t.Winning_Aircraft\nFROM tmp_39bx t",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 60.53762102127075,
+      "attempts": 4,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT t.Location, d.Aircraft\nFROM tmp_39bx t\nJOIN dump_j748 d\n  ON t.Winning_Aircraft = d.Aircraft_ID",
+          "row_count": 0,
+          "columns": [
+            "Location",
+            "Aircraft"
+          ],
+          "preview": [],
+          "source": "sql_tool"
+        },
+        {
+          "success": true,
+          "sql": "SELECT t.Location, e.field_572 AS Aircraft\nFROM tmp_39bx t\nJOIN export_q5yo e\n  ON t.Winning_Aircraft = e.k0",
+          "row_count": 0,
+          "columns": [
+            "Location",
+            "Aircraft"
+          ],
+          "preview": [],
+          "source": "sql_tool"
+        },
+        {
+          "success": true,
+          "sql": "SELECT t.Location, t.Winning_Aircraft\nFROM tmp_39bx t",
+          "row_count": 7,
+          "columns": [
+            "Location",
+            "Winning_Aircraft"
+          ],
+          "preview": [
+            {
+              "Location": "River Danube , Budapest",
+              "Winning_Aircraft": 15306
+            },
+            {
+              "Location": "New York City",
+              "Winning_Aircraft": 15304
+            },
+            {
+              "Location": "Mina' Zayid , Abu Dhabi",
+              "Winning_Aircraft": 15302
+            },
+            {
+              "Location": "EuroSpeedway Lausitz",
+              "Winning_Aircraft": 15305
+            },
+            {
+              "Location": "Windsor , Ontario",
+              "Winning_Aircraft": 15305
+            },
+            {
+              "Location": "Flamengo Beach , Rio de Janeiro",
+              "Winning_Aircraft": 15303
+            },
+            {
+              "Location": "Swan River , Perth",
+              "Winning_Aircraft": 15302
+            }
+          ],
+          "source": "sql_tool"
+        },
+        {
+          "success": true,
+          "sql": "SELECT DISTINCT t.Location, t.Winning_Aircraft\nFROM tmp_39bx t",
+          "row_count": 7,
+          "columns": [
+            "Location",
+            "Winning_Aircraft"
+          ],
+          "preview": [
+            {
+              "Location": "New York City",
+              "Winning_Aircraft": 15304
+            },
+            {
+              "Location": "Mina' Zayid , Abu Dhabi",
+              "Winning_Aircraft": 15302
+            },
+            {
+              "Location": "Windsor , Ontario",
+              "Winning_Aircraft": 15305
+            },
+            {
+              "Location": "River Danube , Budapest",
+              "Winning_Aircraft": 15306
+            },
+            {
+              "Location": "EuroSpeedway Lausitz",
+              "Winning_Aircraft": 15305
+            },
+            {
+              "Location": "Swan River , Perth",
+              "Winning_Aircraft": 15302
+            },
+            {
+              "Location": "Flamengo Beach , Rio de Janeiro",
+              "Winning_Aircraft": 15303
+            }
+          ],
+          "source": "sql_tool"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 19701,
+          "output_tokens": 18,
+          "total_tokens": 19719,
+          "raw": {
+            "input_tokens": 19701,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 18,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21950,
+          "output_tokens": 56,
+          "total_tokens": 22006,
+          "raw": {
+            "input_tokens": 21950,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 56,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 22103,
+          "output_tokens": 57,
+          "total_tokens": 22160,
+          "raw": {
+            "input_tokens": 22103,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 57,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 22258,
+          "output_tokens": 37,
+          "total_tokens": 22295,
+          "raw": {
+            "input_tokens": 22258,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 37,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 22526,
+          "output_tokens": 38,
+          "total_tokens": 22564,
+          "raw": {
+            "input_tokens": 22526,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 38,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 22794,
+          "output_tokens": 178,
+          "total_tokens": 22972,
+          "raw": {
+            "input_tokens": 22794,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 178,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 22986,
+          "output_tokens": 164,
+          "total_tokens": 23150,
+          "raw": {
+            "input_tokens": 22986,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 164,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.471174,
+          "duration_ms": 59145,
+          "num_turns": 7
+        }
+      ],
+      "llm_input_tokens": 154318,
+      "llm_output_tokens": 548,
+      "llm_total_tokens": 154866,
+      "cost": 0.31302,
+      "result_match": false,
+      "match_detail": "missing_required_columns",
+      "generated_csv_preview": "[{'Location': 'New York City', 'Winning_Aircraft': 15304}, {'Location': \"Mina' Zayid , Abu Dhabi\", 'Winning_Aircraft': 15302}, {'Location': 'Windsor , Ontario', 'Winning_Aircraft': 15305}]"
+    },
+    {
+      "backend": "claude",
+      "level": "l3",
+      "case_id": "spider__apartment_rentals__01238",
+      "question": "Show the facility codes of apartments with more than 4 bedrooms.",
+      "datasource_source": "directory_scan",
+      "datasource_count": 7,
+      "gold_sql": "SELECT T1.facility_code FROM Apartment_Facilities AS T1 JOIN Apartments AS T2 ON T1.apt_id  =  T2.apt_id WHERE T2.bedroom_count  >  4",
+      "generated_sql": "SELECT facility_code FROM data_s97x WHERE apt_id IN (SELECT apt_id FROM export_joay WHERE bedroom_count > 3)\nUNION\nSELECT facility_code FROM dump_6d4r WHERE apt_id IN (SELECT apt_id FROM export_joay WHERE bedroom_count > 3)",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 54.781213998794556,
+      "attempts": 6,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT ds.facility_code\nFROM export_joay ej\nJOIN data_s97x ds ON ej.apt_id = ds.apt_id\nWHERE ej.bedroom_count > 4\nUNION\nSELECT d6.facility_code\nFROM export_joay ej\nJOIN dump_6d4r d6 ON ej.apt_id = d6.apt_id\nWHERE ej.bedroom_count > 4",
+          "row_count": 0,
+          "columns": [
+            "facility_code"
+          ],
+          "preview": [],
+          "source": "sql_tool"
+        },
+        {
+          "success": true,
+          "sql": "SELECT ds.facility_code\nFROM data_s97x ds\nJOIN export_joay ej ON ds.apt_id = ej.apt_id\nWHERE ej.bedroom_count > 4\nUNION\nSELECT d6.facility_code\nFROM dump_6d4r d6\nJOIN export_joay ej ON d6.apt_id = ej.apt_id\nWHERE ej.bedroom_count > 4",
+          "row_count": 0,
+          "columns": [
+            "facility_code"
+          ],
+          "preview": [],
+          "source": "sql_tool"
+        },
+        {
+          "success": true,
+          "sql": "SELECT facility_code FROM data_s97x WHERE apt_id IN (SELECT apt_id FROM export_joay WHERE bedroom_count > 4)\nUNION\nSELECT facility_code FROM dump_6d4r WHERE apt_id IN (SELECT apt_id FROM export_joay WHERE bedroom_count > 4)",
+          "row_count": 0,
+          "columns": [
+            "facility_code"
+          ],
+          "preview": [],
+          "source": "sql_tool"
+        },
+        {
+          "success": true,
+          "sql": "SELECT facility_code FROM data_s97x WHERE apt_id IN (SELECT apt_id FROM export_joay WHERE bedroom_count > 4)\nUNION\nSELECT facility_code FROM dump_6d4r WHERE apt_id IN (SELECT apt_id FROM export_joay WHERE bedroom_count > 4)",
+          "row_count": 0,
+          "columns": [
+            "facility_code"
+          ],
+          "preview": [],
+          "source": "sql_tool"
+        },
+        {
+          "success": true,
+          "sql": "SELECT facility_code FROM data_s97x WHERE apt_id IN (SELECT apt_id FROM export_joay WHERE bedroom_count >= 4)\nUNION\nSELECT facility_code FROM dump_6d4r WHERE apt_id IN (SELECT apt_id FROM export_joay WHERE bedroom_count >= 4)",
+          "row_count": 0,
+          "columns": [
+            "facility_code"
+          ],
+          "preview": [],
+          "source": "sql_tool"
+        },
+        {
+          "success": true,
+          "sql": "SELECT facility_code FROM data_s97x WHERE apt_id IN (SELECT apt_id FROM export_joay WHERE bedroom_count > 3)\nUNION\nSELECT facility_code FROM dump_6d4r WHERE apt_id IN (SELECT apt_id FROM export_joay WHERE bedroom_count > 3)",
+          "row_count": 0,
+          "columns": [
+            "facility_code"
+          ],
+          "preview": [],
+          "source": "sql_tool"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 19703,
+          "output_tokens": 18,
+          "total_tokens": 19721,
+          "raw": {
+            "input_tokens": 19703,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 18,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21630,
+          "output_tokens": 108,
+          "total_tokens": 21738,
+          "raw": {
+            "input_tokens": 21630,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 108,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21889,
+          "output_tokens": 108,
+          "total_tokens": 21997,
+          "raw": {
+            "input_tokens": 21889,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 108,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 22147,
+          "output_tokens": 82,
+          "total_tokens": 22229,
+          "raw": {
+            "input_tokens": 22147,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 82,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 22351,
+          "output_tokens": 82,
+          "total_tokens": 22433,
+          "raw": {
+            "input_tokens": 22351,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 82,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 22551,
+          "output_tokens": 82,
+          "total_tokens": 22633,
+          "raw": {
+            "input_tokens": 22551,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 82,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 22753,
+          "output_tokens": 82,
+          "total_tokens": 22835,
+          "raw": {
+            "input_tokens": 22753,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 82,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.467502,
+          "duration_ms": 53464,
+          "num_turns": 8
+        }
+      ],
+      "llm_input_tokens": 153024,
+      "llm_output_tokens": 562,
+      "llm_total_tokens": 153586,
+      "cost": 0.310544,
+      "result_match": false,
+      "match_detail": "result_empty",
+      "generated_csv_preview": "[]"
+    },
+    {
+      "backend": "claude",
+      "level": "l3",
+      "case_id": "spider__apartment_rentals__01239",
+      "question": "What are the facility codes of the apartments with more than four bedrooms?",
+      "datasource_source": "directory_scan",
+      "datasource_count": 7,
+      "gold_sql": "SELECT T1.facility_code FROM Apartment_Facilities AS T1 JOIN Apartments AS T2 ON T1.apt_id  =  T2.apt_id WHERE T2.bedroom_count  >  4",
+      "generated_sql": "SELECT col_780 AS apartment_name, k1 AS facility_code\nFROM Apartments\nWHERE CAST(room_count AS INTEGER) > 4",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 45.57304048538208,
+      "attempts": 3,
+      "sql_history": [
+        {
+          "success": false,
+          "sql": "SELECT facility_code\nFROM Apartments\nWHERE CAST(room_count AS INTEGER) > 4",
+          "error_type": "execution_error",
+          "error": "Binder Error: Referenced column \"facility_code\" not found in FROM clause!\nCandidate bindings: \"apt_type_code\", \"field_350\", \"field_989\", \"col_780\"\n\nLINE 1: SELECT facility_code\n               ^",
+          "source": "sql_tool"
+        },
+        {
+          "success": true,
+          "sql": "SELECT * FROM Apartments LIMIT 5",
+          "row_count": 5,
+          "columns": [
+            "apt_type_code",
+            "field_989",
+            "col_780",
+            "extra_421",
+            "field_350",
+            "room_count",
+            "extra_440",
+            "k2",
+            "k1",
+            "extra_201"
+          ],
+          "preview": [
+            {
+              "apt_type_code": "Flat",
+              "field_989": 1,
+              "col_780": "Suite 645",
+              "extra_421": 874,
+              "field_350": 808,
+              "room_count": "7",
+              "extra_440": 953,
+              "k2": 3,
+              "k1": "ID-0001",
+              "extra_201": 226
+            },
+            {
+              "apt_type_code": "Flat",
+              "field_989": 2,
+              "col_780": "Apt. 585",
+              "extra_421": 110,
+              "field_350": 624,
+              "room_count": "5",
+              "extra_440": 273,
+              "k2": 4,
+              "k1": "ID-0002",
+              "extra_201": 807
+            },
+            {
+              "apt_type_code": "Studio",
+              "field_989": 1,
+              "col_780": "Apt. 908",
+              "extra_421": 488,
+              "field_350": 225,
+              "room_count": "7",
+              "extra_440": 848,
+              "k2": 6,
+              "k1": "ID-0003",
+              "extra_201": 915
+            },
+            {
+              "apt_type_code": "Duplex",
+              "field_989": 1,
+              "col_780": "Suite 749",
+              "extra_421": 829,
+              "field_350": 225,
+              "room_count": "8",
+              "extra_440": 883,
+              "k2": 5,
+              "k1": "ID-0004",
+              "extra_201": 136
+            },
+            {
+              "apt_type_code": "Flat",
+              "field_989": 2,
+              "col_780": "Suite 307",
+              "extra_421": 945,
+              "field_350": 744,
+              "room_count": "9",
+              "extra_440": 137,
+              "k2": 4,
+              "k1": "ID-0005",
+              "extra_201": 988
+            }
+          ],
+          "source": "sql_tool"
+        },
+        {
+          "success": true,
+          "sql": "SELECT col_780 AS apartment_name, k1 AS facility_code\nFROM Apartments\nWHERE CAST(room_count AS INTEGER) > 4",
+          "row_count": 13,
+          "columns": [
+            "apartment_name",
+            "facility_code"
+          ],
+          "preview": [
+            {
+              "apartment_name": "Suite 645",
+              "facility_code": "ID-0001"
+            },
+            {
+              "apartment_name": "Apt. 585",
+              "facility_code": "ID-0002"
+            },
+            {
+              "apartment_name": "Apt. 908",
+              "facility_code": "ID-0003"
+            },
+            {
+              "apartment_name": "Suite 749",
+              "facility_code": "ID-0004"
+            },
+            {
+              "apartment_name": "Suite 307",
+              "facility_code": "ID-0005"
+            },
+            {
+              "apartment_name": "Apt. 187",
+              "facility_code": "ID-0006"
+            },
+            {
+              "apartment_name": "Suite 088",
+              "facility_code": "ID-0007"
+            },
+            {
+              "apartment_name": "Suite 693",
+              "facility_code": "ID-0008"
+            },
+            {
+              "apartment_name": "Apt. 940",
+              "facility_code": "ID-0009"
+            },
+            {
+              "apartment_name": "Apt. 859",
+              "facility_code": "ID-0010"
+            }
+          ],
+          "source": "sql_tool"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 19704,
+          "output_tokens": 18,
+          "total_tokens": 19722,
+          "raw": {
+            "input_tokens": 19704,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 18,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21480,
+          "output_tokens": 37,
+          "total_tokens": 21517,
+          "raw": {
+            "input_tokens": 21480,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 37,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21657,
+          "output_tokens": 27,
+          "total_tokens": 21684,
+          "raw": {
+            "input_tokens": 21657,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 27,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 22209,
+          "output_tokens": 47,
+          "total_tokens": 22256,
+          "raw": {
+            "input_tokens": 22209,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 47,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 22575,
+          "output_tokens": 151,
+          "total_tokens": 22726,
+          "raw": {
+            "input_tokens": 22575,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 151,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 22740,
+          "output_tokens": 134,
+          "total_tokens": 22874,
+          "raw": {
+            "input_tokens": 22740,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 134,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.397305,
+          "duration_ms": 44163,
+          "num_turns": 6
+        }
+      ],
+      "llm_input_tokens": 130365,
+      "llm_output_tokens": 414,
+      "llm_total_tokens": 130779,
+      "cost": 0.264042,
+      "result_match": false,
+      "match_detail": "row_count_mismatch",
+      "generated_csv_preview": "[{'apartment_name': 'Suite 645', 'facility_code': 'ID-0001'}, {'apartment_name': 'Apt. 585', 'facility_code': 'ID-0002'}, {'apartment_name': 'Apt. 908', 'facility_code': 'ID-0003'}]"
+    },
+    {
+      "backend": "claude",
+      "level": "l3",
+      "case_id": "spider__apartment_rentals__01244",
+      "question": "Show the addresses of the buildings that have apartments with more than 2 bathrooms.",
+      "datasource_source": "directory_scan",
+      "datasource_count": 6,
+      "gold_sql": "SELECT T1.building_address FROM Apartment_Buildings AS T1 JOIN Apartments AS T2 ON T1.building_id  =  T2.building_id WHERE T2.bathroom_count  >  2",
+      "generated_sql": "SELECT DISTINCT col_6 AS building_address\nFROM Apartment_Buildings ab\nJOIN export_tgwk e ON ab.building_short_name = e.apt_type_code\nWHERE field_474 > 2",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 53.82088613510132,
+      "attempts": 6,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT DISTINCT d1.building_address\nFROM data_wgng dw\nJOIN data_1dei d1 ON dw.building_id = d1.building_id\nWHERE dw.bathroom_count > 2",
+          "row_count": 0,
+          "columns": [
+            "building_address"
+          ],
+          "preview": [],
+          "source": "sql_tool"
+        },
+        {
+          "success": true,
+          "sql": "SELECT DISTINCT d1.building_address\nFROM data_wgng dw\nJOIN data_1dei d1 ON dw.building_id = d1.building_id\nWHERE dw.bathroom_count > 2",
+          "row_count": 0,
+          "columns": [
+            "building_address"
+          ],
+          "preview": [],
+          "source": "sql_tool"
+        },
+        {
+          "success": true,
+          "sql": "SELECT DISTINCT d1.building_address\nFROM data_wgng dw\nJOIN data_1dei d1 ON dw.building_id = d1.building_id\nWHERE dw.bathroom_count > 2",
+          "row_count": 0,
+          "columns": [
+            "building_address"
+          ],
+          "preview": [],
+          "source": "sql_tool"
+        },
+        {
+          "success": true,
+          "sql": "SELECT DISTINCT d1.building_address\nFROM data_wgng dw\nJOIN data_1dei d1 ON dw.building_id = d1.building_id\nWHERE CAST(dw.bathroom_count AS INTEGER) > 2",
+          "row_count": 0,
+          "columns": [
+            "building_address"
+          ],
+          "preview": [],
+          "source": "sql_tool"
+        },
+        {
+          "success": true,
+          "sql": "SELECT DISTINCT d1.building_address\nFROM data_wgng dw\nJOIN data_1dei d1 ON dw.building_id = d1.building_id\nWHERE dw.bathroom_count > 2",
+          "row_count": 0,
+          "columns": [
+            "building_address"
+          ],
+          "preview": [],
+          "source": "sql_tool"
+        },
+        {
+          "success": true,
+          "sql": "SELECT DISTINCT col_6 AS building_address\nFROM Apartment_Buildings ab\nJOIN export_tgwk e ON ab.building_short_name = e.apt_type_code\nWHERE field_474 > 2",
+          "row_count": 0,
+          "columns": [
+            "building_address"
+          ],
+          "preview": [],
+          "source": "sql_tool"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 19708,
+          "output_tokens": 18,
+          "total_tokens": 19726,
+          "raw": {
+            "input_tokens": 19708,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 18,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 22150,
+          "output_tokens": 63,
+          "total_tokens": 22213,
+          "raw": {
+            "input_tokens": 22150,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 63,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 22317,
+          "output_tokens": 63,
+          "total_tokens": 22380,
+          "raw": {
+            "input_tokens": 22317,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 63,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 22481,
+          "output_tokens": 63,
+          "total_tokens": 22544,
+          "raw": {
+            "input_tokens": 22481,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 63,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 22647,
+          "output_tokens": 67,
+          "total_tokens": 22714,
+          "raw": {
+            "input_tokens": 22647,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 67,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 22819,
+          "output_tokens": 63,
+          "total_tokens": 22882,
+          "raw": {
+            "input_tokens": 22819,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 63,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 22986,
+          "output_tokens": 62,
+          "total_tokens": 23048,
+          "raw": {
+            "input_tokens": 22986,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 62,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.47130900000000003,
+          "duration_ms": 52488,
+          "num_turns": 8
+        }
+      ],
+      "llm_input_tokens": 155108,
+      "llm_output_tokens": 399,
+      "llm_total_tokens": 155507,
+      "cost": 0.313408,
+      "result_match": false,
+      "match_detail": "result_empty",
+      "generated_csv_preview": "[]"
+    }
+  ]
+}
