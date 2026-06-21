@@ -19,6 +19,7 @@ DEFAULT_SETTINGS_PATH = os.environ.get(
 ALLOWED_TOOLS_DEFAULT: List[str] = [
     "mcp__table_sql__analyze_question",
     "mcp__table_sql__get_schema_context",
+    "mcp__table_sql__infer_column_semantics",
     "mcp__table_sql__rank_datasources",
     "mcp__table_sql__suggest_join_hints",
     "mcp__table_sql__validate_sql",
@@ -43,6 +44,7 @@ class ExtractionConfig:
     preview_rows: int = 3
     sample_values: int = 2
     structured_output: bool = False
+    tool_policy: str = "baseline"
 
     def savedir_for_case(self, run_name: str, level: str, case_id: str) -> Path:
         return Path(self.base_savedir) / run_name / level / case_id

@@ -89,6 +89,20 @@ The core-tools fair 5x4 run improves over the original Claude SDK proxy baseline
 
 The best assisted 5x4 run reduces cost by about **55.9%** versus the original 5x4 baseline while improving exact match from **10/20 to 15/20**. Because it uses column mapping hints, it should be reported as an upper-bound/diagnostic ablation, not as the official fair score.
 
+## Fair Tool-Policy Ablation
+
+After adding `infer_column_semantics`, stronger datasource ranking, result diagnosis, and MCP tool trimming, a fair 5x4 ablation was run. None of the new policies exceeded the existing fair 5x4 baseline, so the 25x4 gate was not opened.
+
+| Run | Tool policy | Tasks | Exact | Cost | Notes |
+| --- | --- | ---: | ---: | ---: | --- |
+| `gpt41_claude_proxy_coretools_fair_5x4` | old baseline | 20 | 12 | $2.185388 | current fair 5x4 baseline |
+| `gpt41_claude_proxy_fair_ranker_baseline_5x4` | baseline + new ranker prefilter | 20 | 12 | $2.380010 | no exact gain |
+| `gpt41_claude_proxy_fair_semantic_5x4` | semantic | 20 | 12 | $2.384024 | l3 empty results increased |
+| `gpt41_claude_proxy_fair_diagnosis_5x4` | diagnosis | 20 | 12 | $2.279488 | no exact gain |
+| `gpt41_claude_proxy_fair_combined_tooltrim_5x4` | combined + MCP tool trimming | 20 | 11 | $2.304750 | failed 25x4 gate |
+
+Decision: keep `tool_policy=baseline` as the default. The new policies remain available as explicit ablation settings, but should not be used as the official fair path until the semantic scorer and l3 datasource ranker are improved offline.
+
 ## 25x4 Core-Tools Fair Probe
 
 Run dir:

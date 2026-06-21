@@ -84,3 +84,60 @@ $9.954300 / 100 * 400 = $39.82
 - Claude SDK 常见 case 仍约有 4 次模型请求；固定 SDK/tool protocol 上下文导致单次请求 input 约 20k tokens。
 - 下一步优先做 fair dirty-column inference、l3 datasource ranking，以及减少不必要的 SDK 往返轮数，同时不能重新引入 oracle 信息。
 
+## 2026-06-21 Push 2：Fair 工具增强与 5x4 Ablation
+
+### 本次范围
+
+- 新增 `infer_column_semantics` MCP tool，用 fair 可见信息推断 required columns 与物理列之间的可能对应关系。
+- 强化 `rank_datasources`，输出 `likely_role`、`selected_reason`、`excluded_reason`、`risk` 等诊断字段。
+- 强化 `diagnose_sql_result`，对空结果、required alias、join 放大、distinct/order 风险给出更具体的修复提示。
+- 新增 `--tool-policy`，支持 `baseline`、`semantic`、`ranker`、`diagnosis`、`combined`、`all`。
+- MCP server 现在会按 tool policy 裁剪实际注册的工具，避免只裁剪 allowed tools 但仍发送全量 tool schema。
+- 默认 `tool_policy` 保持为 `baseline`，因为本轮增强策略没有通过 5x4 gate。
+
+### Fair 边界检查
+
+本轮新增工具只使用：
+
+- question
+- required columns
+- 实际表名/列名
+- dtype
+- sample values
+- row count
+- schema/value overlap
+
+未使用：
+
+- `gold.sql`
+- `gold.csv`
+- `column_mapping_by_split`
+- l3 registry/oracle/trimmed
+
+### 5x4 Ablation 结果
+
+| Run | Tool policy | Tasks | Exact | Success | Cost | 结论 |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| `gpt41_claude_proxy_coretools_fair_5x4` | old baseline | 20 | 12 | 20 | $2.185388 | 既有 fair 基线 |
+| `gpt41_claude_proxy_fair_ranker_baseline_5x4` | baseline + new ranker prefilter | 20 | 12 | 19 | $2.380010 | exact 持平，成本上升 |
+| `gpt41_claude_proxy_fair_semantic_5x4` | semantic | 20 | 12 | 17 | $2.384024 | l3 result_empty 增多 |
+| `gpt41_claude_proxy_fair_diagnosis_5x4` | diagnosis | 20 | 12 | 19 | $2.279488 | exact 持平，成本略高于旧基线 |
+| `gpt41_claude_proxy_fair_combined_tooltrim_5x4` | combined + MCP tool trimming | 20 | 11 | 19 | $2.304750 | 未通过 gate |
+
+### Gate 判断
+
+本轮没有策略超过旧 5x4 fair baseline 的 `12/20`，combined 策略还降到 `11/20`。因此不跑 25x4 fair probe，避免扩大无效成本。
+
+### 观察
+
+- MCP tool trimming 确实降低了 tool schema 数量：l0 smoke 的 `avg_tool_count` 从约 35 降到 29，但由于 Claude SDK 固定上下文仍很大，单 task 成本只小幅下降。
+- 当前 `infer_column_semantics` 对脏列能给出候选，但低置信候选噪声较多，可能误导 agent，尤其在 l3。
+- `diagnose_sql_result` 更可解释，但模型并不总会在错误时有效利用诊断，因此 exact 暂未提升。
+- 强化 ranker 对前 5 个 case 没有带来 l3 exact 提升，说明 l3 问题不只是 top-k 选择，也包括脏列、join 和过滤条件。
+
+### 下一步建议
+
+- 不把 semantic/combined 设为默认主线，继续保留为显式实验开关。
+- 下一轮优先离线分析 l2/l3 失败 case 的 schema/sample，先改进 column semantic scorer 的 precision，再重新跑 5x4。
+- 可考虑把 `infer_column_semantics` 输出改为“少量高置信候选 + 明确 unsure”，避免把低置信列当 hint。
+- l3 ranking 需要引入跨 datasource join/value overlap，而不是只看单 datasource 与 question overlap。

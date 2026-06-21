@@ -252,57 +252,22 @@ def select_datasources(
     required_columns: Sequence[str],
     top_k: int,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-    query_tokens = _tokens(question + " " + " ".join(map(str, required_columns)))
-    scored: List[Tuple[float, int, Dict[str, Any], Dict[str, Any]]] = []
-    for idx, spec in enumerate(specs):
-        score = 0.0
-        reasons: List[str] = []
-        name = str(spec.get("name") or spec.get("id") or "")
-        name_hits = len(_tokens(name) & query_tokens)
-        if name_hits:
-            score += name_hits * 4.0
-            reasons.append(f"name_hits={name_hits}")
-        try:
-            df = _load_selection_frame(spec)
-            col_hits = 0
-            sample_hits = 0
-            for col in df.columns:
-                overlap = _tokens(str(col)) & query_tokens
-                if overlap:
-                    col_hits += len(overlap)
-                samples = df[col].dropna().astype(str).head(5).tolist()
-                sample_hits += sum(1 for value in samples if _tokens(value) & query_tokens)
-            if col_hits:
-                score += col_hits * 3.0
-                reasons.append(f"column_hits={col_hits}")
-            if sample_hits:
-                score += min(sample_hits, 8) * 1.0
-                reasons.append(f"sample_hits={sample_hits}")
-            if required_columns:
-                lower_cols = {str(c).lower() for c in df.columns}
-                req_hits = sum(1 for col in required_columns if str(col).lower() in lower_cols)
-                if req_hits:
-                    score += req_hits * 5.0
-                    reasons.append(f"required_hits={req_hits}")
-        except Exception as exc:
-            reasons.append(f"inspect_error={str(exc)[:80]}")
-        scored.append(
-            (
-                score,
-                -idx,
-                spec,
-                {
-                    "name": name,
-                    "score": round(score, 3),
-                    "selected": False,
-                    "reasons": reasons,
-                },
-            )
-        )
-    scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
-    selected_specs = [item[2] for item in scored[:top_k]]
-    score_rows = [item[3] for item in scored]
+    from extraction.tools.core_tools import rank_datasources
+
+    ranked = rank_datasources(
+        specs,
+        question=question,
+        required_columns=required_columns,
+        sample_values=5,
+    )
+    selected_indices = {int(row.get("index") or 0) for row in ranked[:top_k]}
+    selected_specs = [spec for idx, spec in enumerate(specs) if idx in selected_indices]
+    score_rows = []
     selected_names = {str(spec.get("name") or spec.get("id") or "") for spec in selected_specs}
+    for row in ranked:
+        copied = dict(row)
+        copied["selected"] = int(copied.get("index") or 0) in selected_indices
+        score_rows.append(copied)
     for row in score_rows:
         row["selected"] = row["name"] in selected_names
     return selected_specs, score_rows
@@ -518,6 +483,7 @@ async def _run_agent(agent: Any, case: Dict[str, Any], specs: List[Dict[str, Any
     }
     if backend == "openai":
         return await asyncio.to_thread(agent.run, **kwargs)
+    kwargs["level"] = case.get("level", "")
     return await agent.run(**kwargs)
 
 
@@ -561,6 +527,7 @@ async def main_async(args: argparse.Namespace) -> None:
             preview_rows=args.preview_rows,
             sample_values=args.sample_values,
             structured_output=bool(args.structured_output),
+            tool_policy=args.tool_policy,
         )
         if args.backend == "openai":
             agent = OpenAISQLAgent(
@@ -642,6 +609,7 @@ async def _run_all(
         "compact_schema": bool(getattr(agent.config, "compact_schema", False)),
         "enable_schema_tool": bool(getattr(agent.config, "enable_schema_tool", False)),
         "structured_output": bool(getattr(agent.config, "structured_output", False)),
+        "tool_policy": str(getattr(agent.config, "tool_policy", "")),
     }
     (out_dir / "summary.json").write_text(
         json.dumps(summary, ensure_ascii=False, indent=2, default=str),
@@ -677,6 +645,11 @@ def main() -> None:
     parser.add_argument("--sample-values", type=int, default=2)
     parser.add_argument("--structured-output", action="store_true")
     parser.add_argument("--no-structured-output", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--tool-policy",
+        choices=["baseline", "semantic", "ranker", "diagnosis", "combined", "all"],
+        default="baseline",
+    )
     args = parser.parse_args()
     try:
         asyncio.run(main_async(args))

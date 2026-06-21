@@ -122,6 +122,7 @@ class ClaudeSQLAgent:
         question: str,
         datasource_specs: Sequence[Dict[str, Any]],
         required_columns: Optional[Sequence[str]] = None,
+        level: str = "",
     ) -> Dict[str, Any]:
         ctx = CoreToolContext(
             question=question,
@@ -131,7 +132,7 @@ class ClaudeSQLAgent:
             sample_values=self.config.sample_values,
         )
         sdk = _load_sdk_symbols()
-        options = sdk["ClaudeAgentOptions"](**self._options(ctx))
+        options = sdk["ClaudeAgentOptions"](**self._options(ctx, level=level))
         final_payload: Dict[str, Any] = {}
         usage_history: List[Dict[str, Any]] = []
         error = ""
@@ -180,12 +181,13 @@ class ClaudeSQLAgent:
             **self._usage_fields(usage_total),
         }
 
-    def _options(self, ctx: CoreToolContext) -> Dict[str, Any]:
+    def _options(self, ctx: CoreToolContext, *, level: str = "") -> Dict[str, Any]:
+        allowed_tools = self._allowed_tools(level)
         opts: Dict[str, Any] = {
             "system_prompt": self._system_prompt(),
             "model": self._resolve_sdk_model(),
-            "mcp_servers": {"table_sql": build_core_mcp_server(ctx)},
-            "allowed_tools": self._allowed_tools(),
+            "mcp_servers": {"table_sql": build_core_mcp_server(ctx, set(allowed_tools))},
+            "allowed_tools": allowed_tools,
             "permission_mode": self.config.permission_mode,
             "max_turns": self.config.max_turns,
             "env": self._env(),
@@ -200,8 +202,46 @@ class ClaudeSQLAgent:
                 opts["settings"] = str(path)
         return opts
 
-    def _allowed_tools(self) -> List[str]:
-        tools = list(self.config.allowed_tools)
+    def _allowed_tools(self, level: str = "") -> List[str]:
+        policy = (self.config.tool_policy or "combined").strip().lower()
+        base = [
+            "mcp__table_sql__validate_sql",
+            "mcp__table_sql__execute_sql",
+        ]
+        optional = {
+            "schema": "mcp__table_sql__get_schema_context",
+            "semantic": "mcp__table_sql__infer_column_semantics",
+            "ranker": "mcp__table_sql__rank_datasources",
+            "join": "mcp__table_sql__suggest_join_hints",
+            "diagnosis": "mcp__table_sql__diagnose_sql_result",
+            "analysis": "mcp__table_sql__analyze_question",
+        }
+        if policy == "baseline":
+            tools = [
+                optional["analysis"],
+                optional["schema"],
+                optional["ranker"],
+                optional["join"],
+                *base,
+                optional["diagnosis"],
+            ]
+        elif policy == "semantic":
+            tools = [*base, optional["semantic"]]
+        elif policy == "ranker":
+            tools = [*base, optional["ranker"], optional["join"]]
+        elif policy == "diagnosis":
+            tools = [*base, optional["diagnosis"]]
+        elif policy == "all":
+            tools = list(self.config.allowed_tools)
+        else:
+            if level in {"l0", "l1"}:
+                tools = list(base)
+            elif level == "l2":
+                tools = [*base, optional["semantic"], optional["diagnosis"]]
+            elif level == "l3":
+                tools = [*base, optional["semantic"], optional["ranker"], optional["join"], optional["diagnosis"]]
+            else:
+                tools = [*base, optional["semantic"], optional["ranker"], optional["join"], optional["diagnosis"]]
         if "mcp__table_sql__execute_sql" not in tools:
             tools.append("mcp__table_sql__execute_sql")
         if self.config.structured_output and "StructuredOutput" not in tools:
@@ -291,14 +331,17 @@ class ClaudeSQLAgent:
             "use the available core tools as capabilities, but decide the order yourself. "
             "The user prompt includes a compact schema for this task. "
             "Use only listed tables and columns. Never invent column names. "
-            "You may call analyze_question, rank_datasources, suggest_join_hints, validate_sql, "
-            "execute_sql, and diagnose_sql_result when useful. "
+            "Before writing SQL, verify that required output columns can be supported by physical columns; "
+            "call infer_column_semantics when available, especially for dirty or ambiguous columns. "
+            "For multi-datasource tasks, call rank_datasources and suggest_join_hints when available. "
+            "You may call validate_sql, execute_sql, and diagnose_sql_result when useful. "
             "If semantic_column_hints appear, treat them as assisted-ablation metadata and use the "
             "hint column as the physical SQL column. "
             "Generate one read-only SELECT or WITH SQL, then call execute_sql. "
             "Final SELECT aliases must exactly include any required output columns. "
             "If execute_sql returns an error, make at most one targeted repair using the structured error_type. "
-            "If execute_sql returns zero rows, make at most one justified relaxation of joins or filters. "
+            "If execute_sql returns zero rows, call diagnose_sql_result when available, then make at most one justified repair. "
+            "Repairs must be based on tool errors or diagnosis; do not blindly rewrite SQL. "
             "The result data is collected by the runtime, so do not paste table rows in final_answer."
         )
 
