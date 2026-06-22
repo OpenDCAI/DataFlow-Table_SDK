@@ -67,7 +67,6 @@ analysis/
 │
 └── bench/
     ├── run_bench.py          # DataCrossBench 批量运行
-    ├── score_runner.py       # 对接 Benchmark 打包/eval_with_stratification.py
     ├── cost_report.py        # token / cost / duration 汇总
     ├── rerun_failed.py       # 自动重跑解析失败的样本
     └── merge_results.py      # 合并多个 results-root
@@ -269,6 +268,8 @@ result = entry.analyze_folder("/path/to/flag-1")
 
 ### 5.1 单 flag 分析
 
+> 以下命令在 `claude-agent-sdk==0.2.106` + Python 3.14 环境下实测通过；DataCrossBench `flag-3` 单 flag 端到端约 587s / $0.69 / 63 次工具调用。
+
 ```python
 from analysis import InsightEntry
 
@@ -330,20 +331,7 @@ python -m analysis.bench.run_bench \
 
 flag 选择：`--first N` / `--range START END` / `--flags 1 3 5` / `--all`（互斥）。
 
-### 6.2 评分（对接 GPT-4o judge）
-
-`bench/score_runner.py` 把每个 `flag-*/result.json` 收集成一份 `detailed_results.json`，再调用项目根的 `Benchmark打包/eval_with_stratification.py` 进入既有评测链路：
-
-```bash
-python -m analysis.bench.score_runner \
-    --results-root ./DataCrossBench-Exp-Results/insight_sdk_cc \
-    --score-script ../Benchmark打包/eval_with_stratification.py \
-    --out ./detailed_results.json
-```
-
-> 也就是说：**生成洞察走 Claude，评分走 GPT-4o。** 评分脚本本身保持不动，确保结果与原 DataFlow-Table 在同一口径下可比。
-
-### 6.3 重跑失败样本
+### 6.2 重跑失败样本
 
 ```bash
 python -m analysis.bench.rerun_failed \
@@ -353,7 +341,7 @@ python -m analysis.bench.rerun_failed \
 
 判定为 failed 的标准：缺 `usage.json`、`usage.json` 解析失败、或 `parse_error` 非空。
 
-### 6.4 合并多个 results-root
+### 6.3 合并多个 results-root
 
 ```bash
 python -m analysis.bench.merge_results \
@@ -363,7 +351,7 @@ python -m analysis.bench.merge_results \
 
 后给的 source 优先级更高。
 
-### 6.5 token / cost / duration 汇总
+### 6.4 token / cost / duration 汇总
 
 ```bash
 python -m analysis.bench.cost_report \
@@ -443,7 +431,7 @@ python -m analysis.bench.cost_report \
 
 - **题库**：DataCrossBench（异构多模态多源数据 case）。
 - **生成模型**：Claude（默认 `claude-sonnet-4-6`，可通过 `modelOverrides` 映射到 GPT-4o 进行同模对比）。
-- **评分模型**：GPT-4o（评分链路沿用 `Benchmark打包/eval_with_stratification.py`，未做改动）。
+- **评分**：评分链路不在本仓库内，由外部评测脚本统一执行；下方对比表是项目内部留底数据，仅供参考。
 - **网关**：统一 `http://172.96.141.132:3001/v1`，目标基础模型 `gpt-4o`。
 - **并发**：Codex worker = 4，Claude worker = 8。单 case 超时 600 秒。
 - **指标**：`Factuality / Completeness / Logic / Insightfulness`。
@@ -451,7 +439,7 @@ python -m analysis.bench.cost_report \
   - `Overall = 0.30 × Factuality + 0.25 × Completeness + 0.20 × Logic + 0.25 × Insightfulness`
 - 解析失败 / 超时 case 一律按 `0` 分计入，避免漏评导致均分虚高。
 
-### 8.2 与原 DataFlow-Table 的对比（DataCrossBench · GPT-4o judge）
+### 8.2 与原 DataFlow-Table 的对比（DataCrossBench）
 
 | 模型/CLI | Overall Avg. | Overall Hard | 备注 |
 | --- | --- | --- | --- |
@@ -479,7 +467,7 @@ python -m analysis.bench.cost_report \
 | 输出格式 | tuple 或 detailed appendix | 固定 JSON schema + `_meta` |
 | 失败处理 | 依赖调用链异常 | JSON repair + fallback text |
 | 可观测性 | 日志为主 | per-flag transcript / usage / cost / tool stats |
-| Benchmark | 脚本较分散 | `run / score / cost / rerun / merge` 成套化 |
+| Benchmark | 脚本较分散 | `run / cost / rerun / merge` 成套化 |
 | 可视化 | 散落在分析 notebook | 统一 8 类图表 + JSON 数据切片 + citation store |
 
 ### 8.4 HDR-Bench 相关说明（取数场景）
@@ -536,7 +524,7 @@ multi-source-cross-analysis/
 | 输出 | tuple / appendix | 固定 JSON schema + `_meta` |
 | 失败 | 依赖异常 | JSON repair + fallback |
 | 可观测 | 日志 | transcript / usage / cost / tool stats |
-| Benchmark | 脚本分散 | run / score / cost / rerun / merge |
+| Benchmark | 脚本分散 | run / cost / rerun / merge |
 | 报告 | — | KPI / TL;DR / 多章节 + 证据溯源 |
 
 ---
