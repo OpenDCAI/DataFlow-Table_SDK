@@ -1,7 +1,9 @@
 # Accuracy Comparison
 
 This document records the current reported comparison for the multi-agent Claude
-Agent SDK processing route.
+Agent SDK processing route. The key number for benchmark correctness is
+`Offline Success`. `Runtime Success` is reported separately because it measures
+artifact generation and runtime acceptance, not exact benchmark correctness.
 
 ## Metric Definitions
 
@@ -14,6 +16,14 @@ Agent SDK processing route.
 
 Benchmark evaluators and gold answers are not used inside runtime generation or
 repair. They are used only for offline reporting.
+
+## Reproduction Boundary
+
+The single-task SDK runtime is packaged in this branch and can run standalone.
+Full benchmark offline scoring requires the corresponding benchmark datasets
+and evaluator code. When those external scorer paths are unavailable, this
+branch can still generate artifacts and trajectories, but it cannot reproduce
+the official offline scores by itself.
 
 ## Main Benchmark Comparison
 
@@ -60,3 +70,13 @@ offline exact success. The strongest gains come from route-specific components:
 
 The remaining work is to move replay and route-union capability into stable
 online behavior without degrading already correct samples.
+
+## Reading The Table Correctly
+
+- Prefer `Offline Success` when comparing benchmark accuracy.
+- Use `Runtime Success` to understand execution stability and artifact
+  production.
+- A route can have high runtime success and low offline success if it writes a
+  file that is syntactically valid but semantically wrong.
+- A lower runtime success can still be useful if the produced artifacts are more
+  exact on benchmark scoring.
