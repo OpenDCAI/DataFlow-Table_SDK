@@ -1,0 +1,108 @@
+"""Runtime configuration for insight_sdk_cc.
+
+Centralizes model defaults, paths, turn budgets, and safety knobs so the
+orchestrator/sub-agents/MCP tools all share one source of truth.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+
+DEFAULT_MODEL = os.environ.get("INSIGHT_SDK_MODEL", "claude-sonnet-4-6")
+DEFAULT_FALLBACK_MODEL = os.environ.get(
+    "INSIGHT_SDK_FALLBACK_MODEL", "claude-haiku-4-5-20251001"
+)
+
+DEFAULT_BASE_SAVEDIR = "./DataCrossBench-Exp-Results/insight_sdk_cc"
+
+DEFAULT_MAX_TURNS = 40
+DEFAULT_SUBAGENT_MAX_TURNS = 12
+DEFAULT_REPAIR_MAX_TURNS = 4
+
+DEFAULT_PERMISSION_MODE = "bypassPermissions"
+
+ALLOWED_TOOLS_DEFAULT: List[str] = [
+    "Task",
+    "mcp__insight__list_flag_inputs",
+    "mcp__insight__describe_table",
+    "mcp__insight__list_columns",
+    "mcp__insight__pandas_query",
+    "mcp__insight__groupby_agg",
+    "mcp__insight__value_counts",
+    "mcp__insight__topk",
+    "mcp__insight__corr",
+    "mcp__insight__time_series",
+    "mcp__insight__list_sqlite_tables",
+    "mcp__insight__read_sqlite_table",
+    "mcp__insight__read_text_file",
+    "mcp__insight__describe_image",
+    "mcp__insight__extract_image_table",
+    "mcp__insight__image_metadata",
+    "mcp__insight__plot_line",
+    "mcp__insight__plot_bar",
+    "mcp__insight__plot_pie",
+    "mcp__insight__plot_scatter",
+    "mcp__insight__plot_hist",
+    "mcp__insight__cite_evidence",
+]
+
+DISALLOWED_TOOLS_DEFAULT: List[str] = [
+    "Bash",
+    "Edit",
+    "Write",
+    "WebFetch",
+    "WebSearch",
+    "NotebookEdit",
+]
+
+PANDAS_QUERY_ROW_CAP = 50_000
+DESCRIBE_SAMPLE_ROWS = 5
+TEXT_FILE_MAX_CHARS = 8_000
+
+VISION_MODEL = os.environ.get("INSIGHT_SDK_VISION_MODEL", "gpt-4o")
+VISION_API_KEY_ENV = "QDF_API_KEY"
+VISION_API_BASE_ENV = "QDF_API_URL"
+
+META_FILENAMES = ("meta-info.json", "meta_info.json", "meta.json")
+OUTPUT_SUBDIR = "output"
+
+
+@dataclass
+class RunConfig:
+    """Per-run configuration carried into the orchestrator."""
+
+    model_name: str = DEFAULT_MODEL
+    fallback_model: Optional[str] = DEFAULT_FALLBACK_MODEL
+    base_savedir: str = DEFAULT_BASE_SAVEDIR
+    max_turns: int = DEFAULT_MAX_TURNS
+    subagent_max_turns: int = DEFAULT_SUBAGENT_MAX_TURNS
+    repair_max_turns: int = DEFAULT_REPAIR_MAX_TURNS
+    permission_mode: str = DEFAULT_PERMISSION_MODE
+    allowed_tools: List[str] = field(
+        default_factory=lambda: list(ALLOWED_TOOLS_DEFAULT)
+    )
+    disallowed_tools: List[str] = field(
+        default_factory=lambda: list(DISALLOWED_TOOLS_DEFAULT)
+    )
+    output_mode: str = "detailed"
+    extra_env: Dict[str, str] = field(default_factory=dict)
+
+    def savedir_for_flag(self, flag_name: str) -> Path:
+        return Path(self.base_savedir) / flag_name
+
+
+def get_config_dict(cfg: RunConfig) -> Dict[str, Any]:
+    return {
+        "model_name": cfg.model_name,
+        "fallback_model": cfg.fallback_model,
+        "base_savedir": cfg.base_savedir,
+        "max_turns": cfg.max_turns,
+        "subagent_max_turns": cfg.subagent_max_turns,
+        "permission_mode": cfg.permission_mode,
+        "output_mode": cfg.output_mode,
+        "allowed_tools": list(cfg.allowed_tools),
+    }
