@@ -1,0 +1,4996 @@
+{
+  "summary": {
+    "tasks": 20,
+    "success": 19,
+    "exact_match": 12,
+    "input_tokens": 1129056,
+    "output_tokens": 2672,
+    "total_tokens": 1131728,
+    "cost": 2.279488,
+    "attempts": 22,
+    "duration_seconds": 444.49,
+    "match_details": {
+      "exact_match": 12,
+      "result_empty": 4,
+      "row_count_mismatch": 2,
+      "partial_match": 2
+    }
+  },
+  "rows": [
+    {
+      "backend": "claude",
+      "evaluation_mode": "fair",
+      "level": "l0",
+      "case_id": "spider__aircraft__04821",
+      "question": "Please list the location and the winning aircraft name.",
+      "datasource_source": "directory_scan",
+      "datasource_count": 2,
+      "datasource_selection_scores": [],
+      "gold_sql": "SELECT T2.Location ,  T1.Aircraft FROM aircraft AS T1 JOIN MATCH AS T2 ON T1.Aircraft_ID  =  T2.Winning_Aircraft",
+      "generated_sql": "SELECT MATCH.Location AS Location, aircraft.Aircraft AS Aircraft\nFROM MATCH\nJOIN aircraft ON MATCH.Winning_Aircraft = aircraft.Aircraft_ID",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 17.399836540222168,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT MATCH.Location AS Location, aircraft.Aircraft AS Aircraft\nFROM MATCH\nJOIN aircraft ON MATCH.Winning_Aircraft = aircraft.Aircraft_ID",
+          "row_count": 7,
+          "columns": [
+            "Location",
+            "Aircraft"
+          ],
+          "preview": [
+            {
+              "Location": "Mina' Zayid , Abu Dhabi",
+              "Aircraft": "Robinson R-22"
+            },
+            {
+              "Location": "Swan River , Perth",
+              "Aircraft": "Robinson R-22"
+            },
+            {
+              "Location": "Flamengo Beach , Rio de Janeiro",
+              "Aircraft": "Bell 206B3 JetRanger"
+            }
+          ],
+          "warnings": [],
+          "source": "core_execute_sql"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 20820,
+          "output_tokens": 51,
+          "total_tokens": 20871,
+          "raw": {
+            "input_tokens": 20820,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 51,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21040,
+          "output_tokens": 79,
+          "total_tokens": 21119,
+          "raw": {
+            "input_tokens": 21040,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 79,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.12753,
+          "duration_ms": 15802,
+          "num_turns": 2
+        }
+      ],
+      "llm_request_trace": [
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 3198,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20818,
+          "output_tokens": 53,
+          "total_tokens": 20871,
+          "finish_reason": "tool_calls",
+          "request_index": 0
+        },
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 3198,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20820,
+          "output_tokens": 51,
+          "total_tokens": 20871,
+          "finish_reason": "tool_calls",
+          "request_index": 1
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 3893,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 21040,
+          "output_tokens": 41,
+          "total_tokens": 21081,
+          "finish_reason": "stop",
+          "request_index": 2
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 3893,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 21040,
+          "output_tokens": 79,
+          "total_tokens": 21119,
+          "finish_reason": "stop",
+          "request_index": 3
+        }
+      ],
+      "llm_input_tokens": 41860,
+      "llm_output_tokens": 130,
+      "llm_total_tokens": 41990,
+      "cost": 0.08476,
+      "result_match": true,
+      "match_detail": "exact_match",
+      "generated_csv_preview": "[{'Location': \"Mina' Zayid , Abu Dhabi\", 'Aircraft': 'Robinson R-22'}, {'Location': 'Swan River , Perth', 'Aircraft': 'Robinson R-22'}, {'Location': 'Flamengo Beach , Rio de Janeiro', 'Aircraft': 'Bell 206B3 JetRanger'}]"
+    },
+    {
+      "backend": "claude",
+      "evaluation_mode": "fair",
+      "level": "l0",
+      "case_id": "spider__aircraft__04822",
+      "question": "What is the location and name of the winning aircraft?",
+      "datasource_source": "directory_scan",
+      "datasource_count": 2,
+      "datasource_selection_scores": [],
+      "gold_sql": "SELECT T2.Location ,  T1.Aircraft FROM aircraft AS T1 JOIN MATCH AS T2 ON T1.Aircraft_ID  =  T2.Winning_Aircraft",
+      "generated_sql": "SELECT M.Location AS Location, A.Aircraft AS Aircraft\nFROM MATCH M\nJOIN aircraft A ON M.Winning_Aircraft = A.Aircraft_ID",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 16.89120078086853,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT M.Location AS Location, A.Aircraft AS Aircraft\nFROM MATCH M\nJOIN aircraft A ON M.Winning_Aircraft = A.Aircraft_ID",
+          "row_count": 7,
+          "columns": [
+            "Location",
+            "Aircraft"
+          ],
+          "preview": [
+            {
+              "Location": "Mina' Zayid , Abu Dhabi",
+              "Aircraft": "Robinson R-22"
+            },
+            {
+              "Location": "Swan River , Perth",
+              "Aircraft": "Robinson R-22"
+            },
+            {
+              "Location": "Flamengo Beach , Rio de Janeiro",
+              "Aircraft": "Bell 206B3 JetRanger"
+            }
+          ],
+          "warnings": [],
+          "source": "core_execute_sql"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 20820,
+          "output_tokens": 53,
+          "total_tokens": 20873,
+          "raw": {
+            "input_tokens": 20820,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 53,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21046,
+          "output_tokens": 82,
+          "total_tokens": 21128,
+          "raw": {
+            "input_tokens": 21046,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 82,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.127623,
+          "duration_ms": 15495,
+          "num_turns": 2
+        }
+      ],
+      "llm_request_trace": [
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 3197,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20821,
+          "output_tokens": 53,
+          "total_tokens": 20874,
+          "finish_reason": "tool_calls",
+          "request_index": 4
+        },
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 3197,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20820,
+          "output_tokens": 53,
+          "total_tokens": 20873,
+          "finish_reason": "tool_calls",
+          "request_index": 5
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 3856,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 21046,
+          "output_tokens": 82,
+          "total_tokens": 21128,
+          "finish_reason": "stop",
+          "request_index": 6
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 3856,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 21046,
+          "output_tokens": 82,
+          "total_tokens": 21128,
+          "finish_reason": "stop",
+          "request_index": 7
+        }
+      ],
+      "llm_input_tokens": 41866,
+      "llm_output_tokens": 135,
+      "llm_total_tokens": 42001,
+      "cost": 0.084812,
+      "result_match": true,
+      "match_detail": "exact_match",
+      "generated_csv_preview": "[{'Location': \"Mina' Zayid , Abu Dhabi\", 'Aircraft': 'Robinson R-22'}, {'Location': 'Swan River , Perth', 'Aircraft': 'Robinson R-22'}, {'Location': 'Flamengo Beach , Rio de Janeiro', 'Aircraft': 'Bell 206B3 JetRanger'}]"
+    },
+    {
+      "backend": "claude",
+      "evaluation_mode": "fair",
+      "level": "l0",
+      "case_id": "spider__apartment_rentals__01238",
+      "question": "Show the facility codes of apartments with more than 4 bedrooms.",
+      "datasource_source": "directory_scan",
+      "datasource_count": 2,
+      "datasource_selection_scores": [],
+      "gold_sql": "SELECT T1.facility_code FROM Apartment_Facilities AS T1 JOIN Apartments AS T2 ON T1.apt_id  =  T2.apt_id WHERE T2.bedroom_count  >  4",
+      "generated_sql": "SELECT af.facility_code AS facility_code\nFROM Apartment_Facilities af\nJOIN Apartments a ON af.apt_id = a.apt_id\nWHERE a.bedroom_count > 4",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 17.853593111038208,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT af.facility_code AS facility_code\nFROM Apartment_Facilities af\nJOIN Apartments a ON af.apt_id = a.apt_id\nWHERE a.bedroom_count > 4",
+          "row_count": 3,
+          "columns": [
+            "facility_code"
+          ],
+          "preview": [
+            {
+              "facility_code": "Gym"
+            },
+            {
+              "facility_code": "Cable TV"
+            },
+            {
+              "facility_code": "Gym"
+            }
+          ],
+          "warnings": [],
+          "source": "core_execute_sql"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 20471,
+          "output_tokens": 59,
+          "total_tokens": 20530,
+          "raw": {
+            "input_tokens": 20471,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 59,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20662,
+          "output_tokens": 26,
+          "total_tokens": 20688,
+          "raw": {
+            "input_tokens": 20662,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 26,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.124674,
+          "duration_ms": 16333,
+          "num_turns": 2
+        }
+      ],
+      "llm_request_trace": [
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 2181,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20472,
+          "output_tokens": 59,
+          "total_tokens": 20531,
+          "finish_reason": "tool_calls",
+          "request_index": 8
+        },
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 2181,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20471,
+          "output_tokens": 59,
+          "total_tokens": 20530,
+          "finish_reason": "tool_calls",
+          "request_index": 9
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 2719,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 20660,
+          "output_tokens": 38,
+          "total_tokens": 20698,
+          "finish_reason": "stop",
+          "request_index": 10
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 2719,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 20662,
+          "output_tokens": 26,
+          "total_tokens": 20688,
+          "finish_reason": "stop",
+          "request_index": 11
+        }
+      ],
+      "llm_input_tokens": 41133,
+      "llm_output_tokens": 85,
+      "llm_total_tokens": 41218,
+      "cost": 0.082946,
+      "result_match": true,
+      "match_detail": "exact_match",
+      "generated_csv_preview": "[{'facility_code': 'Gym'}, {'facility_code': 'Cable TV'}, {'facility_code': 'Gym'}]"
+    },
+    {
+      "backend": "claude",
+      "evaluation_mode": "fair",
+      "level": "l0",
+      "case_id": "spider__apartment_rentals__01239",
+      "question": "What are the facility codes of the apartments with more than four bedrooms?",
+      "datasource_source": "directory_scan",
+      "datasource_count": 2,
+      "datasource_selection_scores": [],
+      "gold_sql": "SELECT T1.facility_code FROM Apartment_Facilities AS T1 JOIN Apartments AS T2 ON T1.apt_id  =  T2.apt_id WHERE T2.bedroom_count  >  4",
+      "generated_sql": "SELECT af.facility_code AS facility_code\nFROM Apartment_Facilities af\nJOIN Apartments a ON af.apt_id = a.apt_id\nWHERE a.bedroom_count > 4",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 16.602422952651978,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT af.facility_code AS facility_code\nFROM Apartment_Facilities af\nJOIN Apartments a ON af.apt_id = a.apt_id\nWHERE a.bedroom_count > 4",
+          "row_count": 3,
+          "columns": [
+            "facility_code"
+          ],
+          "preview": [
+            {
+              "facility_code": "Gym"
+            },
+            {
+              "facility_code": "Cable TV"
+            },
+            {
+              "facility_code": "Gym"
+            }
+          ],
+          "warnings": [],
+          "source": "core_execute_sql"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 20471,
+          "output_tokens": 59,
+          "total_tokens": 20530,
+          "raw": {
+            "input_tokens": 20471,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 59,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20658,
+          "output_tokens": 39,
+          "total_tokens": 20697,
+          "raw": {
+            "input_tokens": 20658,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 39,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.124857,
+          "duration_ms": 15115,
+          "num_turns": 2
+        }
+      ],
+      "llm_request_trace": [
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 2192,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20470,
+          "output_tokens": 59,
+          "total_tokens": 20529,
+          "finish_reason": "tool_calls",
+          "request_index": 12
+        },
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 2192,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20471,
+          "output_tokens": 59,
+          "total_tokens": 20530,
+          "finish_reason": "tool_calls",
+          "request_index": 13
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 2730,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 20658,
+          "output_tokens": 37,
+          "total_tokens": 20695,
+          "finish_reason": "stop",
+          "request_index": 14
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 2730,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 20658,
+          "output_tokens": 39,
+          "total_tokens": 20697,
+          "finish_reason": "stop",
+          "request_index": 15
+        }
+      ],
+      "llm_input_tokens": 41129,
+      "llm_output_tokens": 98,
+      "llm_total_tokens": 41227,
+      "cost": 0.083042,
+      "result_match": true,
+      "match_detail": "exact_match",
+      "generated_csv_preview": "[{'facility_code': 'Gym'}, {'facility_code': 'Cable TV'}, {'facility_code': 'Gym'}]"
+    },
+    {
+      "backend": "claude",
+      "evaluation_mode": "fair",
+      "level": "l0",
+      "case_id": "spider__apartment_rentals__01244",
+      "question": "Show the addresses of the buildings that have apartments with more than 2 bathrooms.",
+      "datasource_source": "directory_scan",
+      "datasource_count": 2,
+      "datasource_selection_scores": [],
+      "gold_sql": "SELECT T1.building_address FROM Apartment_Buildings AS T1 JOIN Apartments AS T2 ON T1.building_id  =  T2.building_id WHERE T2.bathroom_count  >  2",
+      "generated_sql": "SELECT DISTINCT ab.building_address AS building_address\nFROM Apartment_Buildings ab\nJOIN Apartments a ON ab.building_id = a.building_id\nWHERE a.bathroom_count > 2",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 17.946935892105103,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT DISTINCT ab.building_address AS building_address\nFROM Apartment_Buildings ab\nJOIN Apartments a ON ab.building_id = a.building_id\nWHERE a.bathroom_count > 2",
+          "row_count": 2,
+          "columns": [
+            "building_address"
+          ],
+          "preview": [
+            {
+              "building_address": "71537 Gorczany Inlet\nWisozkburgh, AL 08256"
+            },
+            {
+              "building_address": "489 Josh Orchard Apt. 998\nSipesview, DE 69053"
+            }
+          ],
+          "warnings": [],
+          "source": "core_execute_sql"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 20769,
+          "output_tokens": 60,
+          "total_tokens": 20829,
+          "raw": {
+            "input_tokens": 20769,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 60,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20983,
+          "output_tokens": 59,
+          "total_tokens": 21042,
+          "raw": {
+            "input_tokens": 20983,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 59,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.12704100000000002,
+          "duration_ms": 16507,
+          "num_turns": 2
+        }
+      ],
+      "llm_request_trace": [
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 3284,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20770,
+          "output_tokens": 60,
+          "total_tokens": 20830,
+          "finish_reason": "tool_calls",
+          "request_index": 16
+        },
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 3284,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20769,
+          "output_tokens": 60,
+          "total_tokens": 20829,
+          "finish_reason": "tool_calls",
+          "request_index": 17
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 3931,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 20982,
+          "output_tokens": 58,
+          "total_tokens": 21040,
+          "finish_reason": "stop",
+          "request_index": 18
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 3931,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 20983,
+          "output_tokens": 59,
+          "total_tokens": 21042,
+          "finish_reason": "stop",
+          "request_index": 19
+        }
+      ],
+      "llm_input_tokens": 41752,
+      "llm_output_tokens": 119,
+      "llm_total_tokens": 41871,
+      "cost": 0.084456,
+      "result_match": true,
+      "match_detail": "exact_match",
+      "generated_csv_preview": "[{'building_address': '71537 Gorczany Inlet\\nWisozkburgh, AL 08256'}, {'building_address': '489 Josh Orchard Apt. 998\\nSipesview, DE 69053'}]"
+    },
+    {
+      "backend": "claude",
+      "evaluation_mode": "fair",
+      "level": "l1",
+      "case_id": "spider__aircraft__04821",
+      "question": "Please list the location and the winning aircraft name.",
+      "datasource_source": "manifest_registry",
+      "datasource_count": 2,
+      "datasource_selection_scores": [],
+      "gold_sql": "SELECT T2.Location ,  T1.Aircraft FROM aircraft AS T1 JOIN MATCH AS T2 ON T1.Aircraft_ID  =  T2.Winning_Aircraft",
+      "generated_sql": "SELECT MATCH.Location AS Location, aircraft.Aircraft AS Aircraft\nFROM MATCH\nJOIN aircraft ON MATCH.Winning_Aircraft = aircraft.Aircraft_ID",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 14.836671829223633,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT MATCH.Location AS Location, aircraft.Aircraft AS Aircraft\nFROM MATCH\nJOIN aircraft ON MATCH.Winning_Aircraft = aircraft.Aircraft_ID",
+          "row_count": 7,
+          "columns": [
+            "Location",
+            "Aircraft"
+          ],
+          "preview": [
+            {
+              "Location": "Mina' Zayid , Abu Dhabi",
+              "Aircraft": "Robinson R-22"
+            },
+            {
+              "Location": "Swan River , Perth",
+              "Aircraft": "Robinson R-22"
+            },
+            {
+              "Location": "Flamengo Beach , Rio de Janeiro",
+              "Aircraft": "Bell 206B3 JetRanger"
+            }
+          ],
+          "warnings": [],
+          "source": "core_execute_sql"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 20819,
+          "output_tokens": 51,
+          "total_tokens": 20870,
+          "raw": {
+            "input_tokens": 20819,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 51,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21041,
+          "output_tokens": 41,
+          "total_tokens": 21082,
+          "raw": {
+            "input_tokens": 21041,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 41,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.12696000000000002,
+          "duration_ms": 13328,
+          "num_turns": 2
+        }
+      ],
+      "llm_request_trace": [
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 3195,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20818,
+          "output_tokens": 53,
+          "total_tokens": 20871,
+          "finish_reason": "tool_calls",
+          "request_index": 20
+        },
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 3195,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20819,
+          "output_tokens": 51,
+          "total_tokens": 20870,
+          "finish_reason": "tool_calls",
+          "request_index": 21
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 3890,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 21039,
+          "output_tokens": 21,
+          "total_tokens": 21060,
+          "finish_reason": "stop",
+          "request_index": 22
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 3890,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 21041,
+          "output_tokens": 41,
+          "total_tokens": 21082,
+          "finish_reason": "stop",
+          "request_index": 23
+        }
+      ],
+      "llm_input_tokens": 41860,
+      "llm_output_tokens": 92,
+      "llm_total_tokens": 41952,
+      "cost": 0.084456,
+      "result_match": true,
+      "match_detail": "exact_match",
+      "generated_csv_preview": "[{'Location': \"Mina' Zayid , Abu Dhabi\", 'Aircraft': 'Robinson R-22'}, {'Location': 'Swan River , Perth', 'Aircraft': 'Robinson R-22'}, {'Location': 'Flamengo Beach , Rio de Janeiro', 'Aircraft': 'Bell 206B3 JetRanger'}]"
+    },
+    {
+      "backend": "claude",
+      "evaluation_mode": "fair",
+      "level": "l1",
+      "case_id": "spider__aircraft__04822",
+      "question": "What is the location and name of the winning aircraft?",
+      "datasource_source": "manifest_registry",
+      "datasource_count": 2,
+      "datasource_selection_scores": [],
+      "gold_sql": "SELECT T2.Location ,  T1.Aircraft FROM aircraft AS T1 JOIN MATCH AS T2 ON T1.Aircraft_ID  =  T2.Winning_Aircraft",
+      "generated_sql": "SELECT M.Location AS Location, A.Aircraft AS Aircraft\nFROM MATCH M\nJOIN aircraft A ON M.Winning_Aircraft = A.Aircraft_ID",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 15.839725494384766,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT M.Location AS Location, A.Aircraft AS Aircraft\nFROM MATCH M\nJOIN aircraft A ON M.Winning_Aircraft = A.Aircraft_ID",
+          "row_count": 7,
+          "columns": [
+            "Location",
+            "Aircraft"
+          ],
+          "preview": [
+            {
+              "Location": "Mina' Zayid , Abu Dhabi",
+              "Aircraft": "Robinson R-22"
+            },
+            {
+              "Location": "Swan River , Perth",
+              "Aircraft": "Robinson R-22"
+            },
+            {
+              "Location": "Flamengo Beach , Rio de Janeiro",
+              "Aircraft": "Bell 206B3 JetRanger"
+            }
+          ],
+          "warnings": [],
+          "source": "core_execute_sql"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 20821,
+          "output_tokens": 53,
+          "total_tokens": 20874,
+          "raw": {
+            "input_tokens": 20821,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 53,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21047,
+          "output_tokens": 78,
+          "total_tokens": 21125,
+          "raw": {
+            "input_tokens": 21047,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 78,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.127569,
+          "duration_ms": 14300,
+          "num_turns": 2
+        }
+      ],
+      "llm_request_trace": [
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 3194,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20820,
+          "output_tokens": 53,
+          "total_tokens": 20873,
+          "finish_reason": "tool_calls",
+          "request_index": 24
+        },
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 3194,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20821,
+          "output_tokens": 53,
+          "total_tokens": 20874,
+          "finish_reason": "tool_calls",
+          "request_index": 25
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 3853,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 21046,
+          "output_tokens": 84,
+          "total_tokens": 21130,
+          "finish_reason": "stop",
+          "request_index": 26
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 3853,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 21047,
+          "output_tokens": 78,
+          "total_tokens": 21125,
+          "finish_reason": "stop",
+          "request_index": 27
+        }
+      ],
+      "llm_input_tokens": 41868,
+      "llm_output_tokens": 131,
+      "llm_total_tokens": 41999,
+      "cost": 0.084784,
+      "result_match": true,
+      "match_detail": "exact_match",
+      "generated_csv_preview": "[{'Location': \"Mina' Zayid , Abu Dhabi\", 'Aircraft': 'Robinson R-22'}, {'Location': 'Swan River , Perth', 'Aircraft': 'Robinson R-22'}, {'Location': 'Flamengo Beach , Rio de Janeiro', 'Aircraft': 'Bell 206B3 JetRanger'}]"
+    },
+    {
+      "backend": "claude",
+      "evaluation_mode": "fair",
+      "level": "l1",
+      "case_id": "spider__apartment_rentals__01238",
+      "question": "Show the facility codes of apartments with more than 4 bedrooms.",
+      "datasource_source": "manifest_registry",
+      "datasource_count": 2,
+      "datasource_selection_scores": [],
+      "gold_sql": "SELECT T1.facility_code FROM Apartment_Facilities AS T1 JOIN Apartments AS T2 ON T1.apt_id  =  T2.apt_id WHERE T2.bedroom_count  >  4",
+      "generated_sql": "SELECT af.facility_code AS facility_code\nFROM Apartment_Facilities af\nJOIN Apartments a ON af.apt_id = a.apt_id\nWHERE a.bedroom_count > 4",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 14.972708702087402,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT af.facility_code AS facility_code\nFROM Apartment_Facilities af\nJOIN Apartments a ON af.apt_id = a.apt_id\nWHERE a.bedroom_count > 4",
+          "row_count": 3,
+          "columns": [
+            "facility_code"
+          ],
+          "preview": [
+            {
+              "facility_code": "Gym"
+            },
+            {
+              "facility_code": "Cable TV"
+            },
+            {
+              "facility_code": "Gym"
+            }
+          ],
+          "warnings": [],
+          "source": "core_execute_sql"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 20471,
+          "output_tokens": 59,
+          "total_tokens": 20530,
+          "raw": {
+            "input_tokens": 20471,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 59,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20659,
+          "output_tokens": 28,
+          "total_tokens": 20687,
+          "raw": {
+            "input_tokens": 20659,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 28,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.124695,
+          "duration_ms": 13515,
+          "num_turns": 2
+        }
+      ],
+      "llm_request_trace": [
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 2178,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20472,
+          "output_tokens": 59,
+          "total_tokens": 20531,
+          "finish_reason": "tool_calls",
+          "request_index": 28
+        },
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 2178,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20471,
+          "output_tokens": 59,
+          "total_tokens": 20530,
+          "finish_reason": "tool_calls",
+          "request_index": 29
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 2716,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 20660,
+          "output_tokens": 28,
+          "total_tokens": 20688,
+          "finish_reason": "stop",
+          "request_index": 30
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 2716,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 20659,
+          "output_tokens": 28,
+          "total_tokens": 20687,
+          "finish_reason": "stop",
+          "request_index": 31
+        }
+      ],
+      "llm_input_tokens": 41130,
+      "llm_output_tokens": 87,
+      "llm_total_tokens": 41217,
+      "cost": 0.082956,
+      "result_match": true,
+      "match_detail": "exact_match",
+      "generated_csv_preview": "[{'facility_code': 'Gym'}, {'facility_code': 'Cable TV'}, {'facility_code': 'Gym'}]"
+    },
+    {
+      "backend": "claude",
+      "evaluation_mode": "fair",
+      "level": "l1",
+      "case_id": "spider__apartment_rentals__01239",
+      "question": "What are the facility codes of the apartments with more than four bedrooms?",
+      "datasource_source": "manifest_registry",
+      "datasource_count": 2,
+      "datasource_selection_scores": [],
+      "gold_sql": "SELECT T1.facility_code FROM Apartment_Facilities AS T1 JOIN Apartments AS T2 ON T1.apt_id  =  T2.apt_id WHERE T2.bedroom_count  >  4",
+      "generated_sql": "SELECT af.facility_code AS facility_code\nFROM Apartment_Facilities af\nJOIN Apartments a ON af.apt_id = a.apt_id\nWHERE a.bedroom_count > 4",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 16.55534029006958,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT af.facility_code AS facility_code\nFROM Apartment_Facilities af\nJOIN Apartments a ON af.apt_id = a.apt_id\nWHERE a.bedroom_count > 4",
+          "row_count": 3,
+          "columns": [
+            "facility_code"
+          ],
+          "preview": [
+            {
+              "facility_code": "Gym"
+            },
+            {
+              "facility_code": "Cable TV"
+            },
+            {
+              "facility_code": "Gym"
+            }
+          ],
+          "warnings": [],
+          "source": "core_execute_sql"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 20471,
+          "output_tokens": 59,
+          "total_tokens": 20530,
+          "raw": {
+            "input_tokens": 20471,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 59,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20660,
+          "output_tokens": 37,
+          "total_tokens": 20697,
+          "raw": {
+            "input_tokens": 20660,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 37,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.124833,
+          "duration_ms": 15059,
+          "num_turns": 2
+        }
+      ],
+      "llm_request_trace": [
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 2189,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20473,
+          "output_tokens": 59,
+          "total_tokens": 20532,
+          "finish_reason": "tool_calls",
+          "request_index": 32
+        },
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 2189,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20471,
+          "output_tokens": 59,
+          "total_tokens": 20530,
+          "finish_reason": "tool_calls",
+          "request_index": 33
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 2727,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 20658,
+          "output_tokens": 26,
+          "total_tokens": 20684,
+          "finish_reason": "stop",
+          "request_index": 34
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 2727,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 20660,
+          "output_tokens": 37,
+          "total_tokens": 20697,
+          "finish_reason": "stop",
+          "request_index": 35
+        }
+      ],
+      "llm_input_tokens": 41131,
+      "llm_output_tokens": 96,
+      "llm_total_tokens": 41227,
+      "cost": 0.08303,
+      "result_match": true,
+      "match_detail": "exact_match",
+      "generated_csv_preview": "[{'facility_code': 'Gym'}, {'facility_code': 'Cable TV'}, {'facility_code': 'Gym'}]"
+    },
+    {
+      "backend": "claude",
+      "evaluation_mode": "fair",
+      "level": "l1",
+      "case_id": "spider__apartment_rentals__01244",
+      "question": "Show the addresses of the buildings that have apartments with more than 2 bathrooms.",
+      "datasource_source": "manifest_registry",
+      "datasource_count": 2,
+      "datasource_selection_scores": [],
+      "gold_sql": "SELECT T1.building_address FROM Apartment_Buildings AS T1 JOIN Apartments AS T2 ON T1.building_id  =  T2.building_id WHERE T2.bathroom_count  >  2",
+      "generated_sql": "SELECT DISTINCT ab.building_address AS building_address\nFROM Apartment_Buildings ab\nJOIN Apartments a ON ab.building_id = a.building_id\nWHERE a.bathroom_count > 2",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 18.341580390930176,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT DISTINCT ab.building_address AS building_address\nFROM Apartment_Buildings ab\nJOIN Apartments a ON ab.building_id = a.building_id\nWHERE a.bathroom_count > 2",
+          "row_count": 2,
+          "columns": [
+            "building_address"
+          ],
+          "preview": [
+            {
+              "building_address": "71537 Gorczany Inlet\nWisozkburgh, AL 08256"
+            },
+            {
+              "building_address": "489 Josh Orchard Apt. 998\nSipesview, DE 69053"
+            }
+          ],
+          "warnings": [],
+          "source": "core_execute_sql"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 20771,
+          "output_tokens": 60,
+          "total_tokens": 20831,
+          "raw": {
+            "input_tokens": 20771,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 60,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20985,
+          "output_tokens": 69,
+          "total_tokens": 21054,
+          "raw": {
+            "input_tokens": 20985,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 69,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.127203,
+          "duration_ms": 16800,
+          "num_turns": 2
+        }
+      ],
+      "llm_request_trace": [
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 3279,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20772,
+          "output_tokens": 60,
+          "total_tokens": 20832,
+          "finish_reason": "tool_calls",
+          "request_index": 36
+        },
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 3279,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20771,
+          "output_tokens": 60,
+          "total_tokens": 20831,
+          "finish_reason": "tool_calls",
+          "request_index": 37
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 3926,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 20985,
+          "output_tokens": 59,
+          "total_tokens": 21044,
+          "finish_reason": "stop",
+          "request_index": 38
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 3926,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 20985,
+          "output_tokens": 69,
+          "total_tokens": 21054,
+          "finish_reason": "stop",
+          "request_index": 39
+        }
+      ],
+      "llm_input_tokens": 41756,
+      "llm_output_tokens": 129,
+      "llm_total_tokens": 41885,
+      "cost": 0.084544,
+      "result_match": true,
+      "match_detail": "exact_match",
+      "generated_csv_preview": "[{'building_address': '71537 Gorczany Inlet\\nWisozkburgh, AL 08256'}, {'building_address': '489 Josh Orchard Apt. 998\\nSipesview, DE 69053'}]"
+    },
+    {
+      "backend": "claude",
+      "evaluation_mode": "fair",
+      "level": "l2",
+      "case_id": "spider__aircraft__04821",
+      "question": "Please list the location and the winning aircraft name.",
+      "datasource_source": "manifest_registry",
+      "datasource_count": 2,
+      "datasource_selection_scores": [],
+      "gold_sql": "SELECT T2.Location ,  T1.Aircraft FROM aircraft AS T1 JOIN MATCH AS T2 ON T1.Aircraft_ID  =  T2.Winning_Aircraft",
+      "generated_sql": "SELECT MATCH.col_741 AS Location, aircraft.field_559 AS Aircraft\nFROM MATCH\nJOIN aircraft ON MATCH.k1 = aircraft.k0",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 19.624204635620117,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT MATCH.col_741 AS Location, aircraft.field_559 AS Aircraft\nFROM MATCH\nJOIN aircraft ON MATCH.k1 = aircraft.k0",
+          "row_count": 7,
+          "columns": [
+            "Location",
+            "Aircraft"
+          ],
+          "preview": [
+            {
+              "Location": "Mina' Zayid , Abu Dhabi",
+              "Aircraft": "Robinson R-22"
+            },
+            {
+              "Location": "Swan River , Perth",
+              "Aircraft": "Robinson R-22"
+            },
+            {
+              "Location": "Flamengo Beach , Rio de Janeiro",
+              "Aircraft": "Bell 206B3 JetRanger"
+            }
+          ],
+          "warnings": [],
+          "source": "core_execute_sql"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 21000,
+          "output_tokens": 48,
+          "total_tokens": 21048,
+          "raw": {
+            "input_tokens": 21000,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 48,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21214,
+          "output_tokens": 59,
+          "total_tokens": 21273,
+          "raw": {
+            "input_tokens": 21214,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 59,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.128247,
+          "duration_ms": 18176,
+          "num_turns": 2
+        }
+      ],
+      "llm_request_trace": [
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 3573,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20999,
+          "output_tokens": 48,
+          "total_tokens": 21047,
+          "finish_reason": "tool_calls",
+          "request_index": 40
+        },
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 3573,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 21000,
+          "output_tokens": 48,
+          "total_tokens": 21048,
+          "finish_reason": "tool_calls",
+          "request_index": 41
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 4222,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 21213,
+          "output_tokens": 86,
+          "total_tokens": 21299,
+          "finish_reason": "stop",
+          "request_index": 42
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 4222,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 21214,
+          "output_tokens": 59,
+          "total_tokens": 21273,
+          "finish_reason": "stop",
+          "request_index": 43
+        }
+      ],
+      "llm_input_tokens": 42214,
+      "llm_output_tokens": 107,
+      "llm_total_tokens": 42321,
+      "cost": 0.085284,
+      "result_match": true,
+      "match_detail": "exact_match",
+      "generated_csv_preview": "[{'Location': \"Mina' Zayid , Abu Dhabi\", 'Aircraft': 'Robinson R-22'}, {'Location': 'Swan River , Perth', 'Aircraft': 'Robinson R-22'}, {'Location': 'Flamengo Beach , Rio de Janeiro', 'Aircraft': 'Bell 206B3 JetRanger'}]"
+    },
+    {
+      "backend": "claude",
+      "evaluation_mode": "fair",
+      "level": "l2",
+      "case_id": "spider__aircraft__04822",
+      "question": "What is the location and name of the winning aircraft?",
+      "datasource_source": "manifest_registry",
+      "datasource_count": 2,
+      "datasource_selection_scores": [],
+      "gold_sql": "SELECT T2.Location ,  T1.Aircraft FROM aircraft AS T1 JOIN MATCH AS T2 ON T1.Aircraft_ID  =  T2.Winning_Aircraft",
+      "generated_sql": "SELECT m.col_887 AS Location, a.field_572 AS Aircraft\nFROM MATCH m\nJOIN aircraft a ON m.k1 = a.k0",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 18.176109790802002,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT m.col_887 AS Location, a.field_572 AS Aircraft\nFROM MATCH m\nJOIN aircraft a ON m.k1 = a.k0",
+          "row_count": 7,
+          "columns": [
+            "Location",
+            "Aircraft"
+          ],
+          "preview": [
+            {
+              "Location": "Mina' Zayid , Abu Dhabi",
+              "Aircraft": "Robinson R-22"
+            },
+            {
+              "Location": "Swan River , Perth",
+              "Aircraft": "Robinson R-22"
+            },
+            {
+              "Location": "Flamengo Beach , Rio de Janeiro",
+              "Aircraft": "Bell 206B3 JetRanger"
+            }
+          ],
+          "warnings": [],
+          "source": "core_execute_sql"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 20959,
+          "output_tokens": 50,
+          "total_tokens": 21009,
+          "raw": {
+            "input_tokens": 20959,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 50,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21179,
+          "output_tokens": 120,
+          "total_tokens": 21299,
+          "raw": {
+            "input_tokens": 21179,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 120,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.12896399999999997,
+          "duration_ms": 16717,
+          "num_turns": 2
+        }
+      ],
+      "llm_request_trace": [
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 3500,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20959,
+          "output_tokens": 33,
+          "total_tokens": 20992,
+          "finish_reason": "tool_calls",
+          "request_index": 44
+        },
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 3500,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20959,
+          "output_tokens": 50,
+          "total_tokens": 21009,
+          "finish_reason": "tool_calls",
+          "request_index": 45
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 4113,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 21178,
+          "output_tokens": 83,
+          "total_tokens": 21261,
+          "finish_reason": "stop",
+          "request_index": 46
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 4113,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 21179,
+          "output_tokens": 120,
+          "total_tokens": 21299,
+          "finish_reason": "stop",
+          "request_index": 47
+        }
+      ],
+      "llm_input_tokens": 42138,
+      "llm_output_tokens": 170,
+      "llm_total_tokens": 42308,
+      "cost": 0.085636,
+      "result_match": true,
+      "match_detail": "exact_match",
+      "generated_csv_preview": "[{'Location': \"Mina' Zayid , Abu Dhabi\", 'Aircraft': 'Robinson R-22'}, {'Location': 'Swan River , Perth', 'Aircraft': 'Robinson R-22'}, {'Location': 'Flamengo Beach , Rio de Janeiro', 'Aircraft': 'Bell 206B3 JetRanger'}]"
+    },
+    {
+      "backend": "claude",
+      "evaluation_mode": "fair",
+      "level": "l2",
+      "case_id": "spider__apartment_rentals__01238",
+      "question": "Show the facility codes of apartments with more than 4 bedrooms.",
+      "datasource_source": "manifest_registry",
+      "datasource_count": 2,
+      "datasource_selection_scores": [],
+      "gold_sql": "SELECT T1.facility_code FROM Apartment_Facilities AS T1 JOIN Apartments AS T2 ON T1.apt_id  =  T2.apt_id WHERE T2.bedroom_count  >  4",
+      "generated_sql": "SELECT af.k0 AS facility_code\nFROM Apartment_Facilities af\nJOIN Apartments a ON af.k0 = a.k1\nWHERE a.field_375 > 4",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 32.786659955978394,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT af.k0 AS facility_code\nFROM Apartment_Facilities af\nJOIN Apartments a ON af.k0 = a.k1\nWHERE a.field_375 > 4",
+          "row_count": 0,
+          "columns": [
+            "facility_code"
+          ],
+          "preview": [],
+          "warnings": [],
+          "source": "core_execute_sql",
+          "diagnosis": [
+            "Last SQL returned zero rows; check whether WHERE filters are too strict.",
+            "If the query joins tables, check whether the join key or join type filters out all rows.",
+            "For string filters, check casing, whitespace, abbreviations, and sample values before relaxing.",
+            "Required output aliases are present; verify values, row count, ordering, and aggregation grain."
+          ],
+          "repair_reason": "empty_result"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 20651,
+          "output_tokens": 26,
+          "total_tokens": 20677,
+          "raw": {
+            "input_tokens": 20651,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 26,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20850,
+          "output_tokens": 24,
+          "total_tokens": 20874,
+          "raw": {
+            "input_tokens": 20850,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21045,
+          "output_tokens": 55,
+          "total_tokens": 21100,
+          "raw": {
+            "input_tokens": 21045,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 55,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21198,
+          "output_tokens": 19,
+          "total_tokens": 21217,
+          "raw": {
+            "input_tokens": 21198,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 19,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.25309200000000004,
+          "duration_ms": 31276,
+          "num_turns": 5
+        }
+      ],
+      "llm_request_trace": [
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 2598,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20651,
+          "output_tokens": 31,
+          "total_tokens": 20682,
+          "finish_reason": "tool_calls",
+          "request_index": 48
+        },
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 2598,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20651,
+          "output_tokens": 26,
+          "total_tokens": 20677,
+          "finish_reason": "tool_calls",
+          "request_index": 49
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 3394,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 20849,
+          "output_tokens": 55,
+          "total_tokens": 20904,
+          "finish_reason": "tool_calls",
+          "request_index": 50
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 3394,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 20850,
+          "output_tokens": 24,
+          "total_tokens": 20874,
+          "finish_reason": "tool_calls",
+          "request_index": 51
+        },
+        {
+          "anthropic_message_count": 5,
+          "openai_message_count": 6,
+          "system_chars": 1435,
+          "message_text_chars": 4180,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 2,
+          "tool_use_count": 2,
+          "status": 200,
+          "input_tokens": 21045,
+          "output_tokens": 95,
+          "total_tokens": 21140,
+          "finish_reason": "tool_calls",
+          "request_index": 52
+        },
+        {
+          "anthropic_message_count": 5,
+          "openai_message_count": 6,
+          "system_chars": 1435,
+          "message_text_chars": 4180,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 2,
+          "tool_use_count": 2,
+          "status": 200,
+          "input_tokens": 21045,
+          "output_tokens": 55,
+          "total_tokens": 21100,
+          "finish_reason": "tool_calls",
+          "request_index": 53
+        },
+        {
+          "anthropic_message_count": 7,
+          "openai_message_count": 8,
+          "system_chars": 1435,
+          "message_text_chars": 4579,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 3,
+          "tool_use_count": 3,
+          "status": 200,
+          "input_tokens": 21197,
+          "output_tokens": 19,
+          "total_tokens": 21216,
+          "finish_reason": "tool_calls",
+          "request_index": 54
+        },
+        {
+          "anthropic_message_count": 7,
+          "openai_message_count": 8,
+          "system_chars": 1435,
+          "message_text_chars": 4579,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 3,
+          "tool_use_count": 3,
+          "status": 200,
+          "input_tokens": 21198,
+          "output_tokens": 19,
+          "total_tokens": 21217,
+          "finish_reason": "tool_calls",
+          "request_index": 55
+        }
+      ],
+      "llm_input_tokens": 83744,
+      "llm_output_tokens": 124,
+      "llm_total_tokens": 83868,
+      "cost": 0.16848,
+      "result_match": false,
+      "match_detail": "result_empty",
+      "generated_csv_preview": "[]"
+    },
+    {
+      "backend": "claude",
+      "evaluation_mode": "fair",
+      "level": "l2",
+      "case_id": "spider__apartment_rentals__01239",
+      "question": "What are the facility codes of the apartments with more than four bedrooms?",
+      "datasource_source": "manifest_registry",
+      "datasource_count": 2,
+      "datasource_selection_scores": [],
+      "gold_sql": "SELECT T1.facility_code FROM Apartment_Facilities AS T1 JOIN Apartments AS T2 ON T1.apt_id  =  T2.apt_id WHERE T2.bedroom_count  >  4",
+      "generated_sql": "SELECT Apartment_Facilities.extra_987 AS facility_code\nFROM Apartment_Facilities\nJOIN Apartments ON Apartment_Facilities.k0 = Apartments.k1\nWHERE CAST(Apartments.room_count AS INTEGER) > 4",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 23.17459726333618,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT Apartment_Facilities.extra_987 AS facility_code\nFROM Apartment_Facilities\nJOIN Apartments ON Apartment_Facilities.k0 = Apartments.k1\nWHERE CAST(Apartments.room_count AS INTEGER) > 4",
+          "row_count": 7,
+          "columns": [
+            "facility_code"
+          ],
+          "preview": [
+            {
+              "facility_code": 953
+            },
+            {
+              "facility_code": 952
+            },
+            {
+              "facility_code": 583
+            }
+          ],
+          "warnings": [],
+          "source": "core_execute_sql"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 20731,
+          "output_tokens": 48,
+          "total_tokens": 20779,
+          "raw": {
+            "input_tokens": 20731,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 48,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20950,
+          "output_tokens": 65,
+          "total_tokens": 21015,
+          "raw": {
+            "input_tokens": 20950,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 65,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21145,
+          "output_tokens": 40,
+          "total_tokens": 21185,
+          "raw": {
+            "input_tokens": 21145,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 40,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.19077300000000003,
+          "duration_ms": 21698,
+          "num_turns": 3
+        }
+      ],
+      "llm_request_trace": [
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 2845,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20729,
+          "output_tokens": 26,
+          "total_tokens": 20755,
+          "finish_reason": "tool_calls",
+          "request_index": 56
+        },
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 2845,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20731,
+          "output_tokens": 48,
+          "total_tokens": 20779,
+          "finish_reason": "tool_calls",
+          "request_index": 57
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 3710,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 20949,
+          "output_tokens": 59,
+          "total_tokens": 21008,
+          "finish_reason": "tool_calls",
+          "request_index": 58
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 3710,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 20950,
+          "output_tokens": 65,
+          "total_tokens": 21015,
+          "finish_reason": "tool_calls",
+          "request_index": 59
+        },
+        {
+          "anthropic_message_count": 5,
+          "openai_message_count": 6,
+          "system_chars": 1435,
+          "message_text_chars": 4333,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 2,
+          "tool_use_count": 2,
+          "status": 200,
+          "input_tokens": 21146,
+          "output_tokens": 21,
+          "total_tokens": 21167,
+          "finish_reason": "stop",
+          "request_index": 60
+        },
+        {
+          "anthropic_message_count": 5,
+          "openai_message_count": 6,
+          "system_chars": 1435,
+          "message_text_chars": 4333,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 2,
+          "tool_use_count": 2,
+          "status": 200,
+          "input_tokens": 21145,
+          "output_tokens": 40,
+          "total_tokens": 21185,
+          "finish_reason": "stop",
+          "request_index": 61
+        }
+      ],
+      "llm_input_tokens": 62826,
+      "llm_output_tokens": 153,
+      "llm_total_tokens": 62979,
+      "cost": 0.126876,
+      "result_match": false,
+      "match_detail": "row_count_mismatch",
+      "generated_csv_preview": "[{'facility_code': 953}, {'facility_code': 952}, {'facility_code': 583}]"
+    },
+    {
+      "backend": "claude",
+      "evaluation_mode": "fair",
+      "level": "l2",
+      "case_id": "spider__apartment_rentals__01244",
+      "question": "Show the addresses of the buildings that have apartments with more than 2 bathrooms.",
+      "datasource_source": "manifest_registry",
+      "datasource_count": 2,
+      "datasource_selection_scores": [],
+      "gold_sql": "SELECT T1.building_address FROM Apartment_Buildings AS T1 JOIN Apartments AS T2 ON T1.building_id  =  T2.building_id WHERE T2.bathroom_count  >  2",
+      "generated_sql": "SELECT DISTINCT ab.col_6 AS building_address\nFROM Apartment_Buildings ab\nJOIN Apartments a ON ab.k0 = a.k1\nWHERE a.field_502 > 2",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 22.49017095565796,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT DISTINCT ab.col_6 AS building_address\nFROM Apartment_Buildings ab\nJOIN Apartments a ON ab.k0 = a.k1\nWHERE a.field_502 > 2",
+          "row_count": 9,
+          "columns": [
+            "building_address"
+          ],
+          "preview": [
+            {
+              "building_address": "0703 Danika Mountains Apt. 362\nMohrland, AL 56839-5028"
+            },
+            {
+              "building_address": "54686 Christopher Circles Apt. 321\nDaytonland, ID 88081-3991"
+            },
+            {
+              "building_address": "71537 Gorczany Inlet\nWisozkburgh, AL 08256"
+            }
+          ],
+          "warnings": [],
+          "source": "core_execute_sql"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 20904,
+          "output_tokens": 36,
+          "total_tokens": 20940,
+          "raw": {
+            "input_tokens": 20904,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 36,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21112,
+          "output_tokens": 57,
+          "total_tokens": 21169,
+          "raw": {
+            "input_tokens": 21112,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 57,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21354,
+          "output_tokens": 22,
+          "total_tokens": 21376,
+          "raw": {
+            "input_tokens": 21354,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 22,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.19183499999999998,
+          "duration_ms": 20911,
+          "num_turns": 3
+        }
+      ],
+      "llm_request_trace": [
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 3451,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20903,
+          "output_tokens": 33,
+          "total_tokens": 20936,
+          "finish_reason": "tool_calls",
+          "request_index": 62
+        },
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 3451,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20904,
+          "output_tokens": 36,
+          "total_tokens": 20940,
+          "finish_reason": "tool_calls",
+          "request_index": 63
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 4280,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 21112,
+          "output_tokens": 57,
+          "total_tokens": 21169,
+          "finish_reason": "tool_calls",
+          "request_index": 64
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 4280,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 21112,
+          "output_tokens": 57,
+          "total_tokens": 21169,
+          "finish_reason": "tool_calls",
+          "request_index": 65
+        },
+        {
+          "anthropic_message_count": 5,
+          "openai_message_count": 6,
+          "system_chars": 1435,
+          "message_text_chars": 4960,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 2,
+          "tool_use_count": 2,
+          "status": 200,
+          "input_tokens": 21353,
+          "output_tokens": 27,
+          "total_tokens": 21380,
+          "finish_reason": "stop",
+          "request_index": 66
+        },
+        {
+          "anthropic_message_count": 5,
+          "openai_message_count": 6,
+          "system_chars": 1435,
+          "message_text_chars": 4960,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 2,
+          "tool_use_count": 2,
+          "status": 200,
+          "input_tokens": 21354,
+          "output_tokens": 22,
+          "total_tokens": 21376,
+          "finish_reason": "stop",
+          "request_index": 67
+        }
+      ],
+      "llm_input_tokens": 63370,
+      "llm_output_tokens": 115,
+      "llm_total_tokens": 63485,
+      "cost": 0.12766,
+      "result_match": false,
+      "match_detail": "row_count_mismatch",
+      "generated_csv_preview": "[{'building_address': '0703 Danika Mountains Apt. 362\\nMohrland, AL 56839-5028'}, {'building_address': '54686 Christopher Circles Apt. 321\\nDaytonland, ID 88081-3991'}, {'building_address': '71537 Gorczany Inlet\\nWisozkburgh, AL 08256'}]"
+    },
+    {
+      "backend": "claude",
+      "evaluation_mode": "fair",
+      "level": "l3",
+      "case_id": "spider__aircraft__04821",
+      "question": "Please list the location and the winning aircraft name.",
+      "datasource_source": "heuristic_top_2",
+      "datasource_count": 2,
+      "datasource_selection_scores": [
+        {
+          "index": 4,
+          "name": "tmp_w12j",
+          "score": 13.0,
+          "likely_role": "lookup",
+          "selected_reason": [
+            "column_hits=1",
+            "required_hits=2"
+          ],
+          "excluded_reason": [],
+          "join_candidates": [],
+          "risk": "low",
+          "reasons": [
+            "column_hits=1",
+            "required_hits=2"
+          ],
+          "selected": true
+        },
+        {
+          "index": 0,
+          "name": "data_rzqp",
+          "score": 8.0,
+          "likely_role": "dimension",
+          "selected_reason": [
+            "column_hits=1",
+            "required_hits=1",
+            "id_like_columns=1"
+          ],
+          "excluded_reason": [],
+          "join_candidates": [],
+          "risk": "low",
+          "reasons": [
+            "column_hits=1",
+            "required_hits=1",
+            "id_like_columns=1"
+          ],
+          "selected": true
+        },
+        {
+          "index": 1,
+          "name": "dump_vqfx",
+          "score": 3.0,
+          "likely_role": "dimension",
+          "selected_reason": [
+            "column_hits=1",
+            "id_like_columns=1"
+          ],
+          "excluded_reason": [],
+          "join_candidates": [],
+          "risk": "low",
+          "reasons": [
+            "column_hits=1",
+            "id_like_columns=1"
+          ],
+          "selected": false
+        },
+        {
+          "index": 2,
+          "name": "export_pvl0",
+          "score": 0.0,
+          "likely_role": "distractor",
+          "selected_reason": [],
+          "excluded_reason": [
+            "no_question_overlap"
+          ],
+          "join_candidates": [],
+          "risk": "high",
+          "reasons": [],
+          "selected": false
+        },
+        {
+          "index": 3,
+          "name": "MATCH",
+          "score": 0.0,
+          "likely_role": "distractor",
+          "selected_reason": [],
+          "excluded_reason": [
+            "no_question_overlap"
+          ],
+          "join_candidates": [],
+          "risk": "high",
+          "reasons": [],
+          "selected": false
+        }
+      ],
+      "gold_sql": "SELECT T2.Location ,  T1.Aircraft FROM aircraft AS T1 JOIN MATCH AS T2 ON T1.Aircraft_ID  =  T2.Winning_Aircraft",
+      "generated_sql": "SELECT t.Location AS Location, t.Winning_Aircraft AS Aircraft\nFROM tmp_w12j t",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 31.84224247932434,
+      "attempts": 2,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT t.Location AS Location, d.Aircraft AS Aircraft\nFROM tmp_w12j t\nJOIN data_rzqp d ON t.Winning_Aircraft = d.Aircraft_ID",
+          "row_count": 0,
+          "columns": [
+            "Location",
+            "Aircraft"
+          ],
+          "preview": [],
+          "warnings": [],
+          "source": "core_execute_sql",
+          "diagnosis": [
+            "Last SQL returned zero rows; check whether WHERE filters are too strict.",
+            "If the query joins tables, check whether the join key or join type filters out all rows.",
+            "For string filters, check casing, whitespace, abbreviations, and sample values before relaxing.",
+            "Required output aliases are present; verify values, row count, ordering, and aggregation grain."
+          ],
+          "repair_reason": "empty_result"
+        },
+        {
+          "success": true,
+          "sql": "SELECT t.Location AS Location, t.Winning_Aircraft AS Aircraft\nFROM tmp_w12j t",
+          "row_count": 7,
+          "columns": [
+            "Location",
+            "Aircraft"
+          ],
+          "preview": [
+            {
+              "Location": "New York City",
+              "Aircraft": 19470
+            },
+            {
+              "Location": "Swan River , Perth",
+              "Aircraft": 19468
+            },
+            {
+              "Location": "Mina' Zayid , Abu Dhabi",
+              "Aircraft": 19468
+            }
+          ],
+          "warnings": [
+            "Multiple datasources are available; verify whether a JOIN is required."
+          ],
+          "source": "core_execute_sql"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 20839,
+          "output_tokens": 26,
+          "total_tokens": 20865,
+          "raw": {
+            "input_tokens": 20839,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 26,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21038,
+          "output_tokens": 59,
+          "total_tokens": 21097,
+          "raw": {
+            "input_tokens": 21038,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 59,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21201,
+          "output_tokens": 19,
+          "total_tokens": 21220,
+          "raw": {
+            "input_tokens": 21201,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 19,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21407,
+          "output_tokens": 41,
+          "total_tokens": 21448,
+          "raw": {
+            "input_tokens": 21407,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 41,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.25563,
+          "duration_ms": 30306,
+          "num_turns": 5
+        }
+      ],
+      "llm_request_trace": [
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 3225,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20840,
+          "output_tokens": 33,
+          "total_tokens": 20873,
+          "finish_reason": "tool_calls",
+          "request_index": 68
+        },
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 3225,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20839,
+          "output_tokens": 26,
+          "total_tokens": 20865,
+          "finish_reason": "tool_calls",
+          "request_index": 69
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 4010,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 21038,
+          "output_tokens": 59,
+          "total_tokens": 21097,
+          "finish_reason": "tool_calls",
+          "request_index": 70
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 4010,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 21038,
+          "output_tokens": 59,
+          "total_tokens": 21097,
+          "finish_reason": "tool_calls",
+          "request_index": 71
+        },
+        {
+          "anthropic_message_count": 5,
+          "openai_message_count": 6,
+          "system_chars": 1435,
+          "message_text_chars": 4435,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 2,
+          "tool_use_count": 2,
+          "status": 200,
+          "input_tokens": 21200,
+          "output_tokens": 19,
+          "total_tokens": 21219,
+          "finish_reason": "tool_calls",
+          "request_index": 72
+        },
+        {
+          "anthropic_message_count": 5,
+          "openai_message_count": 6,
+          "system_chars": 1435,
+          "message_text_chars": 4435,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 2,
+          "tool_use_count": 2,
+          "status": 200,
+          "input_tokens": 21201,
+          "output_tokens": 19,
+          "total_tokens": 21220,
+          "finish_reason": "tool_calls",
+          "request_index": 73
+        },
+        {
+          "anthropic_message_count": 7,
+          "openai_message_count": 8,
+          "system_chars": 1435,
+          "message_text_chars": 5123,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 3,
+          "tool_use_count": 3,
+          "status": 200,
+          "input_tokens": 21407,
+          "output_tokens": 60,
+          "total_tokens": 21467,
+          "finish_reason": "tool_calls",
+          "request_index": 74
+        },
+        {
+          "anthropic_message_count": 7,
+          "openai_message_count": 8,
+          "system_chars": 1435,
+          "message_text_chars": 5123,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 3,
+          "tool_use_count": 3,
+          "status": 200,
+          "input_tokens": 21407,
+          "output_tokens": 41,
+          "total_tokens": 21448,
+          "finish_reason": "tool_calls",
+          "request_index": 75
+        }
+      ],
+      "llm_input_tokens": 84485,
+      "llm_output_tokens": 145,
+      "llm_total_tokens": 84630,
+      "cost": 0.17013,
+      "result_match": false,
+      "match_detail": "partial_match",
+      "generated_csv_preview": "[{'Location': 'New York City', 'Aircraft': 19470}, {'Location': 'Swan River , Perth', 'Aircraft': 19468}, {'Location': \"Mina' Zayid , Abu Dhabi\", 'Aircraft': 19468}]"
+    },
+    {
+      "backend": "claude",
+      "evaluation_mode": "fair",
+      "level": "l3",
+      "case_id": "spider__aircraft__04822",
+      "question": "What is the location and name of the winning aircraft?",
+      "datasource_source": "heuristic_top_2",
+      "datasource_count": 2,
+      "datasource_selection_scores": [
+        {
+          "index": 3,
+          "name": "tmp_39bx",
+          "score": 13.0,
+          "likely_role": "lookup",
+          "selected_reason": [
+            "column_hits=1",
+            "required_hits=2"
+          ],
+          "excluded_reason": [],
+          "join_candidates": [],
+          "risk": "low",
+          "reasons": [
+            "column_hits=1",
+            "required_hits=2"
+          ],
+          "selected": true
+        },
+        {
+          "index": 0,
+          "name": "dump_j748",
+          "score": 8.0,
+          "likely_role": "dimension",
+          "selected_reason": [
+            "column_hits=1",
+            "required_hits=1",
+            "id_like_columns=1"
+          ],
+          "excluded_reason": [],
+          "join_candidates": [],
+          "risk": "low",
+          "reasons": [
+            "column_hits=1",
+            "required_hits=1",
+            "id_like_columns=1"
+          ],
+          "selected": true
+        },
+        {
+          "index": 4,
+          "name": "tmp_u76d",
+          "score": 3.0,
+          "likely_role": "dimension",
+          "selected_reason": [
+            "column_hits=1",
+            "id_like_columns=1"
+          ],
+          "excluded_reason": [],
+          "join_candidates": [],
+          "risk": "low",
+          "reasons": [
+            "column_hits=1",
+            "id_like_columns=1"
+          ],
+          "selected": false
+        },
+        {
+          "index": 1,
+          "name": "MATCH",
+          "score": 0.0,
+          "likely_role": "distractor",
+          "selected_reason": [],
+          "excluded_reason": [
+            "no_question_overlap"
+          ],
+          "join_candidates": [],
+          "risk": "high",
+          "reasons": [],
+          "selected": false
+        },
+        {
+          "index": 2,
+          "name": "export_q5yo",
+          "score": 0.0,
+          "likely_role": "distractor",
+          "selected_reason": [],
+          "excluded_reason": [
+            "no_question_overlap"
+          ],
+          "join_candidates": [],
+          "risk": "high",
+          "reasons": [],
+          "selected": false
+        }
+      ],
+      "gold_sql": "SELECT T2.Location ,  T1.Aircraft FROM aircraft AS T1 JOIN MATCH AS T2 ON T1.Aircraft_ID  =  T2.Winning_Aircraft",
+      "generated_sql": "SELECT t.Location AS Location, t.Winning_Aircraft, d.Aircraft_ID, d.Aircraft AS Aircraft\nFROM tmp_39bx t\nLEFT JOIN dump_j748 d ON t.Winning_Aircraft = d.Aircraft_ID",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 33.53045320510864,
+      "attempts": 2,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT t.Location AS Location, d.Aircraft AS Aircraft\nFROM tmp_39bx t\nJOIN dump_j748 d ON t.Winning_Aircraft = d.Aircraft_ID",
+          "row_count": 0,
+          "columns": [
+            "Location",
+            "Aircraft"
+          ],
+          "preview": [],
+          "warnings": [],
+          "source": "core_execute_sql",
+          "diagnosis": [
+            "Last SQL returned zero rows; check whether WHERE filters are too strict.",
+            "If the query joins tables, check whether the join key or join type filters out all rows.",
+            "For string filters, check casing, whitespace, abbreviations, and sample values before relaxing.",
+            "Required output aliases are present; verify values, row count, ordering, and aggregation grain."
+          ],
+          "repair_reason": "empty_result"
+        },
+        {
+          "success": true,
+          "sql": "SELECT t.Location AS Location, t.Winning_Aircraft, d.Aircraft_ID, d.Aircraft AS Aircraft\nFROM tmp_39bx t\nLEFT JOIN dump_j748 d ON t.Winning_Aircraft = d.Aircraft_ID",
+          "row_count": 7,
+          "columns": [
+            "Location",
+            "Winning_Aircraft",
+            "Aircraft_ID",
+            "Aircraft"
+          ],
+          "preview": [
+            {
+              "Location": "River Danube , Budapest",
+              "Winning_Aircraft": 15306,
+              "Aircraft_ID": null,
+              "Aircraft": null
+            },
+            {
+              "Location": "New York City",
+              "Winning_Aircraft": 15304,
+              "Aircraft_ID": null,
+              "Aircraft": null
+            },
+            {
+              "Location": "Mina' Zayid , Abu Dhabi",
+              "Winning_Aircraft": 15302,
+              "Aircraft_ID": null,
+              "Aircraft": null
+            }
+          ],
+          "warnings": [],
+          "source": "core_execute_sql"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 20826,
+          "output_tokens": 58,
+          "total_tokens": 20884,
+          "raw": {
+            "input_tokens": 20826,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 58,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20986,
+          "output_tokens": 19,
+          "total_tokens": 21005,
+          "raw": {
+            "input_tokens": 20986,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 19,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21192,
+          "output_tokens": 72,
+          "total_tokens": 21264,
+          "raw": {
+            "input_tokens": 21192,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 72,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21488,
+          "output_tokens": 58,
+          "total_tokens": 21546,
+          "raw": {
+            "input_tokens": 21488,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 58,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.256581,
+          "duration_ms": 32097,
+          "num_turns": 4
+        }
+      ],
+      "llm_request_trace": [
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 3200,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20826,
+          "output_tokens": 58,
+          "total_tokens": 20884,
+          "finish_reason": "tool_calls",
+          "request_index": 76
+        },
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 3200,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20826,
+          "output_tokens": 58,
+          "total_tokens": 20884,
+          "finish_reason": "tool_calls",
+          "request_index": 77
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 3625,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 20986,
+          "output_tokens": 19,
+          "total_tokens": 21005,
+          "finish_reason": "tool_calls",
+          "request_index": 78
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 3625,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 20986,
+          "output_tokens": 19,
+          "total_tokens": 21005,
+          "finish_reason": "tool_calls",
+          "request_index": 79
+        },
+        {
+          "anthropic_message_count": 5,
+          "openai_message_count": 6,
+          "system_chars": 1435,
+          "message_text_chars": 4313,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 2,
+          "tool_use_count": 2,
+          "status": 200,
+          "input_tokens": 21192,
+          "output_tokens": 59,
+          "total_tokens": 21251,
+          "finish_reason": "tool_calls",
+          "request_index": 80
+        },
+        {
+          "anthropic_message_count": 5,
+          "openai_message_count": 6,
+          "system_chars": 1435,
+          "message_text_chars": 4313,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 2,
+          "tool_use_count": 2,
+          "status": 200,
+          "input_tokens": 21192,
+          "output_tokens": 72,
+          "total_tokens": 21264,
+          "finish_reason": "tool_calls",
+          "request_index": 81
+        },
+        {
+          "anthropic_message_count": 7,
+          "openai_message_count": 8,
+          "system_chars": 1435,
+          "message_text_chars": 5196,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 3,
+          "tool_use_count": 3,
+          "status": 200,
+          "input_tokens": 21488,
+          "output_tokens": 68,
+          "total_tokens": 21556,
+          "finish_reason": "stop",
+          "request_index": 82
+        },
+        {
+          "anthropic_message_count": 7,
+          "openai_message_count": 8,
+          "system_chars": 1435,
+          "message_text_chars": 5196,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 3,
+          "tool_use_count": 3,
+          "status": 200,
+          "input_tokens": 21488,
+          "output_tokens": 58,
+          "total_tokens": 21546,
+          "finish_reason": "stop",
+          "request_index": 83
+        }
+      ],
+      "llm_input_tokens": 84492,
+      "llm_output_tokens": 207,
+      "llm_total_tokens": 84699,
+      "cost": 0.17064,
+      "result_match": false,
+      "match_detail": "partial_match",
+      "generated_csv_preview": "[{'Location': 'River Danube , Budapest', 'Winning_Aircraft': 15306, 'Aircraft_ID': None, 'Aircraft': None}, {'Location': 'New York City', 'Winning_Aircraft': 15304, 'Aircraft_ID': None, 'Aircraft': None}, {'Location': \"Mina' Zayid , Abu Dhabi\", 'Winning_Aircraft': 15302, 'Aircraft_ID': None, 'Aircraft': None}]"
+    },
+    {
+      "backend": "claude",
+      "evaluation_mode": "fair",
+      "level": "l3",
+      "case_id": "spider__apartment_rentals__01238",
+      "question": "Show the facility codes of apartments with more than 4 bedrooms.",
+      "datasource_source": "heuristic_top_2",
+      "datasource_count": 2,
+      "datasource_selection_scores": [
+        {
+          "index": 1,
+          "name": "data_s97x",
+          "score": 8.0,
+          "likely_role": "dimension",
+          "selected_reason": [
+            "column_hits=1",
+            "required_hits=1",
+            "id_like_columns=1"
+          ],
+          "excluded_reason": [],
+          "join_candidates": [],
+          "risk": "low",
+          "reasons": [
+            "column_hits=1",
+            "required_hits=1",
+            "id_like_columns=1"
+          ],
+          "selected": true
+        },
+        {
+          "index": 2,
+          "name": "dump_6d4r",
+          "score": 8.0,
+          "likely_role": "dimension",
+          "selected_reason": [
+            "column_hits=1",
+            "required_hits=1",
+            "id_like_columns=1"
+          ],
+          "excluded_reason": [],
+          "join_candidates": [],
+          "risk": "low",
+          "reasons": [
+            "column_hits=1",
+            "required_hits=1",
+            "id_like_columns=1"
+          ],
+          "selected": true
+        },
+        {
+          "index": 0,
+          "name": "Apartments",
+          "score": 4.0,
+          "likely_role": "lookup",
+          "selected_reason": [
+            "name_hits=1"
+          ],
+          "excluded_reason": [],
+          "join_candidates": [],
+          "risk": "low",
+          "reasons": [
+            "name_hits=1"
+          ],
+          "selected": false
+        },
+        {
+          "index": 3,
+          "name": "export_3peb",
+          "score": 0.0,
+          "likely_role": "distractor",
+          "selected_reason": [
+            "id_like_columns=1"
+          ],
+          "excluded_reason": [
+            "no_question_overlap"
+          ],
+          "join_candidates": [],
+          "risk": "high",
+          "reasons": [
+            "id_like_columns=1"
+          ],
+          "selected": false
+        },
+        {
+          "index": 4,
+          "name": "export_joay",
+          "score": 0.0,
+          "likely_role": "distractor",
+          "selected_reason": [
+            "id_like_columns=2"
+          ],
+          "excluded_reason": [
+            "no_question_overlap"
+          ],
+          "join_candidates": [],
+          "risk": "high",
+          "reasons": [
+            "id_like_columns=2"
+          ],
+          "selected": false
+        },
+        {
+          "index": 5,
+          "name": "tmp_b5n7",
+          "score": 0.0,
+          "likely_role": "distractor",
+          "selected_reason": [],
+          "excluded_reason": [
+            "no_question_overlap"
+          ],
+          "join_candidates": [],
+          "risk": "high",
+          "reasons": [],
+          "selected": false
+        },
+        {
+          "index": 6,
+          "name": "tmp_q16x",
+          "score": 0.0,
+          "likely_role": "distractor",
+          "selected_reason": [
+            "id_like_columns=1"
+          ],
+          "excluded_reason": [
+            "no_question_overlap"
+          ],
+          "join_candidates": [],
+          "risk": "high",
+          "reasons": [
+            "id_like_columns=1"
+          ],
+          "selected": false
+        }
+      ],
+      "gold_sql": "SELECT T1.facility_code FROM Apartment_Facilities AS T1 JOIN Apartments AS T2 ON T1.apt_id  =  T2.apt_id WHERE T2.bedroom_count  >  4",
+      "generated_sql": "SELECT facility_code FROM data_s97x WHERE \"bedrooms\" > 4\nUNION\nSELECT facility_code FROM dump_6d4r WHERE \"bedrooms\" > 4",
+      "success": false,
+      "raw_success": false,
+      "sql_error": "Binder Error: Referenced column \"bedrooms\" not found in FROM clause!\nCandidate bindings: \"apt_id\"\n\nLINE 1: SELECT facility_code FROM data_s97x WHERE \"bedrooms\" > 4\n                                                  ^",
+      "execution_time": 30.182955026626587,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": false,
+          "sql": "SELECT facility_code FROM data_s97x WHERE \"bedrooms\" > 4\nUNION\nSELECT facility_code FROM dump_6d4r WHERE \"bedrooms\" > 4",
+          "error_type": "column_not_found",
+          "error": "Binder Error: Referenced column \"bedrooms\" not found in FROM clause!\nCandidate bindings: \"apt_id\"\n\nLINE 1: SELECT facility_code FROM data_s97x WHERE \"bedrooms\" > 4\n                                                  ^",
+          "source": "core_execute_sql"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 20296,
+          "output_tokens": 138,
+          "total_tokens": 20434,
+          "raw": {
+            "input_tokens": 20296,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 138,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20607,
+          "output_tokens": 18,
+          "total_tokens": 20625,
+          "raw": {
+            "input_tokens": 20607,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 18,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20796,
+          "output_tokens": 18,
+          "total_tokens": 20814,
+          "raw": {
+            "input_tokens": 20796,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 18,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20984,
+          "output_tokens": 58,
+          "total_tokens": 21042,
+          "raw": {
+            "input_tokens": 20984,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 58,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.251529,
+          "duration_ms": 28666,
+          "num_turns": 5
+        }
+      ],
+      "llm_request_trace": [
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 1611,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20296,
+          "output_tokens": 19,
+          "total_tokens": 20315,
+          "finish_reason": "tool_calls",
+          "request_index": 84
+        },
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 1611,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20296,
+          "output_tokens": 138,
+          "total_tokens": 20434,
+          "finish_reason": "tool_calls",
+          "request_index": 85
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 2708,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 20607,
+          "output_tokens": 18,
+          "total_tokens": 20625,
+          "finish_reason": "tool_calls",
+          "request_index": 86
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 2708,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 20607,
+          "output_tokens": 18,
+          "total_tokens": 20625,
+          "finish_reason": "tool_calls",
+          "request_index": 87
+        },
+        {
+          "anthropic_message_count": 5,
+          "openai_message_count": 6,
+          "system_chars": 1435,
+          "message_text_chars": 3469,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 2,
+          "tool_use_count": 2,
+          "status": 200,
+          "input_tokens": 20794,
+          "output_tokens": 18,
+          "total_tokens": 20812,
+          "finish_reason": "tool_calls",
+          "request_index": 88
+        },
+        {
+          "anthropic_message_count": 5,
+          "openai_message_count": 6,
+          "system_chars": 1435,
+          "message_text_chars": 3469,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 2,
+          "tool_use_count": 2,
+          "status": 200,
+          "input_tokens": 20796,
+          "output_tokens": 18,
+          "total_tokens": 20814,
+          "finish_reason": "tool_calls",
+          "request_index": 89
+        },
+        {
+          "anthropic_message_count": 7,
+          "openai_message_count": 8,
+          "system_chars": 1435,
+          "message_text_chars": 4228,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 3,
+          "tool_use_count": 3,
+          "status": 200,
+          "input_tokens": 20983,
+          "output_tokens": 61,
+          "total_tokens": 21044,
+          "finish_reason": "tool_calls",
+          "request_index": 90
+        },
+        {
+          "anthropic_message_count": 7,
+          "openai_message_count": 8,
+          "system_chars": 1435,
+          "message_text_chars": 4228,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 3,
+          "tool_use_count": 3,
+          "status": 200,
+          "input_tokens": 20984,
+          "output_tokens": 58,
+          "total_tokens": 21042,
+          "finish_reason": "tool_calls",
+          "request_index": 91
+        }
+      ],
+      "llm_input_tokens": 82683,
+      "llm_output_tokens": 232,
+      "llm_total_tokens": 82915,
+      "cost": 0.167222,
+      "result_match": false,
+      "match_detail": "result_empty",
+      "generated_csv_preview": "[]"
+    },
+    {
+      "backend": "claude",
+      "evaluation_mode": "fair",
+      "level": "l3",
+      "case_id": "spider__apartment_rentals__01239",
+      "question": "What are the facility codes of the apartments with more than four bedrooms?",
+      "datasource_source": "heuristic_top_2",
+      "datasource_count": 2,
+      "datasource_selection_scores": [
+        {
+          "index": 0,
+          "name": "data_srlv",
+          "score": 8.0,
+          "likely_role": "dimension",
+          "selected_reason": [
+            "column_hits=1",
+            "required_hits=1",
+            "id_like_columns=1"
+          ],
+          "excluded_reason": [],
+          "join_candidates": [],
+          "risk": "low",
+          "reasons": [
+            "column_hits=1",
+            "required_hits=1",
+            "id_like_columns=1"
+          ],
+          "selected": true
+        },
+        {
+          "index": 1,
+          "name": "dump_1zp9",
+          "score": 8.0,
+          "likely_role": "dimension",
+          "selected_reason": [
+            "column_hits=1",
+            "required_hits=1",
+            "id_like_columns=1"
+          ],
+          "excluded_reason": [],
+          "join_candidates": [],
+          "risk": "low",
+          "reasons": [
+            "column_hits=1",
+            "required_hits=1",
+            "id_like_columns=1"
+          ],
+          "selected": true
+        },
+        {
+          "index": 4,
+          "name": "export_xqbk",
+          "score": 8.0,
+          "likely_role": "dimension",
+          "selected_reason": [
+            "column_hits=1",
+            "required_hits=1",
+            "id_like_columns=1"
+          ],
+          "excluded_reason": [],
+          "join_candidates": [],
+          "risk": "low",
+          "reasons": [
+            "column_hits=1",
+            "required_hits=1",
+            "id_like_columns=1"
+          ],
+          "selected": false
+        },
+        {
+          "index": 6,
+          "name": "Apartments",
+          "score": 4.0,
+          "likely_role": "lookup",
+          "selected_reason": [
+            "name_hits=1"
+          ],
+          "excluded_reason": [],
+          "join_candidates": [],
+          "risk": "low",
+          "reasons": [
+            "name_hits=1"
+          ],
+          "selected": false
+        },
+        {
+          "index": 2,
+          "name": "export_jibj",
+          "score": 0.0,
+          "likely_role": "distractor",
+          "selected_reason": [
+            "id_like_columns=1"
+          ],
+          "excluded_reason": [
+            "no_question_overlap"
+          ],
+          "join_candidates": [],
+          "risk": "high",
+          "reasons": [
+            "id_like_columns=1"
+          ],
+          "selected": false
+        },
+        {
+          "index": 3,
+          "name": "export_snnp",
+          "score": 0.0,
+          "likely_role": "distractor",
+          "selected_reason": [
+            "id_like_columns=1"
+          ],
+          "excluded_reason": [
+            "no_question_overlap"
+          ],
+          "join_candidates": [],
+          "risk": "high",
+          "reasons": [
+            "id_like_columns=1"
+          ],
+          "selected": false
+        },
+        {
+          "index": 5,
+          "name": "tmp_qsxk",
+          "score": 0.0,
+          "likely_role": "distractor",
+          "selected_reason": [],
+          "excluded_reason": [
+            "no_question_overlap"
+          ],
+          "join_candidates": [],
+          "risk": "high",
+          "reasons": [],
+          "selected": false
+        }
+      ],
+      "gold_sql": "SELECT T1.facility_code FROM Apartment_Facilities AS T1 JOIN Apartments AS T2 ON T1.apt_id  =  T2.apt_id WHERE T2.bedroom_count  >  4",
+      "generated_sql": "SELECT facility_code FROM data_srlv WHERE 1=0",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 31.48731517791748,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT facility_code FROM data_srlv WHERE 1=0",
+          "row_count": 0,
+          "columns": [
+            "facility_code"
+          ],
+          "preview": [],
+          "warnings": [
+            "Multiple datasources are available; verify whether a JOIN is required."
+          ],
+          "source": "core_execute_sql"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 20291,
+          "output_tokens": 26,
+          "total_tokens": 20317,
+          "raw": {
+            "input_tokens": 20291,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 26,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20489,
+          "output_tokens": 18,
+          "total_tokens": 20507,
+          "raw": {
+            "input_tokens": 20489,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 18,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20676,
+          "output_tokens": 18,
+          "total_tokens": 20694,
+          "raw": {
+            "input_tokens": 20676,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 18,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 20866,
+          "output_tokens": 33,
+          "total_tokens": 20899,
+          "raw": {
+            "input_tokens": 20866,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 33,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.24839099999999997,
+          "duration_ms": 29938,
+          "num_turns": 5
+        }
+      ],
+      "llm_request_trace": [
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 1594,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20291,
+          "output_tokens": 26,
+          "total_tokens": 20317,
+          "finish_reason": "tool_calls",
+          "request_index": 92
+        },
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 1594,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20291,
+          "output_tokens": 26,
+          "total_tokens": 20317,
+          "finish_reason": "tool_calls",
+          "request_index": 93
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 2379,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 20489,
+          "output_tokens": 18,
+          "total_tokens": 20507,
+          "finish_reason": "tool_calls",
+          "request_index": 94
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 2379,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 20489,
+          "output_tokens": 18,
+          "total_tokens": 20507,
+          "finish_reason": "tool_calls",
+          "request_index": 95
+        },
+        {
+          "anthropic_message_count": 5,
+          "openai_message_count": 6,
+          "system_chars": 1435,
+          "message_text_chars": 3140,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 2,
+          "tool_use_count": 2,
+          "status": 200,
+          "input_tokens": 20677,
+          "output_tokens": 18,
+          "total_tokens": 20695,
+          "finish_reason": "tool_calls",
+          "request_index": 96
+        },
+        {
+          "anthropic_message_count": 5,
+          "openai_message_count": 6,
+          "system_chars": 1435,
+          "message_text_chars": 3140,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 2,
+          "tool_use_count": 2,
+          "status": 200,
+          "input_tokens": 20676,
+          "output_tokens": 18,
+          "total_tokens": 20694,
+          "finish_reason": "tool_calls",
+          "request_index": 97
+        },
+        {
+          "anthropic_message_count": 7,
+          "openai_message_count": 8,
+          "system_chars": 1435,
+          "message_text_chars": 3899,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 3,
+          "tool_use_count": 3,
+          "status": 200,
+          "input_tokens": 20865,
+          "output_tokens": 57,
+          "total_tokens": 20922,
+          "finish_reason": "tool_calls",
+          "request_index": 98
+        },
+        {
+          "anthropic_message_count": 7,
+          "openai_message_count": 8,
+          "system_chars": 1435,
+          "message_text_chars": 3899,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 3,
+          "tool_use_count": 3,
+          "status": 200,
+          "input_tokens": 20866,
+          "output_tokens": 33,
+          "total_tokens": 20899,
+          "finish_reason": "tool_calls",
+          "request_index": 99
+        }
+      ],
+      "llm_input_tokens": 82322,
+      "llm_output_tokens": 95,
+      "llm_total_tokens": 82417,
+      "cost": 0.165404,
+      "result_match": false,
+      "match_detail": "result_empty",
+      "generated_csv_preview": "[]"
+    },
+    {
+      "backend": "claude",
+      "evaluation_mode": "fair",
+      "level": "l3",
+      "case_id": "spider__apartment_rentals__01244",
+      "question": "Show the addresses of the buildings that have apartments with more than 2 bathrooms.",
+      "datasource_source": "heuristic_top_2",
+      "datasource_count": 2,
+      "datasource_selection_scores": [
+        {
+          "index": 0,
+          "name": "data_1dei",
+          "score": 8.0,
+          "likely_role": "dimension",
+          "selected_reason": [
+            "column_hits=1",
+            "required_hits=1",
+            "id_like_columns=1"
+          ],
+          "excluded_reason": [],
+          "join_candidates": [],
+          "risk": "low",
+          "reasons": [
+            "column_hits=1",
+            "required_hits=1",
+            "id_like_columns=1"
+          ],
+          "selected": true
+        },
+        {
+          "index": 4,
+          "name": "Apartment_Buildings",
+          "score": 2.0,
+          "likely_role": "lookup",
+          "selected_reason": [
+            "sample_hits=2"
+          ],
+          "excluded_reason": [],
+          "join_candidates": [],
+          "risk": "low",
+          "reasons": [
+            "sample_hits=2"
+          ],
+          "selected": true
+        },
+        {
+          "index": 1,
+          "name": "data_5cy3",
+          "score": 0.0,
+          "likely_role": "distractor",
+          "selected_reason": [
+            "id_like_columns=1"
+          ],
+          "excluded_reason": [
+            "no_question_overlap"
+          ],
+          "join_candidates": [],
+          "risk": "high",
+          "reasons": [
+            "id_like_columns=1"
+          ],
+          "selected": false
+        },
+        {
+          "index": 2,
+          "name": "data_wgng",
+          "score": 0.0,
+          "likely_role": "distractor",
+          "selected_reason": [
+            "id_like_columns=2"
+          ],
+          "excluded_reason": [
+            "no_question_overlap"
+          ],
+          "join_candidates": [],
+          "risk": "high",
+          "reasons": [
+            "id_like_columns=2"
+          ],
+          "selected": false
+        },
+        {
+          "index": 3,
+          "name": "dump_6s3g",
+          "score": 0.0,
+          "likely_role": "distractor",
+          "selected_reason": [
+            "id_like_columns=1"
+          ],
+          "excluded_reason": [
+            "no_question_overlap"
+          ],
+          "join_candidates": [],
+          "risk": "high",
+          "reasons": [
+            "id_like_columns=1"
+          ],
+          "selected": false
+        },
+        {
+          "index": 5,
+          "name": "export_tgwk",
+          "score": 0.0,
+          "likely_role": "distractor",
+          "selected_reason": [],
+          "excluded_reason": [
+            "no_question_overlap"
+          ],
+          "join_candidates": [],
+          "risk": "high",
+          "reasons": [],
+          "selected": false
+        }
+      ],
+      "gold_sql": "SELECT T1.building_address FROM Apartment_Buildings AS T1 JOIN Apartments AS T2 ON T1.building_id  =  T2.building_id WHERE T2.bathroom_count  >  2",
+      "generated_sql": "SELECT d.building_address AS building_address\nFROM data_1dei d\nJOIN Apartment_Buildings a ON d.building_full_name = a.building_full_name\nWHERE d.building_description LIKE '%bath%' AND (\n  d.building_description LIKE '%3 bath%' OR\n  d.building_description LIKE '%4 bath%' OR\n  d.building_description LIKE '%5 bath%' OR\n  d.building_description LIKE '%6 bath%' OR\n  d.building_description LIKE '%7 bath%' OR\n  d.building_description LIKE '%8 bath%' OR\n  d.building_description LIKE '%9 bath%'\n)\nGROUP BY d.building_address",
+      "success": true,
+      "raw_success": true,
+      "sql_error": "",
+      "execution_time": 33.9556667804718,
+      "attempts": 1,
+      "sql_history": [
+        {
+          "success": true,
+          "sql": "SELECT d.building_address AS building_address\nFROM data_1dei d\nJOIN Apartment_Buildings a ON d.building_full_name = a.building_full_name\nWHERE d.building_description LIKE '%bath%' AND (\n  d.building_description LIKE '%3 bath%' OR\n  d.building_description LIKE '%4 bath%' OR\n  d.building_description LIKE '%5 bath%' OR\n  d.building_description LIKE '%6 bath%' OR\n  d.building_description LIKE '%7 bath%' OR\n  d.building_description LIKE '%8 bath%' OR\n  d.building_description LIKE '%9 bath%'\n)\nGROUP BY d.building_address",
+          "row_count": 0,
+          "columns": [
+            "building_address"
+          ],
+          "preview": [],
+          "warnings": [],
+          "source": "core_execute_sql",
+          "diagnosis": [
+            "Last SQL returned zero rows; check whether WHERE filters are too strict.",
+            "If the query joins tables, check whether the join key or join type filters out all rows.",
+            "For string filters, check casing, whitespace, abbreviations, and sample values before relaxing.",
+            "Required output aliases are present; verify values, row count, ordering, and aggregation grain."
+          ],
+          "repair_reason": "empty_result"
+        }
+      ],
+      "llm_usage_history": [
+        {
+          "input_tokens": 20989,
+          "output_tokens": 26,
+          "total_tokens": 21015,
+          "raw": {
+            "input_tokens": 20989,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 26,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21187,
+          "output_tokens": 18,
+          "total_tokens": 21205,
+          "raw": {
+            "input_tokens": 21187,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 18,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21376,
+          "output_tokens": 159,
+          "total_tokens": 21535,
+          "raw": {
+            "input_tokens": 21376,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 159,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 21745,
+          "output_tokens": 19,
+          "total_tokens": 21764,
+          "raw": {
+            "input_tokens": 21745,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 19,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        },
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "raw": {
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          "total_cost_usd": 0.25922100000000003,
+          "duration_ms": 32377,
+          "num_turns": 5
+        }
+      ],
+      "llm_request_trace": [
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 3947,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20989,
+          "output_tokens": 32,
+          "total_tokens": 21021,
+          "finish_reason": "tool_calls",
+          "request_index": 100
+        },
+        {
+          "anthropic_message_count": 1,
+          "openai_message_count": 2,
+          "system_chars": 1435,
+          "message_text_chars": 3947,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 0,
+          "tool_use_count": 0,
+          "status": 200,
+          "input_tokens": 20989,
+          "output_tokens": 26,
+          "total_tokens": 21015,
+          "finish_reason": "tool_calls",
+          "request_index": 101
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 4742,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 21189,
+          "output_tokens": 18,
+          "total_tokens": 21207,
+          "finish_reason": "tool_calls",
+          "request_index": 102
+        },
+        {
+          "anthropic_message_count": 3,
+          "openai_message_count": 4,
+          "system_chars": 1435,
+          "message_text_chars": 4742,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 1,
+          "tool_use_count": 1,
+          "status": 200,
+          "input_tokens": 21187,
+          "output_tokens": 18,
+          "total_tokens": 21205,
+          "finish_reason": "tool_calls",
+          "request_index": 103
+        },
+        {
+          "anthropic_message_count": 5,
+          "openai_message_count": 6,
+          "system_chars": 1435,
+          "message_text_chars": 5503,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 2,
+          "tool_use_count": 2,
+          "status": 200,
+          "input_tokens": 21374,
+          "output_tokens": 116,
+          "total_tokens": 21490,
+          "finish_reason": "tool_calls",
+          "request_index": 104
+        },
+        {
+          "anthropic_message_count": 5,
+          "openai_message_count": 6,
+          "system_chars": 1435,
+          "message_text_chars": 5503,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 2,
+          "tool_use_count": 2,
+          "status": 200,
+          "input_tokens": 21376,
+          "output_tokens": 159,
+          "total_tokens": 21535,
+          "finish_reason": "tool_calls",
+          "request_index": 105
+        },
+        {
+          "anthropic_message_count": 7,
+          "openai_message_count": 8,
+          "system_chars": 1435,
+          "message_text_chars": 6744,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 3,
+          "tool_use_count": 3,
+          "status": 200,
+          "input_tokens": 21743,
+          "output_tokens": 19,
+          "total_tokens": 21762,
+          "finish_reason": "tool_calls",
+          "request_index": 106
+        },
+        {
+          "anthropic_message_count": 7,
+          "openai_message_count": 8,
+          "system_chars": 1435,
+          "message_text_chars": 6744,
+          "anthropic_tool_count": 35,
+          "tool_result_count": 3,
+          "tool_use_count": 3,
+          "status": 200,
+          "input_tokens": 21745,
+          "output_tokens": 19,
+          "total_tokens": 21764,
+          "finish_reason": "tool_calls",
+          "request_index": 107
+        }
+      ],
+      "llm_input_tokens": 85297,
+      "llm_output_tokens": 222,
+      "llm_total_tokens": 85519,
+      "cost": 0.17237,
+      "result_match": false,
+      "match_detail": "result_empty",
+      "generated_csv_preview": "[]"
+    }
+  ]
+}
