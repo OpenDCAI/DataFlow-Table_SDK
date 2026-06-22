@@ -1,0 +1,6 @@
+claude-agent-sdk
+numpy
+openpyxl
+pandas
+pydantic>=2.0
+pyyaml

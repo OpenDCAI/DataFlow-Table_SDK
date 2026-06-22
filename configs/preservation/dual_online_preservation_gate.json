@@ -1,0 +1,36 @@
+{
+  "schema_version": "dataflow.dual_preservation_gate.config.v1",
+  "description": "Hard preservation targets for the Claude Agent SDK table-processing route. These targets must be preserved as one-pass online capability during future refactors.",
+  "targets": {
+    "ritbench": {
+      "total": 90,
+      "minimum_success": 75,
+      "minimum_accuracy": 0.8333333333333334,
+      "required_counting_rules": ["one_pass_online"],
+      "note": "Replay or ambiguity accounting is analysis-only until converted into normal online success."
+    },
+    "spreadsheetbench": {
+      "total": 400,
+      "minimum_success": 356,
+      "minimum_accuracy": 0.89,
+      "required_counting_rules": ["one_pass_online", "online_route_union"]
+    }
+  },
+  "current_verified_snapshot": {
+    "verified_at": "2026-06-20",
+    "ritbench": {
+      "success": 75,
+      "total": 90,
+      "accuracy": 0.8333333333333334,
+      "counting_rule": "one_pass_online",
+      "evidence": "artifacts/sdk_subagent_ledger/task_ledger_rit90_after_script_replay_import/task_ledger.json"
+    },
+    "spreadsheetbench": {
+      "success": 356,
+      "total": 400,
+      "accuracy": 0.89,
+      "counting_rule": "online_route_union",
+      "evidence": "artifacts/sdk_subagent_ledger/packaging_readiness_now/route_union_override_spreadsheet356.json"
+    }
+  }
+}

@@ -1,1 +1,337 @@
-# DataFlow-Table_SDK
+# DataFlow Table Processing Multi-Agent Claude SDK Route
+
+This branch contains the standalone multi-agent Claude Agent SDK route for
+DataFlow Table processing tasks. It is organized as a framework-first project:
+entry, agents, tools, sandbox, hygiene, memory, finalizers, runtime, and bench
+wrappers are separated by responsibility.
+
+The core single-task runtime can run independently after installing this
+package. Full benchmark offline scoring still requires the corresponding
+benchmark data and evaluator code, because benchmark scoring is intentionally
+kept outside the runtime.
+
+## What This Branch Is
+
+This branch is a processing-route implementation, not the historical
+LangGraph workflow. The route keeps the table-processing idea of "inspect real
+files, write code, execute code, check artifacts, repair bounded failures", but
+the control path is driven by Claude Agent SDK:
+
+```text
+public task + public input files
+  -> compact public profile
+  -> main Claude SDK orchestrator
+  -> specialist subagents
+  -> public MCP tools
+  -> generated Python script
+  -> hygiene sanitizer
+  -> fixed sandbox execution
+  -> CSV/workbook finalizers
+  -> bounded repair when allowed
+  -> transcript + run_summary + artifact hashes
+```
+
+The runtime does not read benchmark gold answers or evaluator feedback.
+Gold/evaluator output is used only after finalization for offline reporting.
+
+## Repository Layout
+
+```text
+.
+|-- README.md
+|-- pyproject.toml
+|-- requirements.txt
+|-- configs/
+|   `-- preservation/
+|       `-- dual_online_preservation_gate.json
+`-- processing_sdk_cc/
+    |-- processing_entry.py          # public task entry
+    |-- config.py                    # model/API/runtime config
+    |-- agents/                      # orchestrator and subagent wrappers
+    |-- prompts/                     # route prompt entry points
+    |-- tools/                       # public table/workbook MCP tools
+    |-- sandbox/                     # generated-code execution wrapper
+    |-- hygiene/                     # code sanitizer wrapper
+    |-- memory/                      # lesson replay and script replay wrappers
+    |-- finalizers/                  # CSV/workbook finalizer wrappers
+    |-- runtime/                     # end-to-end runner wrapper
+    |-- bench/                       # task and benchmark smoke CLIs
+    |-- docs/
+    |   |-- architecture.md
+    |   `-- accuracy_comparison.md
+    `-- internal/                    # implementation modules backing this route
+```
+
+`processing_sdk_cc` is the public package to import. `processing_sdk_cc/internal`
+contains the current implementation modules. This keeps the public framework
+compact while preserving the behavior used for the reported experiments.
+
+## Main Runtime Flow
+
+```text
+ProcessingClaudeSDKEntry
+  -> StandaloneRunner
+  -> copy public inputs into isolated workspace
+  -> build compact CSV/workbook profile
+  -> lesson replay / script replay lookup
+  -> Claude SDK Orchestrator
+       -> intent_profiler
+       -> plan_decomposer
+       -> csv_rule_binder
+       -> csv_schema_projector
+       -> csv_numeric_order_reviewer
+       -> workbook_editor
+       -> code_generator
+       -> artifact_finalizer
+  -> final Python script payload
+  -> code hygiene / sanitizer
+  -> fixed Python sandbox execution
+  -> CSV / workbook public finalizer
+  -> preservation gate / bounded repair
+  -> run_summary.json + transcript.json + artifact hashes
+  -> optional offline benchmark scorer after finalization
+```
+
+The runtime context includes public task text, public input files, public
+schema/profile, tool observations, generated code, execution logs, and public
+artifact checks. It excludes benchmark evaluator output and gold answers.
+
+## Main And Specialist Agents
+
+| Component | Responsibility |
+| --- | --- |
+| `Orchestrator` | Main Claude SDK agent. Builds context, calls tools/subagents, merges reports, and produces the final processing script. |
+| `intent_profiler` | Identifies objective, input files, output constraints, ambiguity, and columns/ranges that need inspection. |
+| `plan_decomposer` | Decomposes the task into executable steps such as join, groupby, sort, filter, formula edit, range edit, or projection. |
+| `csv_rule_binder` | Binds CSV-specific row lifecycle, mapping tables, join/groupby grain, and final projection. |
+| `csv_schema_projector` | Checks output columns, helper cleanup, pivot direction, source-column deletion/replacement, and final column order. |
+| `csv_numeric_order_reviewer` | Reviews numeric definitions, rounding, z-score/min-max behavior, sort direction, tie-breaks, and missing-value policy. |
+| `workbook_editor` | Handles workbook tasks, including sheet/range localization, value/formula/style distinction, and workbook structure preservation. |
+| `code_generator` | Writes final Python from public evidence and the planned operations. |
+| `artifact_finalizer` | Checks output path, helper cleanup, CSV/workbook output discipline, and artifact availability. |
+
+The implementation uses Claude Agent SDK agent definitions. Some specialists
+are also invoked through explicit prepass reports so the main orchestrator gets
+structured task evidence before final code generation.
+
+## Tools, Sandbox, And Hygiene
+
+The route exposes an in-process MCP tool server with public-file access only.
+Representative tool families:
+
+- File/input discovery: `list_input_files`, `describe_tabular_input`
+- Table inspection: `preview_rows`, `column_stats`, `value_counts`, `infer_join_keys`
+- Workbook inspection: `inspect_workbook`, `inspect_sheet`, `formula_cells`
+
+Generated Python runs in a fixed sandbox:
+
+- copies public inputs to an isolated workspace
+- enforces the `--input` and `--output_path_dir` interface
+- captures stdout/stderr and return code
+- collects output files and hashes
+- writes run summaries and attempt artifacts
+
+Robustness modules are grouped by responsibility:
+
+- `hygiene/code/parts`: code-level hygiene, such as CLI arguments, merge suffix
+  risks, duplicate payload joins, dtype issues, path handling, and workbook
+  write hazards.
+- `finalizers/csv/parts`: CSV output cleanup, such as schema/order, projection,
+  public numbering rules, helper-column cleanup, and final output shape.
+- `finalizers/workbook/parts`: workbook output cleanup, such as header-driven
+  lookup, interval lookup, matrix fill, rectangular range writes, formula/range
+  discipline, and workbook preservation.
+- `experience_replay.py`, `lesson_registry.py`, `hygiene_memory.py`: reusable
+  lessons selected by task text, schema, operation family, and risk pattern.
+- `preservation_gate.py`: prevents repair/finalization from degrading already
+  valid artifacts.
+
+Lesson replay is organized as reusable experience. It is not a task-id fallback
+and it does not inject expected answer values.
+
+## Install
+
+```bash
+git clone https://github.com/OpenDCAI/DataFlow-Table_SDK.git
+cd DataFlow-Table_SDK
+git checkout wsh/multi-agent-sdk-v1
+
+pip install -e .
+pip install -r requirements.txt
+```
+
+## Configure Model Endpoint
+
+Use an Anthropic-compatible endpoint. Supply private keys through environment
+variables rather than committed files.
+
+Windows PowerShell:
+
+```powershell
+$env:DF_API_URL = "http://127.0.0.1:18080/v1/messages"
+$env:DF_API_KEY = "<YOUR_LAB_API_KEY>"
+$env:DF_PROCESSING_SDK_MODEL = "claude-sonnet-4-6-thinking"
+$env:DF_PROCESSING_SDK_REPAIR_ROUNDS = "1"
+$env:DF_PROCESSING_SDK_MAX_TURNS = "24"
+```
+
+Linux/macOS:
+
+```bash
+export DF_API_URL="http://127.0.0.1:18080/v1/messages"
+export DF_API_KEY="<YOUR_LAB_API_KEY>"
+export DF_PROCESSING_SDK_MODEL="claude-sonnet-4-6-thinking"
+export DF_PROCESSING_SDK_REPAIR_ROUNDS=1
+export DF_PROCESSING_SDK_MAX_TURNS=24
+```
+
+## Minimal Independent Quickstart
+
+This quickstart checks the standalone single-task runtime. It does not require
+benchmark evaluator files.
+
+Windows PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force -Path examples/minimal | Out-Null
+@"
+name,score
+alice,3
+bob,7
+cara,5
+"@ | Set-Content -Encoding UTF8 examples/minimal/input.csv
+
+@"
+Read input.csv and write gt.csv containing only rows with score >= 5.
+Preserve columns name,score and sort by score descending.
+"@ | Set-Content -Encoding UTF8 examples/minimal/task.txt
+
+python -m processing_sdk_cc.bench.run_task `
+  --task-file examples/minimal/task.txt `
+  --input examples/minimal/input.csv `
+  --output-dir runs/minimal `
+  --model $env:DF_PROCESSING_SDK_MODEL `
+  --base-url $env:DF_API_URL `
+  --api-key $env:DF_API_KEY `
+  --repair-rounds 1
+```
+
+Expected output artifact:
+
+```text
+runs/minimal/attempts/attempt_1/output/gt.csv
+```
+
+Expected CSV content:
+
+```csv
+name,score
+bob,7
+cara,5
+```
+
+The task runner writes:
+
+- `run_summary.json`
+- `transcript.json`
+- `attempts/attempt_*/solution.py`
+- `attempts/attempt_*/solution.hygiene.py` when sanitizer patches code
+- `attempts/attempt_*/output/*`
+- artifact hashes and SDK token usage
+
+## Benchmark Smoke Commands
+
+Important: the SDK route itself is packaged here. Benchmark offline scoring
+requires benchmark datasets and evaluator code outside this branch. If those
+paths are missing, the route can still generate artifacts, but offline benchmark
+scores cannot be reproduced from this repository alone.
+
+RITBench smoke:
+
+```bash
+python -m processing_sdk_cc.bench.run_benchmark_smoke \
+  --dataset ritbench \
+  --dataset-root path/to/RITBench_sample \
+  --tasks T001 T002 T003 \
+  --output-root runs/ritbench_smoke \
+  --model "$DF_PROCESSING_SDK_MODEL" \
+  --base-url "$DF_API_URL" \
+  --api-key "$DF_API_KEY" \
+  --repair-rounds 1 \
+  --max-workers 1
+```
+
+SpreadsheetBench smoke:
+
+```bash
+python -m processing_sdk_cc.bench.run_benchmark_smoke \
+  --dataset spreadsheetbench \
+  --dataset-root path/to/SpreadsheetBench_verified_400_public \
+  --tasks 10452 105-24 10747 \
+  --spreadsheetbench-data-root path/to/spreadsheetbench_verified_400 \
+  --spreadsheetbench-eval-path path/to/SpreadsheetBench-main/evaluation/evaluation.py \
+  --output-root runs/spreadsheetbench_smoke \
+  --model "$DF_PROCESSING_SDK_MODEL" \
+  --base-url "$DF_API_URL" \
+  --api-key "$DF_API_KEY" \
+  --repair-rounds 1 \
+  --max-workers 1
+```
+
+## Reported Accuracy
+
+Use `Offline Success` as the benchmark correctness metric. `Runtime Success`
+measures whether the route produced an accepted artifact; it is useful for
+engineering stability but is not the same as benchmark correctness.
+
+| Route | Dataset / Slice | Runtime Success | Offline Success |
+| --- | --- | ---: | ---: |
+| Multi-agent Claude SDK route | RITBench90 | 75/90 = 83.33% | 71/90 = 78.89% |
+| Multi-agent Claude SDK route | SpreadsheetBench400 | 356/400 = 89.00% | 337/400 = 84.25% |
+| Claude Code CLI baseline | RITBench90 | 28/90 = 31.11% | 22/90 = 24.44% |
+| Claude Code CLI baseline | SpreadsheetBench400 | 358/400 = 89.50% | 161/400 = 40.25% |
+| AutoGen baseline | RITBench90 | 6/90 = 6.67% | 4/90 = 4.44% |
+| AutoGen baseline | SpreadsheetBench400 | 313/400 = 78.25% | 163/400 = 40.75% |
+
+Additional OOD-style real table smoke:
+
+| Evaluation Set | Runtime Success | Offline Exact Success |
+| --- | ---: | ---: |
+| 10 self-built public real-table tasks | 10/10 = 100.00% | 6/10 = 60.00% |
+
+See [processing_sdk_cc/docs/accuracy_comparison.md](processing_sdk_cc/docs/accuracy_comparison.md)
+for the full comparison table and notes.
+
+## Current Interpretation
+
+The multi-agent SDK route is stronger than directly applying general Claude
+Code CLI or AutoGen to the same benchmark interface. The difference comes from
+route-specific structure: table/workbook profiling, specialist subagents,
+public tools, stable sandbox execution, artifact hygiene, finalizers, and
+reusable lesson replay.
+
+The main remaining gap is turning replay/route-union successes into stable
+online successes. RITBench failures are concentrated in multi-step semantic
+binding, normalized key merges, groupby grain, sort/tie-break, rounding, and
+fallback policy. SpreadsheetBench failures are concentrated in workbook target
+region identification, formula/value/style distinction, Excel recalculation,
+and exact artifact preservation.
+
+## Trust Boundary
+
+- Runtime does not use benchmark evaluator output or gold answers.
+- Gold/evaluator results are used only after finalization for offline reporting.
+- Lesson replay is selected from public task/schema/risk features.
+- Private API keys must be supplied through environment variables.
+- Generated artifacts are written under `runs/` or `artifacts/`, both ignored by
+  git.
+
+## Troubleshooting
+
+| Symptom | Likely Cause | Fix |
+| --- | --- | --- |
+| `401` or `403` from model endpoint | API key or endpoint is wrong | Check `DF_API_URL` and `DF_API_KEY`. |
+| `503 no available accounts` | Upstream account rate-limited | Wait for account recovery or switch to an available mapped model/key. |
+| Benchmark smoke runs but scoring fails | Evaluator/data paths are missing | Provide `--dataset-root`, `--spreadsheetbench-data-root`, and evaluator path. |
+| `gt.csv` missing | Generated code did not follow output contract | Check `transcript.json`, `solution.py`, and `stderr` in the attempt directory. |
+| Workbook formulas score as empty | Excel formula cache not recalculated | Enable Excel recalculation in the benchmark environment when available. |
