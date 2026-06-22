@@ -16,7 +16,7 @@ class ExtractionEntry:
         self,
         model_name: str = "claude-sonnet-4-5",
         base_savedir: str = "./HDRBench-Exp-Results/extraction_sdk",
-        settings_path: Optional[str] = "bench/_claude_settings.json",
+        settings_path: Optional[str] = "_claude_settings.local.json",
         max_turns: int = 7,
     ) -> None:
         self.config = ExtractionConfig(

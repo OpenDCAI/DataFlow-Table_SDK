@@ -666,11 +666,11 @@ async def _run_all(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run HDR-Bench extraction SDK eval")
-    parser.add_argument("--bench-root", default="../Dataflow-Table/hdrbench_full150_v1")
+    parser.add_argument("--bench-root", default="data/hdrbench_full150_v1")
     parser.add_argument("--results-root", default="./HDRBench-Exp-Results/extraction_sdk")
     parser.add_argument("--run-name", default="gpt41_sdk_probe")
     parser.add_argument("--model", default=os.environ.get("EXTRACTION_SDK_MODEL", "gpt-4.1"))
-    parser.add_argument("--settings", default=os.environ.get("EXTRACTION_SDK_SETTINGS", "bench/_claude_settings.json"))
+    parser.add_argument("--settings", default=os.environ.get("EXTRACTION_SDK_SETTINGS", "_claude_settings.local.json"))
     parser.add_argument("--levels", default="l0,l1,l2,l3")
     parser.add_argument("--variant", default="A")
     parser.add_argument("--limit", type=int, default=25)
@@ -693,7 +693,21 @@ def main() -> None:
     parser.add_argument("--no-structured-output", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
         "--tool-policy",
-        choices=["baseline", "semantic", "predicate", "ranker", "coverage", "diagnosis", "combined", "all"],
+        choices=[
+            "baseline",
+            "semantic",
+            "predicate",
+            "ranker",
+            "coverage",
+            "diagnosis",
+            "plancheck_only",
+            "plancheck_semantic",
+            "plancheck_l3_setplanner",
+            "plancheck",
+            "plancheck_fastpath",
+            "combined",
+            "all",
+        ],
         default="baseline",
     )
     parser.add_argument("--semantic-judge", choices=["off", "llm"], default="off")

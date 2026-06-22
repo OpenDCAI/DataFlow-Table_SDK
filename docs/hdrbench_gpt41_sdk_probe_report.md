@@ -43,7 +43,7 @@ Fair SDK command shape:
 python -m extraction.bench.run_hdrbench `
   --backend claude `
   --claude-openai-proxy `
-  --bench-root ..\Dataflow-Table\hdrbench_full150_v1 `
+  --bench-root data\hdrbench_full150_v1 `
   --model claude-sonnet-4-5 `
   --limit 25 `
   --levels l0,l1,l2,l3 `
@@ -114,7 +114,7 @@ HDRBench-Exp-Results/extraction_sdk/gpt41_claude_proxy_coretools_fair_25x4
 JSON report:
 
 ```text
-docs/hdrbench_gpt41_claude_proxy_coretools_fair_25x4_report.json
+docs/experiment_results/hdrbench_gpt41_claude_proxy_coretools_fair_25x4_report.json
 ```
 
 Summary:
@@ -275,14 +275,14 @@ The new fair core-tools projection has nearly the same cost as the assisted prob
 
 ## Artifacts
 
-- Main 25x4 JSON report: `docs/hdrbench_gpt41_claude_proxy_opt_nostruct_top2_25x4_report.json`
-- Core-tools fair 25x4 JSON report: `docs/hdrbench_gpt41_claude_proxy_coretools_fair_25x4_report.json`
+- Main 25x4 JSON report: `docs/experiment_results/hdrbench_gpt41_claude_proxy_opt_nostruct_top2_25x4_report.json`
+- Core-tools fair 25x4 JSON report: `docs/experiment_results/hdrbench_gpt41_claude_proxy_coretools_fair_25x4_report.json`
 - Core-tools fair 25x4 run dir: `HDRBench-Exp-Results/extraction_sdk/gpt41_claude_proxy_coretools_fair_25x4`
-- Core-tools fair 5x4 JSON report: `docs/hdrbench_gpt41_claude_proxy_coretools_fair_5x4_report.json`
+- Core-tools fair 5x4 JSON report: `docs/experiment_results/hdrbench_gpt41_claude_proxy_coretools_fair_5x4_report.json`
 - Core-tools fair 5x4 run dir: `HDRBench-Exp-Results/extraction_sdk/gpt41_claude_proxy_coretools_fair_5x4`
 - Main 25x4 run dir: `HDRBench-Exp-Results/extraction_sdk/gpt41_claude_proxy_opt_nostruct_top2_25x4`
 - Best 5x4 run dir: `HDRBench-Exp-Results/extraction_sdk/gpt41_claude_proxy_opt_nostruct_top2_5x4`
-- Original baseline report: `docs/hdrbench_gpt41_claude_proxy_probe_5x4_report.json`
+- Original baseline report: `docs/experiment_results/hdrbench_gpt41_claude_proxy_probe_5x4_report.json`
 
 ## Instrumented Fair Combined 5x4
 
@@ -295,7 +295,7 @@ HDRBench-Exp-Results/extraction_sdk/gpt41_claude_proxy_fair_combined_instrumente
 JSON report:
 
 ```text
-docs/hdrbench_gpt41_claude_proxy_fair_combined_instrumented_5x4_report.json
+docs/experiment_results/hdrbench_gpt41_claude_proxy_fair_combined_instrumented_5x4_report.json
 ```
 
 Summary:
@@ -340,11 +340,14 @@ Interpretation:
 ## Predicate / LLM Judge Ablation
 
 Two follow-up 5x4 runs were executed after adding `infer_query_semantics`, predicate-aware ranking/diagnosis, and optional LLM-as-judge reranking.
+The deterministic predicate-combined policy was later expanded to 25x4 for a same-scale comparison with the old Core/LangGraph run.
 
 | Run | semantic_judge_mode | Tasks | Exact | Success | Cost | Notes |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
 | `gpt41_claude_proxy_fair_predicate_combined_5x4` | off | 20 | 11 | 19 | $2.522156 | Predicate tool was called but did not improve l2/l3 |
 | `gpt41_claude_proxy_fair_predicate_judge_5x4` | llm | 20 | 11 | 19 | $2.448988 | Judge called 8 times, no net accuracy gain |
+| `gpt41_claude_proxy_fair_predicate_combined_25x4_*` | off | 100 | 44 | 95 | $12.667254 | Expanded deterministic predicate run; worse and more expensive than core-tools fair 25x4 |
+| `gpt41_claude_proxy_fair_plancheck_fastpath_5x4` | off | 20 | 12 | 19 | $2.510438 | Plancheck matched 5x4 baseline accuracy but remained more expensive |
 
 By level:
 
@@ -352,6 +355,7 @@ By level:
 | --- | ---: | ---: | ---: | ---: |
 | predicate combined | 5/5 | 5/5 | 1/5 | 0/5 |
 | predicate + judge | 5/5 | 5/5 | 1/5 | 0/5 |
+| predicate combined 25x4 | 20/25 | 18/25 | 5/25 | 1/25 |
 
 Judge usage for `gpt41_claude_proxy_fair_predicate_judge_5x4`:
 
@@ -367,12 +371,15 @@ Judge usage for `gpt41_claude_proxy_fair_predicate_judge_5x4`:
 Conclusion:
 
 - Predicate semantics and LLM judge are useful for observability, but neither passed the 5x4 gate.
+- The later predicate-combined 25x4 run reached **44/100** exact at **$12.667254**, below the core-tools fair 25x4 baseline of **47/100** at **$9.954300**.
+- Plancheck ablations also failed the gate: `plancheck_only`, `plancheck_semantic`, `plancheck_fastpath`, and `plancheck_l3_setplanner` all stayed at **12/20** exact while costing more than the **$2.185388** fair 5x4 baseline.
 - The main failure mode is not candidate generation alone. The agent still chooses wrong predicate columns or incomplete join paths, especially in apartment l2/l3 cases.
 - These runs should remain ablations. The default fair baseline should not be replaced, and no 25x4/400-task expansion is recommended from these strategies.
 
 Artifacts:
 
-- Predicate combined JSON report: `docs/hdrbench_gpt41_claude_proxy_fair_predicate_combined_5x4_report.json`
-- Predicate judge JSON report: `docs/hdrbench_gpt41_claude_proxy_fair_predicate_judge_5x4_report.json`
+- Predicate combined JSON report: `docs/experiment_results/hdrbench_gpt41_claude_proxy_fair_predicate_combined_5x4_report.json`
+- Predicate judge JSON report: `docs/experiment_results/hdrbench_gpt41_claude_proxy_fair_predicate_judge_5x4_report.json`
 - Predicate combined run dir: `HDRBench-Exp-Results/extraction_sdk/gpt41_claude_proxy_fair_predicate_combined_5x4`
 - Predicate judge run dir: `HDRBench-Exp-Results/extraction_sdk/gpt41_claude_proxy_fair_predicate_judge_5x4`
+- Predicate combined 25x4 run dirs: `HDRBench-Exp-Results/extraction_sdk/gpt41_claude_proxy_fair_predicate_combined_25x4_l0` through `_l3`

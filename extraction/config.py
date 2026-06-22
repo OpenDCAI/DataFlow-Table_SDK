@@ -13,7 +13,7 @@ DEFAULT_BASE_SAVEDIR = "./HDRBench-Exp-Results/extraction_sdk"
 DEFAULT_MAX_TURNS = int(os.environ.get("EXTRACTION_SDK_MAX_TURNS", "7"))
 DEFAULT_PERMISSION_MODE = os.environ.get("EXTRACTION_SDK_PERMISSION_MODE", "dontAsk")
 DEFAULT_SETTINGS_PATH = os.environ.get(
-    "EXTRACTION_SDK_SETTINGS", "bench/_claude_settings.json"
+    "EXTRACTION_SDK_SETTINGS", "_claude_settings.local.json"
 )
 
 ALLOWED_TOOLS_DEFAULT: List[str] = [
@@ -21,9 +21,12 @@ ALLOWED_TOOLS_DEFAULT: List[str] = [
     "mcp__table_sql__get_schema_context",
     "mcp__table_sql__infer_column_semantics",
     "mcp__table_sql__infer_query_semantics",
+    "mcp__table_sql__infer_query_plan_hints",
     "mcp__table_sql__rank_datasources",
+    "mcp__table_sql__plan_datasource_set",
     "mcp__table_sql__suggest_join_hints",
     "mcp__table_sql__validate_sql",
+    "mcp__table_sql__validate_query_plan",
     "mcp__table_sql__execute_sql",
     "mcp__table_sql__diagnose_sql_result",
 ]

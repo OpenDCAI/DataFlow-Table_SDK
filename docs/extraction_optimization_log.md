@@ -308,3 +308,125 @@ judge ablation 额外统计：
 - 不把 predicate/LLM judge 策略设为默认主线，继续保留为显式实验开关。
 - 下一轮应从“给候选”转向“验证候选”：例如新增 deterministic query plan checker，在执行 SQL 前检查 SELECT aliases、WHERE predicate columns、JOIN keys 是否全部来自高置信候选。
 - 对 l3 需要进一步做 datasource set-level search，而不是让 agent 只看 top-k 单表排序。
+
+## 2026-06-22 补充：Predicate Combined 25x4 实测复盘
+
+### 25x4 结果
+
+应同旧 Core/LangGraph 25x4 做同规模对比，本轮补跑最新版 deterministic predicate combined 策略。该策略仍为 fair 模式，未启用 `column_mapping_by_split`、l3 registry/oracle 或 LLM judge。
+
+| Run | Tasks | Exact | Success | Cost |
+| --- | ---: | ---: | ---: | ---: |
+| old Core/LangGraph gpt-4.1 | 100 | 29 | 92 | $0.722732 |
+| SDK core-tools fair baseline | 100 | 47 | 97 | $9.954300 |
+| SDK predicate combined fair | 100 | 44 | 95 | $12.667254 |
+
+predicate combined 分 level：
+
+| Level | Exact | Success | Cost | Tool calls |
+| --- | ---: | ---: | ---: | ---: |
+| l0 | 20/25 | 25/25 | $2.211568 | 28 |
+| l1 | 18/25 | 25/25 | $2.213816 | 28 |
+| l2 | 5/25 | 21/25 | $4.172960 | 88 |
+| l3 | 1/25 | 24/25 | $4.068910 | 81 |
+
+### 为什么新版不如 baseline
+
+损失集中在 l2。相对 `coretools fair baseline`，predicate combined 在 l2 中有 5 个 case 的 exact 状态发生变化：
+
+| Case | Baseline | Predicate combined | 主要现象 |
+| --- | --- | --- | --- |
+| `spider__aircraft__04822` | exact | partial | 把正确 dirty column `MATCH.col_887` 换成了更自然但错误的 `MATCH.Country` |
+| `spider__assets_maintenance__03144` | exact | partial | 跳过 `Parts` 表，用 `Part_Faults.fault_short_name` 冒充 part name |
+| `spider__bike_1__00163` | exact | partial | 把正确输出列 `trip.field_642` 换成 `trip.k0` |
+| `spider__body_builder__01158` | exact | partial | 把正确 join key `body_builder.k0` 换成自然列名 `Body_Builder_ID` |
+| `spider__behavior_monitoring__03116` | partial | exact | 新工具帮助选对 `Addresses.col_134` |
+
+净效果是 4 个 case 从 exact 变错，只救回 1 个 case，因此总 exact 从 `47/100` 降到 `44/100`。
+
+成本上升的原因也集中在 l2/l3：
+
+- l0/l1 仍基本只调用 `execute_sql`，准确率与 baseline 一样。
+- l2 启用 `infer_column_semantics`、`infer_query_semantics`、`validate_sql`、`diagnose_sql_result` 后，tool calls 从简单执行变为 88 次，成本从 baseline l2 的 `$2.321360` 增至 `$4.172960`。
+- l3 tool calls 为 81 次，成本从 baseline l3 的 `$3.299328` 增至 `$4.068910`，但 exact 仍为 `1/25`。
+
+结论：当前 predicate/semantic tools 的问题不是“没有被调用”，而是它们给出的候选证据没有成为硬约束。Agent 仍会偏向自然语言列名、自然 join key 或看起来语义更强的字段，导致把 baseline 原本写对的 dirty SQL 改坏。
+
+### 下一步更值得做的优化
+
+短期不建议继续扩大 predicate combined 或 LLM judge。更值得做的是把工具从“提示候选”升级为“约束计划”：
+
+1. 新增 deterministic plan checker。
+   - 在执行 SQL 前解析 SELECT、WHERE、JOIN、ORDER BY。
+   - 检查输出列是否来自高置信 output candidates。
+   - 检查 predicate columns 是否来自高置信 predicate candidates。
+   - 检查 join keys 是否有实际 schema/value overlap evidence。
+   - 若 SQL 使用低置信自然列名，应返回 warning 或阻止执行。
+
+2. 对 dirty schema 增加 anti-natural-name 规则。
+   - l2/l3 中自然列名不一定可靠。
+   - 当 dirty key 如 `k0/k1/field_*/col_*` 与 sample/value evidence 更强时，应优先使用 dirty physical columns。
+   - 对 `Body_Builder_ID` 这类自然列名，如果 join evidence 弱，应提示不要替代 `k0/k1`。
+
+3. 做 result-sensitive self-check，而不是只做 empty-result diagnosis。
+   - 当前成功执行但 partial/row_count mismatch 的 case 没有被有效修复。
+   - 可以让 runner 本地返回更多 fair signal：输出列名、row_count、duplicate risk、join expansion risk、selected column value distribution。
+   - 不用 gold，也能提示“输出列可能是 id/key 而不是 requested semantic value”。
+
+4. l3 做 datasource set-level planning。
+   - 现在 top-k ranking 仍像是单 datasource 排序。
+   - 应改成搜索 datasource set 是否同时覆盖 output columns、predicate columns、join keys。
+   - 先生成 datasource set plan，再让 agent 生成 SQL，减少干扰文件和不完整 join path。
+
+5. 降低工具成本。
+   - predicate/semantic tools 不应默认在所有 l2/l3 case 前置调用。
+   - 可以先用 deterministic cheap router 判断是否需要调用。
+   - 对明显简单或 baseline 可一次执行的 case，走 baseline fast path。
+
+当前建议：默认主线继续使用 `coretools fair baseline`；predicate combined 保留为 ablation，不作为默认策略。
+
+## 2026-06-22 补充：Plancheck Ablation 与默认策略恢复
+
+### 实现内容
+
+本轮新增了 plancheck 相关实验工具，但不设为默认：
+
+- `validate_query_plan`：执行 SQL 前检查 required aliases、output columns、predicate/join 风险。
+- `infer_query_plan_hints`：合并 output/predicate/datasource hints，减少分散工具调用。
+- `plan_datasource_set`：尝试对 l3 datasource set 做覆盖评估。
+- 新增 tool policy：`plancheck_only`、`plancheck_semantic`、`plancheck_l3_setplanner`、`plancheck`、`plancheck_fastpath`。
+
+这些代码保留为 ablation，不删除；默认正式主线仍为 `--tool-policy baseline`。
+
+### 5x4 实验结果
+
+| Run | Tasks | Exact | Success | Cost | 结论 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `gpt41_claude_proxy_coretools_fair_5x4` | 20 | 12 | 20 | $2.185388 | baseline |
+| `gpt41_claude_proxy_fair_plancheck_only_5x4` | 20 | 12 | 19 | $2.822236 | 持平但更贵 |
+| `gpt41_claude_proxy_fair_plancheck_semantic_5x4` | 20 | 12 | 19 | $3.009626 | 持平但更贵 |
+| `gpt41_claude_proxy_fair_plancheck_fastpath_5x4` | 20 | 12 | 19 | $2.510438 | 成本下降一些，但仍高于 baseline |
+| `gpt41_claude_proxy_fair_plancheck_l3_setplanner_5x4` | 20 | 12 | 19 | $2.937764 | 持平但更贵 |
+
+分 level 观察：
+
+- l0/l1 仍稳定，基本为 `5/5`。
+- l2 仍为 `2/5`，没有超过 baseline。
+- l3 仍为 `0/5`，没有净提升。
+- plancheck 可以挡住部分已知翻车 SQL，例如 `MATCH.Country AS Location` 和 `Body_Builder_ID = k1`，但 agent 没有稳定把这些 warning 转化为更高 exact。
+
+### Gate 判断
+
+Plancheck 系列没有通过 5x4 gate：
+
+- exact 没有超过 baseline `12/20`。
+- l2/l3 没有净改善。
+- 成本全部高于 baseline，其中 semantic/setplanner 明显更贵。
+
+因此不跑 25x4，不跑 400-task full run。正式推荐恢复并固定为 `coretools fair baseline`。
+
+### 当前默认策略
+
+- README、推荐命令和汇报口径统一使用 `--tool-policy baseline`。
+- predicate、plancheck、LLM judge 只保留为显式 ablation。
+- 这些实验工具不删除，后续如需继续研究可以打开对应 policy，但不得替代默认主线。

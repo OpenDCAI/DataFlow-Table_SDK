@@ -220,8 +220,11 @@ class ClaudeSQLAgent:
             "schema": "mcp__table_sql__get_schema_context",
             "semantic": "mcp__table_sql__infer_column_semantics",
             "query_semantics": "mcp__table_sql__infer_query_semantics",
+            "query_plan_hints": "mcp__table_sql__infer_query_plan_hints",
             "ranker": "mcp__table_sql__rank_datasources",
+            "datasource_set": "mcp__table_sql__plan_datasource_set",
             "join": "mcp__table_sql__suggest_join_hints",
+            "plancheck": "mcp__table_sql__validate_query_plan",
             "diagnosis": "mcp__table_sql__diagnose_sql_result",
             "analysis": "mcp__table_sql__analyze_question",
         }
@@ -244,6 +247,43 @@ class ClaudeSQLAgent:
             tools = [*base, optional["query_semantics"], optional["ranker"], optional["join"]]
         elif policy == "diagnosis":
             tools = [*base, optional["diagnosis"]]
+        elif policy == "plancheck_only":
+            tools = [optional["plancheck"], "mcp__table_sql__execute_sql", optional["diagnosis"]]
+        elif policy == "plancheck_semantic":
+            tools = [
+                optional["query_plan_hints"],
+                optional["plancheck"],
+                "mcp__table_sql__execute_sql",
+                optional["diagnosis"],
+            ]
+        elif policy == "plancheck_l3_setplanner":
+            if level == "l3":
+                tools = [
+                    optional["query_plan_hints"],
+                    optional["datasource_set"],
+                    optional["plancheck"],
+                    "mcp__table_sql__execute_sql",
+                    optional["diagnosis"],
+                ]
+            else:
+                tools = [optional["query_plan_hints"], optional["plancheck"], "mcp__table_sql__execute_sql"]
+        elif policy in {"plancheck", "plancheck_fastpath"}:
+            if policy == "plancheck_fastpath" and level in {"l0", "l1"}:
+                tools = ["mcp__table_sql__execute_sql"]
+            elif level in {"l0", "l1"}:
+                tools = [optional["plancheck"], "mcp__table_sql__execute_sql"]
+            elif level == "l2":
+                tools = [optional["query_plan_hints"], optional["plancheck"], "mcp__table_sql__execute_sql", optional["diagnosis"]]
+            elif level == "l3":
+                tools = [
+                    optional["query_plan_hints"],
+                    optional["datasource_set"],
+                    optional["plancheck"],
+                    "mcp__table_sql__execute_sql",
+                    optional["diagnosis"],
+                ]
+            else:
+                tools = [optional["query_plan_hints"], optional["plancheck"], "mcp__table_sql__execute_sql"]
         elif policy == "all":
             tools = list(self.config.allowed_tools)
         else:
@@ -364,7 +404,14 @@ class ClaudeSQLAgent:
             "when available and verify predicate columns before writing WHERE, GROUP BY, ORDER BY, or LIMIT clauses. "
             "Use high-confidence semantic candidates directly; treat high-risk candidates only as hypotheses. "
             "For multi-datasource tasks, call rank_datasources and suggest_join_hints when available. "
+            "If validate_query_plan is available, draft SQL and call it before execute_sql; "
+            "do not execute high-risk plans. If risk_level is high, make at most one targeted plan repair "
+            "using blocking_issues and suggested_fix. "
+            "If infer_query_plan_hints is available, use it as the compact source of output, predicate, "
+            "and datasource-set evidence. "
             "You may call validate_sql, execute_sql, and diagnose_sql_result when useful. "
+            "In dirty schemas, do not replace k*/col_*/field_* physical columns or key-pattern joins "
+            "with natural-looking names unless validate_query_plan reports low or medium risk. "
             "If semantic_column_hints appear, treat them as assisted-ablation metadata and use the "
             "hint column as the physical SQL column. "
             "Generate one read-only SELECT or WITH SQL, then call execute_sql. "

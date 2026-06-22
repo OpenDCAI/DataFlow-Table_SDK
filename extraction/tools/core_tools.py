@@ -110,6 +110,15 @@ def _summarize_tool_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     if "diagnosis" in payload and isinstance(payload["diagnosis"], list):
         summary["diagnosis"] = payload["diagnosis"][:5]
         summary["diagnosis_count"] = len(payload["diagnosis"])
+    if "blocking_issues" in payload and isinstance(payload["blocking_issues"], list):
+        summary["blocking_issues"] = payload["blocking_issues"][:5]
+        summary["blocking_issue_count"] = len(payload["blocking_issues"])
+    if "risk_level" in payload:
+        summary["risk_level"] = payload.get("risk_level")
+    if "suggested_fix" in payload:
+        summary["suggested_fix"] = str(payload.get("suggested_fix") or "")[:300]
+    if "selected_datasource_set" in payload and isinstance(payload["selected_datasource_set"], list):
+        summary["selected_datasource_set"] = payload["selected_datasource_set"][:5]
     if "schema_text" in payload:
         summary["schema_text_chars"] = len(str(payload.get("schema_text") or ""))
     if "tables" in payload and isinstance(payload["tables"], list):
@@ -235,6 +244,133 @@ def _meaning_tokens(text: str) -> set[str]:
             if token in group:
                 expanded.update(group)
     return expanded
+
+
+def _dirty_name_score(name: str) -> int:
+    value = str(name or "")
+    score = 0
+    if re.fullmatch(r"k\d+", value, re.IGNORECASE):
+        score += 3
+    if re.fullmatch(r"(col|field|extra)_?\d+", value, re.IGNORECASE):
+        score += 3
+    if re.search(r"\bid\b|_id$", value, re.IGNORECASE):
+        score += 1
+    return score
+
+
+def _is_key_like(name: str) -> bool:
+    value = str(name or "")
+    return bool(re.fullmatch(r"k\d+", value, re.IGNORECASE) or re.search(r"\bid\b|_id$|key|code", value, re.IGNORECASE))
+
+
+def _sql_identifiers(sql: str) -> List[str]:
+    found: List[str] = []
+    for match in re.finditer(r"\b([A-Za-z_][\w]*)\.([A-Za-z_][\w]*)\b", sql or ""):
+        found.append(match.group(2))
+    for keyword in ("WHERE", "ORDER BY", "GROUP BY", "JOIN", "ON"):
+        pattern = rf"{keyword}\s+(.+?)(?=\bWHERE\b|\bGROUP BY\b|\bORDER BY\b|\bLIMIT\b|\bJOIN\b|$)"
+        for match in re.finditer(pattern, sql or "", flags=re.IGNORECASE | re.DOTALL):
+            segment = match.group(1)
+            for token in re.findall(r"\b[A-Za-z_][\w]*\b", segment):
+                if token.upper() not in {
+                    "AND",
+                    "OR",
+                    "NOT",
+                    "NULL",
+                    "IS",
+                    "IN",
+                    "LIKE",
+                    "COUNT",
+                    "SUM",
+                    "AVG",
+                    "MIN",
+                    "MAX",
+                    "ASC",
+                    "DESC",
+                    "SELECT",
+                    "FROM",
+                    "AS",
+                    "ON",
+                }:
+                    found.append(token)
+    return found
+
+
+def _sql_aliases(sql: str) -> set[str]:
+    aliases = {m.group(1).strip().lower() for m in re.finditer(r"\bAS\s+([A-Za-z_][\w]*)", sql or "", re.IGNORECASE)}
+    select_match = re.search(r"\bSELECT\b(.+?)\bFROM\b", sql or "", re.IGNORECASE | re.DOTALL)
+    if not select_match:
+        return aliases
+    select_text = select_match.group(1)
+    for item in select_text.split(","):
+        clean = item.strip()
+        if not clean:
+            continue
+        tail = re.split(r"\s+", clean)[-1]
+        if re.fullmatch(r"[A-Za-z_][\w]*", tail) and "." not in tail and "(" not in tail:
+            aliases.add(tail.lower())
+    return aliases
+
+
+def _select_alias_columns(sql: str) -> Dict[str, str]:
+    mapping: Dict[str, str] = {}
+    select_match = re.search(r"\bSELECT\b(.+?)\bFROM\b", sql or "", re.IGNORECASE | re.DOTALL)
+    if not select_match:
+        return mapping
+    for item in select_match.group(1).split(","):
+        clean = item.strip()
+        match = re.search(
+            r"([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)?)\s+AS\s+([A-Za-z_][\w]*)\b",
+            clean,
+            re.IGNORECASE,
+        )
+        if not match:
+            continue
+        expr = match.group(1)
+        alias = match.group(2).lower()
+        mapping[alias] = expr.split(".")[-1]
+    return mapping
+
+
+def _sql_join_pairs(sql: str) -> List[tuple[str, str]]:
+    pairs: List[tuple[str, str]] = []
+    for left, right in re.findall(
+        r"\bON\b\s+([A-Za-z_][\w]*\.[A-Za-z_][\w]*)\s*=\s*([A-Za-z_][\w]*\.[A-Za-z_][\w]*)",
+        sql or "",
+        flags=re.IGNORECASE,
+    ):
+        pairs.append((left.split(".")[-1], right.split(".")[-1]))
+    return pairs
+
+
+def _known_columns(table_profiles: Sequence[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    columns: Dict[str, Dict[str, Any]] = {}
+    for table in table_profiles:
+        for col in table.get("columns") or []:
+            if not isinstance(col, dict):
+                continue
+            name = str(col.get("name") or "")
+            if name:
+                columns[name.lower()] = {
+                    **col,
+                    "table": str(table.get("name") or ""),
+                    "rows": table.get("rows"),
+                }
+    return columns
+
+
+def _candidate_columns(candidates: Sequence[Dict[str, Any]], *, min_confidence: float = 0.75) -> set[str]:
+    selected: set[str] = set()
+    for row in candidates:
+        try:
+            confidence = float(row.get("confidence") or 0)
+        except Exception:
+            confidence = 0.0
+        if confidence >= min_confidence:
+            column = str(row.get("physical_column") or "")
+            if column:
+                selected.add(column.lower())
+    return selected
 
 
 def _extract_predicate_requirements(question: str) -> List[Dict[str, Any]]:
@@ -510,9 +646,17 @@ def _column_semantic_candidates(
                         score += 0.15
                         evidence.append("numeric_dtype")
                     if req_tokens & {"location", "address", "place", "site", "airport", "city", "country", "nation"}:
-                        if any("," in sample or sample.istitle() for sample in samples[:3]):
+                        location_like = any("," in sample or sample.istitle() for sample in samples[:3])
+                        if location_like:
                             score += 0.12
                             evidence.append("location_like_samples")
+                        if "location" in _tokens(req) and location_like and _dirty_name_score(str(column)) >= 2:
+                            score += 0.65
+                            evidence.append("dirty_location_like_samples")
+                        narrow_geo = {"country", "nation", "city", "town"} & column_tokens
+                        if "location" in _tokens(req) and narrow_geo and not (_tokens(question) & narrow_geo):
+                            score -= 0.35
+                            evidence.append("generic_location_penalized_narrow_geo_column")
                     if req_tokens & {"aircraft", "plane", "airplane", "flight", "model", "fleet"}:
                         if any(re.search(r"[A-Za-z].*\d|\d.*[A-Za-z]", sample) for sample in samples[:5]):
                             score += 0.12
@@ -525,6 +669,8 @@ def _column_semantic_candidates(
                 if question_overlap:
                     best_req_score += min(0.2, 0.04 * len(question_overlap))
                     best_req_evidence.append("question_overlap=" + ",".join(sorted(question_overlap)[:6]))
+                if any("generic_location_penalized_narrow_geo_column" in item for item in best_req_evidence):
+                    best_req_score = min(best_req_score, 0.55)
                 confidence = round(max(0.0, min(1.0, best_req_score)), 3)
                 if confidence >= 0.75:
                     risk = "low"
@@ -815,6 +961,205 @@ def rank_datasources(
     return sorted(scores, key=lambda item: item["score"], reverse=True)
 
 
+def datasource_set_plan(
+    datasource_specs: Sequence[Dict[str, Any]],
+    *,
+    question: str,
+    required_columns: Sequence[str],
+    sample_values: int,
+    top_k: int = 2,
+) -> Dict[str, Any]:
+    ranked = rank_datasources(
+        datasource_specs,
+        question=question,
+        required_columns=required_columns,
+        sample_values=sample_values,
+    )
+    selected = ranked[: max(1, top_k)]
+    covered_requirements: List[str] = []
+    missing_requirements: List[str] = []
+    required_tokens = [_meaning_tokens(str(col)) for col in required_columns or []]
+    selected_text = " ".join(
+        [
+            str(item.get("name") or "")
+            + " "
+            + " ".join(str(reason) for reason in item.get("selected_reason") or [])
+            for item in selected
+        ]
+    )
+    selected_tokens = _meaning_tokens(selected_text)
+    for req, tokens in zip(required_columns or [], required_tokens):
+        if tokens & selected_tokens:
+            covered_requirements.append(str(req))
+        else:
+            missing_requirements.append(str(req))
+    join_candidates = [cand for item in selected for cand in (item.get("join_candidates") or [])]
+    predicate_covered = any(
+        "predicate_hits=" in str(reason)
+        for item in selected
+        for reason in (item.get("selected_reason") or [])
+    )
+    risk = "low"
+    if missing_requirements:
+        risk = "medium"
+    if len(selected) > 1 and not join_candidates:
+        risk = "high"
+    return {
+        "selected_datasource_set": [
+            {
+                "name": item.get("name"),
+                "score": item.get("score"),
+                "likely_role": item.get("likely_role"),
+                "selected_reason": item.get("selected_reason"),
+                "risk": item.get("risk"),
+            }
+            for item in selected
+        ],
+        "covered_requirements": covered_requirements,
+        "missing_requirements": missing_requirements,
+        "predicate_covered": predicate_covered,
+        "join_candidates": join_candidates[:8],
+        "join_path_risk": risk,
+        "fairness_note": "Datasource set planning uses only question/schema/sample evidence.",
+    }
+
+
+def validate_query_plan_payload(
+    *,
+    sql: str,
+    question: str,
+    required_columns: Sequence[str],
+    datasource_specs: Sequence[Dict[str, Any]],
+    table_profiles: Sequence[Dict[str, Any]],
+    output_candidates: Sequence[Dict[str, Any]],
+    predicate_candidates: Sequence[Dict[str, Any]],
+    datasource_plan: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    base_validation = validate_candidate_sql(
+        {
+            "question": question,
+            "candidate_sql": sql,
+            "datasource_specs": list(datasource_specs),
+        }
+    )
+    blocking: List[str] = []
+    warnings: List[str] = []
+    evidence: Dict[str, Any] = {}
+    if not base_validation.get("valid"):
+        blocking.append(str(base_validation.get("error") or base_validation.get("error_type") or "invalid_sql"))
+
+    aliases = _sql_aliases(sql)
+    alias_columns = _select_alias_columns(sql)
+    required_norm = {str(col).strip().lower() for col in required_columns or [] if str(col).strip()}
+    missing_aliases = sorted(required_norm - aliases)
+    if missing_aliases:
+        blocking.append("missing_required_aliases=" + ",".join(missing_aliases))
+    evidence["aliases"] = sorted(aliases)
+
+    known = _known_columns(table_profiles)
+    identifiers = [col for col in _sql_identifiers(sql) if col.lower() in known]
+    evidence["referenced_columns"] = identifiers[:40]
+    high_output = _candidate_columns(output_candidates, min_confidence=0.70)
+    high_predicates = _candidate_columns(predicate_candidates, min_confidence=0.72)
+    question_tokens = _meaning_tokens(question)
+
+    weak_output_columns: List[str] = []
+    output_by_required: Dict[str, set[str]] = {}
+    for row in output_candidates:
+        required = str(row.get("matched_required_column") or row.get("required_column") or "").strip().lower()
+        column = str(row.get("physical_column") or "").strip().lower()
+        try:
+            confidence = float(row.get("confidence") or 0)
+        except Exception:
+            confidence = 0.0
+        if required and column and confidence >= 0.70:
+            output_by_required.setdefault(required, set()).add(column)
+    for alias in required_norm:
+        physical = alias_columns.get(alias)
+        if not physical:
+            continue
+        alias_candidates = output_by_required.get(alias, set())
+        if not alias_candidates:
+            continue
+        if physical.lower() in alias_candidates or physical.lower() in high_output:
+            continue
+        if "id" in alias or "code" in alias:
+            continue
+        weak_output_columns.append(f"{alias}->{physical}")
+    if weak_output_columns:
+        blocking.append("weak_required_output_evidence=" + ",".join(weak_output_columns[:6]))
+
+    risky_natural: List[str] = []
+    for column in identifiers:
+        col_l = column.lower()
+        if _dirty_name_score(column) >= 2:
+            continue
+        info = known.get(col_l) or {}
+        samples = [str(v) for v in (info.get("sample_values") or [])]
+        col_tokens = _meaning_tokens(column)
+        sample_tokens = _meaning_tokens(" ".join(samples))
+        has_candidate_support = col_l in high_output or col_l in high_predicates
+        has_question_support = bool((col_tokens | sample_tokens) & question_tokens)
+        if _is_key_like(column) and required_norm and not any("id" in req or "code" in req for req in required_norm):
+            warnings.append(f"key_like_output_or_join_column={column}")
+        if not has_candidate_support and not has_question_support and re.search(r"[A-Za-z]{3,}", column):
+            risky_natural.append(column)
+    if risky_natural:
+        blocking.append("weak_evidence_natural_columns=" + ",".join(sorted(set(risky_natural))[:6]))
+
+    join_pairs = _sql_join_pairs(sql)
+    weak_joins: List[str] = []
+    mixed_natural_dirty_joins: List[str] = []
+    for left, right in join_pairs:
+        left_dirty = _dirty_name_score(left)
+        right_dirty = _dirty_name_score(right)
+        token_overlap = _meaning_tokens(left) & _meaning_tokens(right)
+        if left_dirty == 0 and right_dirty == 0 and not token_overlap:
+            weak_joins.append(f"{left}={right}")
+        if (left_dirty >= 2 > right_dirty or right_dirty >= 2 > left_dirty) and (
+            _is_key_like(left) or _is_key_like(right)
+        ):
+            mixed_natural_dirty_joins.append(f"{left}={right}")
+    if weak_joins:
+        blocking.append("weak_join_evidence=" + ",".join(weak_joins[:4]))
+    if mixed_natural_dirty_joins:
+        blocking.append("mixed_natural_dirty_join=" + ",".join(mixed_natural_dirty_joins[:4]))
+    evidence["join_pairs"] = [f"{left}={right}" for left, right in join_pairs]
+
+    if datasource_plan:
+        evidence["datasource_plan"] = {
+            "join_path_risk": datasource_plan.get("join_path_risk"),
+            "missing_requirements": datasource_plan.get("missing_requirements"),
+            "selected_datasource_set": datasource_plan.get("selected_datasource_set"),
+        }
+        if datasource_plan.get("join_path_risk") == "high":
+            warnings.append("datasource_set_has_high_join_path_risk")
+
+    risk_level = "low"
+    if warnings:
+        risk_level = "medium"
+    if blocking:
+        risk_level = "high"
+    suggested = "SQL plan looks executable."
+    if blocking:
+        suggested = (
+            "Revise SQL before execution: use required aliases exactly, prefer dirty physical columns "
+            "with stronger sample/join evidence, and avoid weak natural-name substitutions."
+        )
+    elif warnings:
+        suggested = "SQL can be executed, but verify key/id columns and join granularity."
+    return {
+        "valid": not blocking,
+        "risk_level": risk_level,
+        "blocking_issues": blocking,
+        "warnings": warnings,
+        "suggested_fix": suggested,
+        "evidence_summary": evidence,
+        "base_validation": base_validation,
+        "fairness_note": "Plan validation uses only SQL text, question, required columns, schema/profile, and deterministic candidates.",
+    }
+
+
 @dataclass
 class CoreToolContext:
     question: str
@@ -991,6 +1336,63 @@ class CoreToolContext:
         }
         payload["semantic_judge"] = self._semantic_judge(payload)
         return payload
+
+    def query_plan_hints_payload(self) -> Dict[str, Any]:
+        output_candidates = infer_column_semantics(
+            self.datasource_specs,
+            question=self.question,
+            required_columns=self.required_columns,
+            sample_values=self.sample_values,
+        )
+        predicate_candidates = _predicate_candidates(
+            self.datasource_specs,
+            question=self.question,
+            sample_values=self.sample_values,
+        )
+        predicate_requirements = _extract_predicate_requirements(self.question)
+        datasource_plan = datasource_set_plan(
+            self.datasource_specs,
+            question=self.question,
+            required_columns=self.required_columns,
+            sample_values=self.sample_values,
+            top_k=2,
+        )
+        return {
+            "output_candidates": output_candidates,
+            "predicate_requirements": predicate_requirements,
+            "predicate_candidates": predicate_candidates,
+            "datasource_plan": datasource_plan,
+            "usage_instruction": (
+                "Draft SQL, then call validate_query_plan before execute_sql. "
+                "Do not execute high-risk plans; revise once using suggested_fix."
+            ),
+            "fairness_note": (
+                "Hints use only question, required columns, physical schema/profile, sample values, "
+                "and deterministic join/value evidence."
+            ),
+        }
+
+    def datasource_set_plan_payload(self) -> Dict[str, Any]:
+        return datasource_set_plan(
+            self.datasource_specs,
+            question=self.question,
+            required_columns=self.required_columns,
+            sample_values=self.sample_values,
+            top_k=2,
+        )
+
+    def validate_query_plan(self, sql: str) -> Dict[str, Any]:
+        hints = self.query_plan_hints_payload()
+        return validate_query_plan_payload(
+            sql=sql,
+            question=self.question,
+            required_columns=self.required_columns,
+            datasource_specs=self.datasource_specs,
+            table_profiles=list(self.schema_context.get("tables", []) or []),
+            output_candidates=list(hints.get("output_candidates") or []),
+            predicate_candidates=list(hints.get("predicate_candidates") or []),
+            datasource_plan=hints.get("datasource_plan") if isinstance(hints.get("datasource_plan"), dict) else None,
+        )
 
     def _semantic_judge(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         mode = (self.semantic_judge_mode or "off").strip().lower()
@@ -1224,6 +1626,12 @@ def build_core_mcp_server(ctx: CoreToolContext, tool_names: Optional[set[str]] =
         response = _ok(ctx.query_semantics_payload())
         return ctx.record_tool_call("infer_query_semantics", args, response)
 
+    @tool("infer_query_plan_hints", "Return compact output, predicate, and datasource-set hints for SQL plan validation.", {})
+    async def infer_query_plan_hints(args: Dict[str, Any]) -> Dict[str, Any]:
+        _ = args
+        response = _ok(ctx.query_plan_hints_payload())
+        return ctx.record_tool_call("infer_query_plan_hints", args, response)
+
     @tool("rank_datasources", "Rank datasources using only fair schema/sample information.", {})
     async def rank_datasources_tool(args: Dict[str, Any]) -> Dict[str, Any]:
         _ = args
@@ -1239,6 +1647,12 @@ def build_core_mcp_server(ctx: CoreToolContext, tool_names: Optional[set[str]] =
         )
         return ctx.record_tool_call("rank_datasources", args, response)
 
+    @tool("plan_datasource_set", "Choose a datasource set using output, predicate, join, and sample coverage.", {})
+    async def plan_datasource_set(args: Dict[str, Any]) -> Dict[str, Any]:
+        _ = args
+        response = _ok(ctx.datasource_set_plan_payload())
+        return ctx.record_tool_call("plan_datasource_set", args, response)
+
     @tool("suggest_join_hints", "Return deterministic join hints inferred from column names and value overlap.", {})
     async def suggest_join_hints(args: Dict[str, Any]) -> Dict[str, Any]:
         _ = args
@@ -1250,6 +1664,12 @@ def build_core_mcp_server(ctx: CoreToolContext, tool_names: Optional[set[str]] =
         sql = str(args.get("sql", "") or "")
         response = _ok(validate_candidate_sql(ctx.state_for_sql(sql)))
         return ctx.record_tool_call("validate_sql", args, response)
+
+    @tool("validate_query_plan", "Validate SELECT aliases, physical columns, predicates, and joins before execution.", {"sql": str})
+    async def validate_query_plan(args: Dict[str, Any]) -> Dict[str, Any]:
+        sql = str(args.get("sql", "") or "")
+        response = _ok(ctx.validate_query_plan(sql))
+        return ctx.record_tool_call("validate_query_plan", args, response)
 
     @tool("execute_sql", "Validate and execute read-only SQL against the datasources.", {"sql": str})
     async def execute_sql(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -1267,9 +1687,12 @@ def build_core_mcp_server(ctx: CoreToolContext, tool_names: Optional[set[str]] =
         ("get_schema_context", get_schema_context),
         ("infer_column_semantics", infer_column_semantics_tool),
         ("infer_query_semantics", infer_query_semantics_tool),
+        ("infer_query_plan_hints", infer_query_plan_hints),
         ("rank_datasources", rank_datasources_tool),
+        ("plan_datasource_set", plan_datasource_set),
         ("suggest_join_hints", suggest_join_hints),
         ("validate_sql", validate_sql),
+        ("validate_query_plan", validate_query_plan),
         ("execute_sql", execute_sql),
         ("diagnose_sql_result", diagnose_sql_result),
     ]

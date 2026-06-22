@@ -1,5 +1,6 @@
 __pycache__/
 *.py[cod]
 HDRBench-Exp-Results/
+data/hdrbench_full150_v1/
 *.tmp
 *_claude_settings.local.json

@@ -64,8 +64,8 @@ python -m compileall extraction
 
 ```powershell
 python -m extraction.bench.run_hdrbench `
-  --bench-root ..\Dataflow-Table\hdrbench_full150_v1 `
-  --settings ..\Dataflow-Table\bench\_claude_settings.json `
+  --bench-root data\hdrbench_full150_v1 `
+  --settings _claude_settings.local.json `
   --model gpt-4.1 `
   --limit 25 `
   --run-name gpt41_sdk_probe
@@ -77,7 +77,7 @@ python -m extraction.bench.run_hdrbench `
 python -m extraction.bench.run_hdrbench `
   --backend claude `
   --claude-openai-proxy `
-  --bench-root ..\Dataflow-Table\hdrbench_full150_v1 `
+  --bench-root data\hdrbench_full150_v1 `
   --model claude-sonnet-4-5 `
   --limit 5 `
   --run-name gpt41_claude_proxy_probe_5x4
@@ -88,7 +88,7 @@ python -m extraction.bench.run_hdrbench `
 ```powershell
 python -m extraction.bench.run_hdrbench `
   --backend openai `
-  --bench-root ..\Dataflow-Table\hdrbench_full150_v1 `
+  --bench-root data\hdrbench_full150_v1 `
   --model gpt-4.1 `
   --limit 25 `
   --run-name gpt41_openai_probe_25x4
@@ -99,15 +99,15 @@ python -m extraction.bench.run_hdrbench `
 ```powershell
 python -m extraction.bench.cost_report `
   --run-dir HDRBench-Exp-Results\extraction_sdk\gpt41_sdk_probe `
-  --out docs\hdrbench_gpt41_sdk_probe_report.json
+  --out docs\experiment_results\hdrbench_gpt41_sdk_probe_report.json
 ```
 
 如果 probe 的 token 字段有效且成本可控，再跑满 100 cases x 4 levels：
 
 ```powershell
 python -m extraction.bench.run_hdrbench `
-  --bench-root ..\Dataflow-Table\hdrbench_full150_v1 `
-  --settings ..\Dataflow-Table\bench\_claude_settings.json `
+  --bench-root data\hdrbench_full150_v1 `
+  --settings _claude_settings.local.json `
   --model gpt-4.1 `
   --limit 100 `
   --run-name gpt41_sdk_full

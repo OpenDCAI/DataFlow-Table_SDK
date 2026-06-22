@@ -149,6 +149,8 @@ $9.954300 / 100 * 400 = $39.82
 | --- | --- | ---: | ---: | ---: | ---: |
 | `gpt41_claude_proxy_fair_predicate_combined_5x4` | predicate deterministic | 20 | 11 | 19 | $2.522156 |
 | `gpt41_claude_proxy_fair_predicate_judge_5x4` | predicate + LLM judge | 20 | 11 | 19 | $2.448988 |
+| `gpt41_claude_proxy_fair_predicate_combined_25x4_*` | predicate deterministic | 100 | 44 | 95 | $12.667254 |
+| `gpt41_claude_proxy_fair_plancheck_fastpath_5x4` | plancheck fast path | 20 | 12 | 19 | $2.510438 |
 
 LLM judge 调用统计：
 
@@ -158,7 +160,46 @@ LLM judge 调用统计：
 | judge errors | 0 |
 | extra cost | $0.036992 |
 
-结论：LLM judge 确实成功调用，但没有带来 exact match 提升。当前问题不是“能不能生成候选”，而是 agent 仍可能选择错误 predicate column 或不完整 join path。
+最新 predicate combined 25x4 按 level 分开跑出，结果如下：
+
+| Level | Tasks | Exact | Success | Cost |
+| --- | ---: | ---: | ---: | ---: |
+| l0 | 25 | 20 | 25 | $2.211568 |
+| l1 | 25 | 18 | 25 | $2.213816 |
+| l2 | 25 | 5 | 21 | $4.172960 |
+| l3 | 25 | 1 | 24 | $4.068910 |
+
+结论：LLM judge 确实成功调用，但没有带来 exact match 提升。predicate combined 补跑到 25x4 后也没有超过 core-tools fair baseline：`44/100` vs `47/100`，且成本更高：`$12.667254` vs `$9.954300`。随后尝试的 plancheck 系列 5x4 也只持平 baseline，且成本更高。当前问题不是“能不能生成候选/风险提示”，而是 agent 没有稳定把这些工具证据转化成更高 exact。
+
+### 4.6 旧 Core/LangGraph 25x4 对比
+
+为回应“SDK 版是否真的优于旧 core”的问题，本轮补跑了旧仓库传统 Core/LangGraph pipeline 的 `gpt-4.1 25x4`。该实验使用旧仓库 `Dataflow-Table` 的 `bench/test_two_strategies.py`，关闭 fallback 和 SQL cache，模型走同一个 gpt-4.1 网关。
+
+旧 Core 25x4 汇总：
+
+| System | Tasks | Exact | Success | Input tokens | Output tokens | Cost |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Old Core/LangGraph + gpt-4.1 | 100 | 29 | 92 | 329,770 | 7,899 | $0.722732 |
+| SDK core-tools fair + gpt-4.1 proxy | 100 | 47 | 97 | 4,927,334 | 12,454 | $9.954300 |
+| SDK predicate combined fair + gpt-4.1 proxy | 100 | 44 | 95 | 6,280,695 | 13,233 | $12.667254 |
+
+旧 Core 25x4 分 level：
+
+| Level | Tasks | Exact | Success | Cost | 主要问题 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| l0 | 25 | 15 | 25 | $0.086826 | aliases/required columns 对齐仍有错误 |
+| l1 | 25 | 11 | 25 | $0.088528 | required columns 与部分 join/aggregation 错误 |
+| l2 | 25 | 3 | 25 | $0.101000 | dirty-column mapping 很弱 |
+| l3 | 25 | 0 | 17 | $0.446378 | full datasource 干扰下几乎无法完成，empty result 较多 |
+
+旧 Core 5x4 cost probe 历史小样本参考：
+
+| Run | Tasks | Exact | Success | Cost |
+| --- | ---: | ---: | ---: | ---: |
+| Old Core/LangGraph + gpt-4.1 5x4 | 20 | 8 | 17 | $0.159742 |
+| SDK core-tools fair + gpt-4.1 proxy 5x4 | 20 | 12 | 20 | $2.185388 |
+
+结论：旧 Core 的固定 pipeline 非常省 token，25x4 成本只有 `$0.722732`；但准确率只有 `29/100`，l2/l3 明显不足。SDK core-tools fair 的 25x4 准确率提升到 `47/100`，说明 Claude SDK 自主编排 + migrated core tools 有实际收益；代价是 Claude SDK/proxy/tool protocol 带来大量重复 input tokens，成本约为旧 Core 的 13.8 倍。最新版 predicate combined 没有进一步提升，25x4 为 `44/100`，且成本升至 `$12.667254`。
 
 ## 5. 当前瓶颈
 
@@ -186,6 +227,9 @@ l3 是最大瓶颈：
 ## 6. 当前结论
 
 - 默认 fair 主线目前最可靠结果仍是 `gpt41_claude_proxy_coretools_fair_25x4`：`47/100`，成本 `$9.954300`。
+- 与旧 Core/LangGraph 25x4 相比，SDK 准确率更高：`47/100` vs `29/100`；但成本也显著更高：`$9.954300` vs `$0.722732`。
+- 最新 predicate combined 25x4 为 `44/100`，成本 `$12.667254`，低于默认主线且更贵，因此不建议作为默认 fair 主线。
+- 最新 plancheck 系列 5x4 没有超过 baseline，最好结果为 `12/20`，但成本仍高于 baseline，因此也不建议作为默认 fair 主线。
 - assisted column hints 可以把 25x4 提到 `57/100`，说明语义信息有明显价值，但该结果不能作为 fair 主结果。
 - predicate semantics 和 LLM judge 本轮没有通过 5x4 gate，不建议升级为默认主线。
 - 当前不建议跑 400-task full run；按 fair 25x4 外推约 `$39.82`，但 l2/l3 准确率仍需提升后再跑更合理。
