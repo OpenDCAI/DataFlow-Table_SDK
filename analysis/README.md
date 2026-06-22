@@ -227,6 +227,16 @@ python -m analysis.bench.merge_results \
 
 ## 4. 输出格式
 
+每个 flag 在 `--results-root/<flag>/` 下落盘以下文件：
+
+| 文件 | 内容 | 何时产出 |
+| --- | --- | --- |
+| `result.json` | 结构化洞察输出（schema 见下） | `analyze_folder` 默认产出 |
+| `transcript.json` | 全部 assistant 文本 + 工具调用记录 | `analyze_folder` 默认产出 |
+| `usage.json` | token / cost / duration / num_turns / repaired / parse_error | `analyze_folder` 默认产出 |
+| `report.md` | 面向人类阅读的 markdown 报告（含 KPI / TL;DR / 各章节 + 溯源 blockquote / 图表引用 / 引用索引） | 调用 `python -m analysis.reports.report_builder --savedir ...` 产出 |
+| `charts/*.png` + `*.json` | 图表 PNG + 同名 JSON（图表 ID / 标题 / 类型 / 数据来源 / caption / 原始数据切片） | 主控 agent 触发 `plot_*` 工具时产出 |
+
 `result.json` 字段：
 
 ```jsonc
@@ -253,6 +263,8 @@ python -m analysis.bench.merge_results \
 }
 ```
 
+`report.md` 章节顺序：标题 + 🎯 分析目标 → KPI 行 → ✨ 核心结论（TL;DR）→ 📝 执行摘要 → 🔍 增长驱动 / 🌐 行业影响（可选）→ `Trend / Comparison / Extreme / Attribution` 四章（每条带溯源 blockquote）→ 🔁 跨数据源发现 / 🖼️ 图片证据 → ⚠️ 风险盲区 / 🚀 行动建议 → 📁 数据源汇总 → 🗂️ 输入清单 → ⚙️ 运行元信息 → 🔗 引用索引。
+
 强制约束：
 
 - 每条 insight 必须以 `Trend:` / `Comparison:` / `Extreme:` / `Attribution:` 之一开头。
@@ -275,8 +287,6 @@ python -m analysis.bench.merge_results \
 ### 5.2 SDK 改造后的评测结果
 
 改造为 Claude Code SDK 框架后在 DataCrossBench 上的端到端表现：
-
-![SDK 改造后 DataCrossBench 评测结果](./assets/sdk-eval-result.png)
 
 | 维度 | Easy | Hard | Avg |
 | --- | --- | --- | --- |
