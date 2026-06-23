@@ -1,0 +1,79 @@
+"""Unified file-based table loader for CSV, TSV, Excel, JSON, JSONL, and Parquet."""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from .path_utils import resolve_path
+
+logger = logging.getLogger(__name__)
+
+_TABULAR_SUFFIXES = {".csv", ".tsv", ".xlsx", ".xls", ".json", ".jsonl", ".ndjson", ".parquet"}
+
+
+def load_table(
+    path: str | Path,
+    sheet: str | None = None,
+    workspace_root: Path | str | None = None,
+) -> pd.DataFrame | None:
+    """Load a tabular file into a DataFrame.
+
+    Supports CSV, TSV, Excel (single sheet), JSON, JSONL/NDJSON, and Parquet.
+    Pass workspace_root to enable workspace:// alias resolution.
+    Returns None on any error rather than raising.
+    """
+    resolved = resolve_path(str(path), workspace_root=workspace_root)
+    if resolved is None:
+        logger.warning("load_table: path not found or not accessible: %s", path)
+        return None
+
+    suffix = resolved.suffix.lower()
+    try:
+        if suffix == ".csv":
+            return pd.read_csv(resolved)
+        if suffix == ".tsv":
+            return pd.read_csv(resolved, sep="\t")
+        if suffix in {".xlsx", ".xls"}:
+            return pd.read_excel(resolved, sheet_name=sheet or 0)
+        if suffix == ".json":
+            return _load_json(resolved)
+        if suffix in {".jsonl", ".ndjson"}:
+            return pd.read_json(resolved, lines=True)
+        if suffix == ".parquet":
+            return pd.read_parquet(resolved)
+    except Exception as exc:
+        logger.warning("load_table failed for %s: %s", path, exc)
+        return None
+
+    logger.warning("load_table: unsupported suffix %r for %s", suffix, path)
+    return None
+
+
+def _load_json(path: Path) -> pd.DataFrame | None:
+    try:
+        return pd.read_json(path)
+    except ValueError:
+        pass
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            payload: Any = json.load(fh)
+        if isinstance(payload, list):
+            return pd.json_normalize(payload)
+        if isinstance(payload, dict):
+            for v in payload.values():
+                if isinstance(v, list):
+                    return pd.json_normalize(v)
+            return pd.json_normalize([payload])
+    except Exception as exc:
+        logger.warning("load_table JSON fallback failed for %s: %s", path, exc)
+    return None
+
+
+def is_tabular(path: str | Path) -> bool:
+    """Return True if the file extension is a supported tabular format."""
+    return Path(path).suffix.lower() in _TABULAR_SUFFIXES

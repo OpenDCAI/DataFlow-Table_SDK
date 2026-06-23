@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "processing-sdk-cc"
+name = "dataflow-table-sdk"
 version = "0.1.0"
-description = "Standalone DataFlow Table processing route based on Claude Agent SDK"
+description = "DataFlow Table SDK: extraction, processing, and analysis routes based on Claude Agent SDK"
 requires-python = ">=3.10"
 dependencies = [
   "claude-agent-sdk",
@@ -14,8 +14,23 @@ dependencies = [
   "pandas",
   "pydantic>=2.0",
   "pyyaml",
+  "duckdb",
+  "matplotlib",
+  "seaborn",
+  "requests",
 ]
 
+[project.optional-dependencies]
+vision = ["openai"]
+dev = ["pytest"]
+
 [tool.setuptools.packages.find]
-where = ["."]
-include = ["processing_sdk_cc*"]
+where = ["src"]
+include = ["tableflow*"]
+
+[tool.setuptools.package-dir]
+"" = "src"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

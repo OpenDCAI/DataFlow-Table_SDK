@@ -1,19 +1,175 @@
-# DataFlow Table Processing Multi-Agent Claude SDK Route
+# DataFlow Table SDK
 
-This branch contains the standalone multi-agent Claude Agent SDK route for
-DataFlow Table processing tasks. It is organized as a framework-first project:
-entry, agents, tools, sandbox, hygiene, memory, finalizers, runtime, and bench
-wrappers are separated by responsibility.
+DataFlow Table SDK is a unified, Claude Agent SDK–based system for end-to-end
+table workflows. It combines three specialized routes behind one natural-language
+entry point:
 
-The core single-task runtime can run independently after installing this
-package. Full benchmark offline scoring still requires the corresponding
-benchmark data and evaluator code, because benchmark scoring is intentionally
-kept outside the runtime.
+- **extraction** — query structured data out of datasources (CSV / SQLite / Parquet) with SQL
+- **processing** — clean / reshape / transform tabular files by generating and executing Python
+- **analysis** — synthesize cross-source insights from heterogeneous data (CSV / Excel / JSON / SQLite / text / image)
 
-## What This Branch Is
+Each route is a self-contained pipeline with its own orchestrator agent,
+sub-agents, and tools, and can be used independently. A thin **router agent**
+sits on top: it reads the task, decides which routes to run and in what order,
+then chains them automatically.
 
-This branch is a processing-route implementation, not the historical
-LangGraph workflow. The route keeps the table-processing idea of "inspect real
+## System Architecture
+
+```text
+User task (natural language)
+  └─ DataFlowSystem  →  router agent
+       ├─ run_extraction  → ExtractionEntry      (single agent + SQL tools)
+       ├─ run_processing  → ProcessingClaudeSDKEntry (8 sub-agents + hygiene/sandbox/finalizers)
+       └─ run_analysis    → InsightEntry         (6-stage pipeline + 2 sub-agents)
+```
+
+The router holds no sub-agents of its own — each stage tool runs that route's
+full pipeline. Products flow automatically between stages (an extracted CSV
+feeds processing; a processed output folder feeds analysis).
+
+### Layout
+
+```text
+.
+├── src/
+│   └── tableflow/
+│       ├── core/         # shared data loading, profiling, path & config helpers
+│       ├── system/       # unified system layer (router agent + stage registry)
+│       ├── pipeline.py   # low-level chained API (manual stage sequencing, no agent)
+│       ├── extraction/   # SQL extraction route
+│       ├── processing/   # table processing route (public API + internal/ implementation)
+│       └── analysis/     # heterogeneous-data insight route
+├── tests/                # pytest suite (pure logic, no SDK/API needed)
+├── examples/             # runnable quickstart examples
+└── docs/                 # benchmarks and external docs
+```
+
+## Install
+
+Create a Python 3.10+ environment (conda or venv), then install in editable mode.
+All dependencies are declared in `pyproject.toml`.
+
+```bash
+git clone https://github.com/OpenDCAI/DataFlow-Table_SDK.git
+cd DataFlow-Table_SDK
+
+conda create -n tableflow python=3.11 -y && conda activate tableflow   # or use a venv
+
+pip install -e .          # runtime deps
+pip install -e ".[dev]"   # + pytest for running tests
+```
+
+## Configure
+
+Provide an Anthropic-compatible endpoint via environment variables:
+
+```bash
+export DF_API_URL="http://127.0.0.1:18080"
+export DF_API_KEY="<YOUR_API_KEY>"
+```
+
+Optionally, set the per-route model names:
+
+```bash
+export DF_PROCESSING_SDK_MODEL="claude-sonnet-4-6-thinking"
+export EXTRACTION_SDK_MODEL="claude-sonnet-4-6"
+export INSIGHT_SDK_MODEL="claude-sonnet-4-6"
+```
+
+Credential resolution order: `DF_API_KEY` → `ANTHROPIC_API_KEY` →
+`ANTHROPIC_AUTH_TOKEN`; base URL `DF_API_URL` → `ANTHROPIC_BASE_URL`. If you
+prefer a file, create a `config.py` at the repo root that sets these env vars —
+it is gitignored and loaded automatically on `import tableflow`.
+
+## Verify the install
+
+```bash
+pytest                              # pure-logic tests (no API key needed)
+python examples/smoke_all.py        # end-to-end self-check (needs a real key)
+```
+
+## Quickstart (unified system)
+
+```python
+from tableflow import DataFlowSystem
+
+system = DataFlowSystem()
+
+# The router decides which routes to run. Analysis-only here:
+result = system.run(
+    "Analyze the trends in this folder and summarize the key drivers.",
+    {"data_folder": "./examples/sales_folder"},
+)
+print(result["final_text"])
+
+# Full chain: extract → process → analyze
+result = system.run(
+    "Pull 2024 sales per customer from these CSVs, clean it, then tell me the trend.",
+    {
+        "question": "total sales per customer in 2024",
+        "datasource_specs": [
+            {"type": "csv", "connection_config": {"file_path": "orders.csv"}}
+        ],
+    },
+)
+```
+
+### Batch (parallel) tasks
+
+```python
+import asyncio
+from tableflow import DataFlowSystem
+
+system = DataFlowSystem()
+tasks = [
+    {"task": "Analyze folder A", "inputs": {"data_folder": "./a"}},
+    {"task": "Analyze folder B", "inputs": {"data_folder": "./b"}},
+]
+results = asyncio.run(system.run_batch(tasks, max_concurrency=4))
+```
+
+`run_batch` runs independent tasks concurrently with a semaphore cap; a failing
+task yields an error dict rather than aborting the batch.
+
+### Extending with a new stage
+
+Register a `StageSpec` — no router code changes needed:
+
+```python
+from tableflow import DataFlowSystem, default_registry, StageSpec
+
+async def my_runner(inputs, context):
+    ...
+    return {"success": True}
+
+registry = default_registry()
+registry.register(StageSpec(
+    name="export", description="Export results to a warehouse.",
+    runner=my_runner, produces="export", consumes="insights",
+))
+system = DataFlowSystem(registry=registry)
+```
+
+### Using a single route directly
+
+```python
+from tableflow.extraction import ExtractionEntry
+from tableflow.processing import ProcessingClaudeSDKEntry, ProcessingTask
+from tableflow.analysis import InsightEntry
+```
+
+---
+
+# Processing Route Reference
+
+The sections below document the table-processing route (`tableflow.processing`) in
+detail. The extraction and analysis routes are documented in
+[src/tableflow/extraction/README.md](src/tableflow/extraction/README.md) and
+[src/tableflow/analysis/README.md](src/tableflow/analysis/README.md).
+
+## What This Route Is
+
+This route keeps the table-processing idea of "inspect real
 files, write code, execute code, check artifacts, repair bounded failures", but
 the control path is driven by Claude Agent SDK:
 
@@ -34,35 +190,7 @@ public task + public input files
 The runtime does not read benchmark gold answers or evaluator feedback.
 Gold/evaluator output is used only after finalization for offline reporting.
 
-## Repository Layout
-
-```text
-.
-|-- README.md
-|-- pyproject.toml
-|-- requirements.txt
-|-- configs/
-|   `-- preservation/
-|       `-- dual_online_preservation_gate.json
-`-- processing_sdk_cc/
-    |-- processing_entry.py          # public task entry
-    |-- config.py                    # model/API/runtime config
-    |-- agents/                      # orchestrator and subagent wrappers
-    |-- prompts/                     # route prompt entry points
-    |-- tools/                       # public table/workbook MCP tools
-    |-- sandbox/                     # generated-code execution wrapper
-    |-- hygiene/                     # code sanitizer wrapper
-    |-- memory/                      # lesson replay and script replay wrappers
-    |-- finalizers/                  # CSV/workbook finalizer wrappers
-    |-- runtime/                     # end-to-end runner wrapper
-    |-- bench/                       # task and benchmark smoke CLIs
-    |-- docs/
-    |   |-- architecture.md
-    |   `-- accuracy_comparison.md
-    `-- internal/                    # implementation modules backing this route
-```
-
-`processing_sdk_cc` is the public package to import. `processing_sdk_cc/internal`
+`tableflow.processing` is the public package to import. `tableflow.processing.internal`
 contains the current implementation modules. This keeps the public framework
 compact while preserving the behavior used for the reported experiments.
 
@@ -149,42 +277,6 @@ Robustness modules are grouped by responsibility:
 Lesson replay is organized as reusable experience. It is not a task-id fallback
 and it does not inject expected answer values.
 
-## Install
-
-```bash
-git clone https://github.com/OpenDCAI/DataFlow-Table_SDK.git
-cd DataFlow-Table_SDK
-git checkout wsh/multi-agent-sdk-v1
-
-pip install -e .
-pip install -r requirements.txt
-```
-
-## Configure Model Endpoint
-
-Use an Anthropic-compatible endpoint. Supply private keys through environment
-variables rather than committed files.
-
-Windows PowerShell:
-
-```powershell
-$env:DF_API_URL = "http://127.0.0.1:18080/v1/messages"
-$env:DF_API_KEY = "<YOUR_LAB_API_KEY>"
-$env:DF_PROCESSING_SDK_MODEL = "claude-sonnet-4-6-thinking"
-$env:DF_PROCESSING_SDK_REPAIR_ROUNDS = "1"
-$env:DF_PROCESSING_SDK_MAX_TURNS = "24"
-```
-
-Linux/macOS:
-
-```bash
-export DF_API_URL="http://127.0.0.1:18080/v1/messages"
-export DF_API_KEY="<YOUR_LAB_API_KEY>"
-export DF_PROCESSING_SDK_MODEL="claude-sonnet-4-6-thinking"
-export DF_PROCESSING_SDK_REPAIR_ROUNDS=1
-export DF_PROCESSING_SDK_MAX_TURNS=24
-```
-
 ## Minimal Independent Quickstart
 
 This quickstart checks the standalone single-task runtime. It does not require
@@ -206,7 +298,7 @@ Read input.csv and write gt.csv containing only rows with score >= 5.
 Preserve columns name,score and sort by score descending.
 "@ | Set-Content -Encoding UTF8 examples/minimal/task.txt
 
-python -m processing_sdk_cc.bench.run_task `
+python -m tableflow.processing.bench.run_task `
   --task-file examples/minimal/task.txt `
   --input examples/minimal/input.csv `
   --output-dir runs/minimal `
@@ -249,7 +341,7 @@ scores cannot be reproduced from this repository alone.
 RITBench smoke:
 
 ```bash
-python -m processing_sdk_cc.bench.run_benchmark_smoke \
+python -m tableflow.processing.bench.run_benchmark_smoke \
   --dataset ritbench \
   --dataset-root path/to/RITBench_sample \
   --tasks T001 T002 T003 \
@@ -264,7 +356,7 @@ python -m processing_sdk_cc.bench.run_benchmark_smoke \
 SpreadsheetBench smoke:
 
 ```bash
-python -m processing_sdk_cc.bench.run_benchmark_smoke \
+python -m tableflow.processing.bench.run_benchmark_smoke \
   --dataset spreadsheetbench \
   --dataset-root path/to/SpreadsheetBench_verified_400_public \
   --tasks 10452 105-24 10747 \
@@ -299,7 +391,7 @@ Additional OOD-style real table smoke:
 | --- | ---: | ---: |
 | 10 self-built public real-table tasks | 10/10 = 100.00% | 6/10 = 60.00% |
 
-See [processing_sdk_cc/docs/accuracy_comparison.md](processing_sdk_cc/docs/accuracy_comparison.md)
+See [src/tableflow/processing/docs/accuracy_comparison.md](src/tableflow/processing/docs/accuracy_comparison.md)
 for the full comparison table and notes.
 
 ## Current Interpretation

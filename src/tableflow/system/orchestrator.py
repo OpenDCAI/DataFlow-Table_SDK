@@ -1,0 +1,136 @@
+"""The DataFlow router agent.
+
+A thin Claude SDK agent that decides which stages to run and calls them as
+coarse-grained MCP tools. It holds NO sub-agents of its own — each stage tool
+internally runs that module's full pipeline (which may use its own sub-agents).
+This sidesteps the SDK constraint that sub-agents cannot nest.
+
+claude_agent_sdk is imported lazily so the rest of the package imports without it.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from typing import Any
+
+from .prompts import build_router_system
+from .registry import StageRegistry
+from .stage_tools import build_stage_server
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class RouterArtifacts:
+    final_text: str = ""
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    usage: dict[str, Any] = field(default_factory=dict)
+    num_turns: int = 0
+    cost_usd: float = 0.0
+    error: str = ""
+
+
+def _load_sdk():
+    try:
+        from claude_agent_sdk import ClaudeAgentOptions, query
+    except ImportError as exc:  # pragma: no cover - env dependent
+        raise RuntimeError(
+            "DataFlow router requires claude-agent-sdk. Install it before running."
+        ) from exc
+    return ClaudeAgentOptions, query
+
+
+def _allowed_tools(registry: StageRegistry) -> list[str]:
+    return [f"mcp__dataflow__run_{spec.name}" for spec in registry.all()]
+
+
+def _build_user_prompt(task: str, inputs: dict[str, Any]) -> str:
+    import json
+
+    return (
+        f"User task:\n{task}\n\n"
+        f"Provided inputs (JSON):\n{json.dumps(inputs, ensure_ascii=False, default=str)}\n\n"
+        "Decide which stages to run and call them. When done, summarize the result."
+    )
+
+
+async def run_router(
+    task: str,
+    inputs: dict[str, Any],
+    registry: StageRegistry,
+    context: dict[str, Any],
+    *,
+    model_name: str = "claude-sonnet-4-6",
+    permission_mode: str = "bypassPermissions",
+    max_turns: int = 20,
+) -> dict[str, Any]:
+    """Drive the router agent over one task. Returns a result dict.
+
+    context is the run-scoped shared store; stage products and full results
+    accumulate in it (context["results"][stage]).
+    """
+    ClaudeAgentOptions, query = _load_sdk()
+
+    server = build_stage_server(registry, context)
+    options = ClaudeAgentOptions(
+        system_prompt=build_router_system(registry),
+        model=model_name,
+        mcp_servers={"dataflow": server},
+        allowed_tools=_allowed_tools(registry),
+        permission_mode=permission_mode,
+        max_turns=max_turns,
+        setting_sources=[],
+    )
+
+    artifacts = RouterArtifacts()
+    prompt = _build_user_prompt(task, inputs)
+
+    try:
+        async for message in query(prompt=prompt, options=options):
+            _capture(message, artifacts)
+    except Exception as exc:  # pragma: no cover - runtime/SDK dependent
+        artifacts.error = str(exc)
+        logger.warning("router run failed: %s", exc)
+
+    return {
+        "task": task,
+        "final_text": artifacts.final_text,
+        "stage_results": context.get("results", {}),
+        "products": {
+            k: context[k]
+            for k in ("extracted_csv", "processed_folder")
+            if k in context
+        },
+        "tool_calls": artifacts.tool_calls,
+        "usage": artifacts.usage,
+        "num_turns": artifacts.num_turns,
+        "cost_usd": artifacts.cost_usd,
+        "error": artifacts.error,
+    }
+
+
+def _capture(message: Any, artifacts: RouterArtifacts) -> None:
+    """Pull text, tool calls, and usage out of a streamed SDK message."""
+    content = getattr(message, "content", None)
+    if isinstance(content, list):
+        for block in content:
+            text = getattr(block, "text", None)
+            if isinstance(text, str) and text.strip():
+                artifacts.final_text = text
+            name = getattr(block, "name", None)
+            if name:
+                artifacts.tool_calls.append(
+                    {"name": name, "input": getattr(block, "input", None)}
+                )
+
+    usage = getattr(message, "usage", None)
+    if isinstance(usage, dict) and usage:
+        artifacts.usage = usage
+    for attr in ("total_cost_usd", "num_turns"):
+        value = getattr(message, attr, None)
+        if value is not None:
+            if attr == "total_cost_usd":
+                artifacts.cost_usd = float(value)
+            else:
+                artifacts.num_turns = int(value)
