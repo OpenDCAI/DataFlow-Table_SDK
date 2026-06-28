@@ -6,12 +6,14 @@ import json
 import re
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 import pandas as pd
 import requests
 from claude_agent_sdk import create_sdk_mcp_server, tool
 
+from tableflow.extraction.config import IMAGE_EXTS
 from tableflow.extraction.core.error_utils import classify_error
 from tableflow.extraction.core.native_engine import load_native_tables
 from tableflow.extraction.core.planning import analyze_question
@@ -20,6 +22,12 @@ from tableflow.extraction.core.routing import route_query
 from tableflow.extraction.core.schema import build_schema_context
 from tableflow.extraction.core.tooling import execute_sql_payload
 from tableflow.extraction.core.validation import validate_candidate_sql
+from tableflow.extraction.tools.vision import (
+    VISION_MODEL,
+    describe_image as _describe_image,
+    extract_image_table_markdown as _extract_image_table,
+    image_metadata as _image_metadata,
+)
 
 
 def _ok(payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -175,10 +183,52 @@ def _semantic_hints(spec: Dict[str, Any]) -> List[Dict[str, str]]:
     return cleaned
 
 
+def _is_image_spec(spec: Dict[str, Any]) -> bool:
+    """Return True when a datasource spec refers to an image file."""
+    if str(spec.get("type", "")).lower() == "image":
+        return True
+    connection_config = spec.get("connection_config") or {}
+    file_path = str(connection_config.get("file_path") or "")
+    return bool(file_path) and Path(file_path).suffix.lower() in IMAGE_EXTS
+
+
+def _image_spec_path(spec: Dict[str, Any]) -> str:
+    connection_config = spec.get("connection_config") or {}
+    return str(connection_config.get("file_path") or connection_config.get("path") or "")
+
+
+def _safe_path(path: str) -> Optional[Path]:
+    """Resolve a path and return it only when it exists on disk."""
+    try:
+        p = Path(path).expanduser()
+    except Exception:
+        return None
+    return p if p.exists() else None
+
+
 def _table_profiles(datasource_specs: Sequence[Dict[str, Any]], *, sample_values: int) -> List[Dict[str, Any]]:
     profiles: List[Dict[str, Any]] = []
     for spec in datasource_specs:
         name = _safe_name(str(spec.get("name") or spec.get("id") or "table"))
+        if _is_image_spec(spec):
+            image_path = _image_spec_path(spec)
+            row: Dict[str, Any] = {
+                "name": name,
+                "type": "image",
+                "path": image_path,
+                "note": (
+                    "Image datasource: not SQL-queryable directly. "
+                    "Call extract_image_table to convert it into a markdown table, "
+                    "or describe_image for a content summary."
+                ),
+            }
+            if image_path and _safe_path(image_path) is not None:
+                row["exists"] = True
+                row["extension"] = Path(image_path).suffix.lower()
+            else:
+                row["exists"] = False
+            profiles.append(row)
+            continue
         try:
             table_frames = load_native_tables([spec])
             table_name, df = next(iter(table_frames.items()))
@@ -1171,6 +1221,7 @@ class CoreToolContext:
     semantic_judge_api_base: Optional[str] = None
     semantic_judge_api_key: Optional[str] = None
     semantic_judge_model: str = "gpt-4.1"
+    vision_model: str = VISION_MODEL
 
     schema_context: Dict[str, Any] = field(init=False)
     sql_history: List[Dict[str, Any]] = field(default_factory=list, init=False)
@@ -1192,6 +1243,9 @@ class CoreToolContext:
             "Required columns are output aliases; use AS to match them exactly.",
             "Infer dirty column meaning from names, dtype, sample values, and join hints.",
             "If semantic_column_hints appear, they are assisted-ablation metadata.",
+            "Image datasources (type=image) are not SQL-queryable. To extract tabular "
+            "data from an image, call extract_image_table with its path; use describe_image "
+            "for a content summary when the image is a chart or figure.",
         ]
 
     def state_for_sql(self, sql: str = "") -> Dict[str, Any]:
@@ -1682,6 +1736,53 @@ def build_core_mcp_server(ctx: CoreToolContext, tool_names: Optional[set[str]] =
         response = _ok(ctx.diagnose())
         return ctx.record_tool_call("diagnose_sql_result", args, response)
 
+    @tool(
+        "describe_image",
+        "Describe an image (chart/figure/table) in Chinese using the configured vision model. "
+        "Use this to understand the content of an image datasource.",
+        {"path": str},
+    )
+    async def describe_image_tool(args: Dict[str, Any]) -> Dict[str, Any]:
+        path = str(args.get("path", "") or "")
+        resolved = _safe_path(path)
+        if resolved is None:
+            response = _err({"path": path, "error": "image not found"})
+        else:
+            desc = _describe_image(str(resolved), model=ctx.vision_model)
+            response = _ok({"path": str(resolved), "description": desc})
+        return ctx.record_tool_call("describe_image", args, response)
+
+    @tool(
+        "extract_image_table",
+        "Extract a tabular image into a GitHub-flavored markdown table. "
+        "Returns empty markdown when the image is not a table. "
+        "Use this to convert an image datasource into queryable tabular data.",
+        {"path": str},
+    )
+    async def extract_image_table_tool(args: Dict[str, Any]) -> Dict[str, Any]:
+        path = str(args.get("path", "") or "")
+        resolved = _safe_path(path)
+        if resolved is None:
+            response = _err({"path": path, "error": "image not found"})
+        else:
+            md = _extract_image_table(str(resolved), model=ctx.vision_model)
+            response = _ok({"path": str(resolved), "markdown": md})
+        return ctx.record_tool_call("extract_image_table", args, response)
+
+    @tool(
+        "image_metadata",
+        "Return basic image metadata (size in bytes, extension, dimensions if PIL is available).",
+        {"path": str},
+    )
+    async def image_metadata_tool(args: Dict[str, Any]) -> Dict[str, Any]:
+        path = str(args.get("path", "") or "")
+        resolved = _safe_path(path)
+        if resolved is None:
+            response = _err({"path": path, "error": "image not found"})
+        else:
+            response = _ok(_image_metadata(str(resolved)))
+        return ctx.record_tool_call("image_metadata", args, response)
+
     all_tools = [
         ("analyze_question", analyze_question_tool),
         ("get_schema_context", get_schema_context),
@@ -1695,10 +1796,13 @@ def build_core_mcp_server(ctx: CoreToolContext, tool_names: Optional[set[str]] =
         ("validate_query_plan", validate_query_plan),
         ("execute_sql", execute_sql),
         ("diagnose_sql_result", diagnose_sql_result),
+        ("describe_image", describe_image_tool),
+        ("extract_image_table", extract_image_table_tool),
+        ("image_metadata", image_metadata_tool),
     ]
     selected_tools = [tool_obj for name, tool_obj in all_tools if enabled(name)]
     return create_sdk_mcp_server(
         name="table_sql",
-        version="2.0.0",
+        version="2.1.0",
         tools=selected_tools,
     )

@@ -134,6 +134,7 @@ class ClaudeSQLAgent:
             semantic_judge_api_base=self.config.semantic_judge_api_base,
             semantic_judge_api_key=self.config.semantic_judge_api_key,
             semantic_judge_model=self.config.semantic_judge_model,
+            vision_model=self.config.vision_model,
         )
         sdk = _load_sdk_symbols()
         options = sdk["ClaudeAgentOptions"](**self._options(ctx, level=level))
@@ -311,6 +312,15 @@ class ClaudeSQLAgent:
                 ]
         if "mcp__table_sql__execute_sql" not in tools:
             tools.append("mcp__table_sql__execute_sql")
+        if self.config.enable_image_tools:
+            image_tools = [
+                "mcp__table_sql__describe_image",
+                "mcp__table_sql__extract_image_table",
+                "mcp__table_sql__image_metadata",
+            ]
+            for image_tool in image_tools:
+                if image_tool not in tools:
+                    tools.append(image_tool)
         if self.config.structured_output and "StructuredOutput" not in tools:
             tools.append("StructuredOutput")
         if not self.config.structured_output:
@@ -419,7 +429,11 @@ class ClaudeSQLAgent:
             "If execute_sql returns an error, make at most one targeted repair using the structured error_type. "
             "If execute_sql returns zero rows, call diagnose_sql_result when available, then make at most one justified repair. "
             "Repairs must be based on tool errors or diagnosis; do not blindly rewrite SQL. "
-            "The result data is collected by the runtime, so do not paste table rows in final_answer."
+            "The result data is collected by the runtime, so do not paste table rows in final_answer. "
+            "When image datasources are present (type=image), they cannot be queried with SQL. "
+            "Call extract_image_table on the image path to convert a tabular image into a markdown table, "
+            "then use that extracted data to answer the question. Call describe_image for chart/figure images "
+            "when you need a content summary. Do not attempt to write SQL against image datasources."
         )
 
     def _prompt(self, question: str, ctx: Optional[CoreToolContext] = None) -> str:

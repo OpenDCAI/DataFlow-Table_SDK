@@ -498,6 +498,34 @@ def _floats(value: Optional[str]) -> List[float]:
     return out
 
 
+def _series(value: Optional[str]) -> Dict[str, List[float]]:
+    """Parse multi-series input: 'label1:1,2,3;label2:4,5,6'."""
+    out: Dict[str, List[float]] = {}
+    if not value:
+        return out
+    for group in str(value).split(";"):
+        group = group.strip()
+        if not group or ":" not in group:
+            continue
+        label, _, raw = group.partition(":")
+        label = label.strip()
+        if not label:
+            continue
+        out[label] = _floats(raw)
+    return out
+
+
+def _matrix(value: Optional[str]) -> List[List[float]]:
+    """Parse a numeric matrix: rows separated by ';', values by ','."""
+    rows: List[List[float]] = []
+    if not value:
+        return rows
+    for row in str(value).split(";"):
+        if row.strip():
+            rows.append(_floats(row))
+    return rows
+
+
 @tool(
     "plot_line",
     "Render a line chart and persist PNG + JSON. x/y comma-separated values.",
@@ -592,10 +620,87 @@ async def plot_hist_tool(args: Dict[str, Any]) -> Dict[str, Any]:
     return _ok(json.dumps(rec.to_dict(), ensure_ascii=False))
 
 
+@tool(
+    "plot_heatmap",
+    "Render a heatmap (e.g. a correlation matrix). matrix: rows separated by ';', "
+    "values by ',' (e.g. '1,0.5;0.5,1'). row_labels/col_labels comma-separated.",
+    {"matrix": str, "row_labels": str, "col_labels": str, "title": str,
+     "sources": str, "caption": str},
+)
+async def plot_heatmap_tool(args: Dict[str, Any]) -> Dict[str, Any]:
+    matrix = _matrix(args.get("matrix"))
+    rows = _split(args.get("row_labels"))
+    cols = _split(args.get("col_labels"))
+    if not matrix:
+        return _err("matrix must be rows of comma-separated numbers, rows split by ';'")
+    if any(len(r) != len(matrix[0]) for r in matrix):
+        return _err("all matrix rows must have the same length")
+    if rows and len(rows) != len(matrix):
+        return _err("row_labels count must match the number of rows")
+    if cols and len(cols) != len(matrix[0]):
+        return _err("col_labels count must match the number of columns")
+    rec = render_heatmap(
+        matrix=matrix,
+        row_labels=rows or [str(i) for i in range(len(matrix))],
+        col_labels=cols or [str(i) for i in range(len(matrix[0]))],
+        title=args.get("title") or "Heatmap",
+        sources=_split(args.get("sources")), caption=args.get("caption") or "",
+    )
+    return _ok(json.dumps(rec.to_dict(), ensure_ascii=False))
+
+
+@tool(
+    "plot_grouped_bar",
+    "Render side-by-side grouped bars (before/after, A/B). categories comma-separated; "
+    "series as 'label1:1,2,3;label2:4,5,6' (each series same length as categories).",
+    {"categories": str, "series": str, "title": str, "xlabel": str,
+     "ylabel": str, "sources": str, "caption": str, "show_values": bool},
+)
+async def plot_grouped_bar_tool(args: Dict[str, Any]) -> Dict[str, Any]:
+    cats = _split(args.get("categories"))
+    series = _series(args.get("series"))
+    if not cats or not series:
+        return _err("categories and series are required (series: 'label:1,2;label2:3,4')")
+    if any(len(vals) != len(cats) for vals in series.values()):
+        return _err("each series must have the same length as categories")
+    rec = render_grouped_bar(
+        categories=cats, series=series, title=args.get("title") or "Grouped Bar",
+        xlabel=args.get("xlabel") or "", ylabel=args.get("ylabel") or "",
+        show_values=bool(args.get("show_values", True)),
+        sources=_split(args.get("sources")), caption=args.get("caption") or "",
+    )
+    return _ok(json.dumps(rec.to_dict(), ensure_ascii=False))
+
+
+@tool(
+    "plot_stacked_area",
+    "Render a stacked area chart for composition over time. x comma-separated; "
+    "series as 'label1:1,2,3;label2:4,5,6' (each series same length as x).",
+    {"x": str, "series": str, "title": str, "xlabel": str, "ylabel": str,
+     "sources": str, "caption": str},
+)
+async def plot_stacked_area_tool(args: Dict[str, Any]) -> Dict[str, Any]:
+    xs = _split(args.get("x"))
+    series = _series(args.get("series"))
+    if not xs or not series:
+        return _err("x and series are required (series: 'label:1,2;label2:3,4')")
+    if any(len(vals) != len(xs) for vals in series.values()):
+        return _err("each series must have the same length as x")
+    rec = render_stacked_area(
+        x=xs, series=series, title=args.get("title") or "Stacked Area",
+        xlabel=args.get("xlabel") or "", ylabel=args.get("ylabel") or "",
+        sources=_split(args.get("sources")), caption=args.get("caption") or "",
+    )
+    return _ok(json.dumps(rec.to_dict(), ensure_ascii=False))
+
+
 CHART_TOOLS = [
     plot_line_tool,
     plot_bar_tool,
     plot_pie_tool,
     plot_scatter_tool,
     plot_hist_tool,
+    plot_heatmap_tool,
+    plot_grouped_bar_tool,
+    plot_stacked_area_tool,
 ]
