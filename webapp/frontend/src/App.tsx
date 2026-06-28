@@ -1,0 +1,238 @@
+import { useEffect, useRef, useState } from "react";
+import type { ArtifactInfo, ChatMessage, FileInfo } from "./types";
+import * as api from "./api";
+import { FileUpload } from "./components/FileUpload";
+import { ChatPanel } from "./components/ChatPanel";
+
+let _counter = 0;
+const nextId = () => `m${Date.now()}_${_counter++}`;
+
+const LS_SID = "tf_session_id";
+const LS_MSGS = "tf_messages";
+const LS_FILES = "tf_files";
+const LS_ACTIVE = "tf_active_run"; // { runId, messageId } of an in-flight run
+
+function loadMessages(): ChatMessage[] {
+  try {
+    const raw = localStorage.getItem(LS_MSGS);
+    return raw ? (JSON.parse(raw) as ChatMessage[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadFiles(): FileInfo[] {
+  try {
+    const raw = localStorage.getItem(LS_FILES);
+    return raw ? (JSON.parse(raw) as FileInfo[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export default function App() {
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [files, setFiles] = useState<FileInfo[]>(loadFiles);
+  const [results, setResults] = useState<ArtifactInfo[]>([]);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [messages, setMessages] = useState<ChatMessage[]>(loadMessages);
+  const [busy, setBusy] = useState(false);
+  const [initError, setInitError] = useState<string | null>(null);
+  const cleanupRef = useRef<(() => void) | null>(null);
+  const activeRunRef = useRef<{ runId: string; sid: string } | null>(null);
+
+  function patchMessage(id: string, patch: Partial<ChatMessage>) {
+    setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, ...patch } : m)));
+  }
+
+  // Refresh the session-wide list of produced result files.
+  function refreshResults(sid: string) {
+    api.listArtifacts(sid).then(setResults).catch(() => undefined);
+  }
+
+  // Subscribe to a run's SSE stream, wiring events to the assistant message.
+  function subscribe(sid: string, runId: string, assistantId: string) {
+    setBusy(true);
+    activeRunRef.current = { runId, sid };
+    cleanupRef.current = api.streamRun(sid, runId, {
+      onProgress: (e) =>
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId ? { ...m, trace: [...(m.trace ?? []), e.line] } : m
+          )
+        ),
+      onResult: (e) =>
+        patchMessage(assistantId, { text: e.final_text, artifacts: e.artifacts }),
+      onError: (msg) => patchMessage(assistantId, { error: msg }),
+      onCancelled: () => patchMessage(assistantId, { cancelled: true }),
+      onDone: () => {
+        patchMessage(assistantId, { running: false });
+        setBusy(false);
+        activeRunRef.current = null;
+        localStorage.removeItem(LS_ACTIVE);
+        refreshResults(sid);
+      },
+    });
+  }
+
+  function handleCancel() {
+    const active = activeRunRef.current;
+    if (active) api.cancelRun(active.sid, active.runId);
+  }
+
+  // Restore or create session on mount; reconnect an in-flight run if present.
+  useEffect(() => {
+    async function init() {
+      const stored = localStorage.getItem(LS_SID);
+      if (stored && (await api.probeSession(stored))) {
+        setSessionId(stored);
+        refreshResults(stored);
+        // If a run was in flight before the refresh, reconnect to it.
+        const activeRaw = localStorage.getItem(LS_ACTIVE);
+        if (activeRaw) {
+          try {
+            const { runId, messageId } = JSON.parse(activeRaw);
+            const status = await api.runStatus(stored, runId);
+            if (status) {
+              // Mark the message running again and re-subscribe (the backend
+              // replays progress so far, then streams to completion).
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === messageId ? { ...m, running: !status.done } : m
+                )
+              );
+              subscribe(stored, runId, messageId);
+            } else {
+              localStorage.removeItem(LS_ACTIVE);
+            }
+          } catch {
+            localStorage.removeItem(LS_ACTIVE);
+          }
+        }
+        return;
+      }
+      try {
+        const s = await api.createSession();
+        localStorage.setItem(LS_SID, s.session_id);
+        localStorage.removeItem(LS_MSGS);
+        localStorage.removeItem(LS_FILES);
+        localStorage.removeItem(LS_ACTIVE);
+        setMessages([]);
+        setFiles([]);
+        setSessionId(s.session_id);
+      } catch (e) {
+        setInitError(e instanceof Error ? e.message : String(e));
+      }
+    }
+    init();
+    return () => cleanupRef.current?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Persist messages and files to localStorage whenever they change.
+  useEffect(() => {
+    localStorage.setItem(LS_MSGS, JSON.stringify(messages));
+  }, [messages]);
+
+  useEffect(() => {
+    localStorage.setItem(LS_FILES, JSON.stringify(files));
+  }, [files]);
+
+  function toggleFile(relPath: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(relPath)) next.delete(relPath);
+      else next.add(relPath);
+      return next;
+    });
+  }
+
+  function toggleAll(checked: boolean) {
+    setSelected(checked ? new Set(files.map((f) => f.rel_path)) : new Set());
+  }
+
+  async function handleSend(task: string) {
+    if (!sessionId) return;
+    const userMsg: ChatMessage = { id: nextId(), role: "user", text: task };
+    const assistantId = nextId();
+    const assistantMsg: ChatMessage = {
+      id: assistantId,
+      role: "assistant",
+      text: "",
+      trace: [],
+      running: true,
+    };
+    setMessages((prev) => [...prev, userMsg, assistantMsg]);
+    setBusy(true);
+
+    const filePaths = Array.from(selected);
+
+    try {
+      const runId = await api.startChat(sessionId, task, filePaths);
+      // Remember the in-flight run so a refresh can reconnect.
+      localStorage.setItem(LS_ACTIVE, JSON.stringify({ runId, messageId: assistantId }));
+      subscribe(sessionId, runId, assistantId);
+    } catch (e) {
+      patchMessage(assistantId, {
+        running: false,
+        error: e instanceof Error ? e.message : String(e),
+      });
+      setBusy(false);
+      localStorage.removeItem(LS_ACTIVE);
+    }
+  }
+
+  if (initError) {
+    return (
+      <div className="init-error">
+        无法连接后端：{initError}
+        <br />
+        请确认已启动 <code>uvicorn webapp.backend.main:app</code>。
+      </div>
+    );
+  }
+
+  if (!sessionId) {
+    return <div className="loading">正在初始化会话…</div>;
+  }
+
+  return (
+    <div className="app">
+      <header className="header">
+        <h1>TableFlow Chat</h1>
+      </header>
+      <div className="layout">
+        <aside className="sidebar">
+          <FileUpload
+            sessionId={sessionId}
+            files={files}
+            results={results}
+            selected={selected}
+            onToggle={toggleFile}
+            onToggleAll={toggleAll}
+            onDeleted={(relPath) => {
+              setFiles((prev) => prev.filter((f) => f.rel_path !== relPath));
+              setSelected((prev) => { const n = new Set(prev); n.delete(relPath); return n; });
+            }}
+            onUploaded={(saved) =>
+              setFiles((prev) => {
+                const byPath = new Map(prev.map((f) => [f.rel_path, f]));
+                saved.forEach((f) => byPath.set(f.rel_path, f));
+                return Array.from(byPath.values());
+              })
+            }
+          />
+        </aside>
+        <main className="main">
+          <ChatPanel
+            sessionId={sessionId}
+            messages={messages}
+            busy={busy}
+            onSend={handleSend}
+            onCancel={handleCancel}
+          />
+        </main>
+      </div>
+    </div>
+  );
+}

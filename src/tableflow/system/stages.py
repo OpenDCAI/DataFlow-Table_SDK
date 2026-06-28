@@ -7,8 +7,8 @@ gives each Entry its own event loop in a worker thread, avoiding the
 "event loop already running" clash with the router agent's loop, while reusing
 each module's full pipeline (sub-agents, hygiene, finalizers) unchanged.
 
-The two adapters (extraction→csv, processing→folder) mirror the logic already
-proven in dataflow_pipeline.py.
+The two adapters (extraction→csv, processing→folder) are the canonical
+implementations used by the system router.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 
 # ----------------------------------------------------------------------
-# Adapters between stages (shared with dataflow_pipeline.py semantics)
+# Adapters between stages
 # ----------------------------------------------------------------------
 
 def extraction_result_to_csv(extraction_result: dict[str, Any], out_dir: Path) -> Path:
@@ -67,11 +67,18 @@ async def run_extraction_stage(
     work_dir = Path(context.get("work_dir", "./dataflow_runs"))
     model = inputs.get("model_name", context.get("model_name", "claude-sonnet-4-6"))
 
+    question = inputs.get("question") or inputs.get("task") or inputs.get("query")
+    if not question:
+        raise ValueError("extraction stage needs a 'question' to query the datasources")
+    datasource_specs = inputs.get("datasource_specs")
+    if not datasource_specs:
+        raise ValueError("extraction stage needs 'datasource_specs'")
+
     def _call() -> dict[str, Any]:
         entry = ExtractionEntry(model_name=model, base_savedir=str(work_dir / "extraction"))
         return entry.extract(
-            question=inputs["question"],
-            datasource_specs=inputs["datasource_specs"],
+            question=question,
+            datasource_specs=datasource_specs,
             required_columns=inputs.get("required_columns"),
         )
 
@@ -109,10 +116,20 @@ async def run_processing_stage(
     output_dir = work_dir / "processing" / run_id
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    # Accept common aliases the router may use for the objective.
+    objective = (
+        inputs.get("task_objective")
+        or inputs.get("task")
+        or inputs.get("objective")
+        or inputs.get("instruction")
+    )
+    if not objective:
+        raise ValueError("processing stage needs a 'task_objective' describing the transformation")
+
     def _call() -> dict[str, Any]:
         task = ProcessingTask(
             task_id=run_id,
-            task_objective=inputs["task_objective"],
+            task_objective=objective,
             input_paths=[Path(p) for p in input_paths],
             output_dir=output_dir,
         )

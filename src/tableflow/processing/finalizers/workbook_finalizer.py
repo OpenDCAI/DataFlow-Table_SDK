@@ -1,5 +1,3 @@
-"""Workbook finalizer for SpreadsheetBench-style outputs."""
+from __future__ import annotations
 
-from tableflow.processing.internal.runtime.workbook_public_finalizer import finalize_public_workbook_output
-
-__all__ = ["finalize_public_workbook_output"]
+from tableflow.processing.finalizers.workbook import *  # noqa: F401,F403

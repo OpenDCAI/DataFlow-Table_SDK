@@ -61,6 +61,15 @@ sub-agents. Never invent data; never read files outside the provided folder.
      Attribution. Each insight MUST start with one of those four prefixes
      followed by ': '. Write the executive summary in Chinese (1-2 sentences).
 
+FAST PATH (single source): if PROFILE finds only ONE tabular/sqlite data
+source and no background text or images, the cross-source stages add no value.
+In that case:
+   - Run PROFILE and EXPLORATION (one datasource sub-agent) as usual.
+   - SKIP BG-CROSS and NUM-CROSS entirely (there is nothing to cross).
+   - Go straight to VIEW-CROSS to synthesize the final insights from that one
+     source. Leave `cross_findings` and `image_findings` empty.
+This avoids spending turns on cross-source analysis that cannot apply.
+
 OUTPUT CONTRACT (read carefully):
 - Your final assistant message MUST contain exactly one fenced JSON code block
   using triple backticks and the `json` language tag.

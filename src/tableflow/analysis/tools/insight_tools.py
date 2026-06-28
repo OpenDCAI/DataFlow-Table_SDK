@@ -46,6 +46,15 @@ def _err(text: str) -> Dict[str, Any]:
     return {"content": [{"type": "text", "text": f"ERROR: {text}"}], "isError": True}
 
 
+def _safe_path(path: str) -> Optional[Path]:
+    """Resolve a path and return it only when it exists on disk."""
+    try:
+        p = Path(str(path or "")).expanduser()
+    except Exception:
+        return None
+    return p if p.exists() else None
+
+
 def _load_table(path: str, sheet: Optional[str] = None) -> Optional[pd.DataFrame]:
     return _shared_load_table(path, sheet=sheet)
 

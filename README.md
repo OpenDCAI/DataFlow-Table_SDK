@@ -35,12 +35,10 @@ feeds processing; a processed output folder feeds analysis).
 │   └── tableflow/
 │       ├── core/         # shared data loading, profiling, path & config helpers
 │       ├── system/       # unified system layer (router agent + stage registry)
-│       ├── pipeline.py   # low-level chained API (manual stage sequencing, no agent)
 │       ├── extraction/   # SQL extraction route
-│       ├── processing/   # table processing route (public API + internal/ implementation)
+│       ├── processing/   # table processing route
 │       └── analysis/     # heterogeneous-data insight route
-├── tests/                # pytest suite (pure logic, no SDK/API needed)
-├── examples/             # runnable quickstart examples
+├── examples/             # quickstart, end-to-end smoke check, and pytest suite
 └── docs/                 # benchmarks and external docs
 ```
 
@@ -56,7 +54,7 @@ cd DataFlow-Table_SDK
 conda create -n tableflow python=3.11 -y && conda activate tableflow   # or use a venv
 
 pip install -e .          # runtime deps
-pip install -e ".[dev]"   # + pytest for running tests
+
 ```
 
 ## Configure
@@ -84,7 +82,6 @@ it is gitignored and loaded automatically on `import tableflow`.
 ## Verify the install
 
 ```bash
-pytest                              # pure-logic tests (no API key needed)
 python examples/smoke_all.py        # end-to-end self-check (needs a real key)
 ```
 
@@ -157,6 +154,24 @@ from tableflow.extraction import ExtractionEntry
 from tableflow.processing import ProcessingClaudeSDKEntry, ProcessingTask
 from tableflow.analysis import InsightEntry
 ```
+
+## Web UI (chat)
+
+A chat-style web frontend lets you upload files, describe a task in natural
+language, watch the stages run in real time, and download results. It lives in
+[`webapp/`](webapp/) and is a thin consumer of the SDK (no core code is
+changed).
+
+```bash
+pip install -e ".[web]"                          # backend deps
+uvicorn webapp.backend.main:app --reload         # backend on :8000
+
+cd webapp/frontend && npm install && npm run dev # frontend on :5173
+```
+
+Open http://localhost:5173. See [webapp/README.md](webapp/README.md) for the
+full API and architecture. It is a **local single-user tool with no auth** —
+do not expose it to the public internet.
 
 ---
 

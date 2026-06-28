@@ -1,5 +1,3 @@
-"""CSV public finalizer and output normalizer."""
+from __future__ import annotations
 
-from tableflow.processing.internal.runtime.csv_public_finalizer import finalize_public_csv_output
-
-__all__ = ["finalize_public_csv_output"]
+from tableflow.processing.finalizers.csv import *  # noqa: F401,F403

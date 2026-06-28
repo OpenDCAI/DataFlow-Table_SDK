@@ -14,11 +14,16 @@ Batch (parallel):
 from __future__ import annotations
 
 import asyncio
+import logging
+import os
 from pathlib import Path
 from typing import Any
 
 from .orchestrator import run_router
 from .registry import StageRegistry, default_registry
+from tableflow.core.logging_setup import setup_logging
+
+logger = logging.getLogger(__name__)
 
 
 class DataFlowSystem:
@@ -31,9 +36,19 @@ class DataFlowSystem:
         work_dir: str | Path = "./dataflow_runs",
         permission_mode: str = "bypassPermissions",
         max_turns: int = 20,
+        router_model: str | None = None,
     ) -> None:
+        setup_logging()
         self.registry = registry or default_registry()
+        # Stages do the real work with the capable model; the router only picks
+        # which stage(s) to run, so it can use a faster/cheaper model. Defaults
+        # to a Haiku router unless explicitly overridden (env DF_ROUTER_MODEL).
         self.model_name = model_name
+        self.router_model = (
+            router_model
+            or os.getenv("DF_ROUTER_MODEL")
+            or "claude-haiku-4-5-20251001"
+        )
         self.work_dir = Path(work_dir)
         self.permission_mode = permission_mode
         self.max_turns = max_turns
@@ -47,16 +62,24 @@ class DataFlowSystem:
 
     async def run_async(self, task: str, inputs: dict[str, Any] | None = None) -> dict[str, Any]:
         """Route one task. The router agent decides which stages to invoke."""
+        logger.info("router start: task=%r", (task or "")[:120])
         context = self._new_context()
-        return await run_router(
+        result = await run_router(
             task,
             inputs or {},
             self.registry,
             context,
-            model_name=self.model_name,
+            model_name=self.router_model,
             permission_mode=self.permission_mode,
             max_turns=self.max_turns,
         )
+        called = [c.get("name") for c in (result.get("tool_calls") or [])]
+        logger.info(
+            "router done: stages_called=%s, error=%s",
+            called or "none",
+            (result.get("error") or "")[:120] or None,
+        )
+        return result
 
     def run(self, task: str, inputs: dict[str, Any] | None = None) -> dict[str, Any]:
         """Synchronous wrapper around run_async."""

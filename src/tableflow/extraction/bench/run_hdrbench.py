@@ -12,13 +12,11 @@ import re
 import sys
 import time
 from collections import Counter
-from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from tableflow.extraction.agents.sql_agent import ClaudeSQLAgent
 from tableflow.extraction.agents.openai_sql_agent import OpenAISQLAgent
-from tableflow.extraction.bench.anthropic_openai_proxy import AnthropicOpenAIProxy
 from tableflow.extraction.config import ExtractionConfig
 
 
@@ -217,6 +215,14 @@ def _specs_for_file(path: Path, logical_name: str) -> List[Dict[str, Any]]:
                 "connection_config": {"file_path": str(path.resolve()), "table_name": logical_name},
             }
         ]
+    if suffix in {".png", ".jpg", ".jpeg", ".bmp", ".webp"}:
+        return [
+            {
+                "name": logical_name,
+                "type": "image",
+                "connection_config": {"file_path": str(path.resolve())},
+            }
+        ]
     return []
 
 
@@ -341,14 +347,12 @@ async def run_one(
     use_column_mapping_hints: bool = False,
     eval_mode: str = "fair",
     semantic_judge_mode: str = "off",
-    proxy: Optional[AnthropicOpenAIProxy] = None,
 ) -> Dict[str, Any]:
     specs = build_datasource_specs(
         case,
         l3_top_k=l3_top_k,
         use_column_mapping_hints=use_column_mapping_hints,
     )
-    proxy_log_start = proxy.log_index() if proxy is not None else 0
     start = time.time()
     try:
         result = await asyncio.wait_for(
@@ -386,7 +390,7 @@ async def run_one(
             "cost": 0.0,
         }
     elapsed = time.time() - start
-    request_trace = proxy.log_slice(proxy_log_start) if proxy is not None else []
+    request_trace: List[Dict[str, Any]] = []
     query_data = result.get("query_result_data") or {}
     comparison = compare_result(
         query_data.get("data") or [],
@@ -529,68 +533,48 @@ async def _run_agent(agent: Any, case: Dict[str, Any], specs: List[Dict[str, Any
 
 async def main_async(args: argparse.Namespace) -> None:
     settings = _load_settings(args.settings)
-    if args.backend == "claude" and not args.claude_openai_proxy and not _has_auth(settings):
+    if args.backend == "claude" and not _has_auth(settings):
         raise AuthError(
             "No Claude/Anthropic auth found. Provide ANTHROPIC_AUTH_TOKEN, "
             "ANTHROPIC_API_KEY, TABLEFLOW_CLAUDE_AUTH_TOKEN, or --settings with auth."
         )
-    proxy_cm: Any = nullcontext(None)
-    if args.backend == "claude" and args.claude_openai_proxy:
-        if not args.openai_api_base or not args.openai_api_key:
-            raise RuntimeError("--claude-openai-proxy requires --openai-api-base and --openai-api-key")
-        proxy_cm = AnthropicOpenAIProxy(
+    extra_env: Dict[str, str] = {}
+    settings_path = args.settings
+    cfg = ExtractionConfig(
+        model_name=args.model,
+        base_savedir=args.results_root,
+        settings_path=settings_path,
+        max_turns=args.max_turns,
+        extra_env=extra_env,
+        cost_model_name=args.model,
+        inline_schema=not args.legacy_schema_tool,
+        compact_schema=not args.full_schema,
+        enable_schema_tool=bool(args.legacy_schema_tool),
+        preview_rows=args.preview_rows,
+        sample_values=args.sample_values,
+        structured_output=bool(args.structured_output),
+        tool_policy=args.tool_policy,
+        semantic_judge_mode=args.semantic_judge,
+        semantic_judge_api_base=args.openai_api_base if args.semantic_judge == "llm" else None,
+        semantic_judge_api_key=args.openai_api_key if args.semantic_judge == "llm" else None,
+        semantic_judge_model=args.openai_target_model,
+    )
+    if args.backend == "openai":
+        agent = OpenAISQLAgent(
+            cfg,
             api_base=args.openai_api_base,
             api_key=args.openai_api_key,
-            target_model=args.openai_target_model,
+            validate_result_repair=args.validate_result_repair,
         )
-
-    with proxy_cm as proxy:
-        extra_env: Dict[str, str] = {}
-        settings_path = args.settings
-        if proxy is not None:
-            extra_env = {
-                "ANTHROPIC_BASE_URL": proxy.base_url,
-                "ANTHROPIC_API_KEY": "local-proxy-key",
-                "ANTHROPIC_AUTH_TOKEN": "local-proxy-key",
-            }
-            settings_path = None
-        cfg = ExtractionConfig(
-            model_name=args.model,
-            base_savedir=args.results_root,
-            settings_path=settings_path,
-            max_turns=args.max_turns,
-            extra_env=extra_env,
-            cost_model_name=args.openai_target_model if proxy is not None else args.model,
-            inline_schema=not args.legacy_schema_tool,
-            compact_schema=not args.full_schema,
-            enable_schema_tool=bool(args.legacy_schema_tool),
-            preview_rows=args.preview_rows,
-            sample_values=args.sample_values,
-            structured_output=bool(args.structured_output),
-            tool_policy=args.tool_policy,
-            semantic_judge_mode=args.semantic_judge,
-            semantic_judge_api_base=args.openai_api_base if args.semantic_judge == "llm" else None,
-            semantic_judge_api_key=args.openai_api_key if args.semantic_judge == "llm" else None,
-            semantic_judge_model=args.openai_target_model,
-        )
-        if args.backend == "openai":
-            agent = OpenAISQLAgent(
-                cfg,
-                api_base=args.openai_api_base,
-                api_key=args.openai_api_key,
-                validate_result_repair=args.validate_result_repair,
-            )
-        else:
-            agent = ClaudeSQLAgent(cfg)
-        await _run_all(args, agent, settings, bool(proxy is not None), proxy)
+    else:
+        agent = ClaudeSQLAgent(cfg)
+    await _run_all(args, agent, settings)
 
 
 async def _run_all(
     args: argparse.Namespace,
     agent: Any,
     settings: Dict[str, Any],
-    using_proxy: bool,
-    proxy: Optional[AnthropicOpenAIProxy],
 ) -> None:
     bench_root = Path(args.bench_root)
     cases = sorted(p for p in bench_root.iterdir() if p.is_dir() and not p.name.startswith("_"))
@@ -627,7 +611,6 @@ async def _run_all(
                 use_column_mapping_hints=args.use_column_mapping_hints,
                 eval_mode=eval_mode,
                 semantic_judge_mode=args.semantic_judge,
-                proxy=proxy,
             )
             level_rows.append(row)
             all_rows.append(row)
@@ -643,8 +626,8 @@ async def _run_all(
         "requested": args.model,
         "sdk_model": _sdk_model_for_report(args.model, settings),
         "backend": args.backend,
-        "claude_openai_proxy": using_proxy,
-        "openai_target_model": args.openai_target_model if using_proxy or args.backend == "openai" else "",
+        "claude_openai_proxy": False,
+        "openai_target_model": args.openai_target_model if args.backend == "openai" else "",
         "validate_result_repair": bool(args.validate_result_repair),
         "l3_top_k": int(args.l3_top_k),
         "l3_use_registry": bool(args.l3_use_registry),
@@ -680,7 +663,6 @@ def main() -> None:
     parser.add_argument("--openai-api-base", default=os.environ.get("OPENAI_API_BASE") or os.environ.get("EVAL_API_BASE"))
     parser.add_argument("--openai-api-key", default=os.environ.get("OPENAI_API_KEY") or os.environ.get("EVAL_API_KEY"))
     parser.add_argument("--openai-target-model", default=os.environ.get("EXTRACTION_OPENAI_TARGET_MODEL", "gpt-4.1"))
-    parser.add_argument("--claude-openai-proxy", action="store_true")
     parser.add_argument("--validate-result-repair", action="store_true")
     parser.add_argument("--l3-top-k", type=int, default=0)
     parser.add_argument("--l3-use-registry", action="store_true")

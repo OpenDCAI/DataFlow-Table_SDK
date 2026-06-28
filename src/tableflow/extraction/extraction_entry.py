@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any, Dict, Optional, Sequence
 
 from .agents.sql_agent import ClaudeSQLAgent
 from .config import ExtractionConfig
+from tableflow.core.logging_setup import setup_logging
+
+logger = logging.getLogger(__name__)
 
 
 class ExtractionEntry:
@@ -14,11 +18,12 @@ class ExtractionEntry:
 
     def __init__(
         self,
-        model_name: str = "claude-sonnet-4-5",
+        model_name: str = "claude-sonnet-4-6",
         base_savedir: str = "./HDRBench-Exp-Results/extraction_sdk",
         settings_path: Optional[str] = "_claude_settings.local.json",
         max_turns: int = 7,
     ) -> None:
+        setup_logging()
         self.config = ExtractionConfig(
             model_name=model_name,
             base_savedir=base_savedir,
@@ -33,9 +38,15 @@ class ExtractionEntry:
         datasource_specs: Sequence[Dict[str, Any]],
         required_columns: Optional[Sequence[str]] = None,
     ) -> Dict[str, Any]:
+        logger.info(
+            "extraction start: model=%s, datasources=%d, question=%r",
+            self.config.model_name,
+            len(datasource_specs),
+            (question or "")[:120],
+        )
         agent = ClaudeSQLAgent(self.config)
         try:
-            return asyncio.run(
+            result = asyncio.run(
                 agent.run(
                     question=question,
                     datasource_specs=datasource_specs,
@@ -47,7 +58,7 @@ class ExtractionEntry:
                 raise
             loop = asyncio.new_event_loop()
             try:
-                return loop.run_until_complete(
+                result = loop.run_until_complete(
                     agent.run(
                         question=question,
                         datasource_specs=datasource_specs,
@@ -56,3 +67,13 @@ class ExtractionEntry:
                 )
             finally:
                 loop.close()
+
+        qrd = result.get("query_result_data") or {}
+        logger.info(
+            "extraction done: success=%s, rows=%s, sql=%r%s",
+            result.get("success"),
+            qrd.get("row_count"),
+            (result.get("last_sql") or "")[:160],
+            "" if result.get("success") else f", error={(result.get('error') or '')[:160]!r}",
+        )
+        return result

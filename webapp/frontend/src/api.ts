@@ -1,0 +1,148 @@
+import type {
+  ArtifactInfo,
+  FileInfo,
+  ProgressEvent,
+  ResultEvent,
+  SessionInfo,
+} from "./types";
+
+const BASE = "/api";
+
+async function asJson<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    const detail = await res.text().catch(() => res.statusText);
+    throw new Error(`${res.status}: ${detail}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export async function probeSession(sid: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${BASE}/sessions/${sid}`);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function runStatus(
+  sid: string,
+  rid: string
+): Promise<{ done: boolean; error: string | null } | null> {
+  try {
+    const res = await fetch(`${BASE}/sessions/${sid}/runs/${rid}/status`);
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function createSession(): Promise<SessionInfo> {
+  return asJson(await fetch(`${BASE}/sessions`, { method: "POST" }));
+}
+
+export async function uploadFiles(sid: string, files: FileList): Promise<FileInfo[]> {
+  const form = new FormData();
+  Array.from(files).forEach((f) => form.append("files", f));
+  const res = await fetch(`${BASE}/sessions/${sid}/files`, {
+    method: "POST",
+    body: form,
+  });
+  const data = await asJson<{ files: FileInfo[] }>(res);
+  return data.files;
+}
+
+export async function deleteFile(sid: string, relPath: string): Promise<void> {
+  await asJson(
+    await fetch(
+      `${BASE}/sessions/${sid}/files?path=${encodeURIComponent(relPath)}`,
+      { method: "DELETE" }
+    )
+  );
+}
+
+export async function listFiles(sid: string): Promise<FileInfo[]> {
+  const data = await asJson<{ files: FileInfo[] }>(
+    await fetch(`${BASE}/sessions/${sid}/files`)
+  );
+  return data.files;
+}
+
+export async function listArtifacts(sid: string): Promise<ArtifactInfo[]> {
+  const data = await asJson<{ artifacts: ArtifactInfo[] }>(
+    await fetch(`${BASE}/sessions/${sid}/artifacts`)
+  );
+  return data.artifacts;
+}
+
+export function downloadUrl(sid: string, relPath: string): string {
+  return `${BASE}/sessions/${sid}/download?path=${encodeURIComponent(relPath)}`;
+}
+
+export async function cancelRun(sid: string, runId: string): Promise<void> {
+  try {
+    await fetch(`${BASE}/sessions/${sid}/runs/${runId}/cancel`, { method: "POST" });
+  } catch {
+    // best-effort; the SSE stream will surface the cancellation outcome
+  }
+}
+
+export async function startChat(
+  sid: string,
+  task: string,
+  filePaths: string[] = []
+): Promise<string> {
+  const data = await asJson<{ run_id: string }>(
+    await fetch(`${BASE}/sessions/${sid}/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ task, file_paths: filePaths }),
+    })
+  );
+  return data.run_id;
+}
+
+export interface StreamHandlers {
+  onProgress?: (e: ProgressEvent) => void;
+  onResult?: (e: ResultEvent) => void;
+  onError?: (message: string) => void;
+  onCancelled?: () => void;
+  onDone?: () => void;
+}
+
+/**
+ * Subscribe to a run's SSE stream. Returns a cleanup function that closes the
+ * EventSource. Distinct event types map to typed handlers.
+ */
+export function streamRun(
+  sid: string,
+  runId: string,
+  handlers: StreamHandlers
+): () => void {
+  const es = new EventSource(`${BASE}/sessions/${sid}/runs/${runId}/stream`);
+
+  es.addEventListener("progress", (ev) =>
+    handlers.onProgress?.(JSON.parse((ev as MessageEvent).data))
+  );
+  es.addEventListener("cancelled", () => handlers.onCancelled?.());
+  es.addEventListener("result", (ev) =>
+    handlers.onResult?.(JSON.parse((ev as MessageEvent).data))
+  );
+  es.addEventListener("error", (ev) => {
+    const data = (ev as MessageEvent).data;
+    if (data) {
+      try {
+        handlers.onError?.(JSON.parse(data).error ?? "stream error");
+      } catch {
+        handlers.onError?.("stream error");
+      }
+    }
+  });
+  es.addEventListener("done", () => {
+    handlers.onDone?.();
+    es.close();
+  });
+
+  return () => es.close();
+}

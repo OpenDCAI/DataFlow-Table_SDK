@@ -8,7 +8,7 @@ Thanks for your interest in contributing.
 git clone https://github.com/OpenDCAI/DataFlow-Table_SDK.git
 cd DataFlow-Table_SDK
 python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"   # runtime deps + pytest
+pip install -e .
 ```
 
 The project uses a `src/` layout; the importable package is `tableflow`
@@ -20,22 +20,19 @@ The project uses a `src/` layout; the importable package is `tableflow`
 src/tableflow/
 ├── core/         # shared data loading, profiling, path & config helpers
 ├── extraction/   # SQL extraction route
-├── processing/   # table processing route (public API + internal/ implementation)
+├── processing/   # table processing route
 ├── analysis/     # heterogeneous-data insight route
-├── system/       # router agent + stage registry (the unified entry)
-└── pipeline.py   # low-level chained API (manual stage sequencing)
+└── system/       # router agent + stage registry (the unified entry)
 ```
 
 ## Running tests
 
 ```bash
-pytest
+python examples/smoke_all.py
 ```
 
-Tests stub out `claude_agent_sdk` (see `tests/conftest.py`), so the pure-logic
-layers (registry, adapters, core helpers, batch parallelism) run without the
-SDK or any API access. End-to-end agent runs require the real SDK and a
-configured endpoint.
+Runs 7 end-to-end checks (three routes + router single/multi-stage + batch).
+Requires a real API key and endpoint — set via env vars or a root `config.py`.
 
 ## Adding a new stage
 

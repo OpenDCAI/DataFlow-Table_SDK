@@ -91,6 +91,9 @@ data/hdrbench_full150_v1
 | `validate_sql` | 拦截非只读 SQL，给明显 SQL 风险 warning | 迁移 Core 能力 |
 | `execute_sql` | 本地执行 SQL，返回短 preview，完整结果由 runner 保存和比较 | baseline 核心执行工具 |
 | `diagnose_sql_result` | 对空结果、缺 alias、distinct/order/join 风险做诊断 | 迁移并增强的 Core 能力 |
+| `describe_image` | 用视觉模型给出图片（图表/表格/图形）的中文描述 | 图片支持，与 analysis 模块共用视觉网关 |
+| `extract_image_table` | 把表格图片抽取成 GitHub-flavored markdown 表格 | 图片支持，非表格图片返回空字符串 |
+| `image_metadata` | 返回图片基本信息（字节数、扩展名、分辨率） | 图片支持 |
 
 baseline 的关键约束：
 
@@ -99,6 +102,26 @@ baseline 的关键约束：
 - 不启用 LLM judge。
 - 不启用 plan checker 强约束。
 - 结果 JSON 中应保持 `evaluation_mode=fair`。
+
+### 4.1 图片取数支持
+
+取数模块支持把图片作为数据源。图片 datasource 不会进入 SQL 执行路径，而是通过三个 MCP 工具处理：
+
+- `describe_image`：用视觉模型给出图片中文说明，覆盖图表类型、横纵轴、关键趋势。用于图表/图形类图片。
+- `extract_image_table`：把表格图片抽成 GitHub-flavored markdown 表格，保留列顺序和单位。Agent 拿到 markdown 表格后即可直接回答取数问题。
+- `image_metadata`：返回图片元信息，便于做存在性/尺寸校验。
+
+视觉模型与 analysis 模块共用同一套 OpenAI 兼容网关：
+
+| 环境变量 | 用途 | 默认 |
+| --- | --- | --- |
+| `EXTRACTION_SDK_VISION_MODEL` | 视觉模型名 | `gpt-4o` |
+| `QDF_API_KEY` | 视觉网关 API key | — |
+| `QDF_API_URL` | 视觉网关 base url | — |
+
+datasource 识别规则：扩展名属于 `.png / .jpg / .jpeg / .bmp / .webp` 或 `spec.type == "image"` 时，会被标记为 image datasource，跳过 native SQL 引擎，仅暴露给 vision 工具。`get_schema_context` 返回的 `tables` 中对图片数据源会附带 `note` 字段提示 agent 使用 `extract_image_table` / `describe_image`。
+
+通过 `ExtractionConfig.enable_image_tools=False` 可以关闭图片工具注册（默认开启）。
 
 ## 5. 新增 Ablation Tools
 

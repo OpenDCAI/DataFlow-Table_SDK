@@ -11,13 +11,27 @@ Each route also remains usable on its own.
 
 from __future__ import annotations
 
-# Load the user's root config.py (if present) before anything else, so the
-# environment variables it sets are visible to module-level config defaults.
-from .core.config import ensure_user_config as _ensure_user_config
+import importlib.util
+from pathlib import Path
 
-_ensure_user_config()
 
-from .system import DataFlowSystem, StageRegistry, StageSpec, default_registry
+def _load_user_config() -> None:
+    """Load a root-level config.py if present (gitignored, sets env vars)."""
+    config_path = Path(__file__).resolve().parents[2] / "config.py"
+    if not config_path.exists():
+        return
+    try:
+        spec = importlib.util.spec_from_file_location("_tableflow_config", config_path)
+        if spec and spec.loader:
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+    except Exception:
+        pass
+
+
+_load_user_config()
+
+from .system import DataFlowSystem, StageRegistry, StageSpec, default_registry  # noqa: E402
 
 __all__ = ["DataFlowSystem", "StageRegistry", "StageSpec", "default_registry"]
 __version__ = "0.1.0"

@@ -45,6 +45,12 @@ def _allowed_tools(registry: StageRegistry) -> list[str]:
     return [f"mcp__dataflow__run_{spec.name}" for spec in registry.all()]
 
 
+# Generic tools the router must NOT use — it should route to stages, not do
+# data work itself. Leaving these enabled lets the agent take slow Bash/Read
+# detours instead of calling the purpose-built stages.
+_DISALLOWED_TOOLS = ["Bash", "Read", "Write", "Edit", "WebFetch", "WebSearch", "NotebookEdit"]
+
+
 def _build_user_prompt(task: str, inputs: dict[str, Any]) -> str:
     import json
 
@@ -78,8 +84,10 @@ async def run_router(
         model=model_name,
         mcp_servers={"dataflow": server},
         allowed_tools=_allowed_tools(registry),
+        disallowed_tools=_DISALLOWED_TOOLS,
         permission_mode=permission_mode,
         max_turns=max_turns,
+        env={"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
         setting_sources=[],
     )
 

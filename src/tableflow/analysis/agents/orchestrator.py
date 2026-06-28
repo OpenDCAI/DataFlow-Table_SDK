@@ -142,6 +142,10 @@ def _merge_result(artifacts: RunArtifacts, result: Optional[ResultMessage]) -> N
 def _build_options(cfg: RunConfig) -> ClaudeAgentOptions:
     server = build_insight_mcp_server()
     agents = build_subagents(cfg)
+    # Disable the CLI's non-essential traffic; those probes bypass
+    # ANTHROPIC_BASE_URL and hit anthropic.com directly, causing 401s + hangs
+    # against a custom endpoint/proxy.
+    env = {"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", **(cfg.extra_env or {})}
     return ClaudeAgentOptions(
         system_prompt=ORCHESTRATOR_SYSTEM,
         model=cfg.model_name,
@@ -152,7 +156,7 @@ def _build_options(cfg: RunConfig) -> ClaudeAgentOptions:
         agents=agents,
         permission_mode=cfg.permission_mode,
         max_turns=cfg.max_turns,
-        env=dict(cfg.extra_env or {}),
+        env=env,
     )
 
 

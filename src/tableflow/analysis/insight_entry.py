@@ -34,6 +34,7 @@ from .config import (
     RunConfig,
 )
 from .utils.data_reader import folder_signature, list_inputs, resolve_flag_dir
+from tableflow.core.logging_setup import setup_logging
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +94,7 @@ class InsightEntry:
         disallowed_tools: Optional[List[str]] = None,
         extra_env: Optional[Dict[str, str]] = None,
     ) -> None:
+        setup_logging()
         cfg_kwargs: Dict[str, Any] = {
             "model_name": model_name,
             "fallback_model": fallback_model,
@@ -130,6 +132,10 @@ class InsightEntry:
 
         inputs = [it.to_dict() for it in list_inputs(data_folder)]
         resolved = str(resolve_flag_dir(data_folder))
+        logger.info(
+            "analysis start: model=%s, folder=%s, inputs=%d",
+            cfg.model_name, resolved, len(inputs),
+        )
         started = time.time()
         try:
             payload, artifacts = asyncio.run(
@@ -167,6 +173,24 @@ class InsightEntry:
 
         savedir = cfg.savedir_for_flag(flag_name)
         _persist(savedir, result, artifacts)
+
+        # Render a downloadable Markdown report from the persisted result.json.
+        # Best-effort: a report failure must not break the analysis result.
+        try:
+            from .reports.report_builder import build_report
+
+            report_path = build_report(str(savedir))
+            result["_meta"]["report_path"] = report_path
+        except Exception as exc:  # pragma: no cover - rendering is non-critical
+            logger.warning("report generation failed: %s", exc)
+
+        logger.info(
+            "analysis done: insights=%d, duration=%.1fs, parse_error=%s, savedir=%s",
+            len(result.get("synthesized_insights") or []),
+            duration,
+            artifacts.parse_error,
+            savedir,
+        )
         return result
 
 

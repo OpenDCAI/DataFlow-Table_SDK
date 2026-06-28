@@ -22,7 +22,12 @@ dependencies = [
 
 [project.optional-dependencies]
 vision = ["openai"]
-dev = ["pytest"]
+web = [
+  "fastapi",
+  "uvicorn[standard]",
+  "python-multipart",
+  "sse-starlette",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -31,6 +36,4 @@ include = ["tableflow*"]
 [tool.setuptools.package-dir]
 "" = "src"
 
-[tool.pytest.ini_options]
-pythonpath = ["src"]
-testpaths = ["tests"]
+

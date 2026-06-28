@@ -1,12 +1,16 @@
 """One-shot self-check: exercise all three routes + the unified router.
 
-Prerequisite: copy config.example.py to config.py and fill in API_KEY / API_URL
-(or export DF_API_KEY / DF_API_URL). Then:
+Requires an Anthropic-compatible endpoint configured via env vars:
+
+    export ANTHROPIC_AUTH_TOKEN="<your-key>"
+    export ANTHROPIC_BASE_URL="<your-endpoint>"   # e.g. https://api.anthropic.com
+
+Then run:
 
     conda run -n tableflow python examples/smoke_all.py
 
-Each stage prints OK/FAIL with a short reason. This makes real Claude calls and
-will consume tokens. It is intentionally minimal.
+Each check prints [OK]/[FAIL] with a short reason. This makes real Claude
+calls and will consume tokens. All 7 checks complete in a few minutes.
 """
 
 from __future__ import annotations
@@ -47,8 +51,8 @@ def _check(label: str, fn) -> bool:
 def main() -> int:
     if not get_api_key():
         print(
-            "No API key found. Copy config.example.py to config.py and fill in "
-            "API_KEY/API_URL, or export DF_API_KEY / DF_API_URL.",
+            "No API key found. Create config.py at the repo root and set "
+            "DF_API_KEY / DF_API_URL, or export those env vars directly.",
             file=sys.stderr,
         )
         return 2
@@ -105,10 +109,61 @@ def main() -> int:
         )
         assert not out.get("error"), out.get("error")
 
+    def run_chain_process_analyze():
+        # Multi-stage: processing -> analysis. The router should clean the table,
+        # then analyze the processed output folder (auto-passed via context).
+        from tableflow import DataFlowSystem
+
+        system = DataFlowSystem(work_dir=str(work / "chain_pa"))
+        out = system.run(
+            "Clean this CSV (keep sales >= 100, sort by sales desc), then tell me "
+            "the trend across regions.",
+            {"input_paths": [str(csv_path)]},
+        )
+        assert not out.get("error"), out.get("error")
+        called = [c.get("name") for c in (out.get("tool_calls") or [])]
+        assert any("processing" in str(c) for c in called), f"processing not called: {called}"
+
+    def run_chain_full():
+        # Full chain: extraction -> processing -> analysis.
+        from tableflow import DataFlowSystem
+
+        system = DataFlowSystem(work_dir=str(work / "chain_full"))
+        out = system.run(
+            "Pull name and sales from the sales datasource, clean it (sales >= 100, "
+            "sorted desc), then summarize the trend.",
+            {
+                "question": "name and sales for each row",
+                "datasource_specs": [
+                    {"name": "sales", "type": "csv",
+                     "connection_config": {"file_path": str(csv_path)}}
+                ],
+            },
+        )
+        assert not out.get("error"), out.get("error")
+
+    def run_batch_parallel():
+        import asyncio
+        from tableflow import DataFlowSystem
+
+        system = DataFlowSystem(work_dir=str(work / "batch"))
+        tasks = [
+            {"task": "Analyze the sales data and summarize the trend.",
+             "inputs": {"data_folder": str(data_folder)}},
+            {"task": "Analyze the sales data and report the top region.",
+             "inputs": {"data_folder": str(data_folder)}},
+        ]
+        out = asyncio.run(system.run_batch(tasks, max_concurrency=2))
+        assert len(out) == 2, out
+        assert all(not r.get("error") for r in out), [r.get("error") for r in out]
+
     results.append(_check("extraction route", run_extraction))
     results.append(_check("processing route", run_processing))
     results.append(_check("analysis route", run_analysis))
-    results.append(_check("unified system router", run_system))
+    results.append(_check("router: single stage", run_system))
+    results.append(_check("router: processing -> analysis chain", run_chain_process_analyze))
+    results.append(_check("router: extraction -> processing -> analysis chain", run_chain_full))
+    results.append(_check("batch parallel (run_batch)", run_batch_parallel))
 
     passed = sum(results)
     print(f"\n{passed}/{len(results)} checks passed.")

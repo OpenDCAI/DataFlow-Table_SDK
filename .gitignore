@@ -20,4 +20,9 @@ docs/archive/
 venv/
 build/
 dist/
+docs/
 *.egg-info/
+_charts/
+tableflow_runs/
+webapp/frontend/node_modules/
+webapp/frontend/dist/

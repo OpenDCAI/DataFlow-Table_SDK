@@ -14,6 +14,11 @@ Available stages (each is a powerful self-contained pipeline):
 
 Routing rules:
 - Read the task and the provided inputs. Pick the minimal set of stages that satisfies it.
+- ALWAYS use the run_* stage tools to do data work. Do NOT use Bash, Read, or other \
+generic tools to inspect or transform data yourself — the stages are purpose-built and \
+far more reliable. Generic tools only waste turns.
+- Use the EXACT parameter names listed under each stage's "inputs_json parameters". For \
+example, run_processing expects `task_objective` (not `task`).
 - A stage's `consumes` indicates it expects an upstream product. When you chain stages, \
 run the producer first; the system automatically passes products (an extracted CSV, a \
 processed output folder) to the next stage — you do NOT need to copy data between calls.
@@ -37,5 +42,9 @@ def build_router_system(registry: StageRegistry) -> str:
     lines = []
     for spec in registry.all():
         consumes = f" (consumes: {spec.consumes})" if spec.consumes else ""
-        lines.append(f"- run_{spec.name}{consumes}: {spec.description}")
+        params = ", ".join(spec.input_schema.keys()) if spec.input_schema else "—"
+        lines.append(
+            f"- run_{spec.name}{consumes}: {spec.description}\n"
+            f"    inputs_json parameters: {params}"
+        )
     return ROUTER_SYSTEM_TEMPLATE.format(stage_descriptions="\n".join(lines))

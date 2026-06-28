@@ -4,15 +4,11 @@
 SDK processing route. It keeps the full execution flow in a compact structure
 similar to `DataFlow-Table_SDK/analysis`.
 
-The stable implementation lives under `processing_sdk_cc.internal`. Public code
-should import the framework layer first; `internal` is present so this standalone
-folder can run without depending on the historical experiment tree.
-
 ## Directory Layout
 
 ```text
 processing_sdk_cc/
-  processing_entry.py      # Public entry: ProcessingTask -> run_task
+  entry.py                 # Public entry: ProcessingTask -> run_task
   config.py                # Model, endpoint, budget, sandbox settings
   agents/
     orchestrator.py        # Main Claude SDK orchestrator
@@ -25,6 +21,7 @@ processing_sdk_cc/
     python_runner.py       # Stable generated-code execution
   hygiene/
     code_sanitizer.py      # Low-cost code hygiene before execution
+    code/                  # Hygiene rule parts and loader
   memory/
     experience_replay.py   # Reusable lessons and failure patterns
     lesson_registry.py     # Compact lesson registry
@@ -32,11 +29,17 @@ processing_sdk_cc/
   finalizers/
     csv_finalizer.py       # CSV normalization/finalization
     workbook_finalizer.py  # Workbook normalization/finalization
+    csv/                   # CSV finalizer rule parts and loader
+    workbook/              # Workbook finalizer rule parts and loader
   runtime/
     runner.py              # Preserved full execution flow
+    standalone_runner.py   # End-to-end execution implementation
+    orchestrator support: agent_selection, config, models, guardrails, etc.
   bench/
     run_task.py
     run_benchmark_smoke.py
+    run_autogen_baseline.py
+    run_claude_code_cli_baseline.py
   docs/
     architecture.md
 ```
@@ -76,7 +79,7 @@ This package separates the route by responsibility:
 ```python
 from pathlib import Path
 
-from processing_sdk_cc import ProcessingClaudeSDKEntry, ProcessingTask
+from tableflow.processing import ProcessingClaudeSDKEntry, ProcessingTask
 
 task = ProcessingTask(
     task_id="example",

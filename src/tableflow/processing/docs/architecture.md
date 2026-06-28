@@ -14,7 +14,7 @@ execution flow intact while making every stage explicit and replaceable.
 | Agents | Main orchestrator and specialist subagents | `runtime.orchestrator`, `runtime.subagents` |
 | Prompts | Route instructions and bounded repair policy | `runtime.prompts` |
 | Tools | Public MCP tools for tables/workbooks | `runtime.tools` |
-| Sandbox | Execute generated Python in a stable environment | `runtime.sandbox_runner` |
+| Sandbox | Execute generated Python in a stable environment | `sandbox.python_runner` |
 | Hygiene | Deterministic sanitizer before execution | `runtime.code_hygiene` |
 | Memory | Lessons, replay, and recurring failure patterns | `runtime.experience_replay`, `runtime.lesson_registry` |
 | Finalizers | CSV/workbook artifact normalization | `runtime.csv_public_finalizer`, `runtime.workbook_public_finalizer` |

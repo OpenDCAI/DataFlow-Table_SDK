@@ -1,4 +1,4 @@
-﻿"""
+"""
 Native extraction engine implemented inside this repository.
 
 Current scope:
@@ -15,9 +15,26 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Dict, List, Sequence, Tuple
 
+import duckdb
 import pandas as pd
 
 from tableflow.core.data_loader import load_table as _shared_load_table
+from tableflow.extraction.config import IMAGE_EXTS
+
+_IMAGE_EXTS = set(IMAGE_EXTS)
+
+
+def _is_image_spec(spec: Dict[str, Any]) -> bool:
+    """Return True when a datasource spec refers to an image file.
+
+    Image datasources are not SQL-queryable and are skipped by the native
+    engine; they are handled by the vision tools instead.
+    """
+    if str(spec.get("type", "")).lower() == "image":
+        return True
+    connection_config = spec.get("connection_config") or {}
+    file_path = str(connection_config.get("file_path") or "")
+    return bool(file_path) and Path(file_path).suffix.lower() in _IMAGE_EXTS
 
 
 def _normalize_name(text: str) -> str:
@@ -186,6 +203,9 @@ def _load_table_dataframe(spec: Dict[str, Any]) -> Tuple[str, pd.DataFrame]:
 def load_native_tables(datasource_specs: Sequence[Dict[str, Any]]) -> Dict[str, pd.DataFrame]:
     table_frames: Dict[str, pd.DataFrame] = {}
     for spec in datasource_specs:
+        if _is_image_spec(spec):
+            # Image datasources are handled by the vision tools, not the SQL engine.
+            continue
         table_name, df = _load_table_dataframe(spec)
         table_frames[table_name] = df
     return table_frames

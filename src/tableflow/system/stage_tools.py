@@ -12,9 +12,12 @@ importable without the SDK installed (for unit tests).
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 from .registry import StageRegistry
+
+logger = logging.getLogger(__name__)
 
 
 def _ok(payload: Any) -> dict[str, Any]:
@@ -68,8 +71,10 @@ def build_stage_server(registry: StageRegistry, context: dict[str, Any]):
             try:
                 result = await _spec.runner(inputs, context)
             except Exception as exc:
+                logger.info("stage %s failed: %s", _spec.name, exc)
                 return _err(f"{_spec.name} stage failed: {exc}")
             context["results"][_spec.name] = result
+            logger.info("stage %s done: success=%s", _spec.name, result.get("success", True))
             return _ok(_summarize(_spec.name, result))
 
         tools.append(_stage_tool)

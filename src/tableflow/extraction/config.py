@@ -7,9 +7,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from tableflow.core.vision import VISION_MODEL
 
-DEFAULT_MODEL = os.environ.get("EXTRACTION_SDK_MODEL", "claude-sonnet-4-5")
-DEFAULT_BASE_SAVEDIR = "./HDRBench-Exp-Results/extraction_sdk"
+
+DEFAULT_MODEL = os.environ.get("EXTRACTION_SDK_MODEL", "claude-sonnet-4-6")
+DEFAULT_BASE_SAVEDIR = "./tableflow_runs/extraction"
 DEFAULT_MAX_TURNS = int(os.environ.get("EXTRACTION_SDK_MAX_TURNS", "7"))
 DEFAULT_PERMISSION_MODE = os.environ.get("EXTRACTION_SDK_PERMISSION_MODE", "dontAsk")
 DEFAULT_SETTINGS_PATH = os.environ.get(
@@ -29,7 +31,13 @@ ALLOWED_TOOLS_DEFAULT: List[str] = [
     "mcp__table_sql__validate_query_plan",
     "mcp__table_sql__execute_sql",
     "mcp__table_sql__diagnose_sql_result",
+    "mcp__table_sql__describe_image",
+    "mcp__table_sql__extract_image_table",
+    "mcp__table_sql__image_metadata",
 ]
+
+# File extensions recognised as images by the extraction pipeline.
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
 
 
 @dataclass
@@ -53,6 +61,8 @@ class ExtractionConfig:
     semantic_judge_api_base: Optional[str] = None
     semantic_judge_api_key: Optional[str] = None
     semantic_judge_model: str = "gpt-4.1"
+    vision_model: str = VISION_MODEL
+    enable_image_tools: bool = True
 
     def savedir_for_case(self, run_name: str, level: str, case_id: str) -> Path:
         return Path(self.base_savedir) / run_name / level / case_id
