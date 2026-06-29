@@ -7,7 +7,6 @@ HDRBench-Exp-Results/
 data/
 *.tmp
 *_claude_settings.local.json
-config.py
 artifacts/
 runs/
 dataflow_runs/
