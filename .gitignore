@@ -1,27 +1,44 @@
+# OS/editor noise
+.DS_Store
+
+# Python caches/build outputs
 __pycache__/
 *.py[cod]
 *.pyc
 *.pyo
 *.pyd
-HDRBench-Exp-Results/
-data/
-*.tmp
+.pytest_cache/
+.venv/
+venv/
+build/
+dist/
+*.egg-info/
+
+# Local credentials/config
+.env
+config.local.py
 *_claude_settings.local.json
+
+# Runtime outputs and experiment artifacts
 artifacts/
 runs/
 dataflow_runs/
 pipeline_runs/
-docs/archive/
-.pytest_cache/
-.env
-.venv/
-.claude/
-venv/
-build/
-dist/
-docs/
-*.egg-info/
-_charts/
 tableflow_runs/
+HDRBench-Exp-Results/
+_charts/
+*.tmp
+
+# External datasets live under data/, but keep the placeholder README tracked.
+/data/*
+!/data/README.md
+
+# Keep normal docs tracked; archive dumps are local/generated.
+docs/archive/
+
+# Tool-specific local state
+.claude/
+
+# Web frontend generated dependencies/build output
 webapp/frontend/node_modules/
 webapp/frontend/dist/

@@ -33,7 +33,7 @@ analysis/
 │   ├── insight_tools.py  # in-process MCP server：表格 / SQLite / 文本 / 图片
 │   ├── chart_tools.py    # 8 类图表渲染 + 5 个 MCP plot 工具
 │   ├── citation.py       # 证据登记 + 置信度评分
-│   └── vision.py         # OpenAI 兼容的视觉模型调用
+│   └── vision.py         # Anthropic-compatible 视觉模型调用
 ├── utils/
 │   └── data_reader.py    # 输入文件分类（tabular / sqlite / text / image）
 ├── reports/
@@ -136,22 +136,20 @@ InsightEntry.analyze_folder(folder)
 ```bash
 python -m venv .venv && source .venv/bin/activate
 
-pip install -i https://pypi.tuna.tsinghua.edu.cn/simple \
-    claude-agent-sdk pandas seaborn matplotlib openai pillow
+pip install -e ".[vision]"
 ```
 
-> 默认 PyPI 在内网/CN 环境拉 `claude-agent-sdk` 可能静默挂起，请直接走清华镜像。
+> 从仓库根目录执行安装命令；如果内网/CN 环境访问默认 PyPI 不稳定，可在 pip 命令后加清华镜像参数。
 
 ### 3.2 环境变量
 
 | 变量 | 用途 | 默认 |
 | --- | --- | --- |
-| `ANTHROPIC_API_KEY` | Claude API key | 必填 |
-| `ANTHROPIC_BASE_URL` | 自定义网关 | — |
+| `DF_API_KEY` / `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` | Claude API key | 必填 |
+| `DF_API_URL` / `ANTHROPIC_BASE_URL` | 自定义网关 | — |
 | `INSIGHT_SDK_MODEL` | 主控模型 | `claude-sonnet-4-6` |
 | `INSIGHT_SDK_FALLBACK_MODEL` | fallback 模型 | `claude-haiku-4-5-20251001` |
-| `INSIGHT_SDK_VISION_MODEL` | 视觉模型 | `gpt-4o` |
-| `QDF_API_KEY` / `QDF_API_URL` | 视觉模型 OpenAI 兼容网关 | — |
+| `TABLEFLOW_VISION_MODEL` | 视觉模型 | `claude-sonnet-4-6` |
 | `INSIGHT_SDK_CHART_DIR` | 图表落盘目录 | `./_charts` |
 
 ### 3.3 单 flag 分析
@@ -159,7 +157,7 @@ pip install -i https://pypi.tuna.tsinghua.edu.cn/simple \
 Python 调用：
 
 ```python
-from analysis import InsightEntry
+from tableflow.analysis import InsightEntry
 
 entry  = InsightEntry(model_name="claude-sonnet-4-6", base_savedir="./_results")
 result = entry.analyze_folder("/path/to/flag-3")

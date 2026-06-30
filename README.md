@@ -45,7 +45,7 @@ feeds processing; a processed output folder feeds analysis).
 ## Install
 
 Create a Python 3.10+ environment (conda or venv), then install in editable mode.
-All dependencies are declared in `pyproject.toml`.
+Core and optional dependencies are declared in `pyproject.toml`.
 
 ```bash
 git clone https://github.com/OpenDCAI/DataFlow-Table_SDK.git
@@ -53,8 +53,8 @@ cd DataFlow-Table_SDK
 
 conda create -n tableflow python=3.11 -y && conda activate tableflow   # or use a venv
 
-pip install -e .          # runtime deps
-
+pip install -e .                   # core runtime deps
+pip install -e ".[vision]"         # optional: image extraction / image analysis
 ```
 
 ## Configure
@@ -75,9 +75,19 @@ export INSIGHT_SDK_MODEL="claude-sonnet-4-6"
 ```
 
 Credential resolution order: `DF_API_KEY` → `ANTHROPIC_API_KEY` →
-`ANTHROPIC_AUTH_TOKEN`; base URL `DF_API_URL` → `ANTHROPIC_BASE_URL`. If you
-prefer a file, create a `config.py` at the repo root that sets these env vars —
-it is gitignored and loaded automatically on `import tableflow`.
+`ANTHROPIC_AUTH_TOKEN`; base URL `DF_API_URL` → `ANTHROPIC_BASE_URL`. The SDK
+also exports the resolved `DF_API_*` values to the `ANTHROPIC_*` aliases used by
+Claude Agent SDK. If you prefer a private file, create `config.local.py` at the
+repo root and set `os.environ` there; it is gitignored and loaded automatically
+after the tracked `config.py` template on `import tableflow`.
+
+```python
+# config.local.py
+import os
+
+os.environ["DF_API_URL"] = "http://127.0.0.1:18080"
+os.environ["DF_API_KEY"] = "<YOUR_API_KEY>"
+```
 
 ## Verify the install
 
@@ -95,17 +105,21 @@ system = DataFlowSystem()
 # The router decides which routes to run. Analysis-only here:
 result = system.run(
     "Analyze the trends in this folder and summarize the key drivers.",
-    {"data_folder": "./examples/sales_folder"},
+    {"data_folder": "./examples/minimal"},
 )
 print(result["final_text"])
 
 # Full chain: extract → process → analyze
 result = system.run(
-    "Pull 2024 sales per customer from these CSVs, clean it, then tell me the trend.",
+    "Pull names and scores from the CSV, keep score >= 5, then summarize the result.",
     {
-        "question": "total sales per customer in 2024",
+        "question": "name and score for each row",
         "datasource_specs": [
-            {"type": "csv", "connection_config": {"file_path": "orders.csv"}}
+            {
+                "name": "scores",
+                "type": "csv",
+                "connection_config": {"file_path": "examples/minimal/input.csv"},
+            }
         ],
     },
 )

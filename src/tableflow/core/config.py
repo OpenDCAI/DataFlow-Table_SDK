@@ -5,7 +5,9 @@ Credentials are read from environment variables. Set before importing tableflow:
     export DF_API_KEY="<key>"
     export DF_API_URL="<endpoint>"
 
-or create a gitignored ``config.py`` at the repo root that sets os.environ directly.
+or create a gitignored ``config.local.py`` at the repo root that sets os.environ
+directly. The package also loads the tracked root ``config.py`` template, but it
+should not contain private credentials.
 """
 
 from __future__ import annotations
@@ -29,3 +31,26 @@ def get_base_url() -> str:
         if value:
             return value
     return ""
+
+
+def anthropic_credential_env() -> dict[str, str]:
+    """Return Claude Agent SDK-compatible credential env vars.
+
+    The public project docs use DF_API_* as the stable DataFlow-facing names,
+    while Claude Agent SDK consumes ANTHROPIC_* names. This bridges the two
+    without requiring callers to export both sets.
+    """
+    env: dict[str, str] = {}
+    api_key = get_api_key()
+    base_url = get_base_url()
+    if api_key:
+        env["ANTHROPIC_API_KEY"] = api_key
+        env["ANTHROPIC_AUTH_TOKEN"] = api_key
+    if base_url:
+        env["ANTHROPIC_BASE_URL"] = base_url
+    return env
+
+
+def apply_credential_aliases() -> None:
+    """Populate ANTHROPIC_* aliases from the resolved credential config."""
+    os.environ.update(anthropic_credential_env())

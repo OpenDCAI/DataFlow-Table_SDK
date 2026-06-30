@@ -2,8 +2,8 @@
 
 Requires an Anthropic-compatible endpoint configured via env vars:
 
-    export ANTHROPIC_AUTH_TOKEN="<your-key>"
-    export ANTHROPIC_BASE_URL="<your-endpoint>"   # e.g. https://api.anthropic.com
+    export DF_API_KEY="<your-key>"
+    export DF_API_URL="<your-endpoint>"   # e.g. https://api.anthropic.com
 
 Then run:
 
@@ -51,7 +51,7 @@ def _check(label: str, fn) -> bool:
 def main() -> int:
     if not get_api_key():
         print(
-            "No API key found. Create config.py at the repo root and set "
+            "No API key found. Create config.local.py at the repo root and set "
             "DF_API_KEY / DF_API_URL, or export those env vars directly.",
             file=sys.stderr,
         )

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from dataflow import DataFlowSystem
+from tableflow import DataFlowSystem
 
 
 def main() -> None:

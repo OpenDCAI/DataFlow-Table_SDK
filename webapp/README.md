@@ -31,8 +31,9 @@ Per session, files live under `tableflow_runs/webapp/<session_id>/`:
 
 ## Prerequisites
 
-- The `tableflow` SDK installed and a working `config.py` at the repo root
-  (API key / base URL). See the project root README.
+- The `tableflow` SDK installed and credentials configured through
+  `DF_API_KEY` / `DF_API_URL` or a repo-root `config.local.py`. See the project
+  root README.
 - Python deps: `pip install -e ".[web]"` (adds fastapi, uvicorn,
   python-multipart, sse-starlette).
 - Node.js 18+ for the frontend.

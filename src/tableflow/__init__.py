@@ -16,20 +16,35 @@ from pathlib import Path
 
 
 def _load_user_config() -> None:
-    """Load a root-level config.py if present (gitignored, sets env vars)."""
-    config_path = Path(__file__).resolve().parents[2] / "config.py"
-    if not config_path.exists():
-        return
+    """Load root-level config files if present."""
+    root = Path(__file__).resolve().parents[2]
+    for filename in ("config.py", "config.local.py"):
+        config_path = root / filename
+        if not config_path.exists():
+            continue
+        try:
+            spec = importlib.util.spec_from_file_location(
+                f"_tableflow_{config_path.stem}", config_path
+            )
+            if spec and spec.loader:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+        except Exception:
+            pass
+
+
+def _apply_credential_aliases() -> None:
+    """Make DF_API_* exports visible to Claude Agent SDK as ANTHROPIC_*."""
     try:
-        spec = importlib.util.spec_from_file_location("_tableflow_config", config_path)
-        if spec and spec.loader:
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
+        from .core.config import apply_credential_aliases
+
+        apply_credential_aliases()
     except Exception:
         pass
 
 
 _load_user_config()
+_apply_credential_aliases()
 
 from .system import DataFlowSystem, StageRegistry, StageSpec, default_registry  # noqa: E402
 

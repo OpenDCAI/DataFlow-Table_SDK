@@ -1,19 +1,36 @@
-"""Local credentials — gitignored, never committed.
+"""Local credential fallback template for DataFlow Table SDK.
 
-Sets the API key and base URL the SDK reads. The endpoint speaks the native
-Anthropic protocol (``/v1/messages``), so no proxy is needed. Imported
-automatically by tableflow/__init__.py.
+Prefer exporting environment variables in your shell:
+
+    export DF_API_URL="http://127.0.0.1:18080"
+    export DF_API_KEY="<YOUR_API_KEY>"
+
+This tracked template intentionally keeps credential values empty. For a private
+file-based setup, create ``config.local.py`` next to this file and set
+``os.environ`` there; it is loaded after this file and ignored by Git.
 """
+
+from __future__ import annotations
 
 import os
 
 _KEY = ""
-_BASE_URL = ""   # native Anthropic-protocol endpoint
+_BASE_URL = ""
 _MODEL = "claude-sonnet-4-6"
 
-for _k in ("DF_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
-    os.environ[_k] = _KEY
-for _k in ("DF_API_URL", "ANTHROPIC_BASE_URL"):
-    os.environ[_k] = _BASE_URL
-for _k in ("DF_PROCESSING_SDK_MODEL", "EXTRACTION_SDK_MODEL", "INSIGHT_SDK_MODEL"):
-    os.environ[_k] = _MODEL
+
+def _set_defaults(names: tuple[str, ...], value: str) -> None:
+    value = (value or "").strip()
+    if not value:
+        return
+    for name in names:
+        if not os.getenv(name):
+            os.environ[name] = value
+
+
+_set_defaults(("DF_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"), _KEY)
+_set_defaults(("DF_API_URL", "ANTHROPIC_BASE_URL"), _BASE_URL)
+_set_defaults(
+    ("DF_PROCESSING_SDK_MODEL", "EXTRACTION_SDK_MODEL", "INSIGHT_SDK_MODEL"),
+    _MODEL,
+)

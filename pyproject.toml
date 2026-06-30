@@ -21,7 +21,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-vision = ["openai"]
+vision = [
+  "anthropic",
+  "pillow",
+]
 web = [
   "fastapi",
   "uvicorn[standard]",
@@ -35,5 +38,4 @@ include = ["tableflow*"]
 
 [tool.setuptools.package-dir]
 "" = "src"
-
 

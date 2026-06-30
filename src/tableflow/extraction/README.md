@@ -31,8 +31,8 @@ HDR-Bench case
      读取 question、required columns、datasource specs、level
   -> extraction.agents.sql_agent.ClaudeSQLAgent
      构造 Claude SDK prompt、inline compact schema、tool policy
-  -> Claude SDK + OpenAI proxy
-     实际目标模型为 gpt-4.1
+  -> Claude SDK + Anthropic-compatible endpoint
+     实际目标模型由 EXTRACTION_SDK_MODEL / endpoint 映射决定
   -> extraction.tools.core_tools
      暴露 MCP tools 给 agent 调用
   -> extraction.core.*
@@ -111,13 +111,13 @@ baseline 的关键约束：
 - `extract_image_table`：把表格图片抽成 GitHub-flavored markdown 表格，保留列顺序和单位。Agent 拿到 markdown 表格后即可直接回答取数问题。
 - `image_metadata`：返回图片元信息，便于做存在性/尺寸校验。
 
-视觉模型与 analysis 模块共用同一套 OpenAI 兼容网关：
+	视觉模型与 analysis 模块共用同一套 Anthropic-compatible endpoint：
 
 | 环境变量 | 用途 | 默认 |
 | --- | --- | --- |
-| `EXTRACTION_SDK_VISION_MODEL` | 视觉模型名 | `gpt-4o` |
-| `QDF_API_KEY` | 视觉网关 API key | — |
-| `QDF_API_URL` | 视觉网关 base url | — |
+| `TABLEFLOW_VISION_MODEL` | 视觉模型名 | `claude-sonnet-4-6` |
+| `DF_API_KEY` / `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` | API key | — |
+| `DF_API_URL` / `ANTHROPIC_BASE_URL` | base URL | — |
 
 datasource 识别规则：扩展名属于 `.png / .jpg / .jpeg / .bmp / .webp` 或 `spec.type == "image"` 时，会被标记为 image datasource，跳过 native SQL 引擎，仅暴露给 vision 工具。`get_schema_context` 返回的 `tables` 中对图片数据源会附带 `note` 字段提示 agent 使用 `extract_image_table` / `describe_image`。
 
