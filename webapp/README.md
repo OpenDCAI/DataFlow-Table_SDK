@@ -43,7 +43,14 @@ Per session, files live under `tableflow_runs/webapp/<session_id>/`:
 **Backend** (from the repo root):
 
 ```bash
-uvicorn webapp.backend.main:app --reload --port 8000
+uvicorn webapp.backend.main:app --reload --reload-dir webapp/backend --port 8000
+```
+
+For long-running table tasks where you are not editing backend code, omit
+`--reload` for the most stable run:
+
+```bash
+uvicorn webapp.backend.main:app --port 8000
 ```
 
 **Frontend** (in a second terminal):

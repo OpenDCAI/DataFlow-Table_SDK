@@ -178,7 +178,7 @@ changed).
 
 ```bash
 pip install -e ".[web]"                          # backend deps
-uvicorn webapp.backend.main:app --reload         # backend on :8000
+uvicorn webapp.backend.main:app --reload --reload-dir webapp/backend --port 8000
 
 cd webapp/frontend && npm install && npm run dev # frontend on :5173
 ```
