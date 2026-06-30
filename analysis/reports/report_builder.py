@@ -135,9 +135,64 @@ def _img_md(image_path: str, caption: str = "") -> str:
     return f"![{alt}](charts/{rel})"
 
 
+class ChartRegistry:
+    """Number charts on first sight, then emit text-only references later.
+
+    First reference inlines the PNG with an HTML anchor and a numbered caption.
+    Subsequent references render as a single line `（见图 N · <title>）` so a
+    chart cited by N insights is rendered exactly once.
+    """
+
+    def __init__(self) -> None:
+        self._order: List[str] = []
+        self._meta: Dict[str, Dict[str, Any]] = {}
+
+    def _ensure(self, cid: str, rec: Dict[str, Any]) -> int:
+        if cid not in self._meta:
+            self._order.append(cid)
+            self._meta[cid] = {
+                "rec": rec,
+                "number": len(self._order),
+                "rendered": False,
+            }
+        return self._meta[cid]["number"]
+
+    def render(self, cid: str, rec: Dict[str, Any]) -> List[str]:
+        number = self._ensure(cid, rec)
+        entry = self._meta[cid]
+        title = rec.get("title", cid)
+        caption = rec.get("caption") or ""
+        if not entry["rendered"]:
+            entry["rendered"] = True
+            return [
+                "",
+                f'<a id="chart-{cid}"></a>',
+                _img_md(rec["image_path"], title),
+                f"<sub>图 {number}：{title}{(' · ' + caption) if caption else ''}</sub>",
+            ]
+        return [f"> 见 [图 {number} · {title}](#chart-{cid})"]
+
+    def index(self) -> List[str]:
+        if not self._order:
+            return []
+        lines = ["## 📊 图表索引", ""]
+        for cid in self._order:
+            entry = self._meta[cid]
+            rec = entry["rec"]
+            title = rec.get("title", cid)
+            caption = rec.get("caption") or ""
+            line = f"- 图 {entry['number']} · [{title}](#chart-{cid})"
+            if caption:
+                line += f" — {caption}"
+            lines.append(line)
+        lines.append("")
+        return lines
+
+
 def _format_evidence_block(
     citation: Optional[Dict[str, Any]],
     charts: Dict[str, Dict[str, Any]],
+    registry: Optional[ChartRegistry] = None,
 ) -> List[str]:
     if not citation:
         return []
@@ -147,11 +202,14 @@ def _format_evidence_block(
         rec = charts.get(cid)
         if not rec:
             continue
-        title = rec.get("title", cid)
-        caption = rec.get("caption") or ""
-        lines.append("")
-        lines.append(_img_md(rec["image_path"], title))
-        lines.append(f"<sub>图：{title}{(' · ' + caption) if caption else ''}</sub>")
+        if registry is not None:
+            lines.extend(registry.render(cid, rec))
+        else:
+            title = rec.get("title", cid)
+            caption = rec.get("caption") or ""
+            lines.append("")
+            lines.append(_img_md(rec["image_path"], title))
+            lines.append(f"<sub>图：{title}{(' · ' + caption) if caption else ''}</sub>")
     sources = citation.get("sources") or []
     method = citation.get("method") or ""
     confidence = citation.get("confidence") or ""
@@ -184,6 +242,7 @@ def _render_insight_item(
     citation: Optional[Dict[str, Any]],
     charts: Dict[str, Dict[str, Any]],
     subtitle: Optional[str] = None,
+    registry: Optional[ChartRegistry] = None,
 ) -> List[str]:
     _, body = _split_insight(insight)
     lines: List[str] = []
@@ -191,7 +250,7 @@ def _render_insight_item(
         lines.append(f"**{subtitle}**")
         lines.append("")
     lines.append(body)
-    lines.extend(_format_evidence_block(citation, charts))
+    lines.extend(_format_evidence_block(citation, charts, registry))
     lines.append("")
     return lines
 
@@ -202,6 +261,7 @@ def _section_for_prefix(
     citations: List[Dict[str, Any]],
     charts: Dict[str, Dict[str, Any]],
     subtitles: Optional[Dict[str, str]] = None,
+    registry: Optional[ChartRegistry] = None,
 ) -> List[str]:
     items = [t for t in insights if t.startswith(prefix + ":") or t.startswith(prefix + "：")]
     if not items:
@@ -212,12 +272,12 @@ def _section_for_prefix(
     if len(items) == 1:
         cit = _citation_for(items[0], citations)
         sub = (subtitles or {}).get(items[0])
-        lines.extend(_render_insight_item(items[0], cit, charts, sub))
+        lines.extend(_render_insight_item(items[0], cit, charts, sub, registry))
     else:
         for item in items:
             cit = _citation_for(item, citations)
             sub = (subtitles or {}).get(item) or _split_insight(item)[1].split("，")[0][:30]
-            lines.extend(_render_insight_item(item, cit, charts, sub))
+            lines.extend(_render_insight_item(item, cit, charts, sub, registry))
     return lines
 
 
@@ -330,6 +390,7 @@ def _narrative_section(
     blocks: List[Dict[str, Any]],
     citations: List[Dict[str, Any]],
     charts: Dict[str, Dict[str, Any]],
+    registry: Optional[ChartRegistry] = None,
 ) -> List[str]:
     if not blocks:
         return []
@@ -347,7 +408,7 @@ def _narrative_section(
             cit = _citation_for(ins, citations)
             _, txt = _split_insight(ins)
             lines.append(f"- {txt}")
-            ev = _format_evidence_block(cit, charts)
+            ev = _format_evidence_block(cit, charts, registry)
             if ev:
                 lines.extend(ev)
         lines.append("")
@@ -355,6 +416,7 @@ def _narrative_section(
 
 
 def render_markdown(ctx: ReportContext) -> str:
+    registry = ChartRegistry()
     lines: List[str] = []
     lines.append(f"# 数据洞察报告 · {ctx.title}")
     lines.append("")
@@ -376,13 +438,13 @@ def render_markdown(ctx: ReportContext) -> str:
     drivers = report_cfg.get("drivers") or []
     impacts = report_cfg.get("impacts") or []
     if drivers:
-        lines.extend(_narrative_section("🔍 增长驱动因素", drivers, ctx.citations, ctx.charts))
+        lines.extend(_narrative_section("🔍 增长驱动因素", drivers, ctx.citations, ctx.charts, registry))
     if impacts:
-        lines.extend(_narrative_section("🌐 对行业发展的影响", impacts, ctx.citations, ctx.charts))
+        lines.extend(_narrative_section("🌐 对行业发展的影响", impacts, ctx.citations, ctx.charts, registry))
 
     subtitles = report_cfg.get("insight_subtitles") or {}
     for prefix in INSIGHT_PREFIXES:
-        lines.extend(_section_for_prefix(prefix, ctx.insights, ctx.citations, ctx.charts, subtitles))
+        lines.extend(_section_for_prefix(prefix, ctx.insights, ctx.citations, ctx.charts, subtitles, registry))
 
     cross = ctx.appendix.get("cross_findings") or []
     if cross:
@@ -419,6 +481,7 @@ def render_markdown(ctx: ReportContext) -> str:
     lines.extend(_per_source_section(ctx.appendix))
     lines.extend(_inputs_table(ctx.inputs))
     lines.extend(_run_metadata_section(ctx))
+    lines.extend(registry.index())
     lines.extend(_sources_index(ctx.citations))
     return "\n".join(lines).rstrip() + "\n"
 
