@@ -246,6 +246,9 @@ async def chat(sid: str, req: ChatRequest) -> ChatResponse:
     session = _get_session(sid)
     run = store.new_run(session, req.task)
     run.updated = asyncio.Event()
+    # Snapshot the products that already exist so this run's result card shows
+    # only what THIS run produces, not leftovers from earlier runs.
+    run.artifacts_baseline = {a.rel_path for a in _artifacts(session)}
     task, inputs = _build_inputs(session, req)
     run.handle = asyncio.create_task(_run_router(session, run, task, inputs))
     return ChatResponse(run_id=run.run_id)
@@ -265,7 +268,7 @@ async def cancel_run(sid: str, rid: str) -> dict[str, Any]:
     return {"run_id": rid, "cancelled": True}
 
 
-def _artifacts(session: Session) -> list[ArtifactInfo]:
+def _artifacts(session: Session, exclude: set[str] | None = None) -> list[ArtifactInfo]:
     """List the real output products for download.
 
     The work dir also holds internal bookkeeping (attempt.json, run_summary,
@@ -273,13 +276,20 @@ def _artifacts(session: Session) -> list[ArtifactInfo]:
     Users only want the actual results: files the stages wrote to a
     ``.../output/`` directory, the extraction adapter's CSV, and the analysis
     Markdown report. Everything else is filtered out.
+
+    ``exclude`` is a set of rel_paths to omit — used to show only the products a
+    single run produced, by excluding artifacts that already existed before it
+    started. Without it, every product in the session work dir is returned.
     """
+    exclude = exclude or set()
     out: list[ArtifactInfo] = []
     for item in file_utils.list_files(session.work_dir, session.work_dir):
         rel = item["rel_path"]
+        if rel in exclude:
+            continue
         parts = rel.split("/")
         is_processing_output = "output" in parts
-        is_extracted = parts[0] == "adapters" or item["name"] == "extracted.csv"
+        is_extracted = parts[0] == "adapters" or item["name"] in ("extracted.csv", "extracted.xlsx")
         is_report = "analysis" in parts and item["name"] == "report.md"
         if not (is_processing_output or is_extracted or is_report):
             continue
@@ -305,7 +315,10 @@ async def stream(sid: str, rid: str):
             payload = {
                 "final_text": (run.result or {}).get("final_text", ""),
                 "tool_calls": (run.result or {}).get("tool_calls", []),
-                "artifacts": [a.model_dump() for a in _artifacts(session)],
+                "artifacts": [
+                    a.model_dump()
+                    for a in _artifacts(session, exclude=run.artifacts_baseline)
+                ],
             }
             yield {"event": "result", "data": json.dumps(payload, ensure_ascii=False)}
         yield {"event": "done", "data": "{}"}

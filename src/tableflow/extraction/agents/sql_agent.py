@@ -169,6 +169,10 @@ class ClaudeSQLAgent:
                     "columns": ctx.last_success["columns"],
                     "row_count": ctx.last_success["row_count"],
                 },
+                # Present only for image-table extraction: the neutral grid with
+                # merge spans, so downstream can render Excel with real merged
+                # cells instead of a flattened CSV.
+                "structured_table": ctx.last_structured_table,
                 "error": "",
                 "sql_history": list(ctx.sql_history),
                 "tool_call_history": list(ctx.tool_call_history),

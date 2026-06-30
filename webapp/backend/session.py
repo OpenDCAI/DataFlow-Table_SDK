@@ -35,6 +35,10 @@ class RunState:
     cancelled: bool = False
     updated: Any = None  # asyncio.Event, created when the run starts
     handle: Any = None  # asyncio.Task driving the run, for cancellation
+    # rel_paths of artifacts that already existed when this run started, so the
+    # run's result card can show only the products THIS run produced (not the
+    # leftovers from earlier runs in the same session work dir).
+    artifacts_baseline: set[str] = field(default_factory=set)
 
     def emit(self, event: dict[str, Any]) -> None:
         """Append a progress event and wake any listeners."""

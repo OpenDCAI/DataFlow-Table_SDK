@@ -25,13 +25,76 @@ from .registry import StageSpec
 
 logger = logging.getLogger(__name__)
 
+_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif"}
+
+
+def _specs_from_paths(paths: list[str]) -> list[dict[str, Any]]:
+    """Build extraction datasource_specs from raw file paths.
+
+    The webapp router only knows file paths (input_paths/data_folder), not the
+    structured datasource_specs the extraction SDK expects. Infer the spec from
+    each file's extension so extraction works from a bare path list — including
+    images (type=image), which the SDK extracts tables from via vision.
+    """
+    specs: list[dict[str, Any]] = []
+    for raw in paths:
+        p = Path(raw)
+        suffix = p.suffix.lower()
+        name = p.stem or p.name
+        if suffix in _IMAGE_SUFFIXES:
+            specs.append({
+                "name": name,
+                "type": "image",
+                "connection_config": {"file_path": str(p.resolve())},
+            })
+        elif suffix in {".sqlite", ".db", ".sqlite3"}:
+            specs.append({
+                "name": name,
+                "type": "sqlite",
+                "connection_config": {"database_path": str(p.resolve())},
+            })
+        elif suffix == ".parquet":
+            specs.append({
+                "name": name,
+                "type": "parquet",
+                "connection_config": {"file_path": str(p.resolve()), "table_name": name},
+            })
+        elif suffix in {".csv", ".tsv"}:
+            specs.append({
+                "name": name,
+                "type": "csv",
+                "connection_config": {"file_path": str(p.resolve()), "table_name": name},
+            })
+        # silently skip unknown types (e.g. .txt) — not SQL/image queryable
+    return specs
+
 
 # ----------------------------------------------------------------------
 # Adapters between stages
 # ----------------------------------------------------------------------
 
 def extraction_result_to_csv(extraction_result: dict[str, Any], out_dir: Path) -> Path:
-    """Serialize an extraction result's query_result_data to a CSV file."""
+    """Serialize an extraction result to a downloadable file.
+
+    For image-table extraction the result carries a neutral grid representation
+    (``structured_table``) with merge spans — render that to .xlsx so a form's
+    merged cells and nested headers are preserved. Otherwise fall back to a flat
+    CSV from query_result_data. Returns the primary artifact path; for the xlsx
+    case a CSV is also written alongside for convenience.
+    """
+    structured = extraction_result.get("structured_table")
+    if structured and structured.get("cells"):
+        from tableflow.core.table_repr import render_csv, render_xlsx
+
+        out_dir.mkdir(parents=True, exist_ok=True)
+        xlsx_path = render_xlsx(structured, out_dir / "extracted.xlsx")
+        # also emit a flat CSV for downstream stages / quick preview
+        try:
+            render_csv(structured, out_dir / "extracted.csv")
+        except Exception as exc:  # pragma: no cover - convenience only
+            logger.warning("extracted.csv (companion) render failed: %s", exc)
+        return xlsx_path
+
     data = extraction_result.get("query_result_data")
     if not data:
         raise ValueError("extraction result has no query_result_data to serialize")
@@ -72,7 +135,18 @@ async def run_extraction_stage(
         raise ValueError("extraction stage needs a 'question' to query the datasources")
     datasource_specs = inputs.get("datasource_specs")
     if not datasource_specs:
-        raise ValueError("extraction stage needs 'datasource_specs'")
+        # The webapp router supplies bare file paths, not structured specs.
+        # Infer specs from input_paths so extraction works from a path list
+        # (covers image-table extraction, where input is a .png/.jpg).
+        global_inputs = context.get("global_inputs", {})
+        raw_paths = (
+            inputs.get("input_paths")
+            or global_inputs.get("input_paths")
+            or []
+        )
+        datasource_specs = _specs_from_paths(list(raw_paths))
+    if not datasource_specs:
+        raise ValueError("extraction stage needs 'datasource_specs' or usable 'input_paths'")
 
     def _call() -> dict[str, Any]:
         entry = ExtractionEntry(model_name=model, base_savedir=str(work_dir / "extraction"))
@@ -174,9 +248,14 @@ async def run_analysis_stage(
 EXTRACTION_STAGE = StageSpec(
     name="extraction",
     description=(
-        "Extract structured data via SQL from datasources (CSV/SQLite/Parquet). "
-        "Use when the task starts from raw datasources and a question to query. "
-        "Produces a table (also written to a CSV for downstream stages)."
+        "Extract structured/tabular data via SQL from datasources "
+        "(CSV/SQLite/Parquet), AND extract tables out of IMAGE files (a "
+        "screenshot or photo of a table). Use whenever the goal is to PULL or "
+        "EXTRACT a table/rows/columns out of a source — including 'extract the "
+        "table from this image', 'read the table in this picture', or querying "
+        "structured data. Produces a table (also written to a CSV for "
+        "downstream stages). Choose this over analysis when the user wants the "
+        "DATA itself, not insights about it."
     ),
     runner=run_extraction_stage,
     input_schema={
@@ -209,9 +288,11 @@ ANALYSIS_STAGE = StageSpec(
     name="analysis",
     description=(
         "Analyze a folder of heterogeneous data (CSV/Excel/JSON/SQLite/text/image) "
-        "and synthesize cross-source insights with a Chinese summary. Use when the "
-        "task asks for trends, comparisons, or insights. Consumes the processed "
-        "output folder if processing ran first. Produces insights."
+        "and synthesize cross-source INSIGHTS with a Chinese summary report. Use "
+        "ONLY when the task asks for trends, comparisons, conclusions, or insights "
+        "ABOUT the data. Do NOT use this merely to read or extract a table from an "
+        "image — that is extraction. Consumes the processed output folder if "
+        "processing ran first. Produces an insight report."
     ),
     runner=run_analysis_stage,
     input_schema={

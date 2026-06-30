@@ -5,5 +5,6 @@ from tableflow.core.vision import (  # noqa: F401
     classify_image,
     describe_image,
     extract_image_table_markdown,
+    extract_image_table_structured,
     image_metadata,
 )

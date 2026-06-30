@@ -146,17 +146,79 @@ def classify_image(path: str, model: str = VISION_MODEL) -> str:
 
 
 def extract_image_table_markdown(path: str, model: str = VISION_MODEL) -> str:
-    """Extract a tabular image into a GitHub-flavored markdown table."""
+    """Extract a tabular image into a GitHub-flavored markdown table.
+
+    The prompt is tuned for real-world forms and tables: merged/spanning cells,
+    nested headers, and empty cells in blank forms. The model is told to keep
+    the original grid geometry so the output round-trips into a spreadsheet.
+    """
     img = _encode_image(path)
     if img is None:
         return ""
     prompt = (
-        "Extract the table in this image as GitHub-flavored markdown. "
-        "Preserve column order and units. If the image is not a table return an "
-        "empty string."
+        "你是表格识别专家。把这张图片里的表格/表单**完整、精确**地转成 "
+        "GitHub 风格的 Markdown 表格。严格遵守：\n"
+        "1. 逐格还原：保持与图片完全一致的行数、列数和单元格位置。"
+        "不要遗漏任何一行或一列，不要自行合并或拆分。\n"
+        "2. 合并单元格：一个跨多列的单元格，在它覆盖的每一列都放同样的内容；"
+        "跨多行的同理，每行都重复其内容。这样网格才能对齐。\n"
+        "3. 嵌套表头：若某个表头下面又分了子列（如「有关人员」下分"
+        "「姓名/学历/专业…」），把子列全部展开成独立的列。\n"
+        "4. 空单元格：保留为空（写成空白），不要跳过、不要用占位符填充。"
+        "空白表单也要把字段名和所有空格子如实输出。\n"
+        "5. 单位与符号：原样保留（如 m²、台、（元））。\n"
+        "6. 只输出 Markdown 表格本身，不要任何解释文字、不要代码围栏。\n"
+        "如果图片中确实没有任何表格结构，返回空字符串。"
     )
     out = _chat(prompt, img, model)
     return out or ""
+
+
+def extract_image_table_structured(
+    path: str, model: str = VISION_MODEL
+) -> Optional[dict]:
+    """Extract a table/form image into the neutral grid representation.
+
+    Returns a dict ({title, n_rows, n_cols, cells:[{row,col,text,rowspan,
+    colspan}]}) or None. This preserves merged cells and nested headers, unlike
+    the flat Markdown path — so the result round-trips into Excel with real
+    merged cells. Falls back to parsing a Markdown table if the model returns
+    Markdown instead of JSON.
+    """
+    from .table_repr import parse_model_json, table_from_markdown
+
+    img = _encode_image(path)
+    if img is None:
+        return None
+    prompt = (
+        "你是表格识别专家。把图片里的表格/表单结构**精确**地转成 JSON。\n"
+        "输出严格符合此 schema（只输出 JSON，不要解释、不要代码围栏）：\n"
+        "{\n"
+        '  "title": "表格标题或表单名（没有就空字符串）",\n'
+        '  "n_rows": 行数, "n_cols": 列数,\n'
+        '  "cells": [\n'
+        '    {"row":0,"col":0,"text":"单元格文字","rowspan":1,"colspan":1}\n'
+        "  ]\n"
+        "}\n"
+        "规则：\n"
+        "1. row/col 从 0 开始，是单元格左上角在网格中的位置。\n"
+        "2. 合并单元格：只输出它左上角那一个 cell，用 rowspan/colspan 标明"
+        "它跨几行几列。不要为被覆盖的格子重复输出。\n"
+        "3. 空单元格可以省略不写（不在 cells 里列出即可）；但 n_rows/n_cols "
+        "必须反映完整网格，空白表单也要给出正确的行列数。\n"
+        "4. 嵌套表头按它实际占据的行列位置和跨度如实表达。\n"
+        "5. 单位/符号原样保留（m²、台、（元）等）。\n"
+        "6. 逐格核对，行列数和跨度要和图片完全一致。\n"
+        "如果图片中没有任何表格结构，输出 {\"cells\":[]}。"
+    )
+    out = _chat(prompt, img, model)
+    if not out:
+        return None
+    table = parse_model_json(out)
+    if table is None:
+        # model may have ignored the schema and returned Markdown
+        table = table_from_markdown(out)
+    return table
 
 
 def image_metadata(path: str) -> dict:

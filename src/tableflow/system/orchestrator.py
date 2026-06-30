@@ -78,6 +78,11 @@ async def run_router(
     """
     ClaudeAgentOptions, query = _load_sdk()
 
+    # Stash the caller's raw inputs so stage runners can fall back to them
+    # (e.g. infer datasource_specs from input_paths) when the router's
+    # inputs_json omits a path list it doesn't know how to build.
+    context.setdefault("global_inputs", dict(inputs or {}))
+
     server = build_stage_server(registry, context)
     options = ClaudeAgentOptions(
         system_prompt=build_router_system(registry),

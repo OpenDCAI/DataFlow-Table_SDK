@@ -25,7 +25,7 @@ from tableflow.extraction.core.validation import validate_candidate_sql
 from tableflow.extraction.tools.vision import (
     VISION_MODEL,
     describe_image as _describe_image,
-    extract_image_table_markdown as _extract_image_table,
+    extract_image_table_structured as _extract_image_table_structured,
     image_metadata as _image_metadata,
 )
 
@@ -1228,6 +1228,10 @@ class CoreToolContext:
     tool_call_history: List[Dict[str, Any]] = field(default_factory=list, init=False)
     semantic_judge_history: List[Dict[str, Any]] = field(default_factory=list, init=False)
     last_success: Optional[Dict[str, Any]] = field(default=None, init=False)
+    # Neutral grid representation of the most recent image-table extraction,
+    # kept so the result can be rendered to Excel with real merged cells (CSV
+    # alone can't represent a form's merged/nested structure).
+    last_structured_table: Optional[Dict[str, Any]] = field(default=None, init=False)
     last_sql: str = ""
     last_error: str = ""
 
@@ -1754,9 +1758,9 @@ def build_core_mcp_server(ctx: CoreToolContext, tool_names: Optional[set[str]] =
 
     @tool(
         "extract_image_table",
-        "Extract a tabular image into a GitHub-flavored markdown table. "
-        "Returns empty markdown when the image is not a table. "
-        "Use this to convert an image datasource into queryable tabular data.",
+        "Extract a table/form from an image into structured data, preserving "
+        "merged cells and nested headers. Returns the table's columns and row "
+        "count. Use this to turn an image datasource into queryable tabular data.",
         {"path": str},
     )
     async def extract_image_table_tool(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -1764,9 +1768,34 @@ def build_core_mcp_server(ctx: CoreToolContext, tool_names: Optional[set[str]] =
         resolved = _safe_path(path)
         if resolved is None:
             response = _err({"path": path, "error": "image not found"})
+            return ctx.record_tool_call("extract_image_table", args, response)
+
+        table = _extract_image_table_structured(str(resolved), model=ctx.vision_model)
+        from tableflow.core.table_repr import render_markdown, to_rows_columns
+
+        payload: Dict[str, Any] = {"path": str(resolved)}
+        if table and table.get("cells"):
+            columns, data = to_rows_columns(table)
+            # Register as the run's result so an image source yields structured
+            # data without needing execute_sql against a non-existent table.
+            ctx.last_success = {
+                "sql": f"-- extracted from image: {resolved.name}",
+                "data": data,
+                "columns": columns,
+                "row_count": len(data),
+            }
+            ctx.last_error = ""
+            # Keep the full grid (with merge spans) for Excel rendering.
+            ctx.last_structured_table = table
+            payload["markdown"] = render_markdown(table)
+            payload["columns"] = columns
+            payload["row_count"] = len(data)
+            payload["n_rows"] = table.get("n_rows")
+            payload["n_cols"] = table.get("n_cols")
         else:
-            md = _extract_image_table(str(resolved), model=ctx.vision_model)
-            response = _ok({"path": str(resolved), "markdown": md})
+            payload["markdown"] = ""
+            payload["note"] = "no table structure detected in image"
+        response = _ok(payload)
         return ctx.record_tool_call("extract_image_table", args, response)
 
     @tool(
