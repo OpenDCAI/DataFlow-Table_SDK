@@ -1,8 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import type { ArtifactInfo, ChatMessage, FileInfo } from "./types";
+import type {
+  ArtifactInfo,
+  ChartRecommendation,
+  ChartRequest,
+  ChartResponse,
+  ChatMessage,
+  DataPreview,
+  FileInfo,
+} from "./types";
 import * as api from "./api";
 import { FileUpload } from "./components/FileUpload";
 import { ChatPanel } from "./components/ChatPanel";
+import { VisualizationPanel } from "./components/VisualizationPanel";
 
 let _counter = 0;
 const nextId = () => `m${Date.now()}_${_counter++}`;
@@ -37,6 +46,12 @@ export default function App() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [messages, setMessages] = useState<ChatMessage[]>(loadMessages);
   const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<DataPreview | null>(null);
+  const [previewPath, setPreviewPath] = useState<string | null>(null);
+  const [recommendations, setRecommendations] = useState<ChartRecommendation[]>([]);
+  const [charts, setCharts] = useState<ChartResponse[]>([]);
+  const [vizLoading, setVizLoading] = useState(false);
+  const [vizError, setVizError] = useState<string | null>(null);
   const [initError, setInitError] = useState<string | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
   const activeRunRef = useRef<{ runId: string; sid: string } | null>(null);
@@ -62,7 +77,11 @@ export default function App() {
           )
         ),
       onResult: (e) =>
-        patchMessage(assistantId, { text: e.final_text, artifacts: e.artifacts }),
+        patchMessage(assistantId, {
+          text: e.final_text,
+          artifacts: e.artifacts,
+          artifactPreviews: e.artifact_previews ?? [],
+        }),
       onError: (msg) => patchMessage(assistantId, { error: msg }),
       onCancelled: () => patchMessage(assistantId, { cancelled: true }),
       onDone: () => {
@@ -151,6 +170,61 @@ export default function App() {
     setSelected(checked ? new Set(files.map((f) => f.rel_path)) : new Set());
   }
 
+  async function loadPreview(relPath: string) {
+    if (!sessionId) return;
+    setVizLoading(true);
+    setVizError(null);
+    try {
+      const data = await api.previewFile(sessionId, relPath);
+      setPreview(data);
+      setPreviewPath(relPath);
+      setRecommendations([]);
+    } catch (e) {
+      setVizError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setVizLoading(false);
+    }
+  }
+
+  async function loadRecommendations(relPath: string) {
+    if (!sessionId) return;
+    setVizLoading(true);
+    setVizError(null);
+    try {
+      const data = await api.recommendCharts(sessionId, relPath);
+      setRecommendations(data);
+    } catch (e) {
+      setVizError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setVizLoading(false);
+    }
+  }
+
+  async function createChart(request: ChartRequest) {
+    if (!sessionId) return;
+    setVizLoading(true);
+    setVizError(null);
+    try {
+      const chart = await api.createChart(sessionId, request);
+      setCharts((prev) => [chart, ...prev]);
+      refreshResults(sessionId);
+    } catch (e) {
+      setVizError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setVizLoading(false);
+    }
+  }
+
+  function handleUploaded(saved: FileInfo[]) {
+    setFiles((prev) => {
+      const byPath = new Map(prev.map((f) => [f.rel_path, f]));
+      saved.forEach((f) => byPath.set(f.rel_path, f));
+      return Array.from(byPath.values());
+    });
+    const firstTabular = saved.find((f) => ["csv", "excel", "json"].includes(f.kind));
+    if (firstTabular) loadPreview(firstTabular.rel_path);
+  }
+
   async function handleSend(task: string) {
     if (!sessionId) return;
     const userMsg: ChatMessage = { id: nextId(), role: "user", text: task };
@@ -213,17 +287,29 @@ export default function App() {
             onDeleted={(relPath) => {
               setFiles((prev) => prev.filter((f) => f.rel_path !== relPath));
               setSelected((prev) => { const n = new Set(prev); n.delete(relPath); return n; });
+              if (previewPath === relPath) {
+                setPreview(null);
+                setPreviewPath(null);
+                setRecommendations([]);
+              }
             }}
-            onUploaded={(saved) =>
-              setFiles((prev) => {
-                const byPath = new Map(prev.map((f) => [f.rel_path, f]));
-                saved.forEach((f) => byPath.set(f.rel_path, f));
-                return Array.from(byPath.values());
-              })
-            }
+            onUploaded={handleUploaded}
           />
         </aside>
         <main className="main">
+          <VisualizationPanel
+            sessionId={sessionId}
+            files={files}
+            preview={preview}
+            previewPath={previewPath}
+            recommendations={recommendations}
+            charts={charts}
+            loading={vizLoading}
+            error={vizError}
+            onPreview={loadPreview}
+            onRecommend={loadRecommendations}
+            onCreateChart={createChart}
+          />
           <ChatPanel
             sessionId={sessionId}
             messages={messages}

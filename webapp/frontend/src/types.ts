@@ -16,6 +16,57 @@ export interface ArtifactInfo {
   kind: string;
 }
 
+export interface PreviewColumn {
+  name: string;
+  dtype: string;
+  non_null: number;
+  nulls: number;
+  unique: number;
+  min?: number;
+  max?: number;
+  mean?: number;
+  sample_values?: unknown[];
+}
+
+export interface DataPreview {
+  name: string;
+  rows: number;
+  column_count: number;
+  columns: PreviewColumn[];
+  head: Record<string, unknown>[];
+  truncated: boolean;
+}
+
+export interface ArtifactPreview {
+  artifact: ArtifactInfo;
+  preview: DataPreview;
+}
+
+export interface ChartRecommendation {
+  chart_type: string;
+  x?: string | null;
+  y?: string | null;
+  title: string;
+  reason: string;
+}
+
+export interface ChartRequest {
+  path: string;
+  chart_type: string;
+  x?: string | null;
+  y?: string | null;
+  title?: string | null;
+  limit?: number;
+}
+
+export interface ChartResponse {
+  chart_id: string;
+  chart_type: string;
+  title: string;
+  image: ArtifactInfo;
+  spec: ArtifactInfo;
+}
+
 export interface ProgressEvent {
   type: "progress";
   logger: string;
@@ -26,6 +77,7 @@ export interface ResultEvent {
   final_text: string;
   tool_calls: { name: string; input?: unknown }[];
   artifacts: ArtifactInfo[];
+  artifact_previews?: ArtifactPreview[];
 }
 
 export interface ChatMessage {
@@ -34,6 +86,7 @@ export interface ChatMessage {
   text: string;
   trace?: string[];
   artifacts?: ArtifactInfo[];
+  artifactPreviews?: ArtifactPreview[];
   running?: boolean;
   cancelled?: boolean;
   error?: string;

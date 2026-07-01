@@ -45,6 +45,23 @@ def _summarize(stage_name: str, result: dict[str, Any]) -> dict[str, Any]:
     elif stage_name == "analysis":
         summary["summary"] = result.get("summary")
         summary["synthesized_insights"] = result.get("synthesized_insights")
+    elif stage_name == "visualization":
+        preview = result.get("preview") or {}
+        chart = result.get("chart") or {}
+        llm_plan = result.get("llm_plan") or {}
+        summary["source_path"] = result.get("source_path")
+        summary["rows"] = preview.get("rows")
+        summary["columns"] = [c.get("name") for c in (preview.get("columns") or [])]
+        summary["recommendations"] = result.get("recommendations")
+        summary["visualization_lane"] = result.get("visualization_lane")
+        summary["visualization_mode"] = result.get("visualization_mode")
+        summary["chart_type"] = chart.get("chart_type") or llm_plan.get("chart_type")
+        summary["title"] = chart.get("title") or llm_plan.get("title")
+        summary["planner_message"] = result.get("planner_message")
+        summary["planner_reason"] = result.get("planner_reason")
+        summary["image_path"] = result.get("image_path") or chart.get("image_path")
+        summary["spec_path"] = result.get("spec_path") or chart.get("spec_path")
+        summary["recommend_only"] = result.get("recommend_only")
     return summary
 
 

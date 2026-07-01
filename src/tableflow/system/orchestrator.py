@@ -112,7 +112,13 @@ async def run_router(
         "stage_results": context.get("results", {}),
         "products": {
             k: context[k]
-            for k in ("extracted_csv", "processed_folder")
+            for k in (
+                "extracted_csv",
+                "processed_folder",
+                "visualization_chart",
+                "visualization_spec",
+                "visualization_source",
+            )
             if k in context
         },
         "tool_calls": artifacts.tool_calls,

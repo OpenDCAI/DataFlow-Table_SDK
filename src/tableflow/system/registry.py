@@ -58,11 +58,17 @@ class StageRegistry:
 
 
 def default_registry() -> StageRegistry:
-    """Build the registry pre-loaded with the three built-in stages."""
-    from .stages import EXTRACTION_STAGE, PROCESSING_STAGE, ANALYSIS_STAGE
+    """Build the registry pre-loaded with the built-in stages."""
+    from .stages import (
+        ANALYSIS_STAGE,
+        EXTRACTION_STAGE,
+        PROCESSING_STAGE,
+        VISUALIZATION_STAGE,
+    )
 
     registry = StageRegistry()
     registry.register(EXTRACTION_STAGE)
     registry.register(PROCESSING_STAGE)
+    registry.register(VISUALIZATION_STAGE)
     registry.register(ANALYSIS_STAGE)
     return registry

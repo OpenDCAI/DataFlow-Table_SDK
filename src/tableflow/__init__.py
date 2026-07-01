@@ -1,9 +1,10 @@
 """DataFlow Table SDK — a unified Claude Agent SDK system for table workflows.
 
-Three specialized routes behind one natural-language entry point:
-- extraction: query structured data out of datasources with SQL
-- processing:  clean / reshape / transform tabular files via generated Python
-- analysis:    synthesize cross-source insights from heterogeneous data
+Specialized routes behind one natural-language entry point:
+- extraction:    query structured data out of datasources with SQL
+- processing:    clean / reshape / transform tabular files via generated Python
+- analysis:      synthesize cross-source insights from heterogeneous data
+- visualization: preview tabular artifacts and render user-requested charts
 
 The router (DataFlowSystem) decides which routes to run and chains them.
 Each route also remains usable on its own.

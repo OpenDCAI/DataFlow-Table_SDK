@@ -1,5 +1,6 @@
 import type { ArtifactInfo } from "../types";
 import { downloadUrl } from "../api";
+import { ChartArtifactPreview } from "./ChartArtifactPreview";
 
 interface Props {
   sessionId: string;
@@ -24,32 +25,51 @@ export function Artifacts({ sessionId, artifacts }: Props) {
     <div className="artifacts">
       <div className="artifacts-title">处理结果</div>
       <div className="artifact-grid">
-        {artifacts.map((a) => (
-          <a
-            key={a.rel_path}
-            className="artifact-card"
-            href={downloadUrl(sessionId, a.rel_path)}
-            download
-            title={a.rel_path}
-          >
-            <span className="artifact-icon">
-              {a.kind === "report"
-                ? "📋"
-                : a.kind === "csv" || a.kind === "excel"
-                ? "📊"
-                : "📄"}
-            </span>
-            <span className="artifact-meta">
-              <span className="artifact-name">
-                {a.kind === "report" ? "分析报告 (report.md)" : fileName(a.rel_path)}
-              </span>
-              <span className="artifact-sub">
-                {a.kind} · {humanSize(a.size_bytes)}
-              </span>
-            </span>
-            <span className="artifact-dl">下载</span>
-          </a>
-        ))}
+        {artifacts.map((a) => {
+          const isImage = a.kind === "image";
+          const isVisualizationSpec =
+            a.kind === "json" && a.rel_path.startsWith("visualization/");
+          return (
+            <div key={a.rel_path} className="artifact-entry">
+              {isVisualizationSpec && (
+                <ChartArtifactPreview sessionId={sessionId} artifact={a} />
+              )}
+              <a
+                className={`artifact-card${isImage ? " artifact-card-image" : ""}`}
+                href={downloadUrl(sessionId, a.rel_path)}
+                download={isImage ? undefined : true}
+                target={isImage ? "_blank" : undefined}
+                rel={isImage ? "noreferrer" : undefined}
+                title={a.rel_path}
+              >
+                {isImage ? (
+                  <img
+                    className="artifact-thumb"
+                    src={downloadUrl(sessionId, a.rel_path)}
+                    alt={fileName(a.rel_path)}
+                  />
+                ) : (
+                  <span className="artifact-icon">
+                    {a.kind === "report"
+                      ? "📋"
+                      : a.kind === "csv" || a.kind === "excel"
+                      ? "📊"
+                      : "📄"}
+                  </span>
+                )}
+                <span className="artifact-meta">
+                  <span className="artifact-name">
+                    {a.kind === "report" ? "分析报告 (report.md)" : fileName(a.rel_path)}
+                  </span>
+                  <span className="artifact-sub">
+                    {a.kind} · {humanSize(a.size_bytes)}
+                  </span>
+                </span>
+                <span className="artifact-dl">{isImage ? "打开" : "下载"}</span>
+              </a>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

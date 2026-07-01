@@ -1,5 +1,9 @@
 import type {
   ArtifactInfo,
+  ChartRecommendation,
+  ChartRequest,
+  ChartResponse,
+  DataPreview,
   FileInfo,
   ProgressEvent,
   ResultEvent,
@@ -74,6 +78,38 @@ export async function listArtifacts(sid: string): Promise<ArtifactInfo[]> {
     await fetch(`${BASE}/sessions/${sid}/artifacts`)
   );
   return data.artifacts;
+}
+
+export async function previewFile(sid: string, relPath: string): Promise<DataPreview> {
+  return asJson(
+    await fetch(`${BASE}/sessions/${sid}/preview?path=${encodeURIComponent(relPath)}`)
+  );
+}
+
+export async function recommendCharts(
+  sid: string,
+  relPath: string
+): Promise<ChartRecommendation[]> {
+  return asJson(
+    await fetch(
+      `${BASE}/sessions/${sid}/visualizations/recommendations?path=${encodeURIComponent(
+        relPath
+      )}`
+    )
+  );
+}
+
+export async function createChart(
+  sid: string,
+  request: ChartRequest
+): Promise<ChartResponse> {
+  return asJson(
+    await fetch(`${BASE}/sessions/${sid}/visualizations/charts`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+    })
+  );
 }
 
 export function downloadUrl(sid: string, relPath: string): string {

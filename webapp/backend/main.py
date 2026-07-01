@@ -33,8 +33,13 @@ from . import streaming
 from .schemas import (
     ArtifactInfo,
     ArtifactListResponse,
+    ArtifactPreview,
+    ChartRecommendation,
+    ChartRequest,
+    ChartResponse,
     ChatRequest,
     ChatResponse,
+    DataPreview,
     FileInfo,
     FileListResponse,
     SessionInfo,
@@ -152,8 +157,119 @@ async def delete_uploaded(sid: str, path: str) -> dict:
 
 
 # ----------------------------------------------------------------------
+# Preview / visualization
+# ----------------------------------------------------------------------
+
+def _resolve_session_file(session: Session, rel_path: str) -> Path:
+    try:
+        target = file_utils.safe_resolve(session.work_dir, rel_path)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="invalid path")
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="file not found")
+    return target
+
+
+def _artifact_from_path(session: Session, path: str | Path) -> ArtifactInfo:
+    p = Path(path)
+    return ArtifactInfo(
+        rel_path=str(p.relative_to(session.work_dir)),
+        size_bytes=p.stat().st_size,
+        kind=file_utils.classify(p),
+    )
+
+
+@app.get("/api/sessions/{sid}/preview", response_model=DataPreview)
+async def preview_file(sid: str, path: str = Query(...)) -> DataPreview:
+    """Return a lightweight data preview. This never generates charts."""
+    from tableflow.visualization import VisualizationError, build_preview
+
+    session = _get_session(sid)
+    target = _resolve_session_file(session, path)
+    try:
+        return DataPreview(**build_preview(target, workspace_root=session.work_dir))
+    except VisualizationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get(
+    "/api/sessions/{sid}/visualizations/recommendations",
+    response_model=list[ChartRecommendation],
+)
+async def chart_recommendations(
+    sid: str,
+    path: str = Query(...),
+) -> list[ChartRecommendation]:
+    """Return chart suggestions without rendering any chart artifact."""
+    from tableflow.visualization import VisualizationError, recommend_charts
+
+    session = _get_session(sid)
+    target = _resolve_session_file(session, path)
+    try:
+        return [
+            ChartRecommendation(**rec)
+            for rec in recommend_charts(target, workspace_root=session.work_dir)
+        ]
+    except VisualizationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/sessions/{sid}/visualizations/charts", response_model=ChartResponse)
+async def create_chart(sid: str, req: ChartRequest) -> ChartResponse:
+    """Render one user-selected chart and expose it as downloadable artifacts."""
+    from tableflow.visualization import VisualizationError, render_chart
+
+    session = _get_session(sid)
+    target = _resolve_session_file(session, req.path)
+    try:
+        result = render_chart(
+            target,
+            output_dir=session.work_dir / "visualization",
+            workspace_root=session.work_dir,
+            chart_type=req.chart_type,
+            x=req.x,
+            y=req.y,
+            title=req.title,
+            limit=req.limit,
+        )
+    except VisualizationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    return ChartResponse(
+        chart_id=result["chart_id"],
+        chart_type=result["chart_type"],
+        title=result["title"],
+        image=_artifact_from_path(session, result["image_path"]),
+        spec=_artifact_from_path(session, result["spec_path"]),
+    )
+
+
+# ----------------------------------------------------------------------
 # Chat / runs
 # ----------------------------------------------------------------------
+
+def _tabular_artifact_paths(session: Session) -> list[str]:
+    """Return tabular artifacts the router can reuse in follow-up turns."""
+    candidates: list[Path] = []
+    for item in file_utils.list_files(session.work_dir, session.work_dir):
+        kind = item["kind"]
+        if kind not in ("csv", "excel", "json"):
+            continue
+        rel = item["rel_path"]
+        parts = rel.split("/")
+        is_upload = parts[0] == "uploads"
+        is_processing_output = "output" in parts
+        is_extracted = parts[0] == "adapters" or item["name"] in ("extracted.csv", "extracted.xlsx")
+        # Visualization chart specs and internal run JSON are outputs, not
+        # source tables for another visualization request.
+        if not (is_upload or is_processing_output or is_extracted):
+            continue
+        path = session.work_dir / rel
+        if path.is_file():
+            candidates.append(path)
+    candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return [str(p.resolve()) for p in candidates]
+
 
 def _build_inputs(session: Session, req: ChatRequest) -> tuple[str, dict[str, Any]]:
     """Assemble the router task + inputs from uploaded files + the request.
@@ -194,6 +310,12 @@ def _build_inputs(session: Session, req: ChatRequest) -> tuple[str, dict[str, An
         "input_paths": paths,
         "data_folder": data_folder,
     }
+    if req.file_paths:
+        inputs["selected_input_paths"] = paths
+    artifact_paths = _tabular_artifact_paths(session)
+    if artifact_paths:
+        inputs["artifact_paths"] = artifact_paths
+        inputs["latest_tabular_artifact"] = artifact_paths[0]
     inputs.update(req.extra_inputs)
 
     if paths:
@@ -291,11 +413,44 @@ def _artifacts(session: Session, exclude: set[str] | None = None) -> list[Artifa
         is_processing_output = "output" in parts
         is_extracted = parts[0] == "adapters" or item["name"] in ("extracted.csv", "extracted.xlsx")
         is_report = "analysis" in parts and item["name"] == "report.md"
-        if not (is_processing_output or is_extracted or is_report):
+        is_visualization = parts[0] == "visualization" and item["kind"] in ("image", "json")
+        if not (is_processing_output or is_extracted or is_report or is_visualization):
             continue
         kind = "report" if is_report else item["kind"]
         out.append(ArtifactInfo(rel_path=rel, size_bytes=item["size_bytes"], kind=kind))
     return out
+
+
+def _artifact_previews(
+    session: Session,
+    artifacts: list[ArtifactInfo],
+    *,
+    max_items: int = 3,
+) -> list[ArtifactPreview]:
+    """Build lightweight table previews for newly produced tabular artifacts."""
+    from tableflow.visualization import VisualizationError, build_preview
+
+    previews: list[ArtifactPreview] = []
+    for artifact in artifacts:
+        if len(previews) >= max_items:
+            break
+        if artifact.kind not in {"csv", "excel", "json"}:
+            continue
+        if artifact.rel_path.startswith("visualization/"):
+            continue
+        try:
+            target = file_utils.safe_resolve(session.work_dir, artifact.rel_path)
+            preview = build_preview(target, workspace_root=session.work_dir, sample_rows=6)
+        except (ValueError, VisualizationError, OSError) as exc:
+            logger.debug("artifact preview skipped for %s: %s", artifact.rel_path, exc)
+            continue
+        previews.append(
+            ArtifactPreview(
+                artifact=artifact,
+                preview=DataPreview(**preview),
+            )
+        )
+    return previews
 
 
 @app.get("/api/sessions/{sid}/runs/{rid}/stream")
@@ -312,12 +467,14 @@ async def stream(sid: str, rid: str):
         elif run.error:
             yield {"event": "error", "data": json.dumps({"error": run.error}, ensure_ascii=False)}
         else:
+            artifacts = _artifacts(session, exclude=run.artifacts_baseline)
             payload = {
                 "final_text": (run.result or {}).get("final_text", ""),
                 "tool_calls": (run.result or {}).get("tool_calls", []),
-                "artifacts": [
-                    a.model_dump()
-                    for a in _artifacts(session, exclude=run.artifacts_baseline)
+                "artifacts": [a.model_dump() for a in artifacts],
+                "artifact_previews": [
+                    p.model_dump()
+                    for p in _artifact_previews(session, artifacts)
                 ],
             }
             yield {"event": "result", "data": json.dumps(payload, ensure_ascii=False)}

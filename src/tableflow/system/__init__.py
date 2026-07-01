@@ -1,8 +1,9 @@
 """DataFlow unified system layer.
 
-High-level natural-language entry that routes a task across the extraction,
-processing, and analysis stages. Each module remains independently usable via
-its own Entry; this layer adds automatic routing and batch parallelism.
+High-level natural-language entry that routes a task across extraction,
+processing, analysis, and visualization stages. Each module remains
+independently usable via its own Entry; this layer adds automatic routing and
+batch parallelism.
 """
 
 from __future__ import annotations
