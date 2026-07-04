@@ -1,31 +1,44 @@
 # DataFlow Table SDK
 
 DataFlow Table SDK is a unified, Claude Agent SDK–based system for end-to-end
-table workflows. It combines three specialized routes behind one natural-language
+table workflows. It combines four specialized routes behind one natural-language
 entry point:
 
 - **extraction** — query structured data out of datasources (CSV / SQLite / Parquet) with SQL
 - **processing** — clean / reshape / transform tabular files by generating and executing Python
 - **analysis** — synthesize cross-source insights from heterogeneous data (CSV / Excel / JSON / SQLite / text / image)
+- **visualization** — render charts (bar / line / scatter / histogram) from tabular data with an LLM planner
 
 Each route is a self-contained pipeline with its own orchestrator agent,
 sub-agents, and tools, and can be used independently. A thin **router agent**
 sits on top: it reads the task, decides which routes to run and in what order,
-then chains them automatically.
+then chains them automatically. The router also handles simple tasks and
+out-of-scope questions directly without invoking any stage.
 
 ## System Architecture
 
 ```text
 User task (natural language)
-  └─ DataFlowSystem  →  router agent
-       ├─ run_extraction  → ExtractionEntry      (single agent + SQL tools)
-       ├─ run_processing  → ProcessingClaudeSDKEntry (8 sub-agents + hygiene/sandbox/finalizers)
-       └─ run_analysis    → InsightEntry         (6-stage pipeline + 2 sub-agents)
+  └─ DataFlowSystem  →  router agent (complexity assessment)
+       │  ├─ out-of-scope / simple → handle directly with Bash or text reply
+       │  └─ complex data task → route to stages:
+       ├─ run_extraction     → ExtractionEntry             (single agent + SQL tools)
+       ├─ run_processing     → ProcessingClaudeSDKEntry    (8 sub-agents + hygiene/sandbox/finalizers)
+       ├─ run_analysis       → InsightEntry                (6-stage pipeline + 2 sub-agents)
+       └─ run_visualization  → render_chart / ECharts      (LLM planner + deterministic renderer)
 ```
 
 The router holds no sub-agents of its own — each stage tool runs that route's
 full pipeline. Products flow automatically between stages (an extracted CSV
-feeds processing; a processed output folder feeds analysis).
+feeds processing; a processed output folder feeds analysis or visualization).
+
+The router classifies tasks into three categories:
+1. **Out-of-scope** — general questions, greetings, concepts not related to data files → answered directly
+2. **Simple data tasks** — head, dedup, sort, filter → handled with Bash + pandas directly
+3. **Complex data tasks** — multi-step transforms, extraction, analysis, visualization → routed to stages
+
+A **deep thinking** mode (`deep_thinking=True`) forces all data tasks to route
+through stages, while still allowing direct answers for out-of-scope questions.
 
 ### Layout
 
@@ -33,13 +46,15 @@ feeds processing; a processed output folder feeds analysis).
 .
 ├── src/
 │   └── tableflow/
-│       ├── core/         # shared data loading, profiling, path & config helpers
-│       ├── system/       # unified system layer (router agent + stage registry)
-│       ├── extraction/   # SQL extraction route
-│       ├── processing/   # table processing route
-│       └── analysis/     # heterogeneous-data insight route
-├── examples/             # quickstart, end-to-end smoke check, and pytest suite
-└── docs/                 # benchmarks and external docs
+│       ├── core/            # shared data loading, profiling, path & config helpers
+│       ├── system/          # unified system layer (router agent + stage registry + prompts)
+│       ├── extraction/      # SQL extraction route
+│       ├── processing/      # table processing route
+│       ├── analysis/        # heterogeneous-data insight route
+│       └── visualization/   # chart rendering route (matplotlib + ECharts)
+├── webapp/                  # chat-style web UI (FastAPI backend + React frontend)
+├── examples/                # quickstart, end-to-end smoke check, and pytest suite
+└── docs/                    # benchmarks and external docs
 ```
 
 ## Install
@@ -123,6 +138,13 @@ result = system.run(
         ],
     },
 )
+
+# Deep thinking mode: force routing to stages for data tasks
+result = await system.run_async(
+    "保留前五行",
+    {"input_paths": ["./data/example.csv"], "output_dir": "./output"},
+    deep_thinking=True,
+)
 ```
 
 ### Batch (parallel) tasks
@@ -171,21 +193,17 @@ from tableflow.analysis import InsightEntry
 
 ## Web UI (chat)
 
-A chat-style web frontend lets you upload files, describe a task in natural
-language, watch the stages run in real time, and download results. It lives in
-[`webapp/`](webapp/) and is a thin consumer of the SDK (no core code is
-changed).
+A chat-style web frontend in [`webapp/`](webapp/) for uploading files,
+describing tasks in natural language, and downloading results.
 
 ```bash
-pip install -e ".[web]"                          # backend deps
-uvicorn webapp.backend.main:app --reload --reload-dir webapp/backend --port 8000
+pip install -e ".[web]"
+uvicorn webapp.backend.main:app --host 0.0.0.0 --port 8001
 
-cd webapp/frontend && npm install && npm run dev # frontend on :5173
+cd webapp/frontend && npm install && npm run dev  # :5173
 ```
 
-Open http://localhost:5173. See [webapp/README.md](webapp/README.md) for the
-full API and architecture. It is a **local single-user tool with no auth** —
-do not expose it to the public internet.
+Local single-user tool, no auth — do not expose to the public internet.
 
 ---
 

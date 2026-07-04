@@ -1,18 +1,20 @@
 import { useEffect, useState, type KeyboardEvent } from "react";
 import type { ChatMessage } from "../types";
 import { MessageItem } from "./MessageItem";
+import { SendIcon, SquareIcon, BrainIcon } from "./Icons";
 
 interface Props {
   sessionId: string;
   messages: ChatMessage[];
   busy: boolean;
-  onSend: (task: string) => void;
+  onSend: (task: string, deepThinking: boolean) => void;
   onCancel: () => void;
 }
 
 export function ChatPanel({ sessionId, messages, busy, onSend, onCancel }: Props) {
   const [draft, setDraft] = useState("");
   const [cancelling, setCancelling] = useState(false);
+  const [deepThinking, setDeepThinking] = useState(false);
 
   // Reset the local "cancelling" flag whenever a run finishes (busy → false).
   useEffect(() => {
@@ -22,7 +24,7 @@ export function ChatPanel({ sessionId, messages, busy, onSend, onCancel }: Props
   function submit() {
     const text = draft.trim();
     if (!text || busy) return;
-    onSend(text);
+    onSend(text, deepThinking);
     setDraft("");
   }
 
@@ -45,7 +47,7 @@ export function ChatPanel({ sessionId, messages, busy, onSend, onCancel }: Props
         {messages.length === 0 && (
           <div className="muted empty-hint">
             上传文件后，用自然语言描述你想做的事，例如：<br />
-            “清洗这个 CSV，保留 score ≥ 5 的行并按分数降序，然后分析趋势。”
+            "清洗这个 CSV，保留 score ≥ 5 的行并按分数降序，然后分析趋势。"
           </div>
         )}
         {messages.map((m) => (
@@ -53,34 +55,44 @@ export function ChatPanel({ sessionId, messages, busy, onSend, onCancel }: Props
         ))}
       </div>
       <div className="composer">
-        <textarea
-          value={draft}
-          placeholder="描述你的数据处理任务…（Enter 发送，Shift+Enter 换行）"
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={onKeyDown}
-          rows={3}
-        />
-        {busy ? (
+        <div className="composer-field">
+          <textarea
+            value={draft}
+            placeholder="描述你的数据处理任务…（Enter 发送，Shift+Enter 换行）"
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={onKeyDown}
+            rows={3}
+          />
           <button
-            className="icon-btn stop-btn"
-            onClick={handleStop}
-            disabled={cancelling}
-            title="停止"
-            aria-label="停止"
+            className={`composer-deep-btn${deepThinking ? " active" : ""}`}
+            onClick={() => setDeepThinking(!deepThinking)}
+            title="深度思考"
+            aria-label="深度思考"
           >
-            <span className="stop-square" />
+            <BrainIcon size={16} />
           </button>
-        ) : (
-          <button
-            className="icon-btn send-btn"
-            onClick={submit}
-            disabled={!draft.trim()}
-            title="发送"
-            aria-label="发送"
-          >
-            ↑
-          </button>
-        )}
+          {busy ? (
+            <button
+              className="icon-btn stop-btn composer-btn"
+              onClick={handleStop}
+              disabled={cancelling}
+              title="停止"
+              aria-label="停止"
+            >
+              <SquareIcon size={13} />
+            </button>
+          ) : (
+            <button
+              className="icon-btn send-btn composer-btn"
+              onClick={submit}
+              disabled={!draft.trim()}
+              title="发送"
+              aria-label="发送"
+            >
+              <SendIcon size={15} />
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

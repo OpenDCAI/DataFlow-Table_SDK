@@ -1,16 +1,24 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import type { ArtifactInfo, FileInfo } from "../types";
-import { deleteFile, uploadFiles } from "../api";
+import { deleteFile } from "../api";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  TrashIcon,
+} from "./Icons";
 
 interface Props {
   sessionId: string;
   files: FileInfo[];
   results: ArtifactInfo[];
   selected: Set<string>;
-  onUploaded: (files: FileInfo[]) => void;
+  filesCollapsed: boolean;
+  resultsCollapsed: boolean;
   onDeleted: (relPath: string) => void;
   onToggle: (relPath: string) => void;
   onToggleAll: (checked: boolean) => void;
+  onToggleFilesCollapse: () => void;
+  onToggleResultsCollapse: () => void;
 }
 
 function humanSize(bytes: number): string {
@@ -29,29 +37,15 @@ export function FileUpload({
   files,
   results,
   selected,
-  onUploaded,
+  filesCollapsed,
+  resultsCollapsed,
   onDeleted,
   onToggle,
   onToggleAll,
+  onToggleFilesCollapse,
+  onToggleResultsCollapse,
 }: Props) {
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  async function handleFiles(list: FileList | null) {
-    if (!list || list.length === 0) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const saved = await uploadFiles(sessionId, list);
-      onUploaded(saved);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-      if (inputRef.current) inputRef.current.value = "";
-    }
-  }
 
   async function handleDelete(relPath: string) {
     try {
@@ -66,90 +60,97 @@ export function FileUpload({
 
   return (
     <div className="panel">
-      <h3>待处理文件</h3>
-      <div
-        className="dropzone"
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={(e) => {
-          e.preventDefault();
-          handleFiles(e.dataTransfer.files);
-        }}
-        onClick={() => inputRef.current?.click()}
-      >
-        {busy ? "上传中…" : "拖拽文件到此处，或点击选择"}
-        <input
-          ref={inputRef}
-          type="file"
-          multiple
-          hidden
-          onChange={(e) => handleFiles(e.target.files)}
-        />
-      </div>
       {error && <div className="error">{error}</div>}
 
-      {files.length > 0 && (
-        <label className="select-all">
-          <input
-            type="checkbox"
-            checked={allChecked}
-            onChange={(e) => onToggleAll(e.target.checked)}
-          />
-          全选（用于本次处理）
-        </label>
-      )}
+      <div className="section-header">
+        <h3>上传文件</h3>
+        <button
+          className="icon-action-btn"
+          onClick={onToggleFilesCollapse}
+          title={filesCollapsed ? "展开" : "折叠"}
+        >
+          {filesCollapsed ? <ChevronRightIcon size={14} /> : <ChevronDownIcon size={14} />}
+        </button>
+      </div>
 
-      <ul className="file-list">
-        {files.length === 0 && <li className="muted">暂无文件</li>}
-        {files.map((f) => (
-          <li key={f.rel_path}>
-            <label className="file-row">
+      {!filesCollapsed && (
+        <>
+          {files.length > 0 && (
+            <label className="select-all">
               <input
                 type="checkbox"
-                checked={selected.has(f.rel_path)}
-                onChange={() => onToggle(f.rel_path)}
+                checked={allChecked}
+                onChange={(e) => onToggleAll(e.target.checked)}
               />
-              <span className="badge">{f.kind}</span>
-              <span className="file-name">{f.name}</span>
-              <span className="muted"> · {humanSize(f.size_bytes)}</span>
+              全选（用于本次处理）
             </label>
-            <button
-              className="delete-btn"
-              title="删除"
-              onClick={() => handleDelete(f.rel_path)}
-            >
-              ×
-            </button>
-          </li>
-        ))}
-      </ul>
+          )}
 
-      {results.length > 0 && (
-        <>
-          <h3 className="results-heading">结果文件（可继续处理）</h3>
           <ul className="file-list">
-            {results.map((r) => (
-              <li key={r.rel_path}>
+            {files.length === 0 && <li className="muted">暂无文件</li>}
+            {files.map((f) => (
+              <li key={f.rel_path}>
                 <label className="file-row">
                   <input
                     type="checkbox"
-                    checked={selected.has(r.rel_path)}
-                    onChange={() => onToggle(r.rel_path)}
+                    checked={selected.has(f.rel_path)}
+                    onChange={() => onToggle(f.rel_path)}
                   />
-                  <span className="badge">{r.kind}</span>
-                  <span className="file-name">{baseName(r.rel_path)}</span>
-                  <span className="muted"> · {humanSize(r.size_bytes)}</span>
+                  <span className="badge">{f.kind}</span>
+                  <span className="file-name">{f.name}</span>
+                  <span className="file-size"> · {humanSize(f.size_bytes)}</span>
                 </label>
+                <button
+                  className="delete-btn"
+                  title="删除"
+                  onClick={() => handleDelete(f.rel_path)}
+                >
+                  <TrashIcon size={13} />
+                </button>
               </li>
             ))}
           </ul>
         </>
       )}
 
-      {(files.length > 0 || results.length > 0) && (
+      {results.length > 0 && (
+        <>
+          <div className="section-header">
+            <h3 className="results-heading">结果文件（可继续处理）</h3>
+            <button
+              className="icon-action-btn"
+              onClick={onToggleResultsCollapse}
+              title={resultsCollapsed ? "展开" : "折叠"}
+            >
+              {resultsCollapsed ? <ChevronRightIcon size={14} /> : <ChevronDownIcon size={14} />}
+            </button>
+          </div>
+
+          {!resultsCollapsed && (
+            <ul className="file-list">
+              {results.map((r) => (
+                <li key={r.rel_path}>
+                  <label className="file-row">
+                    <input
+                      type="checkbox"
+                      checked={selected.has(r.rel_path)}
+                      onChange={() => onToggle(r.rel_path)}
+                    />
+                    <span className="badge">{r.kind}</span>
+                    <span className="file-name">{baseName(r.rel_path)}</span>
+                    <span className="file-size"> · {humanSize(r.size_bytes)}</span>
+                  </label>
+                  <span className="delete-btn-placeholder" />
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+
+      {files.length > 0 && !filesCollapsed && selected.size > 0 && (
         <div className="muted hint-small">
-          {selected.size > 0
-            ? `已选 ${selected.size} 个文件参与处理`
-            : "未勾选时默认使用全部上传文件"}
+          已选 {selected.size} 个文件参与处理
         </div>
       )}
     </div>

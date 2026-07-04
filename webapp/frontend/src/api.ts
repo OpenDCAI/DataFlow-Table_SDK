@@ -3,6 +3,7 @@ import type {
   ChartRecommendation,
   ChartRequest,
   ChartResponse,
+  ConversationHistoryItem,
   DataPreview,
   FileInfo,
   ProgressEvent,
@@ -127,13 +128,20 @@ export async function cancelRun(sid: string, runId: string): Promise<void> {
 export async function startChat(
   sid: string,
   task: string,
-  filePaths: string[] = []
+  filePaths: string[] = [],
+  conversationHistory: ConversationHistoryItem[] = [],
+  deepThinking: boolean = false
 ): Promise<string> {
   const data = await asJson<{ run_id: string }>(
     await fetch(`${BASE}/sessions/${sid}/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ task, file_paths: filePaths }),
+      body: JSON.stringify({
+        task,
+        file_paths: filePaths,
+        conversation_history: conversationHistory,
+        deep_thinking: deepThinking,
+      }),
     })
   );
   return data.run_id;

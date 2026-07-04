@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 WEBAPP_ROOT = Path("tableflow_runs/webapp")
+MAX_HISTORY_ROUNDS = 10  # Keep last 10 rounds (20 messages: 10 user + 10 assistant)
 
 
 @dataclass
@@ -48,14 +49,33 @@ class RunState:
 
 
 @dataclass
+class ConversationMessage:
+    """A single message in the conversation history."""
+    role: str  # "user" or "assistant"
+    content: str
+    # For user messages: file paths that were attached
+    file_paths: list[str] = field(default_factory=list)
+    # For assistant messages: artifact paths that were generated
+    artifact_paths: list[str] = field(default_factory=list)
+
+
+@dataclass
 class Session:
     session_id: str
     work_dir: Path
     runs: dict[str, RunState] = field(default_factory=dict)
+    conversation_history: list[ConversationMessage] = field(default_factory=list)
 
     @property
     def uploads_dir(self) -> Path:
         return self.work_dir / "uploads"
+
+    def trim_history(self) -> None:
+        """Trim conversation history to last MAX_HISTORY_ROUNDS rounds."""
+        max_messages = MAX_HISTORY_ROUNDS * 2
+        if len(self.conversation_history) > max_messages:
+            # Keep only the most recent messages
+            self.conversation_history = self.conversation_history[-max_messages:]
 
 
 class SessionStore:

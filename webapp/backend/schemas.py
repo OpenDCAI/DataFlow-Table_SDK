@@ -33,10 +33,27 @@ class ChatRequest(BaseModel):
     # files to the router and lets it decide which stages to run.
     file_paths: list[str] = Field(default_factory=list)
     extra_inputs: dict[str, Any] = Field(default_factory=dict)
+    # Conversation history from the frontend (for context continuity)
+    # Each message has: role, content, file_paths, artifact_paths
+    conversation_history: list[dict[str, Any]] = Field(default_factory=list)
+    # When True, the router is forced to route to stages instead of handling
+    # simple tasks directly with Bash.
+    deep_thinking: bool = Field(default=False)
 
 
 class ChatResponse(BaseModel):
     run_id: str
+
+
+class ConversationMessageResponse(BaseModel):
+    role: str
+    content: str
+    file_paths: list[str] = Field(default_factory=list)
+    artifact_paths: list[str] = Field(default_factory=list)
+
+
+class ConversationHistoryResponse(BaseModel):
+    messages: list[ConversationMessageResponse]
 
 
 class ArtifactInfo(BaseModel):

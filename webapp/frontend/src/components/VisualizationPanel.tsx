@@ -7,6 +7,14 @@ import type {
   DataPreview,
   FileInfo,
 } from "../types";
+import {
+  BarChartIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ChevronUpIcon,
+  EyeIcon,
+  EyeOffIcon,
+} from "./Icons";
 
 interface Props {
   sessionId: string;
@@ -20,6 +28,7 @@ interface Props {
   onPreview: (relPath: string) => void;
   onRecommend: (relPath: string) => void;
   onCreateChart: (request: ChartRequest) => void;
+  onCollapse: () => void;
 }
 
 const CHART_TYPES = [
@@ -51,6 +60,7 @@ export function VisualizationPanel({
   onPreview,
   onRecommend,
   onCreateChart,
+  onCollapse,
 }: Props) {
   const [activePath, setActivePath] = useState<string>("");
   const [chartType, setChartType] = useState("bar");
@@ -58,7 +68,8 @@ export function VisualizationPanel({
   const [y, setY] = useState("");
   const [title, setTitle] = useState("");
   const [limit, setLimit] = useState(20);
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(true);
+  const [chartCollapsed, setChartCollapsed] = useState(false);
 
   const tabularFiles = useMemo(
     () => files.filter((f) => ["csv", "excel", "json"].includes(f.kind)),
@@ -84,8 +95,14 @@ export function VisualizationPanel({
   }, [activePath, tabularFiles]);
 
   useEffect(() => {
+    if (activePath) {
+      onPreview(activePath);
+    }
+  }, [activePath, onPreview]);
+
+  useEffect(() => {
     if (!preview || columns.length === 0) return;
-    setCollapsed(false);
+    // Only update x/y when preview changes, don't force collapse state
     setX((prev) => (prev && columns.includes(prev) ? prev : columns[0]));
     setY((prev) =>
       prev && columns.includes(prev) ? prev : numericColumns[0] ?? ""
@@ -116,9 +133,16 @@ export function VisualizationPanel({
   return (
     <section className="visual-panel">
       <div className="visual-header">
-        <div>
+        <button
+          type="button"
+          className="icon-action-btn viz-collapse-btn"
+          onClick={onCollapse}
+          title="收起"
+        >
+          <ChevronUpIcon size={16} />
+        </button>
+        <div className="visual-header-text">
           <h2>数据预览</h2>
-          <p>上传后先查看数据结构；图表只在你选择后生成。</p>
         </div>
         <div className="visual-file-picker">
           <select
@@ -131,13 +155,6 @@ export function VisualizationPanel({
               </option>
             ))}
           </select>
-          <button
-            type="button"
-            onClick={() => activePath && onPreview(activePath)}
-            disabled={!activePath || loading}
-          >
-            预览
-          </button>
         </div>
       </div>
 
@@ -152,10 +169,11 @@ export function VisualizationPanel({
           </div>
           <button
             type="button"
-            className="secondary-btn preview-toggle"
+            className="icon-action-btn"
             onClick={() => setCollapsed(false)}
+            title="展开"
           >
-            展开
+            <EyeIcon size={16} />
           </button>
         </div>
       )}
@@ -171,10 +189,11 @@ export function VisualizationPanel({
             </div>
             <button
               type="button"
-              className="secondary-btn preview-toggle"
+              className="icon-action-btn"
               onClick={() => setCollapsed(true)}
+              title="收起"
             >
-              收起
+              <EyeOffIcon size={16} />
             </button>
           </div>
           <div className="preview-table-wrap">
@@ -200,7 +219,7 @@ export function VisualizationPanel({
         </div>
       )}
 
-      {!collapsed && preview && previewPath === activePath && (
+      {!collapsed && preview && (
         <div className="viz-controls">
           <div className="viz-control-row">
             <label>
@@ -255,52 +274,44 @@ export function VisualizationPanel({
                 onChange={(e) => setLimit(Number(e.target.value))}
               />
             </label>
-            <button
-              type="button"
-              className="secondary-btn"
-              onClick={() => activePath && onRecommend(activePath)}
-              disabled={loading}
-            >
-              推荐图表类型
-            </button>
-            <button type="button" onClick={generateChart} disabled={loading}>
+            <button type="button" onClick={generateChart} disabled={loading} title="生成图表">
+              <BarChartIcon size={15} />
               生成图表
             </button>
           </div>
         </div>
       )}
 
-      {!collapsed && recommendations.length > 0 && previewPath === activePath && (
-        <div className="recommendations">
-          {recommendations.map((rec, idx) => (
+      {!collapsed && charts.length > 0 && (
+        <div className="chart-section">
+          <div className="chart-header">
+            <h3>图表预览</h3>
             <button
               type="button"
-              key={`${rec.chart_type}-${rec.x}-${rec.y}-${idx}`}
-              className="recommendation"
-              onClick={() => applyRecommendation(rec)}
+              className="icon-action-btn"
+              onClick={() => setChartCollapsed(!chartCollapsed)}
+              title={chartCollapsed ? "展开" : "收起"}
             >
-              <span>{rec.title}</span>
-              <small>{rec.chart_type} · {rec.reason}</small>
+              {chartCollapsed ? <EyeIcon size={14} /> : <EyeOffIcon size={14} />}
             </button>
-          ))}
-        </div>
-      )}
-
-      {!collapsed && charts.length > 0 && (
-        <div className="chart-strip">
-          {charts.map((chart) => (
-            <a
-              key={chart.chart_id}
-              className="chart-preview"
-              href={downloadUrl(sessionId, chart.image.rel_path)}
-              target="_blank"
-              rel="noreferrer"
-              title={chart.title}
-            >
-              <img src={downloadUrl(sessionId, chart.image.rel_path)} alt={chart.title} />
-              <span>{chart.title}</span>
-            </a>
-          ))}
+          </div>
+          {!chartCollapsed && (
+            <div className="chart-strip">
+              {charts.map((chart) => (
+                <a
+                  key={chart.chart_id}
+                  className="chart-preview"
+                  href={downloadUrl(sessionId, chart.image.rel_path)}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={chart.title}
+                >
+                  <img src={downloadUrl(sessionId, chart.image.rel_path)} alt={chart.title} />
+                  <span>{chart.title}</span>
+                </a>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </section>

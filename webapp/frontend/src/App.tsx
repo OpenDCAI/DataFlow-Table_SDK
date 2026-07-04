@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   ArtifactInfo,
   ChartRecommendation,
   ChartRequest,
   ChartResponse,
   ChatMessage,
+  ConversationHistoryItem,
   DataPreview,
   FileInfo,
 } from "./types";
@@ -12,6 +13,7 @@ import * as api from "./api";
 import { FileUpload } from "./components/FileUpload";
 import { ChatPanel } from "./components/ChatPanel";
 import { VisualizationPanel } from "./components/VisualizationPanel";
+import { ChevronLeftIcon, ChevronRightIcon, ChevronDownIcon, UploadIcon, SparklesIcon } from "./components/Icons";
 
 let _counter = 0;
 const nextId = () => `m${Date.now()}_${_counter++}`;
@@ -20,6 +22,9 @@ const LS_SID = "tf_session_id";
 const LS_MSGS = "tf_messages";
 const LS_FILES = "tf_files";
 const LS_ACTIVE = "tf_active_run"; // { runId, messageId } of an in-flight run
+const LS_FILES_COLLAPSED = "tf_files_collapsed";
+const LS_RESULTS_COLLAPSED = "tf_results_collapsed";
+const LS_SIDEBAR_COLLAPSED = "tf_sidebar_collapsed";
 
 function loadMessages(): ChatMessage[] {
   try {
@@ -39,6 +44,15 @@ function loadFiles(): FileInfo[] {
   }
 }
 
+function loadCollapsed(key: string): boolean {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) === true : false;
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [files, setFiles] = useState<FileInfo[]>(loadFiles);
@@ -53,11 +67,73 @@ export default function App() {
   const [vizLoading, setVizLoading] = useState(false);
   const [vizError, setVizError] = useState<string | null>(null);
   const [initError, setInitError] = useState<string | null>(null);
+  const [filesCollapsed, setFilesCollapsed] = useState<boolean>(() =>
+    loadCollapsed(LS_FILES_COLLAPSED)
+  );
+  const [resultsCollapsed, setResultsCollapsed] = useState<boolean>(() =>
+    loadCollapsed(LS_RESULTS_COLLAPSED)
+  );
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() =>
+    loadCollapsed(LS_SIDEBAR_COLLAPSED)
+  );
+  const [vizCollapsed, setVizCollapsed] = useState(false);
   const cleanupRef = useRef<(() => void) | null>(null);
   const activeRunRef = useRef<{ runId: string; sid: string } | null>(null);
+  const uploadInputRef = useRef<HTMLInputElement>(null);
+  const [uploadBusy, setUploadBusy] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
   function patchMessage(id: string, patch: Partial<ChatMessage>) {
     setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, ...patch } : m)));
+  }
+
+  function toggleFilesCollapsed() {
+    setFilesCollapsed((prev) => {
+      const next = !prev;
+      localStorage.setItem(LS_FILES_COLLAPSED, JSON.stringify(next));
+      return next;
+    });
+  }
+
+  function toggleResultsCollapsed() {
+    setResultsCollapsed((prev) => {
+      const next = !prev;
+      localStorage.setItem(LS_RESULTS_COLLAPSED, JSON.stringify(next));
+      return next;
+    });
+  }
+
+  function toggleSidebarCollapsed() {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      localStorage.setItem(LS_SIDEBAR_COLLAPSED, JSON.stringify(next));
+      return next;
+    });
+  }
+
+  async function handleUploadFiles(list: FileList | null) {
+    if (!list || list.length === 0 || !sessionId) return;
+    setUploadBusy(true);
+    setUploadError(null);
+    try {
+      const saved = await api.uploadFiles(sessionId, list);
+      handleUploaded(saved);
+    } catch (e) {
+      setUploadError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setUploadBusy(false);
+      if (uploadInputRef.current) uploadInputRef.current.value = "";
+    }
+  }
+
+  function handleUploaded(saved: FileInfo[]) {
+    setFiles((prev) => {
+      const byPath = new Map(prev.map((f) => [f.rel_path, f]));
+      saved.forEach((f) => byPath.set(f.rel_path, f));
+      return Array.from(byPath.values());
+    });
+    const firstTabular = saved.find((f) => ["csv", "excel", "json"].includes(f.kind));
+    if (firstTabular) loadPreview(firstTabular.rel_path);
   }
 
   // Refresh the session-wide list of produced result files.
@@ -170,7 +246,7 @@ export default function App() {
     setSelected(checked ? new Set(files.map((f) => f.rel_path)) : new Set());
   }
 
-  async function loadPreview(relPath: string) {
+  const loadPreview = useCallback(async (relPath: string) => {
     if (!sessionId) return;
     setVizLoading(true);
     setVizError(null);
@@ -184,9 +260,9 @@ export default function App() {
     } finally {
       setVizLoading(false);
     }
-  }
+  }, [sessionId]);
 
-  async function loadRecommendations(relPath: string) {
+  const loadRecommendations = useCallback(async (relPath: string) => {
     if (!sessionId) return;
     setVizLoading(true);
     setVizError(null);
@@ -198,36 +274,68 @@ export default function App() {
     } finally {
       setVizLoading(false);
     }
-  }
+  }, [sessionId]);
 
-  async function createChart(request: ChartRequest) {
+  const createChart = useCallback(async (request: ChartRequest) => {
     if (!sessionId) return;
     setVizLoading(true);
     setVizError(null);
     try {
       const chart = await api.createChart(sessionId, request);
-      setCharts((prev) => [chart, ...prev]);
-      refreshResults(sessionId);
+      setCharts([chart]);
     } catch (e) {
       setVizError(e instanceof Error ? e.message : String(e));
     } finally {
       setVizLoading(false);
     }
+  }, [sessionId]);
+
+  // Build conversation history from messages (last 10 rounds = 20 messages)
+  function buildConversationHistory(): ConversationHistoryItem[] {
+    const MAX_HISTORY_ROUNDS = 10;
+    const history: ConversationHistoryItem[] = [];
+
+    // Filter out incomplete messages (running, error, cancelled)
+    const completeMessages = messages.filter(
+      (m) => !m.running && !m.error && !m.cancelled && m.text.trim()
+    );
+
+    // Take last N rounds (pairs of user + assistant)
+    const startIndex = Math.max(0, completeMessages.length - MAX_HISTORY_ROUNDS * 2);
+    const recentMessages = completeMessages.slice(startIndex);
+
+    for (const msg of recentMessages) {
+      if (msg.role === "user") {
+        history.push({
+          role: "user",
+          content: msg.text,
+          file_paths: msg.filePaths || [],
+          artifact_paths: [],
+        });
+      } else {
+        // Assistant message: include artifact paths
+        const artifactPaths = (msg.artifacts || []).map((a) => a.rel_path);
+        history.push({
+          role: "assistant",
+          content: msg.text,
+          file_paths: [],
+          artifact_paths: artifactPaths,
+        });
+      }
+    }
+
+    return history;
   }
 
-  function handleUploaded(saved: FileInfo[]) {
-    setFiles((prev) => {
-      const byPath = new Map(prev.map((f) => [f.rel_path, f]));
-      saved.forEach((f) => byPath.set(f.rel_path, f));
-      return Array.from(byPath.values());
-    });
-    const firstTabular = saved.find((f) => ["csv", "excel", "json"].includes(f.kind));
-    if (firstTabular) loadPreview(firstTabular.rel_path);
-  }
-
-  async function handleSend(task: string) {
+  async function handleSend(task: string, deepThinking: boolean) {
     if (!sessionId) return;
-    const userMsg: ChatMessage = { id: nextId(), role: "user", text: task };
+    const filePaths = Array.from(selected);
+    const userMsg: ChatMessage = {
+      id: nextId(),
+      role: "user",
+      text: task,
+      filePaths: filePaths,
+    };
     const assistantId = nextId();
     const assistantMsg: ChatMessage = {
       id: assistantId,
@@ -239,12 +347,22 @@ export default function App() {
     setMessages((prev) => [...prev, userMsg, assistantMsg]);
     setBusy(true);
 
-    const filePaths = Array.from(selected);
+    // Build conversation history from previous messages
+    const conversationHistory = buildConversationHistory();
 
     try {
-      const runId = await api.startChat(sessionId, task, filePaths);
+      const runId = await api.startChat(
+        sessionId,
+        task,
+        filePaths,
+        conversationHistory,
+        deepThinking
+      );
       // Remember the in-flight run so a refresh can reconnect.
-      localStorage.setItem(LS_ACTIVE, JSON.stringify({ runId, messageId: assistantId }));
+      localStorage.setItem(
+        LS_ACTIVE,
+        JSON.stringify({ runId, messageId: assistantId })
+      );
       subscribe(sessionId, runId, assistantId);
     } catch (e) {
       patchMessage(assistantId, {
@@ -273,43 +391,96 @@ export default function App() {
   return (
     <div className="app">
       <header className="header">
-        <h1>TableFlow Chat</h1>
+        <h1><SparklesIcon size={18} /> TableFlow Chat</h1>
       </header>
       <div className="layout">
-        <aside className="sidebar">
-          <FileUpload
-            sessionId={sessionId}
-            files={files}
-            results={results}
-            selected={selected}
-            onToggle={toggleFile}
-            onToggleAll={toggleAll}
-            onDeleted={(relPath) => {
-              setFiles((prev) => prev.filter((f) => f.rel_path !== relPath));
-              setSelected((prev) => { const n = new Set(prev); n.delete(relPath); return n; });
-              if (previewPath === relPath) {
-                setPreview(null);
-                setPreviewPath(null);
-                setRecommendations([]);
-              }
-            }}
-            onUploaded={handleUploaded}
-          />
+        <aside className={`sidebar ${sidebarCollapsed ? "collapsed" : ""}`}>
+          {!sidebarCollapsed && (
+            <>
+              <div
+                className="dropzone"
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  handleUploadFiles(e.dataTransfer.files);
+                }}
+                onClick={() => uploadInputRef?.current?.click()}
+              >
+                {uploadBusy ? "上传中…" : (<><UploadIcon size={15} /> 拖拽文件到此处，或点击选择</>)}
+                <input
+                  ref={uploadInputRef}
+                  type="file"
+                  multiple
+                  hidden
+                  onChange={(e) => handleUploadFiles(e.target.files)}
+                />
+              </div>
+              {uploadError && <div className="error">{uploadError}</div>}
+              <FileUpload
+                sessionId={sessionId}
+                files={files}
+                results={results}
+                selected={selected}
+                filesCollapsed={filesCollapsed}
+                resultsCollapsed={resultsCollapsed}
+                onToggle={toggleFile}
+                onToggleAll={toggleAll}
+                onToggleFilesCollapse={toggleFilesCollapsed}
+                onToggleResultsCollapse={toggleResultsCollapsed}
+                onDeleted={(relPath) => {
+                  setFiles((prev) => prev.filter((f) => f.rel_path !== relPath));
+                  setSelected((prev) => { const n = new Set(prev); n.delete(relPath); return n; });
+                  if (previewPath === relPath) {
+                    setPreview(null);
+                    setPreviewPath(null);
+                    setRecommendations([]);
+                  }
+                }}
+              />
+              <button
+                className="sidebar-collapse-btn"
+                onClick={toggleSidebarCollapsed}
+                title="折叠侧栏"
+              >
+                <ChevronLeftIcon size={14} />
+              </button>
+            </>
+          )}
         </aside>
+        {sidebarCollapsed && (
+          <button
+            className="sidebar-expand-btn"
+            onClick={toggleSidebarCollapsed}
+            title="展开侧栏"
+          >
+            <ChevronRightIcon size={14} />
+          </button>
+        )}
         <main className="main">
-          <VisualizationPanel
-            sessionId={sessionId}
-            files={files}
-            preview={preview}
-            previewPath={previewPath}
-            recommendations={recommendations}
-            charts={charts}
-            loading={vizLoading}
-            error={vizError}
-            onPreview={loadPreview}
-            onRecommend={loadRecommendations}
-            onCreateChart={createChart}
-          />
+          {vizCollapsed ? (
+            <button
+              className="viz-expand-btn"
+              onClick={() => setVizCollapsed(false)}
+              title="展开数据预览"
+            >
+              <ChevronDownIcon size={16} />
+            </button>
+          ) : (
+            <VisualizationPanel
+              sessionId={sessionId}
+              files={files}
+              preview={preview}
+              previewPath={previewPath}
+              recommendations={recommendations}
+              charts={charts}
+              loading={vizLoading}
+              error={vizError}
+              onPreview={loadPreview}
+              onRecommend={loadRecommendations}
+              onCreateChart={createChart}
+              onCollapse={() => setVizCollapsed(true)}
+            />
+          )}
           <ChatPanel
             sessionId={sessionId}
             messages={messages}

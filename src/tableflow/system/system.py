@@ -60,9 +60,9 @@ class DataFlowSystem:
             "results": {},
         }
 
-    async def run_async(self, task: str, inputs: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def run_async(self, task: str, inputs: dict[str, Any] | None = None, *, deep_thinking: bool = False) -> dict[str, Any]:
         """Route one task. The router agent decides which stages to invoke."""
-        logger.info("router start: task=%r", (task or "")[:120])
+        logger.info("router start: task=%r, deep_thinking=%s", (task or "")[:120], deep_thinking)
         context = self._new_context()
         result = await run_router(
             task,
@@ -72,6 +72,7 @@ class DataFlowSystem:
             model_name=self.router_model,
             permission_mode=self.permission_mode,
             max_turns=self.max_turns,
+            deep_thinking=deep_thinking,
         )
         called = [c.get("name") for c in (result.get("tool_calls") or [])]
         logger.info(

@@ -45,10 +45,10 @@ def _allowed_tools(registry: StageRegistry) -> list[str]:
     return [f"mcp__dataflow__run_{spec.name}" for spec in registry.all()]
 
 
-# Generic tools the router must NOT use — it should route to stages, not do
-# data work itself. Leaving these enabled lets the agent take slow Bash/Read
-# detours instead of calling the purpose-built stages.
-_DISALLOWED_TOOLS = ["Bash", "Read", "Write", "Edit", "WebFetch", "WebSearch", "NotebookEdit"]
+# The router is allowed to use Bash for simple tasks it can handle directly
+# (e.g. "show first 5 rows", "deduplicate"). For complex work it should still
+# route to the purpose-built stages.
+_DISALLOWED_TOOLS = ["WebFetch", "WebSearch", "NotebookEdit"]
 
 
 def _build_user_prompt(task: str, inputs: dict[str, Any]) -> str:
@@ -70,11 +70,15 @@ async def run_router(
     model_name: str = "claude-sonnet-4-6",
     permission_mode: str = "bypassPermissions",
     max_turns: int = 20,
+    deep_thinking: bool = False,
 ) -> dict[str, Any]:
     """Drive the router agent over one task. Returns a result dict.
 
     context is the run-scoped shared store; stage products and full results
     accumulate in it (context["results"][stage]).
+
+    When deep_thinking is True, the router is forced to route to stages instead
+    of handling simple tasks directly with Bash.
     """
     ClaudeAgentOptions, query = _load_sdk()
 
@@ -84,12 +88,22 @@ async def run_router(
     context.setdefault("global_inputs", dict(inputs or {}))
 
     server = build_stage_server(registry, context)
+
+    # In deep_thinking mode, disallow Bash/Read/Write/Edit so the router must
+    # route to stages. In normal mode, allow them for simple direct handling.
+    if deep_thinking:
+        allowed = _allowed_tools(registry)
+        disallowed = _DISALLOWED_TOOLS + ["Bash", "Read", "Write", "Edit"]
+    else:
+        allowed = _allowed_tools(registry) + ["Bash", "Read", "Write", "Edit"]
+        disallowed = _DISALLOWED_TOOLS
+
     options = ClaudeAgentOptions(
-        system_prompt=build_router_system(registry),
+        system_prompt=build_router_system(registry, deep_thinking=deep_thinking),
         model=model_name,
         mcp_servers={"dataflow": server},
-        allowed_tools=_allowed_tools(registry),
-        disallowed_tools=_DISALLOWED_TOOLS,
+        allowed_tools=allowed,
+        disallowed_tools=disallowed,
         permission_mode=permission_mode,
         max_turns=max_turns,
         env={"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},

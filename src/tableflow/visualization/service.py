@@ -35,8 +35,20 @@ def build_preview(
     resolved = _resolve_tabular(path)
     df = load_table(resolved, workspace_root=workspace_root)
     if df is None:
-        raise VisualizationError(f"无法读取表格文件：{resolved.name}")
+        # Provide more detailed error message
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.warning(
+            "build_preview: load_table returned None for %s (workspace_root=%s, resolved=%s)",
+            path, workspace_root, resolved
+        )
+        raise VisualizationError(
+            f"无法读取表格文件：{resolved.name}。请检查文件格式是否正确（支持CSV、Excel、JSON、Parquet），"
+            f"或文件是否损坏。文件路径：{resolved}"
+        )
     df = _normalize_columns(df)
+    if df.empty:
+        raise VisualizationError("表格为空，无法预览")
 
     profile = _jsonable(profile_dataframe(df, sample_rows=5, include_head=False))
     head = [_jsonable(row) for row in df.head(sample_rows).to_dict(orient="records")]
@@ -65,6 +77,8 @@ def recommend_charts(
     if df is None:
         raise VisualizationError(f"无法读取表格文件：{resolved.name}")
     df = _normalize_columns(df)
+    if df.empty:
+        return []  # Return empty list for empty DataFrame
 
     numeric = _numeric_columns(df)
     categorical = _categorical_columns(df)
@@ -194,6 +208,12 @@ def _resolve_tabular(path: str | Path) -> Path:
 def _normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
     df.columns = [str(c) for c in df.columns]
+    # Filter out special columns that are not suitable for visualization
+    # (rownames is often added from R data formats or database queries)
+    special_cols = {"rownames", "index", "_index", "level_0"}
+    drop_cols = [c for c in df.columns if c.lower() in special_cols]
+    if drop_cols:
+        df = df.drop(columns=drop_cols)
     return df
 
 
@@ -265,10 +285,15 @@ def _draw_bar(
 ) -> dict[str, Any]:
     x_col = _column(df, x, _categorical_columns(df) or [str(df.columns[0])])
     if y and y in df.columns and pd.api.types.is_numeric_dtype(df[y]):
+        # Use positional indexing to avoid ambiguity when duplicate column names exist.
+        x_idx = df.columns.get_loc(x_col)
+        x_idx = int(x_idx) if isinstance(x_idx, int) else int(x_idx[0])
+        y_idx = df.columns.get_loc(y)
+        y_idx = int(y_idx) if isinstance(y_idx, int) else int(y_idx[0])
+        sub = df.iloc[:, [x_idx, y_idx]].dropna()
+        sub.columns = [x_col, y]
         grouped = (
-            df[[x_col, y]]
-            .dropna()
-            .groupby(x_col, dropna=True)[y]
+            sub.groupby(x_col, dropna=True)[y]
             .sum()
             .sort_values(ascending=False)
             .head(limit)

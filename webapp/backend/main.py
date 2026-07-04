@@ -39,6 +39,8 @@ from .schemas import (
     ChartResponse,
     ChatRequest,
     ChatResponse,
+    ConversationHistoryResponse,
+    ConversationMessageResponse,
     DataPreview,
     FileInfo,
     FileListResponse,
@@ -85,6 +87,30 @@ async def create_session() -> SessionInfo:
 async def get_session_info(sid: str) -> SessionInfo:
     session = _get_session(sid)
     return SessionInfo(session_id=session.session_id, work_dir=str(session.work_dir))
+
+
+@app.get("/api/sessions/{sid}/history", response_model=ConversationHistoryResponse)
+async def get_conversation_history(sid: str) -> ConversationHistoryResponse:
+    """Get the conversation history for a session."""
+    session = _get_session(sid)
+    messages = [
+        ConversationMessageResponse(
+            role=msg.role,
+            content=msg.content,
+            file_paths=msg.file_paths,
+            artifact_paths=msg.artifact_paths,
+        )
+        for msg in session.conversation_history
+    ]
+    return ConversationHistoryResponse(messages=messages)
+
+
+@app.delete("/api/sessions/{sid}/history")
+async def clear_conversation_history(sid: str) -> dict[str, Any]:
+    """Clear the conversation history for a session."""
+    session = _get_session(sid)
+    session.conversation_history.clear()
+    return {"session_id": sid, "history_cleared": True}
 
 
 @app.get("/api/sessions/{sid}/runs/{rid}/status")
@@ -278,12 +304,9 @@ def _build_inputs(session: Session, req: ChatRequest) -> tuple[str, dict[str, An
     file paths so the agent is anchored to real paths and does not hallucinate
     a missing file.
 
-    File selection: when the user explicitly selects files, we must ensure the
-    analysis stage (which scans a whole ``data_folder``) only sees those files
-    — otherwise it would analyze every upload regardless of the selection. So
-    for an explicit selection we materialize an isolated input folder
-    containing just the chosen files and point data_folder at it. With no
-    selection, the full uploads dir is used.
+    File selection: only the explicitly selected files are passed to the
+    router. If nothing is selected, no files are passed — the user must
+    explicitly choose files to process.
     """
     if req.file_paths:
         selected = [session.work_dir / p for p in req.file_paths]
@@ -299,16 +322,18 @@ def _build_inputs(session: Session, req: ChatRequest) -> tuple[str, dict[str, An
         paths = [str(sel_dir / src.name) for src in selected]
         data_folder = str(sel_dir)
     else:
-        paths = [
-            str(session.uploads_dir / f.name)
-            for f in session.uploads_dir.iterdir()
-            if f.is_file()
-        ] if session.uploads_dir.exists() else []
-        data_folder = str(session.uploads_dir)
+        paths = []
+        data_folder = ""
+
+    # Create a dedicated output directory for this run so the router can write
+    # result files there when handling simple tasks directly via Bash.
+    output_dir = session.work_dir / "output" / uuid.uuid4().hex[:8]
+    output_dir.mkdir(parents=True, exist_ok=True)
 
     inputs: dict[str, Any] = {
         "input_paths": paths,
         "data_folder": data_folder,
+        "output_dir": str(output_dir),
     }
     if req.file_paths:
         inputs["selected_input_paths"] = paths
@@ -318,32 +343,84 @@ def _build_inputs(session: Session, req: ChatRequest) -> tuple[str, dict[str, An
         inputs["latest_tabular_artifact"] = artifact_paths[0]
     inputs.update(req.extra_inputs)
 
+    # Build task with conversation history context
+    task_parts = []
+
+    # Add conversation history if present
+    if req.conversation_history:
+        history_lines = []
+        for msg in req.conversation_history:
+            role = msg.get("role", "user")
+            content = msg.get("content", "")
+            if role == "user":
+                # Include file paths for user messages
+                file_paths = msg.get("file_paths", [])
+                artifact_paths = msg.get("artifact_paths", [])
+                if file_paths or artifact_paths:
+                    all_paths = file_paths + artifact_paths
+                    paths_str = ", ".join(all_paths)
+                    history_lines.append(f"User (files: {paths_str}): {content}")
+                else:
+                    history_lines.append(f"User: {content}")
+            else:
+                # For assistant, include artifact paths
+                artifact_paths = msg.get("artifact_paths", [])
+                if artifact_paths:
+                    paths_str = ", ".join(artifact_paths)
+                    history_lines.append(f"Assistant (generated: {paths_str}): {content}")
+                else:
+                    history_lines.append(f"Assistant: {content}")
+
+        if history_lines:
+            task_parts.append("=== Conversation History ===")
+            task_parts.extend(history_lines)
+            task_parts.append("=== End History ===\n")
+
+    # Add current task with available files
     if paths:
         listing = "\n".join(f"- {p}" for p in paths)
-        task = (
+        task_parts.append(
             f"{req.task}\n\n"
             f"Available data files (use these exact absolute paths; they exist):\n"
             f"{listing}"
         )
     else:
-        task = req.task
+        task_parts.append(req.task)
+
+    task = "\n".join(task_parts)
     return task, inputs
 
 
 async def _run_router(
-    session: Session, run: RunState, task: str, inputs: dict[str, Any]
+    session: Session, run: RunState, task: str, inputs: dict[str, Any], user_msg: dict[str, Any] | None = None,
+    deep_thinking: bool = False,
 ) -> None:
     """Background task: drive the router, attaching a per-run progress handler."""
     from tableflow import DataFlowSystem
+    from .session import ConversationMessage
 
     loop = asyncio.get_running_loop()
     handler = streaming.attach(run.emit, loop)
     try:
         system = DataFlowSystem(work_dir=str(session.work_dir))
-        result = await system.run_async(task, inputs)
+        result = await system.run_async(task, inputs, deep_thinking=deep_thinking)
         run.result = result
         if result.get("error"):
             run.error = result["error"]
+        # Save assistant response to conversation history
+        if not run.cancelled and not run.error:
+            # Get newly generated artifacts
+            new_artifacts = [a.rel_path for a in _artifacts(session) if a.rel_path not in run.artifacts_baseline]
+            # Extract summary from result
+            summary = result.get("summary", "") or result.get("error", "Task completed")
+            session.conversation_history.append(
+                ConversationMessage(
+                    role="assistant",
+                    content=summary,
+                    artifact_paths=new_artifacts,
+                )
+            )
+            session.trim_history()  # Limit history length
     except asyncio.CancelledError:
         # User interrupted the run. The underlying SDK subprocess (started in a
         # worker thread) cannot be force-killed and will finish on its own in
@@ -365,14 +442,26 @@ async def _run_router(
 
 @app.post("/api/sessions/{sid}/chat", response_model=ChatResponse)
 async def chat(sid: str, req: ChatRequest) -> ChatResponse:
+    from .session import ConversationMessage
+
     session = _get_session(sid)
     run = store.new_run(session, req.task)
     run.updated = asyncio.Event()
     # Snapshot the products that already exist so this run's result card shows
     # only what THIS run produces, not leftovers from earlier runs.
     run.artifacts_baseline = {a.rel_path for a in _artifacts(session)}
+
+    # Save user message to conversation history
+    user_msg = ConversationMessage(
+        role="user",
+        content=req.task,
+        file_paths=req.file_paths,
+    )
+    session.conversation_history.append(user_msg)
+    session.trim_history()  # Limit history length
+
     task, inputs = _build_inputs(session, req)
-    run.handle = asyncio.create_task(_run_router(session, run, task, inputs))
+    run.handle = asyncio.create_task(_run_router(session, run, task, inputs, user_msg, deep_thinking=req.deep_thinking))
     return ChatResponse(run_id=run.run_id)
 
 
@@ -390,7 +479,12 @@ async def cancel_run(sid: str, rid: str) -> dict[str, Any]:
     return {"run_id": rid, "cancelled": True}
 
 
-def _artifacts(session: Session, exclude: set[str] | None = None) -> list[ArtifactInfo]:
+def _artifacts(
+    session: Session,
+    exclude: set[str] | None = None,
+    *,
+    include_visualization: bool = True,
+) -> list[ArtifactInfo]:
     """List the real output products for download.
 
     The work dir also holds internal bookkeeping (attempt.json, run_summary,
@@ -402,6 +496,10 @@ def _artifacts(session: Session, exclude: set[str] | None = None) -> list[Artifa
     ``exclude`` is a set of rel_paths to omit — used to show only the products a
     single run produced, by excluding artifacts that already existed before it
     started. Without it, every product in the session work dir is returned.
+
+    ``include_visualization`` controls whether visualization chart artifacts are
+    included. The sidebar results list excludes them; chat result cards include
+    them.
     """
     exclude = exclude or set()
     out: list[ArtifactInfo] = []
@@ -414,7 +512,10 @@ def _artifacts(session: Session, exclude: set[str] | None = None) -> list[Artifa
         is_extracted = parts[0] == "adapters" or item["name"] in ("extracted.csv", "extracted.xlsx")
         is_report = "analysis" in parts and item["name"] == "report.md"
         is_visualization = parts[0] == "visualization" and item["kind"] in ("image", "json")
-        if not (is_processing_output or is_extracted or is_report or is_visualization):
+        is_direct_output = parts[0] == "output" and len(parts) > 1
+        if is_visualization and not include_visualization:
+            continue
+        if not (is_processing_output or is_extracted or is_report or is_visualization or is_direct_output):
             continue
         kind = "report" if is_report else item["kind"]
         out.append(ArtifactInfo(rel_path=rel, size_bytes=item["size_bytes"], kind=kind))
@@ -516,7 +617,11 @@ async def stream(sid: str, rid: str):
 @app.get("/api/sessions/{sid}/artifacts", response_model=ArtifactListResponse)
 async def list_artifacts(sid: str) -> ArtifactListResponse:
     session = _get_session(sid)
-    return ArtifactListResponse(artifacts=_artifacts(session))
+    # Sidebar results list excludes visualization artifacts — those are shown
+    # only as chat result cards.
+    return ArtifactListResponse(
+        artifacts=_artifacts(session, include_visualization=False)
+    )
 
 
 @app.get("/api/sessions/{sid}/download")

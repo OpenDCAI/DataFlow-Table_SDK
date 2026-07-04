@@ -90,4 +90,13 @@ export interface ChatMessage {
   running?: boolean;
   cancelled?: boolean;
   error?: string;
+  // For user messages: files selected when sending
+  filePaths?: string[];
+}
+
+export interface ConversationHistoryItem {
+  role: string;
+  content: string;
+  file_paths: string[];
+  artifact_paths: string[];
 }
