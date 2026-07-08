@@ -151,7 +151,7 @@ async def upload_files(sid: str, files: list[UploadFile] = File(...)) -> UploadR
         saved.append(
             FileInfo(
                 name=name,
-                rel_path=str(dest.relative_to(session.work_dir)),
+                rel_path=dest.relative_to(session.work_dir).as_posix(),
                 size_bytes=size,
                 kind=file_utils.classify(dest),
             )
@@ -199,7 +199,7 @@ def _resolve_session_file(session: Session, rel_path: str) -> Path:
 def _artifact_from_path(session: Session, path: str | Path) -> ArtifactInfo:
     p = Path(path)
     return ArtifactInfo(
-        rel_path=str(p.relative_to(session.work_dir)),
+        rel_path=p.relative_to(session.work_dir).as_posix(),
         size_bytes=p.stat().st_size,
         kind=file_utils.classify(p),
     )
@@ -281,7 +281,7 @@ def _tabular_artifact_paths(session: Session) -> list[str]:
         kind = item["kind"]
         if kind not in ("csv", "excel", "json"):
             continue
-        rel = item["rel_path"]
+        rel = item["rel_path"].replace("\\", "/")
         parts = rel.split("/")
         is_upload = parts[0] == "uploads"
         is_processing_output = "output" in parts
@@ -617,10 +617,8 @@ async def stream(sid: str, rid: str):
 @app.get("/api/sessions/{sid}/artifacts", response_model=ArtifactListResponse)
 async def list_artifacts(sid: str) -> ArtifactListResponse:
     session = _get_session(sid)
-    # Sidebar results list excludes visualization artifacts — those are shown
-    # only as chat result cards.
     return ArtifactListResponse(
-        artifacts=_artifacts(session, include_visualization=False)
+        artifacts=_artifacts(session, include_visualization=True)
     )
 
 
