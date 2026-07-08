@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
+from tableflow.core.config import claude_sdk_env
+
 from ..config import ExtractionConfig
 from ..tools.core_tools import CoreToolContext, build_core_mcp_server
 
@@ -332,8 +334,7 @@ class ClaudeSQLAgent:
         return tools
 
     def _env(self) -> Dict[str, str]:
-        env = {"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
-        env.update(self.config.extra_env or {})
+        env = claude_sdk_env(self.config.extra_env or {})
         for src, dst in (
             ("TABLEFLOW_CLAUDE_ANTHROPIC_BASE_URL", "ANTHROPIC_BASE_URL"),
             ("ANTHROPIC_BASE_URL", "ANTHROPIC_BASE_URL"),

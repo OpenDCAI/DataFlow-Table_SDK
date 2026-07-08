@@ -14,6 +14,12 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
+from tableflow.core.config import (
+    claude_sdk_env,
+    claude_setting_sources,
+    find_claude_settings_path,
+)
+
 from .prompts import build_router_system
 from .registry import StageRegistry
 from .stage_tools import build_stage_server
@@ -98,17 +104,21 @@ async def run_router(
         allowed = _allowed_tools(registry) + ["Bash", "Read", "Write", "Edit"]
         disallowed = _DISALLOWED_TOOLS
 
-    options = ClaudeAgentOptions(
-        system_prompt=build_router_system(registry, deep_thinking=deep_thinking),
-        model=model_name,
-        mcp_servers={"dataflow": server},
-        allowed_tools=allowed,
-        disallowed_tools=disallowed,
-        permission_mode=permission_mode,
-        max_turns=max_turns,
-        env={"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
-        setting_sources=[],
-    )
+    option_kwargs = {
+        "system_prompt": build_router_system(registry, deep_thinking=deep_thinking),
+        "model": model_name,
+        "mcp_servers": {"dataflow": server},
+        "allowed_tools": allowed,
+        "disallowed_tools": disallowed,
+        "permission_mode": permission_mode,
+        "max_turns": max_turns,
+        "env": claude_sdk_env(),
+        "setting_sources": claude_setting_sources("ROUTER"),
+    }
+    settings_path = find_claude_settings_path("ROUTER")
+    if settings_path:
+        option_kwargs["settings"] = settings_path
+    options = ClaudeAgentOptions(**option_kwargs)
 
     artifacts = RouterArtifacts()
     prompt = _build_user_prompt(task, inputs)

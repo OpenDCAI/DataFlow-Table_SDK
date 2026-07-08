@@ -13,6 +13,12 @@ import logging
 import re
 from typing import Any
 
+from tableflow.core.config import (
+    claude_sdk_env,
+    claude_setting_sources,
+    find_claude_settings_path,
+)
+
 from .advanced import SUPPORTED_ADVANCED_CHART_TYPES
 
 logger = logging.getLogger(__name__)
@@ -91,15 +97,19 @@ async def plan_chart_with_llm(
         return None
 
     prompt = _build_prompt(task, preview, recommendations)
-    options = ClaudeAgentOptions(
+    option_kwargs = dict(
         system_prompt=SYSTEM_PROMPT,
         model=model_name,
         allowed_tools=[],
         disallowed_tools=["Bash", "Read", "Write", "Edit", "WebFetch", "WebSearch"],
         max_turns=1,
-        env={"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
-        setting_sources=[],
+        env=claude_sdk_env(),
+        setting_sources=claude_setting_sources("VISUALIZATION"),
     )
+    settings_path = find_claude_settings_path("VISUALIZATION")
+    if settings_path:
+        option_kwargs["settings"] = settings_path
+    options = ClaudeAgentOptions(**option_kwargs)
 
     text_parts: list[str] = []
     try:

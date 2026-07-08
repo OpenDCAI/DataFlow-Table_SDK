@@ -28,6 +28,8 @@ tableflow_runs/
 HDRBench-Exp-Results/
 _charts/
 *.tmp
+.tableflow_proxy.*.log
+.tableflow_backend.*.log
 
 # External datasets live under data/, but keep the placeholder README tracked.
 /data/*
