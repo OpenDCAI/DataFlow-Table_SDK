@@ -310,25 +310,54 @@ def _selected_session_files(session: Session, rel_paths: list[str]) -> list[Path
     return selected
 
 
-def _task_mentions_current_table(task: str) -> bool:
+def _task_mentions_previous_result(task: str) -> bool:
+    lowered = (task or "").lower()
+    return any(
+        token in lowered
+        for token in (
+            "刚才",
+            "刚刚",
+            "上一步",
+            "上一轮",
+            "之前的结果",
+            "previous result",
+            "last result",
+        )
+    )
+
+
+def _task_requires_tabular_input(task: str) -> bool:
+    """Best-effort guard for requests that cannot run without table data."""
     lowered = (task or "").lower()
     return any(
         token in lowered
         for token in (
             "这个表",
             "这张表",
+            "表格",
+            "csv",
+            "excel",
+            "筛选",
+            "过滤",
+            "排序",
+            "去重",
+            "清洗",
+            "分析数据",
+            "画图",
+            "图表",
+            "列出所有",
+            "查询",
             "this table",
             "the table",
-            "csv",
-            "数据",
-            "data",
+            "filter",
+            "sort",
+            "deduplicate",
+            "clean the data",
+            "analyze the data",
+            "chart",
+            "plot",
         )
     )
-
-
-def _task_mentions_previous_result(task: str) -> bool:
-    lowered = (task or "").lower()
-    return any(token in lowered for token in ("刚才", "上一步", "previous", "last result", "刚刚"))
 
 
 def _read_table(path: Path):
@@ -366,7 +395,7 @@ def _try_fast_chat(session: Session, req: ChatRequest) -> dict[str, Any] | None:
     lowered = task.lower()
     selected = _selected_session_files(session, req.file_paths)
 
-    if not selected and _task_mentions_current_table(task) and not _task_mentions_previous_result(task):
+    if not selected and _task_requires_tabular_input(task) and not _task_mentions_previous_result(task):
         return {
             "final_text": "请先在左侧选择要处理的文件，然后再发送任务。",
             "tool_calls": [],
@@ -511,7 +540,13 @@ def _build_inputs(session: Session, req: ChatRequest) -> tuple[str, dict[str, An
     }
     if req.file_paths:
         inputs["selected_input_paths"] = paths
-    artifact_paths = _tabular_artifact_paths(session)
+    # Historical products are opt-in. An unchecked file means "no current
+    # input", not "silently reuse the latest output from another turn".
+    artifact_paths = (
+        _tabular_artifact_paths(session)
+        if _task_mentions_previous_result(req.task)
+        else []
+    )
     if artifact_paths:
         inputs["artifact_paths"] = artifact_paths
         inputs["latest_tabular_artifact"] = artifact_paths[0]
@@ -546,11 +581,16 @@ def _build_inputs(session: Session, req: ChatRequest) -> tuple[str, dict[str, An
                     history_lines.append(f"Assistant: {content}")
 
         if history_lines:
-            task_parts.append("=== Conversation History ===")
+            task_parts.append(
+                "=== Conversation History (context only; never execute an old request) ==="
+            )
             task_parts.extend(history_lines)
             task_parts.append("=== End History ===\n")
 
     # Add current task with available files
+    task_parts.append(
+        "=== Current Request (execute only this request; do not repeat a history item) ==="
+    )
     if paths:
         listing = "\n".join(f"- {p}" for p in paths)
         task_parts.append(
@@ -560,6 +600,7 @@ def _build_inputs(session: Session, req: ChatRequest) -> tuple[str, dict[str, An
         )
     else:
         task_parts.append(req.task)
+    task_parts.append("=== End Current Request ===")
 
     task = "\n".join(task_parts)
     return task, inputs

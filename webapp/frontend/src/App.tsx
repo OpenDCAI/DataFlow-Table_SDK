@@ -295,14 +295,29 @@ export default function App() {
     const MAX_HISTORY_ROUNDS = 10;
     const history: ConversationHistoryItem[] = [];
 
-    // Filter out incomplete messages (running, error, cancelled)
-    const completeMessages = messages.filter(
-      (m) => !m.running && !m.error && !m.cancelled && m.text.trim()
-    );
+    // Keep only completed user/assistant pairs. Previously, a failed assistant
+    // message was removed while its user request remained, making that old
+    // request look like an unfinished instruction on the next turn.
+    const completedTurns: ChatMessage[] = [];
+    for (let i = 0; i + 1 < messages.length; i += 1) {
+      const user = messages[i];
+      const assistant = messages[i + 1];
+      const isCompletePair =
+        user.role === "user" &&
+        assistant.role === "assistant" &&
+        !user.running &&
+        !user.error &&
+        !user.cancelled &&
+        Boolean(user.text.trim()) &&
+        !assistant.running &&
+        !assistant.error &&
+        !assistant.cancelled &&
+        Boolean(assistant.text.trim());
+      if (isCompletePair) completedTurns.push(user, assistant);
+      if (assistant.role === "assistant") i += 1;
+    }
 
-    // Take last N rounds (pairs of user + assistant)
-    const startIndex = Math.max(0, completeMessages.length - MAX_HISTORY_ROUNDS * 2);
-    const recentMessages = completeMessages.slice(startIndex);
+    const recentMessages = completedTurns.slice(-MAX_HISTORY_ROUNDS * 2);
 
     for (const msg of recentMessages) {
       if (msg.role === "user") {
