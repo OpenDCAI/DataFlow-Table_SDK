@@ -88,6 +88,17 @@ async def run_router(
     """
     ClaudeAgentOptions, query = _load_sdk()
 
+    # The web app normally points Claude SDK at the bundled localhost
+    # Anthropic-to-OpenAI bridge. Start it lazily so users only need to launch
+    # the backend and frontend, rather than managing a third process.
+    try:
+        from tableflow.core.openai_anthropic_proxy import ensure_local_proxy_running
+
+        if ensure_local_proxy_running():
+            logger.info("started local OpenAI-compatible Claude proxy")
+    except Exception as exc:
+        logger.warning("local Claude proxy startup failed: %s", exc)
+
     # Stash the caller's raw inputs so stage runners can fall back to them
     # (e.g. infer datasource_specs from input_paths) when the router's
     # inputs_json omits a path list it doesn't know how to build.
@@ -127,8 +138,11 @@ async def run_router(
         async for message in query(prompt=prompt, options=options):
             _capture(message, artifacts)
     except Exception as exc:  # pragma: no cover - runtime/SDK dependent
-        artifacts.error = str(exc)
-        logger.warning("router run failed: %s", exc)
+        captured_error = artifacts.final_text.strip()
+        artifacts.error = (
+            captured_error if captured_error.lower().startswith("api error:") else str(exc)
+        )
+        logger.warning("router run failed: %s", artifacts.error)
 
     return {
         "task": task,

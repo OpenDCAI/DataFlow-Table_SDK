@@ -14,13 +14,19 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import socket
 import sys
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
 import requests
+
+
+_embedded_server: ThreadingHTTPServer | None = None
+_embedded_lock = threading.Lock()
 
 
 def _load_tableflow_config() -> None:
@@ -397,6 +403,62 @@ class ProxyHandler(BaseHTTPRequestHandler):
             self.wfile.write(line)
             self.wfile.flush()
         self.close_connection = True
+
+
+def _is_listening(host: str, port: int, timeout: float = 0.25) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def ensure_local_proxy_running() -> bool:
+    """Start an in-process proxy when Claude SDK targets an unavailable localhost URL.
+
+    Returns True when this call starts the proxy and False when no local proxy
+    is configured or another process is already serving it.
+    """
+    global _embedded_server
+
+    anthropic_url = (
+        os.getenv("ANTHROPIC_BASE_URL")
+        or os.getenv("DF_API_URL")
+        or ""
+    ).strip()
+    parsed = urlparse(anthropic_url)
+    host = parsed.hostname or ""
+    if host not in {"127.0.0.1", "localhost", "::1"}:
+        return False
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    connect_host = "127.0.0.1" if host in {"localhost", "::1"} else host
+    if _is_listening(connect_host, port):
+        return False
+    if not _target_base_url() or not _target_api_key():
+        raise RuntimeError(
+            "Local Claude compatibility proxy is configured but its OpenAI "
+            "target is missing. Set OPENAI_API_BASE and OPENAI_API_KEY."
+        )
+
+    with _embedded_lock:
+        if _is_listening(connect_host, port):
+            return False
+        if _embedded_server is not None:
+            return False
+        try:
+            server = ThreadingHTTPServer((connect_host, port), ProxyHandler)
+        except OSError:
+            if _is_listening(connect_host, port):
+                return False
+            raise
+        thread = threading.Thread(
+            target=server.serve_forever,
+            name="tableflow-openai-anthropic-proxy",
+            daemon=True,
+        )
+        thread.start()
+        _embedded_server = server
+    return True
 
 
 def main() -> None:
