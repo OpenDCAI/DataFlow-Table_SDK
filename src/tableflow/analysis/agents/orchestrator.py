@@ -23,6 +23,12 @@ from claude_agent_sdk.types import (
     ToolUseBlock,
 )
 
+from tableflow.core.config import (
+    claude_sdk_env,
+    claude_setting_sources,
+    find_claude_settings_path,
+)
+
 from ..config import RunConfig
 from ..prompts.system_prompts import ORCHESTRATOR_SYSTEM, REPAIR_PROMPT
 from ..tools.insight_tools import build_insight_mcp_server
@@ -145,8 +151,8 @@ def _build_options(cfg: RunConfig) -> ClaudeAgentOptions:
     # Disable the CLI's non-essential traffic; those probes bypass
     # ANTHROPIC_BASE_URL and hit anthropic.com directly, causing 401s + hangs
     # against a custom endpoint/proxy.
-    env = {"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", **(cfg.extra_env or {})}
-    return ClaudeAgentOptions(
+    env = claude_sdk_env(cfg.extra_env)
+    option_kwargs: dict[str, Any] = dict(
         system_prompt=ORCHESTRATOR_SYSTEM,
         model=cfg.model_name,
         fallback_model=cfg.fallback_model,
@@ -157,7 +163,12 @@ def _build_options(cfg: RunConfig) -> ClaudeAgentOptions:
         permission_mode=cfg.permission_mode,
         max_turns=cfg.max_turns,
         env=env,
+        setting_sources=claude_setting_sources("ANALYSIS"),
     )
+    settings_path = find_claude_settings_path("ANALYSIS")
+    if settings_path:
+        option_kwargs["settings"] = settings_path
+    return ClaudeAgentOptions(**option_kwargs)
 
 
 def _build_user_prompt(folder: str, meta: Dict[str, Any]) -> str:

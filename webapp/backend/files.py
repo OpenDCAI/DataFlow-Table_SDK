@@ -51,7 +51,7 @@ def list_files(folder: Path, base: Path) -> list[dict]:
         out.append(
             {
                 "name": p.name,
-                "rel_path": str(p.relative_to(base)),
+                "rel_path": p.relative_to(base).as_posix(),
                 "size_bytes": p.stat().st_size,
                 "kind": classify(p),
             }

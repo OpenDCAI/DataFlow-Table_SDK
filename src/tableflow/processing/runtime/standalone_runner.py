@@ -9,6 +9,8 @@ from typing import Any
 
 import pandas as pd
 
+from tableflow.core.config import claude_setting_sources, find_claude_settings_path
+
 from ..config import ProcessingClaudeSDKConfig
 from ..sandbox.python_runner import PythonExecutionResult, run_solution_script
 from ..hygiene.code_sanitizer import review_generated_script
@@ -220,8 +222,8 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
                 workspace_root=workspace_dir,
                 cfg=sdk_cfg,
                 env=sdk_env,
-                settings=None,
-                setting_sources=None,
+                settings=find_claude_settings_path("PROCESSING"),
+                setting_sources=claude_setting_sources("PROCESSING"),
                 task_objective=task.task_objective,
                 score_rule=task.score_rule,
                 workspace_manifest=manifest,

@@ -14,6 +14,12 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
+from tableflow.core.config import (
+    claude_sdk_env,
+    claude_setting_sources,
+    find_claude_settings_path,
+)
+
 from .prompts import build_router_system
 from .registry import StageRegistry
 from .stage_tools import build_stage_server
@@ -82,6 +88,17 @@ async def run_router(
     """
     ClaudeAgentOptions, query = _load_sdk()
 
+    # The web app normally points Claude SDK at the bundled localhost
+    # Anthropic-to-OpenAI bridge. Start it lazily so users only need to launch
+    # the backend and frontend, rather than managing a third process.
+    try:
+        from tableflow.core.openai_anthropic_proxy import ensure_local_proxy_running
+
+        if ensure_local_proxy_running():
+            logger.info("started local OpenAI-compatible Claude proxy")
+    except Exception as exc:
+        logger.warning("local Claude proxy startup failed: %s", exc)
+
     # Stash the caller's raw inputs so stage runners can fall back to them
     # (e.g. infer datasource_specs from input_paths) when the router's
     # inputs_json omits a path list it doesn't know how to build.
@@ -98,17 +115,21 @@ async def run_router(
         allowed = _allowed_tools(registry) + ["Bash", "Read", "Write", "Edit"]
         disallowed = _DISALLOWED_TOOLS
 
-    options = ClaudeAgentOptions(
-        system_prompt=build_router_system(registry, deep_thinking=deep_thinking),
-        model=model_name,
-        mcp_servers={"dataflow": server},
-        allowed_tools=allowed,
-        disallowed_tools=disallowed,
-        permission_mode=permission_mode,
-        max_turns=max_turns,
-        env={"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
-        setting_sources=[],
-    )
+    option_kwargs = {
+        "system_prompt": build_router_system(registry, deep_thinking=deep_thinking),
+        "model": model_name,
+        "mcp_servers": {"dataflow": server},
+        "allowed_tools": allowed,
+        "disallowed_tools": disallowed,
+        "permission_mode": permission_mode,
+        "max_turns": max_turns,
+        "env": claude_sdk_env(),
+        "setting_sources": claude_setting_sources("ROUTER"),
+    }
+    settings_path = find_claude_settings_path("ROUTER")
+    if settings_path:
+        option_kwargs["settings"] = settings_path
+    options = ClaudeAgentOptions(**option_kwargs)
 
     artifacts = RouterArtifacts()
     prompt = _build_user_prompt(task, inputs)
@@ -117,8 +138,11 @@ async def run_router(
         async for message in query(prompt=prompt, options=options):
             _capture(message, artifacts)
     except Exception as exc:  # pragma: no cover - runtime/SDK dependent
-        artifacts.error = str(exc)
-        logger.warning("router run failed: %s", exc)
+        captured_error = artifacts.final_text.strip()
+        artifacts.error = (
+            captured_error if captured_error.lower().startswith("api error:") else str(exc)
+        )
+        logger.warning("router run failed: %s", artifacts.error)
 
     return {
         "task": task,

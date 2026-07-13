@@ -4,7 +4,11 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from tableflow.core.config import get_api_key as _get_api_key, get_base_url as _get_base_url
+from tableflow.core.config import (
+    claude_sdk_env,
+    get_api_key as _get_api_key,
+    get_claude_base_url as _get_claude_base_url,
+)
 
 
 @dataclass
@@ -14,7 +18,7 @@ class ProcessingClaudeSDKConfig:
     )
     fallback_model: str | None = field(default_factory=lambda: os.getenv("DF_PROCESSING_SDK_FALLBACK_MODEL") or None)
     api_key: str = field(default_factory=_get_api_key)
-    base_url: str = field(default_factory=_get_base_url)
+    base_url: str = field(default_factory=_get_claude_base_url)
     output_root: Path = field(default_factory=lambda: Path(os.getenv("DF_PROCESSING_SDK_RUN_ROOT", "runs")))
     max_turns: int = field(default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_MAX_TURNS", "24")))
     subagent_max_turns: int = field(default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_SUBAGENT_MAX_TURNS", "10")))
@@ -45,7 +49,7 @@ class ProcessingClaudeSDKConfig:
         # Disable the CLI's non-essential traffic (telemetry / config probes);
         # those bypass ANTHROPIC_BASE_URL and hit anthropic.com directly,
         # causing 401s + multi-minute hangs against a custom endpoint/proxy.
-        env: dict[str, str] = {"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
+        env: dict[str, str] = claude_sdk_env()
         if self.api_key:
             env["ANTHROPIC_API_KEY"] = self.api_key
             env["ANTHROPIC_AUTH_TOKEN"] = self.api_key

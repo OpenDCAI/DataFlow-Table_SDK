@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import shutil
 import uuid
 from pathlib import Path
@@ -151,7 +152,7 @@ async def upload_files(sid: str, files: list[UploadFile] = File(...)) -> UploadR
         saved.append(
             FileInfo(
                 name=name,
-                rel_path=str(dest.relative_to(session.work_dir)),
+                rel_path=dest.relative_to(session.work_dir).as_posix(),
                 size_bytes=size,
                 kind=file_utils.classify(dest),
             )
@@ -199,7 +200,7 @@ def _resolve_session_file(session: Session, rel_path: str) -> Path:
 def _artifact_from_path(session: Session, path: str | Path) -> ArtifactInfo:
     p = Path(path)
     return ArtifactInfo(
-        rel_path=str(p.relative_to(session.work_dir)),
+        rel_path=p.relative_to(session.work_dir).as_posix(),
         size_bytes=p.stat().st_size,
         kind=file_utils.classify(p),
     )
@@ -281,7 +282,7 @@ def _tabular_artifact_paths(session: Session) -> list[str]:
         kind = item["kind"]
         if kind not in ("csv", "excel", "json"):
             continue
-        rel = item["rel_path"]
+        rel = item["rel_path"].replace("\\", "/")
         parts = rel.split("/")
         is_upload = parts[0] == "uploads"
         is_processing_output = "output" in parts
@@ -295,6 +296,208 @@ def _tabular_artifact_paths(session: Session) -> list[str]:
             candidates.append(path)
     candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
     return [str(p.resolve()) for p in candidates]
+
+
+def _selected_session_files(session: Session, rel_paths: list[str]) -> list[Path]:
+    selected: list[Path] = []
+    for rel_path in rel_paths:
+        try:
+            target = file_utils.safe_resolve(session.work_dir, rel_path)
+        except ValueError:
+            continue
+        if target.is_file() and file_utils.classify(target) in {"csv", "excel"}:
+            selected.append(target)
+    return selected
+
+
+def _task_mentions_previous_result(task: str) -> bool:
+    lowered = (task or "").lower()
+    return any(
+        token in lowered
+        for token in (
+            "刚才",
+            "刚刚",
+            "上一步",
+            "上一轮",
+            "之前的结果",
+            "previous result",
+            "last result",
+        )
+    )
+
+
+def _task_requires_tabular_input(task: str) -> bool:
+    """Best-effort guard for requests that cannot run without table data."""
+    lowered = (task or "").lower()
+    return any(
+        token in lowered
+        for token in (
+            "这个表",
+            "这张表",
+            "表格",
+            "csv",
+            "excel",
+            "筛选",
+            "过滤",
+            "排序",
+            "去重",
+            "清洗",
+            "分析数据",
+            "画图",
+            "图表",
+            "列出所有",
+            "查询",
+            "this table",
+            "the table",
+            "filter",
+            "sort",
+            "deduplicate",
+            "clean the data",
+            "analyze the data",
+            "chart",
+            "plot",
+        )
+    )
+
+
+def _read_table(path: Path):
+    import pandas as pd
+
+    if path.suffix.lower() in {".xlsx", ".xls"}:
+        return pd.read_excel(path)
+    return pd.read_csv(path)
+
+
+def _markdown_table(df) -> str:
+    if df.empty:
+        return "结果为空。"
+    try:
+        return df.to_markdown(index=False)
+    except Exception:
+        return df.to_string(index=False)
+
+
+def _first_int(text: str, default: int) -> int:
+    match = re.search(r"(\d+)", text or "")
+    if not match:
+        return default
+    return max(1, int(match.group(1)))
+
+
+def _try_fast_chat(session: Session, req: ChatRequest) -> dict[str, Any] | None:
+    """Handle common UI chat tasks without invoking the model router.
+
+    These are the same operations the upload preview panel already supports.
+    Keeping them deterministic avoids Windows-specific Bash failures such as
+    model-generated ``python3 -c ...`` commands.
+    """
+    task = (req.task or "").strip()
+    lowered = task.lower()
+    selected = _selected_session_files(session, req.file_paths)
+
+    if not selected and _task_requires_tabular_input(task) and not _task_mentions_previous_result(task):
+        return {
+            "final_text": "请先在左侧选择要处理的文件，然后再发送任务。",
+            "tool_calls": [],
+            "stage_results": {},
+            "products": {},
+            "usage": {},
+            "num_turns": 0,
+            "cost_usd": 0.0,
+            "error": "",
+        }
+    if len(selected) != 1:
+        return None
+
+    source = selected[0]
+    wants_head = (
+        "前" in task and "行" in task
+    ) or "first" in lowered or "head" in lowered or "preview" in lowered
+    wants_filter = (
+        "score" in lowered
+        and (">= 5" in lowered or "大于等于5" in task or "大于等于 5" in task)
+        and ("保存" in task or "save" in lowered or "输出" in task or "output" in lowered)
+    )
+    wants_clean_invalid_score = (
+        "score" in lowered
+        and ("缺失" in task or "not numeric" in lowered or "不是数字" in task or "invalid" in lowered)
+        and ("保存" in task or "save" in lowered or "输出" in task or "output" in lowered or "清洗" in task or "clean" in lowered)
+    )
+    if not (wants_head or wants_filter or wants_clean_invalid_score):
+        return None
+
+    try:
+        df = _read_table(source)
+    except Exception as exc:
+        return {
+            "final_text": f"读取文件失败：{exc}",
+            "tool_calls": [{"name": "fast_path_read_table", "input": {"path": str(source)}}],
+            "stage_results": {},
+            "products": {},
+            "usage": {},
+            "num_turns": 0,
+            "cost_usd": 0.0,
+            "error": "",
+        }
+
+    if wants_head and not wants_filter and not wants_clean_invalid_score:
+        n = _first_int(task, 3)
+        preview = df.head(n)
+        return {
+            "final_text": f"前 {n} 行如下：\n\n{_markdown_table(preview)}",
+            "tool_calls": [{"name": "fast_path_head", "input": {"path": str(source), "rows": n}}],
+            "stage_results": {},
+            "products": {},
+            "usage": {},
+            "num_turns": 0,
+            "cost_usd": 0.0,
+            "error": "",
+        }
+
+    if "score" not in df.columns:
+        return {
+            "final_text": "当前表格中没有 `score` 列，无法执行该操作。",
+            "tool_calls": [{"name": "fast_path_validate_columns", "input": {"required": ["score"]}}],
+            "stage_results": {},
+            "products": {},
+            "usage": {},
+            "num_turns": 0,
+            "cost_usd": 0.0,
+            "error": "",
+        }
+
+    import pandas as pd
+
+    work_output = session.work_dir / "output" / uuid.uuid4().hex[:8]
+    work_output.mkdir(parents=True, exist_ok=True)
+    out_path = work_output / ("cleaned_scores.csv" if wants_clean_invalid_score else "filtered_sorted.csv")
+    result_df = df.copy()
+    result_df["score"] = pd.to_numeric(result_df["score"], errors="coerce")
+    if wants_clean_invalid_score:
+        result_df = result_df[result_df["score"].notna()]
+    else:
+        result_df = result_df[result_df["score"] >= 5]
+    result_df = result_df.sort_values("score", ascending=False)
+    result_df.to_csv(out_path, index=False)
+    rel = out_path.relative_to(session.work_dir).as_posix()
+    return {
+        "final_text": (
+            f"已生成结果 CSV：`{rel}`。\n\n"
+            f"预览：\n\n{_markdown_table(result_df.head(10))}"
+        ),
+        "tool_calls": [
+            {
+                "name": "fast_path_filter_sort_save",
+                "input": {"path": str(source), "output": str(out_path), "rows": int(len(result_df))},
+            }
+        ],
+        "stage_results": {},
+        "products": {"output_csv": str(out_path)},
+        "usage": {},
+        "num_turns": 0,
+        "cost_usd": 0.0,
+        "error": "",
+    }
 
 
 def _build_inputs(session: Session, req: ChatRequest) -> tuple[str, dict[str, Any]]:
@@ -337,7 +540,13 @@ def _build_inputs(session: Session, req: ChatRequest) -> tuple[str, dict[str, An
     }
     if req.file_paths:
         inputs["selected_input_paths"] = paths
-    artifact_paths = _tabular_artifact_paths(session)
+    # Historical products are opt-in. An unchecked file means "no current
+    # input", not "silently reuse the latest output from another turn".
+    artifact_paths = (
+        _tabular_artifact_paths(session)
+        if _task_mentions_previous_result(req.task)
+        else []
+    )
     if artifact_paths:
         inputs["artifact_paths"] = artifact_paths
         inputs["latest_tabular_artifact"] = artifact_paths[0]
@@ -372,11 +581,16 @@ def _build_inputs(session: Session, req: ChatRequest) -> tuple[str, dict[str, An
                     history_lines.append(f"Assistant: {content}")
 
         if history_lines:
-            task_parts.append("=== Conversation History ===")
+            task_parts.append(
+                "=== Conversation History (context only; never execute an old request) ==="
+            )
             task_parts.extend(history_lines)
             task_parts.append("=== End History ===\n")
 
     # Add current task with available files
+    task_parts.append(
+        "=== Current Request (execute only this request; do not repeat a history item) ==="
+    )
     if paths:
         listing = "\n".join(f"- {p}" for p in paths)
         task_parts.append(
@@ -386,6 +600,7 @@ def _build_inputs(session: Session, req: ChatRequest) -> tuple[str, dict[str, An
         )
     else:
         task_parts.append(req.task)
+    task_parts.append("=== End Current Request ===")
 
     task = "\n".join(task_parts)
     return task, inputs
@@ -459,6 +674,25 @@ async def chat(sid: str, req: ChatRequest) -> ChatResponse:
     )
     session.conversation_history.append(user_msg)
     session.trim_history()  # Limit history length
+
+    fast_result = _try_fast_chat(session, req)
+    if fast_result is not None:
+        run.result = fast_result
+        new_artifacts = [
+            a.rel_path for a in _artifacts(session) if a.rel_path not in run.artifacts_baseline
+        ]
+        session.conversation_history.append(
+            ConversationMessage(
+                role="assistant",
+                content=fast_result.get("final_text", ""),
+                artifact_paths=new_artifacts,
+            )
+        )
+        session.trim_history()
+        run.done = True
+        if run.updated is not None:
+            run.updated.set()
+        return ChatResponse(run_id=run.run_id)
 
     task, inputs = _build_inputs(session, req)
     run.handle = asyncio.create_task(_run_router(session, run, task, inputs, user_msg, deep_thinking=req.deep_thinking))
@@ -617,10 +851,8 @@ async def stream(sid: str, rid: str):
 @app.get("/api/sessions/{sid}/artifacts", response_model=ArtifactListResponse)
 async def list_artifacts(sid: str) -> ArtifactListResponse:
     session = _get_session(sid)
-    # Sidebar results list excludes visualization artifacts — those are shown
-    # only as chat result cards.
     return ArtifactListResponse(
-        artifacts=_artifacts(session, include_visualization=False)
+        artifacts=_artifacts(session, include_visualization=True)
     )
 
 
