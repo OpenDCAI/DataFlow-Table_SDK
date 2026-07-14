@@ -39,9 +39,10 @@ class ExtractionEntry:
         required_columns: Optional[Sequence[str]] = None,
     ) -> Dict[str, Any]:
         logger.info(
-            "extraction start: model=%s, datasources=%d, question=%r",
+            "extraction start: model=%s, datasources=%d, types=%s, question=%r",
             self.config.model_name,
             len(datasource_specs),
+            [s.get("type", "?") for s in datasource_specs],
             (question or "")[:120],
         )
         agent = ClaudeSQLAgent(self.config)

@@ -133,8 +133,9 @@ class InsightEntry:
         inputs = [it.to_dict() for it in list_inputs(data_folder)]
         resolved = str(resolve_flag_dir(data_folder))
         logger.info(
-            "analysis start: model=%s, folder=%s, inputs=%d",
+            "analysis start: model=%s, folder=%s, inputs=%d, types=%s",
             cfg.model_name, resolved, len(inputs),
+            [it.get("type", "?") for it in inputs],
         )
         started = time.time()
         try:
@@ -179,6 +180,7 @@ class InsightEntry:
         try:
             from .reports.report_builder import build_report
 
+            logger.info("analysis generating report...")
             report_path = build_report(str(savedir))
             result["_meta"]["report_path"] = report_path
         except Exception as exc:  # pragma: no cover - rendering is non-critical

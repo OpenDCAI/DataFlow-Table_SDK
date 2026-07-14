@@ -15,29 +15,53 @@ function baseName(path: string): string {
   return parts[parts.length - 1] || path;
 }
 
-/** Map a raw progress log line to a user-friendly Chinese status. */
+/** Map a raw progress log line to a user-friendly Chinese status.
+ *  Matches actual SDK log patterns; filters generic stage_tools duplicates. */
 function parseProgress(line: string): string | null {
   if (!line) return null;
   const l = line.toLowerCase();
 
+  // --- Router ---
   if (l.includes("router start")) return "正在分析任务…";
-  if (l.includes("router done")) return "任务路由完成";
 
-  if (l.includes("extraction") && l.includes("start")) return "正在提取数据…";
-  if (l.includes("extraction") && l.includes("done")) return "数据提取完成";
+  // --- Extraction ---
+  if (l.includes("extraction start:")) return "正在提取数据…";
 
-  if (l.includes("processing") && l.includes("start")) return "正在处理数据…";
-  if (l.includes("processing") && l.includes("done")) return "数据处理完成";
-  if (l.includes("processing") && l.includes("attempt")) return "正在生成处理代码…";
+  // --- Processing (multi-phase) ---
+  if (l.includes("processing start:")) return "正在启动处理流程…";
+  if (l.includes("processing attempt") && l.includes("generating code")) return "正在编写数据处理逻辑…";
+  if (l.includes("processing attempt") && l.includes("reviewing code")) return "正在验证处理安全性…";
+  if (l.includes("processing attempt") && l.includes("executing script")) return "正在处理数据…";
+  if (l.includes("processing attempt") && l.includes("replaying")) return "正在优化处理方案…";
+  if (l.includes("processing attempt") && l.includes("result:")) return "处理方案准备完成";
+  if (l.includes("processing done:")) return "数据处理完成";
+  if (l.includes("first parse failed") && l.includes("repair")) return "正在优化处理方案…";
 
-  if (l.includes("analysis") && l.includes("start")) return "正在分析数据…";
-  if (l.includes("analysis") && l.includes("done")) return "数据分析完成";
+  // --- Analysis (multi-phase) ---
+  if (l.includes("analysis start:")) return "正在加载分析数据…";
+  if (l.includes("analysis generating report")) return "正在生成分析报告…";
+  if (l.includes("analysis done:")) return "数据分析完成";
+  if (l.includes("first parse failed") && l.includes("repair_prompt")) return "正在完善分析结果…";
 
-  if (l.includes("visualization") && l.includes("start")) return "正在生成图表…";
-  if (l.includes("visualization") && l.includes("done")) return "图表生成完成";
-  if (l.includes("recommend")) return "正在推荐图表方案…";
+  // --- Visualization (multi-phase) ---
+  if (l.includes("visualization start:")) return "正在启动可视化…";
+  if (l.includes("visualization loading preview")) return "正在加载表格预览…";
+  if (l.includes("visualization preview loaded")) return "表格预览加载完成";
+  if (l.includes("visualization planning chart")) return "正在规划图表方案…";
+  if (l.includes("visualization rendering chart")) return "正在生成图表…";
+  if (l.includes("visualization recommend_only")) return "图表方案已生成";
+  if (l.includes("visualization done:")) return "图表生成完成";
+  if (l.includes("falling back to rule visualization")) return "正在生成图表…";
 
+  // --- Extraction done (after processing to avoid false match) ---
+  if (l.includes("extraction done:")) return "数据提取完成";
+
+  // --- System ---
   if (l.includes("cancelled")) return "任务已中断";
+  if (l.includes("started local") && l.includes("proxy")) return "正在连接本地服务…";
+
+  // Skip generic "stage X done" from stage_tools to avoid duplicates
+  if (l.startsWith("stage ") && l.includes("done")) return null;
 
   return null;
 }

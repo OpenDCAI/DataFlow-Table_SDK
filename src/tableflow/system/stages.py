@@ -443,6 +443,8 @@ async def run_visualization_stage(
         render_chart,
     )
 
+    logger.info("visualization start: source=%s, mode=%s", inputs.get("path") or "auto", inputs.get("mode", "conversation"))
+
     work_dir = Path(context.get("work_dir", "./dataflow_runs"))
     model = inputs.get("model_name", context.get("model_name", "claude-sonnet-4-6"))
     source = _visualization_source(inputs, context)
@@ -464,10 +466,14 @@ async def run_visualization_stage(
             recommend_charts(source, workspace_root=None),
         )
 
+    logger.info("visualization loading preview: %s", source)
     preview, recommendations = await asyncio.to_thread(_load_context)
+    logger.info("visualization preview loaded: rows=%s, cols=%s, recommendations=%d",
+                preview.get("rows"), preview.get("column_count"), len(recommendations))
 
     llm_plan: dict[str, Any] | None = None
     if use_llm:
+        logger.info("visualization planning chart with LLM: task=%r", (task_text or "")[:80])
         llm_plan = await plan_chart_with_llm(
             str(task_text),
             preview,
@@ -507,8 +513,10 @@ async def run_visualization_stage(
         "planner_reason": (llm_plan or {}).get("reason"),
     }
     if recommend_only:
+        logger.info("visualization recommend_only=True, skipping render")
         return result
 
+    logger.info("visualization rendering chart: type=%s, x=%s, y=%s", chart_type, x, y)
     def _render() -> dict[str, Any]:
         if mode == "quick":
             return render_chart(
@@ -550,6 +558,7 @@ async def run_visualization_stage(
     if result.get("spec_path"):
         context["visualization_spec"] = result["spec_path"]
     context["visualization_source"] = source
+    logger.info("visualization done: chart_type=%s, recommend_only=%s", chart_type, recommend_only)
     return result
 
 

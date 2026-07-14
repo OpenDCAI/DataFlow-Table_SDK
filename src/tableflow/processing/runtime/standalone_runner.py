@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import shutil
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -20,6 +21,8 @@ from .models import SDKProcessingPayload
 from ..agents.orchestrator import SDKProcessingArtifacts, run_processing_orchestrator
 from ..memory.script_replay import find_script_replay
 from ..finalizers.workbook_finalizer import finalize_public_workbook_output
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -193,6 +196,7 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
     max_attempts = config.repair_rounds + 1 + (1 if replay_match is not None else 0)
     for attempt_index in range(max_attempts):
         use_replay = replay_match is not None and not replay_consumed
+        logger.info("processing attempt %d/%d: %s", attempt_index + 1, max_attempts, "replaying script" if use_replay else "generating code")
         if use_replay:
             replay_consumed = True
             payload = SDKProcessingPayload(
@@ -237,6 +241,7 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         script_path = attempt_dir / "solution.py"
         attempt_dir.mkdir(parents=True, exist_ok=True)
         script_path.write_text(payload.final_script or "", encoding="utf-8")
+        logger.info("processing attempt %d: reviewing code safety", attempt_index + 1)
         hygiene_path = attempt_dir / "solution.hygiene.py"
         hygiene_report = review_generated_script(
             script_path,
@@ -245,6 +250,7 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
             patched_script_path=hygiene_path,
         )
         execution_script = hygiene_path if hygiene_path.exists() else script_path
+        logger.info("processing attempt %d: executing script", attempt_index + 1)
         execution = run_solution_script(
             script_path=execution_script,
             input_dir=workspace_dir,
@@ -266,6 +272,11 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
             ),
         ]
         accepted = _runtime_accepts(execution, output_dir)
+        logger.info(
+            "processing attempt %d result: accepted=%s, files=%d, errors=%s",
+            attempt_index + 1, accepted, len(processed_files),
+            "none" if execution.ok else (execution.stderr or "")[:120],
+        )
         attempt = AttemptResult(
             attempt_index=attempt_index + 1,
             payload_summary=payload.summary,
