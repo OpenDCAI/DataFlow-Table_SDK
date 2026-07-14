@@ -19,7 +19,7 @@ Browser (React SPA, :5173)
    │  REST: create session, upload, chat, download
    │  SSE:  /runs/{id}/stream  ← live progress
    ▼
-FastAPI (webapp/backend, :8000)
+FastAPI (webapp/backend, :8001)
    │  DataFlowSystem.run_async(task, inputs)
    │  QueueLogHandler attached to the "tableflow" logger → asyncio.Queue → SSE
    ▼
@@ -43,14 +43,14 @@ Per session, files live under `tableflow_runs/webapp/<session_id>/`:
 **Backend** (from the repo root):
 
 ```bash
-uvicorn webapp.backend.main:app --reload --reload-dir webapp/backend --port 8000
+uvicorn webapp.backend.main:app --host 0.0.0.0 --reload --reload-dir webapp/backend --port 8001
 ```
 
 For long-running table tasks where you are not editing backend code, omit
 `--reload` for the most stable run:
 
 ```bash
-uvicorn webapp.backend.main:app --port 8000
+uvicorn webapp.backend.main:app --host 0.0.0.0 --port 8001
 ```
 
 **Frontend** (in a second terminal):
@@ -62,7 +62,7 @@ npm run dev
 ```
 
 Open http://localhost:5173. The Vite dev server proxies `/api` to the backend
-on `:8000`.
+on `:8001`.
 
 ## Production (optional)
 
