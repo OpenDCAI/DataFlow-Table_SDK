@@ -45,6 +45,10 @@ written elsewhere will NOT be visible to the user as downloadable artifacts.
 Routing rules:
 - Classify the task first. If it's out-of-scope or simple, handle it yourself — do NOT \
 call stages, they add unnecessary overhead.
+- Latency awareness: every stage invocation adds significant time. Before calling a \
+stage, ask yourself whether a few lines of Bash/Python can achieve the same result. \
+If yes, prefer the Bash route. Reserve stage tools for tasks that genuinely require \
+multi-step pipelines, code generation with validation, or cross-source analysis.
 - For complex data tasks, pick the minimal set of stages that satisfies the task.
 - Use the EXACT parameter names listed under each stage's "inputs_json parameters". For \
 example, run_processing expects `task_objective` (not `task`).

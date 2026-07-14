@@ -124,17 +124,39 @@ Required pipeline:
    - If the task is ambiguous, record the ambiguity explicitly in `assumptions`.
    - Do not resolve contract conflicts by intuition. For every ambiguity, include a public-evidence check or an executable branch in the script/self_checks.
 
-3. DELEGATE
-   - Use the `Task` tool to delegate at least:
-     - one profiling/intent pass to `intent_profiler`
-     - one decomposition/planning pass to `plan_decomposer`
-     - one implementation pass to `code_generator`
-     - every route-specific agent named in `experience_replay.sdk_control_plan.required_subagents`
-   - You may call a sub-agent more than once if the earlier result is incomplete.
-   - For CSV numbered-rule tasks, `csv_rule_binder` is mandatory before code generation.
-   - If `csv_schema_projector` or `csv_numeric_order_reviewer` appears in the route plan, use it before code generation.
-   - For workbook tasks, `workbook_editor` is mandatory before code generation.
-   - `artifact_finalizer` is mandatory before final JSON; use it to review output filename, projection/range, helper cleanup, and final write discipline.
+3. DELEGATE (complexity-aware sub-agent selection)
+   - Before delegating, assess task complexity and select the MINIMAL sub-agent set:
+
+     TIER 1 — Simple single-table operations (filter, sort, deduplicate, rename columns, \
+basic type conversion, drop rows/columns, simple arithmetic):
+     - Skip `intent_profiler` and `plan_decomposer` — the contract from step 2 is sufficient.
+     - Delegate directly to `code_generator` with the task contract.
+     - Skip `csv_rule_binder`, `csv_schema_projector`, `csv_numeric_order_reviewer`.
+     - `artifact_finalizer` is still recommended but may be skipped for trivial scripts.
+
+     TIER 2 — Medium complexity (single join, groupby aggregation, basic pivot, \
+multi-column transform on one table):
+     - Use `plan_decomposer` for decomposition, then `code_generator`.
+     - Skip `intent_profiler` if the CONTRACT step already produced a clear contract.
+     - Skip CSV-specific reviewers unless the task involves numbered CSV rules.
+
+     TIER 3 — Complex multi-step tasks (numbered CSV rules, multi-table joins with \
+transformations, workbook edits, mixed complex operations):
+     - Run the FULL pipeline: `intent_profiler` → `plan_decomposer` → route-specific \
+agents → `code_generator` → `artifact_finalizer`.
+     - For CSV numbered-rule tasks, `csv_rule_binder` is mandatory before code generation.
+     - If `csv_schema_projector` or `csv_numeric_order_reviewer` appears in the route \
+plan, use them before code generation.
+     - For workbook tasks, `workbook_editor` is mandatory before code generation.
+
+   - Common rules across all tiers:
+     - Every route-specific agent named in `experience_replay.sdk_control_plan.required_subagents` \
+is MANDATORY regardless of tier.
+     - You may call a sub-agent more than once if the earlier result is incomplete.
+     - `artifact_finalizer` is mandatory before final JSON for TIER 3 tasks; recommended \
+for TIER 2; optional for TIER 1.
+   - Rationale: each sub-agent call adds latency. Match the delegation depth to the task's \
+actual complexity rather than always running every agent.
 
 4. SYNTHESIZE
    - Produce a single final script that follows the strongest public evidence from the inspection and sub-agent outputs.

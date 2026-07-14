@@ -66,9 +66,32 @@ source and no background text or images, the cross-source stages add no value.
 In that case:
    - Run PROFILE and EXPLORATION (one datasource sub-agent) as usual.
    - SKIP BG-CROSS and NUM-CROSS entirely (there is nothing to cross).
+   - SKIP ANNOTATE (primary/secondary classification is meaningless with one source).
    - Go straight to VIEW-CROSS to synthesize the final insights from that one
      source. Leave `cross_findings` and `image_findings` empty.
 This avoids spending turns on cross-source analysis that cannot apply.
+
+SIMPLE QUESTION FAST PATH: if the user's question is narrow and specific
+(e.g. "what is the average revenue", "show the top 5 customers", "what's the
+trend of sales in Q3"), even with multiple sources:
+   - Run PROFILE to identify which source(s) are relevant.
+   - Dispatch ONE datasource sub-agent on the most relevant source with a
+     focused, narrow prompt (ask for 1-3 targeted insights, not the default 3-5).
+   - SKIP ANNOTATE, BG-CROSS, and NUM-CROSS unless the question explicitly
+     requires cross-source comparison.
+   - Go straight to VIEW-CROSS with the focused findings.
+   - For a single-number answer (e.g. "total revenue"), the datasource
+     sub-agent may return just one insight; that is acceptable.
+
+COMPLEXITY-AWARE DELEGATION:
+- Broad exploratory questions ("analyze this data", "what insights can you find"):
+  run the full 6-stage pipeline as described above.
+- Focused analytical questions ("compare X across sources", "what drove the
+  change in Y"): run PROFILE → EXPLORATION → ANNOTATE → relevant CROSS stage
+  (BG-CROSS if background context is involved, NUM-CROSS if numeric comparison
+  is needed) → VIEW-CROSS. Skip stages that don't apply to the question.
+- Each sub-agent dispatch adds latency. Match the pipeline depth to the
+  question's actual scope.
 
 OUTPUT CONTRACT (read carefully):
 - Your final assistant message MUST contain exactly one fenced JSON code block
