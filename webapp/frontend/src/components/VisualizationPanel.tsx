@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { downloadUrl } from "../api";
 import type {
+  ArtifactInfo,
   ChartRecommendation,
   ChartRequest,
   ChartResponse,
@@ -19,13 +20,14 @@ import {
 interface Props {
   sessionId: string;
   files: FileInfo[];
+  results: ArtifactInfo[];
   preview: DataPreview | null;
   previewPath: string | null;
   recommendations: ChartRecommendation[];
   charts: ChartResponse[];
   loading: boolean;
   error: string | null;
-  onPreview: (relPath: string) => void;
+  onPreview: (relPath: string, sheet?: string) => void;
   onRecommend: (relPath: string) => void;
   onCreateChart: (request: ChartRequest) => void;
   onCollapse: () => void;
@@ -44,13 +46,15 @@ function valueText(value: unknown): string {
   return String(value);
 }
 
-function fileLabel(file: FileInfo): string {
-  return `${file.name} · ${file.kind}`;
+function fileLabel(file: FileInfo | ArtifactInfo): string {
+  const name = "name" in file ? file.name : (file.rel_path.split("/").pop() || file.rel_path);
+  return `${name} · ${file.kind}`;
 }
 
 export function VisualizationPanel({
   sessionId,
   files,
+  results,
   preview,
   previewPath,
   recommendations,
@@ -63,6 +67,7 @@ export function VisualizationPanel({
   onCollapse,
 }: Props) {
   const [activePath, setActivePath] = useState<string>("");
+  const [activeSheet, setActiveSheet] = useState<string>("");
   const [chartType, setChartType] = useState("bar");
   const [x, setX] = useState("");
   const [y, setY] = useState("");
@@ -71,10 +76,11 @@ export function VisualizationPanel({
   const [collapsed, setCollapsed] = useState(true);
   const [chartCollapsed, setChartCollapsed] = useState(false);
 
-  const tabularFiles = useMemo(
-    () => files.filter((f) => ["csv", "excel", "json"].includes(f.kind)),
-    [files]
-  );
+  // Merge uploaded files and result artifacts into a single tabular file list
+  const tabularFiles = useMemo(() => {
+    const allFiles: (FileInfo | ArtifactInfo)[] = [...files, ...results];
+    return allFiles.filter((f) => ["csv", "excel", "json"].includes(f.kind));
+  }, [files, results]);
   const columns = useMemo(
     () => preview?.columns.map((c) => c.name) ?? [],
     [preview]
@@ -87,6 +93,7 @@ export function VisualizationPanel({
     [preview]
   );
   const tableColumns = preview?.head[0] ? Object.keys(preview.head[0]) : columns;
+  const sheets = preview?.sheets ?? [];
 
   useEffect(() => {
     if (!activePath && tabularFiles[0]) {
@@ -96,9 +103,9 @@ export function VisualizationPanel({
 
   useEffect(() => {
     if (activePath) {
-      onPreview(activePath);
+      onPreview(activePath, activeSheet || undefined);
     }
-  }, [activePath, onPreview]);
+  }, [activePath, activeSheet, onPreview]);
 
   useEffect(() => {
     if (!preview || columns.length === 0) return;
@@ -147,7 +154,10 @@ export function VisualizationPanel({
         <div className="visual-file-picker">
           <select
             value={activePath}
-            onChange={(e) => setActivePath(e.target.value)}
+            onChange={(e) => {
+              setActivePath(e.target.value);
+              setActiveSheet("");
+            }}
           >
             {tabularFiles.map((f) => (
               <option key={f.rel_path} value={f.rel_path}>
@@ -155,6 +165,20 @@ export function VisualizationPanel({
               </option>
             ))}
           </select>
+          {sheets.length > 1 && (
+            <select
+              value={activeSheet}
+              onChange={(e) => setActiveSheet(e.target.value)}
+              title="选择工作表"
+            >
+              <option value="">默认工作表</option>
+              {sheets.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
       </div>
 

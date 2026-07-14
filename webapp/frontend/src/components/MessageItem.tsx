@@ -3,6 +3,7 @@ import remarkGfm from "remark-gfm";
 import type { ChatMessage } from "../types";
 import { Artifacts } from "./Artifacts";
 import { FileIcon } from "./Icons";
+import { ProgressTrace } from "./ProgressTrace";
 
 interface Props {
   message: ChatMessage;
@@ -50,6 +51,15 @@ function latestStatus(trace: string[]): string {
   return "正在思考…";
 }
 
+/** Format elapsed seconds as M:SS or Ss. */
+function formatElapsed(ms: number): string {
+  const secs = Math.floor(ms / 1000);
+  if (secs < 60) return `${secs}s`;
+  const m = Math.floor(secs / 60);
+  const s = secs % 60;
+  return `${m}:${s.toString().padStart(2, "0")}`;
+}
+
 export function MessageItem({ message, sessionId }: Props) {
   const isUser = message.role === "user";
   const artifacts = message.artifacts ?? [];
@@ -65,6 +75,8 @@ export function MessageItem({ message, sessionId }: Props) {
   const filePaths = message.filePaths ?? [];
   const trace = message.trace ?? [];
   const status = latestStatus(trace);
+  const startTime = message.timestamp ?? Date.now();
+  const elapsed = Date.now() - startTime;
 
   return (
     <div className={`message ${isUser ? "user" : "assistant"}`}>
@@ -95,11 +107,15 @@ export function MessageItem({ message, sessionId }: Props) {
       ) : hasArtifacts ? (
         <div className="done-line">已完成，结果文件如下：</div>
       ) : message.running ? (
-        <div className="processing-indicator">
+        <div className="processing-indicator" title={`状态：${status}　耗时：${formatElapsed(elapsed)}　点击下方查看详细日志`}>
           <span className="processing-dot" />
           <span className="processing-text" key={status}>{status}</span>
+          <span className="processing-elapsed">{formatElapsed(elapsed)}</span>
         </div>
       ) : null}
+      {!isUser && message.running && trace.length > 0 && (
+        <ProgressTrace trace={trace} running={true} />
+      )}
       {!isUser && hasArtifacts && (
         <Artifacts
           sessionId={sessionId}

@@ -73,6 +73,7 @@ class DataPreview(BaseModel):
     columns: list[dict[str, Any]]
     head: list[dict[str, Any]]
     truncated: bool = False
+    sheets: list[str] = Field(default_factory=list)
 
 
 class ArtifactPreview(BaseModel):

@@ -207,14 +207,14 @@ def _artifact_from_path(session: Session, path: str | Path) -> ArtifactInfo:
 
 
 @app.get("/api/sessions/{sid}/preview", response_model=DataPreview)
-async def preview_file(sid: str, path: str = Query(...)) -> DataPreview:
+async def preview_file(sid: str, path: str = Query(...), sheet: str | None = Query(None)) -> DataPreview:
     """Return a lightweight data preview. This never generates charts."""
     from tableflow.visualization import VisualizationError, build_preview
 
     session = _get_session(sid)
     target = _resolve_session_file(session, path)
     try:
-        return DataPreview(**build_preview(target, workspace_root=session.work_dir))
+        return DataPreview(**build_preview(target, workspace_root=session.work_dir, sheet=sheet))
     except VisualizationError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -305,7 +305,7 @@ def _selected_session_files(session: Session, rel_paths: list[str]) -> list[Path
             target = file_utils.safe_resolve(session.work_dir, rel_path)
         except ValueError:
             continue
-        if target.is_file() and file_utils.classify(target) in {"csv", "excel"}:
+        if target.is_file() and file_utils.classify(target) in {"csv", "excel", "json"}:
             selected.append(target)
     return selected
 
@@ -343,10 +343,20 @@ def _task_requires_tabular_input(task: str) -> bool:
             "去重",
             "清洗",
             "分析数据",
+            "分析趋势",
+            "分析",
             "画图",
             "图表",
+            "可视化",
             "列出所有",
             "查询",
+            "提取",
+            "统计",
+            "汇总",
+            "透视",
+            "pivot",
+            "合并",
+            "merge",
             "this table",
             "the table",
             "filter",
@@ -354,8 +364,13 @@ def _task_requires_tabular_input(task: str) -> bool:
             "deduplicate",
             "clean the data",
             "analyze the data",
+            "analyze",
             "chart",
             "plot",
+            "visualize",
+            "extract",
+            "summarize",
+            "statistics",
         )
     )
 
@@ -397,7 +412,7 @@ def _try_fast_chat(session: Session, req: ChatRequest) -> dict[str, Any] | None:
 
     if not selected and _task_requires_tabular_input(task) and not _task_mentions_previous_result(task):
         return {
-            "final_text": "请先在左侧选择要处理的文件，然后再发送任务。",
+            "final_text": "请先在左侧勾选要处理的文件，然后再发送任务。",
             "tool_calls": [],
             "stage_results": {},
             "products": {},
@@ -423,7 +438,22 @@ def _try_fast_chat(session: Session, req: ChatRequest) -> dict[str, Any] | None:
         and ("缺失" in task or "not numeric" in lowered or "不是数字" in task or "invalid" in lowered)
         and ("保存" in task or "save" in lowered or "输出" in task or "output" in lowered or "清洗" in task or "clean" in lowered)
     )
-    if not (wants_head or wants_filter or wants_clean_invalid_score):
+    # --- New fast path patterns ---
+    wants_dedup = (
+        ("去重" in task or "deduplicate" in lowered or "remove duplicates" in lowered or "drop duplicates" in lowered)
+    )
+    wants_sort = (
+        ("排序" in task or "sort by" in lowered or "sort" in lowered)
+        and not wants_filter
+    )
+    wants_count = (
+        ("多少行" in task or "多少条" in task or "行数" in task or "row count" in lowered or "how many rows" in lowered)
+    )
+    wants_drop_null = (
+        ("删除空行" in task or "删除缺失" in task or "drop null" in lowered or "drop missing" in lowered or "dropna" in lowered)
+        and not wants_clean_invalid_score
+    )
+    if not (wants_head or wants_filter or wants_clean_invalid_score or wants_dedup or wants_sort or wants_count or wants_drop_null):
         return None
 
     try:
@@ -440,7 +470,8 @@ def _try_fast_chat(session: Session, req: ChatRequest) -> dict[str, Any] | None:
             "error": "",
         }
 
-    if wants_head and not wants_filter and not wants_clean_invalid_score:
+    # --- Head/preview ---
+    if wants_head and not wants_filter and not wants_clean_invalid_score and not wants_dedup and not wants_sort and not wants_drop_null:
         n = _first_int(task, 3)
         preview = df.head(n)
         return {
@@ -448,6 +479,114 @@ def _try_fast_chat(session: Session, req: ChatRequest) -> dict[str, Any] | None:
             "tool_calls": [{"name": "fast_path_head", "input": {"path": str(source), "rows": n}}],
             "stage_results": {},
             "products": {},
+            "usage": {},
+            "num_turns": 0,
+            "cost_usd": 0.0,
+            "error": "",
+        }
+
+    # --- Row count ---
+    if wants_count:
+        return {
+            "final_text": f"该文件共有 **{len(df)}** 行，**{len(df.columns)}** 列。",
+            "tool_calls": [{"name": "fast_path_count", "input": {"path": str(source), "rows": len(df), "cols": len(df.columns)}}],
+            "stage_results": {},
+            "products": {},
+            "usage": {},
+            "num_turns": 0,
+            "cost_usd": 0.0,
+            "error": "",
+        }
+
+    # --- Deduplication ---
+    if wants_dedup:
+        before = len(df)
+        result_df = df.drop_duplicates()
+        after = len(result_df)
+        if before == after:
+            return {
+                "final_text": f"文件中没有重复行（共 {after} 行），无需去重。",
+                "tool_calls": [{"name": "fast_path_dedup", "input": {"path": str(source), "before": before, "after": after}}],
+                "stage_results": {},
+                "products": {},
+                "usage": {},
+                "num_turns": 0,
+                "cost_usd": 0.0,
+                "error": "",
+            }
+        work_output = session.work_dir / "output" / uuid.uuid4().hex[:8]
+        work_output.mkdir(parents=True, exist_ok=True)
+        out_path = work_output / "deduplicated.csv"
+        result_df.to_csv(out_path, index=False)
+        rel = out_path.relative_to(session.work_dir).as_posix()
+        return {
+            "final_text": f"已去重：从 {before} 行减少到 {after} 行（删除 {before - after} 条重复记录）。\n\n结果文件：`{rel}`\n\n预览：\n\n{_markdown_table(result_df.head(10))}",
+            "tool_calls": [{"name": "fast_path_dedup", "input": {"path": str(source), "output": str(out_path), "before": before, "after": after}}],
+            "stage_results": {},
+            "products": {"output_csv": str(out_path)},
+            "usage": {},
+            "num_turns": 0,
+            "cost_usd": 0.0,
+            "error": "",
+        }
+
+    # --- Drop null rows ---
+    if wants_drop_null:
+        before = len(df)
+        result_df = df.dropna()
+        after = len(result_df)
+        work_output = session.work_dir / "output" / uuid.uuid4().hex[:8]
+        work_output.mkdir(parents=True, exist_ok=True)
+        out_path = work_output / "dropped_nulls.csv"
+        result_df.to_csv(out_path, index=False)
+        rel = out_path.relative_to(session.work_dir).as_posix()
+        return {
+            "final_text": f"已删除空行：从 {before} 行减少到 {after} 行（删除 {before - after} 条空行）。\n\n结果文件：`{rel}`\n\n预览：\n\n{_markdown_table(result_df.head(10))}",
+            "tool_calls": [{"name": "fast_path_drop_null", "input": {"path": str(source), "output": str(out_path), "before": before, "after": after}}],
+            "stage_results": {},
+            "products": {"output_csv": str(out_path)},
+            "usage": {},
+            "num_turns": 0,
+            "cost_usd": 0.0,
+            "error": "",
+        }
+
+    # --- Simple sort ---
+    if wants_sort:
+        import pandas as pd
+
+        # Try to extract column name and direction from the task
+        sort_col = None
+        ascending = True
+        for col in df.columns:
+            col_str = str(col)
+            if col_str in task or col_str.lower() in lowered:
+                sort_col = col_str
+                break
+        if sort_col is None and len(df.columns) > 0:
+            sort_col = str(df.columns[0])
+        if "降序" in task or "descending" in lowered or "desc" in lowered:
+            ascending = False
+        elif "升序" in task or "ascending" in lowered or "asc" in lowered:
+            ascending = True
+        result_df = df.copy()
+        if sort_col:
+            try:
+                result_df[sort_col] = pd.to_numeric(result_df[sort_col], errors="coerce")
+            except Exception:
+                pass
+            result_df = result_df.sort_values(sort_col, ascending=ascending)
+        work_output = session.work_dir / "output" / uuid.uuid4().hex[:8]
+        work_output.mkdir(parents=True, exist_ok=True)
+        out_path = work_output / "sorted.csv"
+        result_df.to_csv(out_path, index=False)
+        rel = out_path.relative_to(session.work_dir).as_posix()
+        direction = "降序" if not ascending else "升序"
+        return {
+            "final_text": f"已按 `{sort_col}` {direction}排序。\n\n结果文件：`{rel}`\n\n预览：\n\n{_markdown_table(result_df.head(10))}",
+            "tool_calls": [{"name": "fast_path_sort", "input": {"path": str(source), "output": str(out_path), "column": sort_col, "ascending": ascending}}],
+            "stage_results": {},
+            "products": {"output_csv": str(out_path)},
             "usage": {},
             "num_turns": 0,
             "cost_usd": 0.0,
@@ -609,6 +748,7 @@ def _build_inputs(session: Session, req: ChatRequest) -> tuple[str, dict[str, An
 async def _run_router(
     session: Session, run: RunState, task: str, inputs: dict[str, Any], user_msg: dict[str, Any] | None = None,
     deep_thinking: bool = False,
+    original_task: str = "",
 ) -> None:
     """Background task: drive the router, attaching a per-run progress handler."""
     from tableflow import DataFlowSystem
@@ -616,9 +756,13 @@ async def _run_router(
 
     loop = asyncio.get_running_loop()
     handler = streaming.attach(run.emit, loop)
+    logger.info("router start: task=%r, deep_thinking=%s", (original_task or task or "")[:120], deep_thinking)
     try:
         system = DataFlowSystem(work_dir=str(session.work_dir))
-        result = await system.run_async(task, inputs, deep_thinking=deep_thinking)
+        result = await asyncio.wait_for(
+            system.run_async(task, inputs, deep_thinking=deep_thinking),
+            timeout=600,  # 10 minutes overall cap
+        )
         run.result = result
         if result.get("error"):
             run.error = result["error"]
@@ -644,8 +788,25 @@ async def _run_router(
         run.error = "已中断"
         run.emit({"type": "progress", "logger": "tableflow.webapp", "line": "run cancelled by user"})
         raise
+    except asyncio.TimeoutError:
+        run.error = "任务执行超时（超过10分钟），请尝试简化任务或检查 API 连接是否正常。"
+        logger.warning("router run timed out after 600s")
     except Exception as exc:  # noqa: BLE001 - surface to the client
-        run.error = str(exc)
+        error_msg = str(exc)
+        lowered = error_msg.lower()
+        # Provide user-friendly error messages for common failures
+        if "rate_limit" in lowered or "429" in lowered or "rate limit" in lowered:
+            run.error = "API 调用频率超限，请稍后重试。"
+        elif "quota" in lowered or "insufficient" in lowered or "billing" in lowered:
+            run.error = "API 额度不足或账户异常，请检查 API Key 和余额。"
+        elif "connection" in lowered and ("refused" in lowered or "reset" in lowered or "timeout" in lowered):
+            run.error = "无法连接到 API 服务，请检查网络连接和 API 地址配置。"
+        elif "unauthorized" in lowered or "401" in lowered or "api key" in lowered:
+            run.error = "API 认证失败，请检查 API Key 是否正确。"
+        elif "api error" in lowered:
+            run.error = error_msg
+        else:
+            run.error = error_msg
         logger.warning("router run failed: %s", exc)
     finally:
         streaming.detach(handler)
@@ -660,6 +821,10 @@ async def chat(sid: str, req: ChatRequest) -> ChatResponse:
     from .session import ConversationMessage
 
     session = _get_session(sid)
+    logger.info(
+        "chat request: sid=%s, task=%r, files=%d, deep_thinking=%s",
+        sid, (req.task or "")[:120], len(req.file_paths), req.deep_thinking,
+    )
     run = store.new_run(session, req.task)
     run.updated = asyncio.Event()
     # Snapshot the products that already exist so this run's result card shows
@@ -694,8 +859,35 @@ async def chat(sid: str, req: ChatRequest) -> ChatResponse:
             run.updated.set()
         return ChatResponse(run_id=run.run_id)
 
+    # Guard: if the task requires tabular input but no files are selected,
+    # return a friendly reminder instead of invoking the router with empty inputs.
+    if not req.file_paths and _task_requires_tabular_input(req.task) and not _task_mentions_previous_result(req.task):
+        reminder = {
+            "final_text": "请先在左侧勾选需要处理的文件，然后再发送任务。",
+            "tool_calls": [],
+            "stage_results": {},
+            "products": {},
+            "usage": {},
+            "num_turns": 0,
+            "cost_usd": 0.0,
+            "error": "",
+        }
+        run.result = reminder
+        session.conversation_history.append(
+            ConversationMessage(
+                role="assistant",
+                content=reminder["final_text"],
+                artifact_paths=[],
+            )
+        )
+        session.trim_history()
+        run.done = True
+        if run.updated is not None:
+            run.updated.set()
+        return ChatResponse(run_id=run.run_id)
+
     task, inputs = _build_inputs(session, req)
-    run.handle = asyncio.create_task(_run_router(session, run, task, inputs, user_msg, deep_thinking=req.deep_thinking))
+    run.handle = asyncio.create_task(_run_router(session, run, task, inputs, user_msg, deep_thinking=req.deep_thinking, original_task=req.task))
     return ChatResponse(run_id=run.run_id)
 
 

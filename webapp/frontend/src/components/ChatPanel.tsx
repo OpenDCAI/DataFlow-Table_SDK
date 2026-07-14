@@ -15,6 +15,7 @@ export function ChatPanel({ sessionId, messages, busy, onSend, onCancel }: Props
   const [draft, setDraft] = useState("");
   const [cancelling, setCancelling] = useState(false);
   const [deepThinking, setDeepThinking] = useState(false);
+  const [fileWarning, setFileWarning] = useState<string | null>(null);
 
   // Reset the local "cancelling" flag whenever a run finishes (busy → false).
   useEffect(() => {
@@ -24,6 +25,7 @@ export function ChatPanel({ sessionId, messages, busy, onSend, onCancel }: Props
   function submit() {
     const text = draft.trim();
     if (!text || busy) return;
+    setFileWarning(null);
     onSend(text, deepThinking);
     setDraft("");
   }
@@ -55,6 +57,7 @@ export function ChatPanel({ sessionId, messages, busy, onSend, onCancel }: Props
         ))}
       </div>
       <div className="composer">
+        {fileWarning && <div className="error composer-warning">{fileWarning}</div>}
         <div className="composer-field">
           <textarea
             value={draft}
@@ -66,7 +69,7 @@ export function ChatPanel({ sessionId, messages, busy, onSend, onCancel }: Props
           <button
             className={`composer-deep-btn${deepThinking ? " active" : ""}`}
             onClick={() => setDeepThinking(!deepThinking)}
-            title="深度思考"
+            title="深度思考：强制使用专业处理流程（不直接用简单脚本处理），适合复杂任务"
             aria-label="深度思考"
           >
             <BrainIcon size={16} />
@@ -76,7 +79,7 @@ export function ChatPanel({ sessionId, messages, busy, onSend, onCancel }: Props
               className="icon-btn stop-btn composer-btn"
               onClick={handleStop}
               disabled={cancelling}
-              title="停止"
+              title="停止当前任务"
               aria-label="停止"
             >
               <SquareIcon size={13} />
@@ -86,7 +89,7 @@ export function ChatPanel({ sessionId, messages, busy, onSend, onCancel }: Props
               className="icon-btn send-btn composer-btn"
               onClick={submit}
               disabled={!draft.trim()}
-              title="发送"
+              title="发送（Enter）"
               aria-label="发送"
             >
               <SendIcon size={15} />

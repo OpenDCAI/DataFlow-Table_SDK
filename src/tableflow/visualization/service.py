@@ -30,10 +30,11 @@ def build_preview(
     path: str | Path,
     workspace_root: str | Path | None = None,
     sample_rows: int = 12,
+    sheet: str | None = None,
 ) -> dict[str, Any]:
     """Return a cheap table preview without generating any chart artifacts."""
     resolved = _resolve_tabular(path)
-    df = load_table(resolved, workspace_root=workspace_root)
+    df = load_table(resolved, workspace_root=workspace_root, sheet=sheet)
     if df is None:
         # Provide more detailed error message
         import logging
@@ -50,6 +51,17 @@ def build_preview(
     if df.empty:
         raise VisualizationError("表格为空，无法预览")
 
+    # List available sheets for Excel files
+    sheets: list[str] = []
+    if resolved.suffix.lower() in {".xlsx", ".xls"}:
+        try:
+            import pandas as _pd
+            xl = _pd.ExcelFile(resolved)
+            sheets = xl.sheet_names
+            xl.close()
+        except Exception:
+            pass
+
     profile = _jsonable(profile_dataframe(df, sample_rows=5, include_head=False))
     head = [_jsonable(row) for row in df.head(sample_rows).to_dict(orient="records")]
     return {
@@ -59,6 +71,7 @@ def build_preview(
         "columns": profile.get("columns", []),
         "head": head,
         "truncated": len(df) > sample_rows,
+        "sheets": sheets,
     }
 
 

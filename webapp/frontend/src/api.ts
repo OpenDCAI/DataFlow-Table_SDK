@@ -81,10 +81,10 @@ export async function listArtifacts(sid: string): Promise<ArtifactInfo[]> {
   return data.artifacts;
 }
 
-export async function previewFile(sid: string, relPath: string): Promise<DataPreview> {
-  return asJson(
-    await fetch(`${BASE}/sessions/${sid}/preview?path=${encodeURIComponent(relPath)}`)
-  );
+export async function previewFile(sid: string, relPath: string, sheet?: string): Promise<DataPreview> {
+  let url = `${BASE}/sessions/${sid}/preview?path=${encodeURIComponent(relPath)}`;
+  if (sheet) url += `&sheet=${encodeURIComponent(sheet)}`;
+  return asJson(await fetch(url));
 }
 
 export async function recommendCharts(

@@ -246,12 +246,12 @@ export default function App() {
     setSelected(checked ? new Set(files.map((f) => f.rel_path)) : new Set());
   }
 
-  const loadPreview = useCallback(async (relPath: string) => {
+  const loadPreview = useCallback(async (relPath: string, sheet?: string) => {
     if (!sessionId) return;
     setVizLoading(true);
     setVizError(null);
     try {
-      const data = await api.previewFile(sessionId, relPath);
+      const data = await api.previewFile(sessionId, relPath, sheet);
       setPreview(data);
       setPreviewPath(relPath);
       setRecommendations([]);
@@ -345,11 +345,13 @@ export default function App() {
   async function handleSend(task: string, deepThinking: boolean) {
     if (!sessionId) return;
     const filePaths = Array.from(selected);
+    const now = Date.now();
     const userMsg: ChatMessage = {
       id: nextId(),
       role: "user",
       text: task,
       filePaths: filePaths,
+      timestamp: now,
     };
     const assistantId = nextId();
     const assistantMsg: ChatMessage = {
@@ -358,6 +360,7 @@ export default function App() {
       text: "",
       trace: [],
       running: true,
+      timestamp: now,
     };
     setMessages((prev) => [...prev, userMsg, assistantMsg]);
     setBusy(true);
@@ -484,6 +487,7 @@ export default function App() {
             <VisualizationPanel
               sessionId={sessionId}
               files={files}
+              results={results}
               preview={preview}
               previewPath={previewPath}
               recommendations={recommendations}

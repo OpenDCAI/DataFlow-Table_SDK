@@ -1247,6 +1247,13 @@ input[type="checkbox"]:hover {
   animation: pulse 1.3s ease-in-out infinite;
 }
 
+.processing-elapsed {
+  font-size: 11px;
+  color: var(--muted);
+  margin-left: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
 @keyframes pulse {
   0%, 100% { opacity: 1; transform: scale(1); }
   50%       { opacity: 0.3; transform: scale(0.75); }
@@ -1419,6 +1426,12 @@ input[type="checkbox"]:hover {
 .composer {
   padding: 24px;
   background: var(--bg);
+}
+
+.composer-warning {
+  margin-bottom: 8px;
+  padding: 8px 12px;
+  font-size: 12px;
 }
 
 .composer > div,

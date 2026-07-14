@@ -35,6 +35,7 @@ export interface DataPreview {
   columns: PreviewColumn[];
   head: Record<string, unknown>[];
   truncated: boolean;
+  sheets?: string[];
 }
 
 export interface ArtifactPreview {
@@ -92,6 +93,8 @@ export interface ChatMessage {
   error?: string;
   // For user messages: files selected when sending
   filePaths?: string[];
+  // Timestamp when the message was created (ms epoch)
+  timestamp?: number;
 }
 
 export interface ConversationHistoryItem {
