@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import copy
 import json
 import os
 import re
@@ -36,6 +37,12 @@ _FAST_OPERATORS = {
     "format",
     "split",
     "bucketize",
+}
+_LINEAGE_REBINDING_OPERATORS = {
+    "append",
+    "concat_columns",
+    "join",
+    "pivot",
 }
 _ALLOWED_IMPORT_ROOTS = {
     "collections",
@@ -101,6 +108,7 @@ class IncrementalStepSpec:
     model: str
     ir_node: dict[str, Any]
     optimizer_node: dict[str, Any]
+    binding_metadata: dict[str, Any] = field(default_factory=dict)
 
     def operation_plan_item(self) -> dict[str, Any]:
         return {
@@ -112,6 +120,7 @@ class IncrementalStepSpec:
             "state_id": self.state_id,
             "barrier": self.barrier,
             "model": self.model,
+            "binding": self.binding_metadata,
             "why": self.source_text,
         }
 
@@ -140,8 +149,8 @@ def _env_flag(name: str, default: bool = False) -> bool:
 
 def requires_original_value_access(source_text: str) -> bool:
     return re.search(
-        r"\b(?:based\s+on|using|from)\s+(?:the\s+)?(?:original|raw|pre[- ]?transform(?:ation)?)\b"
-        r"|\b(?:original|raw)\s+[A-Za-z_][A-Za-z0-9_.]*\s+values?\b",
+        r"\b(?:based\s+on|using|from)\s+(?:the\s+)?(?:original|raw|source|pre[- ]?transform(?:ation)?)\b"
+        r"|\b(?:original|raw|source)\s+[A-Za-z_][A-Za-z0-9_.]*\s+values?\b",
         source_text or "",
         re.IGNORECASE,
     ) is not None
@@ -185,6 +194,166 @@ def _optimizer_nodes(optimizer_plan: dict[str, Any]) -> dict[str, dict[str, Any]
     }
 
 
+def _dedupe_refs(values: list[str]) -> list[str]:
+    return list(dict.fromkeys(item for item in values if item))
+
+
+def _explicit_rule_refs(source_text: str) -> list[str]:
+    matches: list[tuple[int, str]] = []
+    for match in re.finditer(
+        r"(?:result\s+of\s+rule|rule)\s*(\d+)(?:\s+result)?",
+        source_text or "",
+        re.IGNORECASE,
+    ):
+        matches.append((match.start(), f"rule_{match.group(1)}"))
+    return _dedupe_refs([item for _, item in sorted(matches)])
+
+
+def _qualified_raw_input_ids(source_text: str) -> set[str]:
+    result: set[str] = set()
+    patterns = (
+        r"\b(?:raw|original|unmodified|initial|source)\s+(?:table\s+)?input\s*(\d+)\b",
+        r"\binput\s*(\d+)\b[^.\n,;]{0,60}\b(?:raw|original|unmodified|source)\s+(?:table|rows?|records?|values?)\b",
+        r"\b(?:from|using|based\s+on)\s+(?:the\s+)?(?:raw|original|unmodified|source)\s+(?:table\s+)?input\s*(\d+)\b",
+    )
+    for pattern in patterns:
+        result.update(f"input{match.group(1)}" for match in re.finditer(pattern, source_text or "", re.IGNORECASE))
+    return result
+
+
+def _raw_state_input_ids(source_text: str) -> set[str]:
+    result: set[str] = set()
+    patterns = (
+        r"\b(?:restart|start\s+over|re-?read|reload)\s+(?:from|with)?\s*(?:the\s+)?"
+        r"(?:raw|original|unmodified|source)\s+(?:table\s+)?input\s*(\d+)\b",
+        r"\b(?:filter|sort|transform|process|clean|normalize|standardize|project|select)\s+"
+        r"(?:the\s+)?(?:raw|original|unmodified|source)\s+(?:table\s+)?input\s*(\d+)\b",
+    )
+    for pattern in patterns:
+        result.update(f"input{match.group(1)}" for match in re.finditer(pattern, source_text or "", re.IGNORECASE))
+    return result
+
+
+def _retained_reference(source_text: str, candidates: list[str]) -> str:
+    candidate_set = set(candidates)
+    patterns = (
+        r"\b(?:keep|retain|preserve)(?:ing)?\s+(?:all\s+)?(?:rows?|records?|columns?)?\s*"
+        r"from\s+(?:the\s+)?(?:result\s+of\s+)?rule\s*(\d+)(?:\s+result)?",
+        r"\b(?:keep|retain|preserve)(?:ing)?\s+(?:all\s+)?(?:rows?|records?|columns?)?\s*"
+        r"from\s+(?:the\s+)?input\s*(\d+)",
+    )
+    for index, pattern in enumerate(patterns):
+        matches = list(re.finditer(pattern, source_text or "", re.IGNORECASE))
+        for match in reversed(matches):
+            candidate = f"rule_{match.group(1)}" if index == 0 else f"input{match.group(1)}"
+            if candidate in candidate_set:
+                return candidate
+    return ""
+
+
+def _target_input_id(source_text: str, candidates: list[str]) -> str:
+    candidate_set = set(candidates)
+    patterns = (
+        r"\b(?:filter|sort|reorder|normalize|standardize|clean|correct|detect|transform|convert|fill|"
+        r"replace|update|modify|aggregate|group|pivot|project|select|deduplicate)\b"
+        r"[^.\n]{0,180}?\binput\s*(\d+)\b",
+        r"\b(?:fields?|columns?|values?|rows?|records?)\b[^.\n]{0,100}?"
+        r"\b(?:in|of|from|on)\s+(?:the\s+)?input\s*(\d+)\b",
+        r"\binput\s*(\d+)\b[^.\n]{0,80}?\b(?:where|whose|with\s+values?|to\s+be)\b",
+    )
+    for pattern in patterns:
+        matches: list[tuple[int, str]] = []
+        for match in re.finditer(pattern, source_text or "", re.IGNORECASE):
+            candidate = f"input{match.group(1)}"
+            if candidate in candidate_set:
+                matches.append((match.start(), candidate))
+        if matches:
+            return max(matches)[1]
+    return ""
+
+
+def _side_input_ids(source_text: str, candidates: list[str]) -> set[str]:
+    result: set[str] = set()
+    text = source_text or ""
+    for match in re.finditer(r"\binput\s*(\d+)\b", text, re.IGNORECASE):
+        candidate = f"input{match.group(1)}"
+        if candidate not in candidates:
+            continue
+        context = text[max(0, match.start() - 120) : match.end() + 40]
+        if re.search(
+            r"\b(?:according\s+to|mapping|lookup|list|rules?|order|pairs?|thresholds?|defaults?|"
+            r"defined|specified|provided)\b",
+            context,
+            re.IGNORECASE,
+        ):
+            result.add(candidate)
+    return result
+
+
+def _choose_current_reference(
+    *,
+    node: dict[str, Any],
+    dependencies: list[str],
+    optimizer_current: str,
+) -> tuple[str, str]:
+    source_text = str(node.get("source_text") or "")
+    raw_inputs = [item for item in dependencies if item.startswith("input")]
+    rule_dependencies = [item for item in dependencies if item.startswith("rule_")]
+    retained = _retained_reference(source_text, dependencies)
+    if retained:
+        return retained, "public_retention_target"
+    explicit_rules = [item for item in _explicit_rule_refs(source_text) if item in rule_dependencies]
+    if optimizer_current in explicit_rules:
+        return optimizer_current, "optimizer_explicit_rule_target"
+    if len(explicit_rules) == 1:
+        return explicit_rules[0], "single_explicit_rule_result"
+    target_input = _target_input_id(source_text, raw_inputs)
+    if target_input:
+        return target_input, "public_operation_target"
+    if optimizer_current in rule_dependencies:
+        return optimizer_current, "optimizer_rule_target"
+    if rule_dependencies:
+        return rule_dependencies[-1], "latest_explicit_rule_dependency"
+    non_side = [item for item in raw_inputs if item not in _side_input_ids(source_text, raw_inputs)]
+    if optimizer_current in non_side:
+        return optimizer_current, "optimizer_non_side_input"
+    if non_side:
+        return non_side[0], "first_non_side_input"
+    if optimizer_current in dependencies:
+        return optimizer_current, "optimizer_fallback"
+    return (dependencies[0], "first_dependency_fallback") if dependencies else ("", "no_dependency")
+
+
+def _sanitize_optimizer_binding(
+    *,
+    optimizer_node: dict[str, Any],
+    state_id: str,
+    dependencies: list[str],
+    schema_tainted: bool,
+    ir_node: dict[str, Any],
+) -> dict[str, Any]:
+    resolved = copy.deepcopy(optimizer_node) if isinstance(optimizer_node, dict) else {}
+    schema_contract = resolved.get("schema_contract")
+    if not isinstance(schema_contract, dict):
+        return resolved
+    schema_contract["current_input"] = state_id
+    schema_contract["side_inputs"] = [item for item in dependencies if item != state_id]
+    if not schema_tainted:
+        return resolved
+    schema_contract.pop("ordered_schema_before", None)
+    projection = ir_node.get("parameters") if isinstance(ir_node.get("parameters"), dict) else {}
+    projection = projection.get("projection") if isinstance(projection.get("projection"), dict) else {}
+    explicit_projection = [str(item) for item in projection.get("ordered_columns") or []]
+    if str(ir_node.get("primary_operation") or "") == "project" and explicit_projection:
+        schema_contract["ordered_schema_after"] = explicit_projection
+        schema_contract["schema_status"] = "resolved_from_public_projection"
+    else:
+        schema_contract.pop("ordered_schema_after", None)
+        schema_contract["schema_status"] = "runtime_profile_required_after_lineage_rebind"
+    schema_contract["lineage_binding_override"] = True
+    return resolved
+
+
 def build_incremental_plan(
     *,
     tabular_ir: dict[str, Any],
@@ -199,27 +368,94 @@ def build_incremental_plan(
         if isinstance(item, dict)
     }
     completed: set[str] = set()
+    latest_version_by_input: dict[str, str] = {}
+    lineage_roots_by_ref: dict[str, set[str]] = {}
+    canonical_root_by_ref: dict[str, str] = {}
+    schema_tainted_nodes: set[str] = set()
     steps: list[IncrementalStepSpec] = []
     for index, node in enumerate(tabular_ir.get("nodes") or [], start=1):
         if not isinstance(node, dict):
             continue
         node_id = str(node.get("node_id") or f"op_{index}")
-        dependencies = [str(item) for item in node.get("dependencies") or []]
-        unresolved = [item for item in dependencies if item in known_node_ids and item not in completed]
+        original_dependencies = [str(item) for item in node.get("dependencies") or []]
+        unresolved = [item for item in original_dependencies if item in known_node_ids and item not in completed]
         if unresolved:
             raise ValueError(f"incremental IR is not topological at {node_id}: {unresolved}")
         optimizer_node = optimizer_by_id.get(node_id, {})
         schema_contract = optimizer_node.get("schema_contract") if isinstance(optimizer_node, dict) else {}
         optimizer_current = str((schema_contract or {}).get("current_input") or "")
-        node_dependencies = [item for item in dependencies if item in completed]
-        input_ids = [item for item in dependencies if item.startswith("input")]
-        state_id = (
-            optimizer_current
-            if optimizer_current in dependencies
-            else (node_dependencies[-1] if node_dependencies else (input_ids[0] if input_ids else ""))
+        original_current, binding_reason = _choose_current_reference(
+            node=node,
+            dependencies=original_dependencies,
+            optimizer_current=optimizer_current,
         )
         operations = [str(item) for item in node.get("operations") or [node.get("primary_operation") or "transform"]]
         primary_operation = str(node.get("primary_operation") or operations[0])
+        source_text = str(node.get("source_text") or "")
+        raw_state_inputs = _raw_state_input_ids(source_text)
+        qualified_raw_inputs = _qualified_raw_input_ids(source_text)
+        target_input = original_current if original_current.startswith("input") else _target_input_id(
+            source_text,
+            [item for item in original_dependencies if item.startswith("input")],
+        )
+        substitutions: dict[str, str] = {}
+        dependencies: list[str] = []
+        for dependency in original_dependencies:
+            resolved_dependency = dependency
+            eligible_for_latest = (
+                dependency == target_input
+                or primary_operation in _LINEAGE_REBINDING_OPERATORS
+                or (dependency == original_current and dependency.startswith("input"))
+            )
+            if (
+                dependency.startswith("input")
+                and dependency not in raw_state_inputs
+                and eligible_for_latest
+                and dependency in latest_version_by_input
+            ):
+                resolved_dependency = latest_version_by_input[dependency]
+                substitutions[dependency] = resolved_dependency
+            dependencies.append(resolved_dependency)
+        dependencies = _dedupe_refs(dependencies)
+        state_id = substitutions.get(original_current, original_current)
+        if state_id not in dependencies and state_id:
+            dependencies.insert(0, state_id)
+        state_canonical_root = canonical_root_by_ref.get(state_id, state_id if state_id.startswith("input") else "")
+        raw_access_inputs = set(qualified_raw_inputs)
+        if requires_original_value_access(source_text) and not raw_access_inputs and state_canonical_root:
+            raw_access_inputs.add(state_canonical_root)
+        for input_id in sorted(raw_access_inputs):
+            if input_id not in dependencies:
+                dependencies.append(input_id)
+        input_ids = [item for item in dependencies if item.startswith("input")]
+        dependency_lineage_roots: set[str] = set()
+        for dependency in dependencies:
+            if dependency.startswith("input"):
+                dependency_lineage_roots.add(dependency)
+            else:
+                dependency_lineage_roots.update(lineage_roots_by_ref.get(dependency, set()))
+        state_lineage_roots = set(lineage_roots_by_ref.get(state_id, set()))
+        if state_id.startswith("input"):
+            state_lineage_roots.add(state_id)
+        canonical_root = canonical_root_by_ref.get(state_id, state_id if state_id.startswith("input") else "")
+        if not canonical_root and state_lineage_roots:
+            canonical_root = sorted(state_lineage_roots)[0]
+        if not canonical_root and dependency_lineage_roots:
+            canonical_root = sorted(dependency_lineage_roots)[0]
+        lineage_rebound = bool(set(operations) & _LINEAGE_REBINDING_OPERATORS)
+        output_lineage_roots = (
+            dependency_lineage_roots if lineage_rebound else state_lineage_roots
+        )
+        inherited_schema_taint = any(item in schema_tainted_nodes for item in dependencies)
+        binding_changed = bool(substitutions) or bool(optimizer_current and optimizer_current != state_id)
+        schema_tainted = inherited_schema_taint or binding_changed
+        resolved_optimizer_node = _sanitize_optimizer_binding(
+            optimizer_node=optimizer_node,
+            state_id=state_id,
+            dependencies=dependencies,
+            schema_tainted=schema_tainted,
+            ir_node=node,
+        )
         barrier = bool(set(operations) & _BARRIER_OPERATORS)
         use_fast = (
             _env_flag("DF_PROCESSING_SDK_INCREMENTAL_FAST_STEPS", True)
@@ -232,7 +468,7 @@ def build_incremental_plan(
                 index=index,
                 node_id=node_id,
                 source_rule=str(node.get("source_rule") or node_id),
-                source_text=str(node.get("source_text") or ""),
+                source_text=source_text,
                 dependencies=dependencies,
                 state_id=state_id,
                 input_ids=input_ids,
@@ -241,9 +477,32 @@ def build_incremental_plan(
                 barrier=barrier,
                 model=fast_model if use_fast else primary_model,
                 ir_node=node,
-                optimizer_node=optimizer_node,
+                optimizer_node=resolved_optimizer_node,
+                binding_metadata={
+                    "original_dependencies": original_dependencies,
+                    "resolved_dependencies": dependencies,
+                    "original_current": original_current,
+                    "state_id": state_id,
+                    "selection_reason": binding_reason,
+                    "latest_version_substitutions": substitutions,
+                    "raw_access_inputs": sorted(raw_access_inputs),
+                    "raw_state_inputs": sorted(raw_state_inputs),
+                    "dependency_lineage_roots": sorted(dependency_lineage_roots),
+                    "state_lineage_roots": sorted(state_lineage_roots),
+                    "output_lineage_roots": sorted(output_lineage_roots),
+                    "lineage_roots": sorted(output_lineage_roots),
+                    "lineage_rebound": lineage_rebound,
+                    "canonical_root": canonical_root,
+                    "schema_tainted": schema_tainted,
+                },
             )
         )
+        lineage_roots_by_ref[node_id] = output_lineage_roots
+        canonical_root_by_ref[node_id] = canonical_root
+        for root in output_lineage_roots:
+            latest_version_by_input[root] = node_id
+        if schema_tainted:
+            schema_tainted_nodes.add(node_id)
         completed.add(node_id)
     return steps
 
@@ -439,9 +698,11 @@ def _step_prompt(
         "For mappings and joins, assert key uniqueness or use a map/validated merge when row preservation is required. "
         "A mapping side table is lookup-only: do not retain its key, value, description, or helper columns unless the "
         "public rule explicitly requests those columns in the result. "
-        "`inputs` contains every raw input table keyed as input1, input2, etc.; `deps` contains only prior rule results. "
-        "Every side input named in dependencies must be consumed from `inputs`. When a rule names original/raw values, "
-        "read them from the aligned raw input rather than from an already transformed state column."
+        "`state` is the authoritative latest version selected by the public lineage contract. Do not reload its raw "
+        "source from `inputs` unless the contract explicitly lists that raw input for original-value access. `inputs` "
+        "contains raw tables keyed as input1, input2, etc.; `deps` contains prior rule results. Consume required raw "
+        "side inputs from `inputs` and prior-result side inputs from `deps`. When a rule names original/raw values, "
+        "read them from the aligned raw input while applying the operation to `state`."
     )
     schema_contract = step.optimizer_node.get("schema_contract") if isinstance(step.optimizer_node, dict) else {}
     physical_plan = step.optimizer_node.get("physical_plan") if isinstance(step.optimizer_node, dict) else {}
@@ -524,6 +785,7 @@ def _step_prompt(
             "source_text": step.source_text,
             "state_id": step.state_id,
             "dependencies": step.dependencies,
+            "lineage_binding": step.binding_metadata,
             "operations": step.operations,
             "barrier": step.barrier,
         },
