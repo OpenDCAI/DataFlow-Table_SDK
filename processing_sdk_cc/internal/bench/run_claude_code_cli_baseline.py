@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from processing_sdk_cc.internal.config import ProcessingClaudeSDKConfig
 from processing_sdk_cc.internal.runtime.standalone_runner import _build_public_profile, _copy_inputs
 
 from .run_benchmark_smoke import (
@@ -349,6 +350,7 @@ def write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    default_config = ProcessingClaudeSDKConfig()
     parser = argparse.ArgumentParser(description="Run a Claude Code CLI direct table-processing baseline.")
     parser.add_argument("--dataset", choices=["ritbench", "spreadsheetbench"], required=True)
     parser.add_argument("--dataset-root", default="")
@@ -357,8 +359,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output-root", default=str(DEFAULT_OUT_ROOT / utc_now().replace(":", "").replace("+", "Z")))
     parser.add_argument("--model", default=os.getenv("DF_PROCESSING_SDK_MODEL", "claude-sonnet-4-6-thinking"))
     parser.add_argument("--effort", default=os.getenv("DF_PROCESSING_SDK_EFFORT", "low"))
-    parser.add_argument("--base-url", default=os.getenv("DF_API_URL", os.getenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:18080")))
-    parser.add_argument("--api-key", default=os.getenv("DF_API_KEY", os.getenv("ANTHROPIC_API_KEY", "")))
+    parser.add_argument("--base-url", default=default_config.base_url or "http://127.0.0.1:18080")
+    parser.add_argument("--api-key", default=default_config.api_key)
     parser.add_argument("--claude-executable", default=os.getenv("CLAUDE_CODE_EXE", ""))
     parser.add_argument("--max-workers", type=int, default=1)
     parser.add_argument("--request-timeout", type=int, default=600)

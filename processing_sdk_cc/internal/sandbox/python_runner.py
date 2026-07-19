@@ -45,6 +45,8 @@ def run_solution_script(
     ]
     env = dict(os.environ)
     env["PYTHONHASHSEED"] = "0"
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
     completed = _run_command(
         command,
         cwd=script.parent,
@@ -52,7 +54,7 @@ def run_solution_script(
         timeout_sec=timeout_sec,
     )
     output_files = [str(path) for path in output.rglob("*") if path.is_file()]
-    if completed.returncode != 0 and not output_files:
+    if completed.returncode not in {0, 124} and not output_files:
         file_inputs = sorted(path for path in input_root.iterdir() if path.is_file())
         if file_inputs:
             legacy_command = [
@@ -101,11 +103,36 @@ def _run_command(
     env: dict[str, str],
     timeout_sec: int,
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        list(command),
-        cwd=str(cwd),
-        env=env,
-        text=True,
-        capture_output=True,
-        timeout=timeout_sec,
-    )
+    try:
+        return subprocess.run(
+            list(command),
+            cwd=str(cwd),
+            env=env,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            capture_output=True,
+            timeout=timeout_sec,
+        )
+    except subprocess.TimeoutExpired as exc:
+        stdout = exc.stdout or ""
+        stderr = exc.stderr or ""
+        if isinstance(stdout, bytes):
+            stdout = stdout.decode("utf-8", errors="replace")
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode("utf-8", errors="replace")
+        timeout_message = f"Solution subprocess timed out after {timeout_sec} seconds."
+        stderr = f"{stderr}\n{timeout_message}".strip()
+        return subprocess.CompletedProcess(
+            args=list(command),
+            returncode=124,
+            stdout=stdout,
+            stderr=stderr,
+        )
+    except OSError as exc:
+        return subprocess.CompletedProcess(
+            args=list(command),
+            returncode=127,
+            stdout="",
+            stderr=f"Failed to start solution subprocess: {type(exc).__name__}: {exc}",
+        )

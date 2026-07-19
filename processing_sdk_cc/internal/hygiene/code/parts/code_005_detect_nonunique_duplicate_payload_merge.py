@@ -595,6 +595,11 @@ def _detect_public_entity_match_left_join(
         return []
     if any(term in lowered for term in ("preserve all rows", "keep all rows", "all rows from the left", "left table rows")):
         return []
+    if re.search(r"retain(?:ing)?\s+all\s+columns\s+from\s+input\d+", lowered) and not any(
+        term in lowered
+        for term in ("matched rows only", "only matched", "intersection", "inner join", "keep only matching")
+    ):
+        return []
     public_keys = {key for key_set in _public_entity_match_key_sets(task_objective) for key in key_set}
     payload_preserve_key_sets = _public_entity_match_payload_preserve_key_sets(task_objective)
     try:
@@ -612,6 +617,8 @@ def _detect_public_entity_match_left_join(
         if public_keys and not (keys & public_keys):
             continue
         if any(keys and keys.issubset(preserve_keys) for preserve_keys in payload_preserve_key_sets):
+            continue
+        if _is_left_payload_fill_or_update_merge(node, code):
             continue
         replacements.append(
             {
@@ -631,6 +638,34 @@ def _detect_public_entity_match_left_join(
             recommendation="Use an inner join for matched-result entity merges unless the public task explicitly says to preserve unmatched left rows.",
         )
     ]
+
+def _is_left_payload_fill_or_update_merge(node: ast.Call, code: str) -> bool:
+    suffixes = _literal_string_list(_keyword(node, "suffixes"))
+    if len(suffixes) == 2 and suffixes[0] == "" and suffixes[1].lower() in {"_fill", "_new", "_update"}:
+        return True
+    right_columns: set[str] = set()
+    if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and node.func.value.id == "pd":
+        right_arg = node.args[1] if len(node.args) >= 2 else None
+    else:
+        right_arg = node.args[0] if node.args else None
+    projected = _projected_name_and_columns(right_arg)
+    if projected:
+        right_columns = set(projected[1])
+    payload_markers = ("fill", "new", "update", "replacement", "corrected")
+    if any(any(marker in column.lower() for marker in payload_markers) for column in right_columns):
+        return True
+    if len(suffixes) == 2 and suffixes[0] == "" and suffixes[1]:
+        end_line = int(getattr(node, "end_lineno", 0) or getattr(node, "lineno", 0) or 0)
+        tail = "\n".join(code.splitlines()[end_line : end_line + 30]) if end_line else ""
+        suffix = re.escape(suffixes[1])
+        suffixed_reference = rf"['\"][^'\"]+{suffix}['\"]"
+        if re.search(suffixed_reference, tail) and re.search(
+            r"\b(?:fillna|combine_first|where|mask|update)\s*\(",
+            tail,
+            flags=re.IGNORECASE,
+        ):
+            return True
+    return False
 
 def _detect_append_rows_missing_derived_group_key(
     code: str,
@@ -785,6 +820,106 @@ def _detect_groupby_count_drops_later_sort_columns(
         )
     return issues
 
+def _groupby_transform_count_assignment(node: ast.Assign) -> dict[str, Any] | None:
+    if not isinstance(node.value, ast.Call):
+        return None
+    call = node.value
+    if not (
+        isinstance(call.func, ast.Attribute)
+        and call.func.attr == "transform"
+        and call.args
+        and _literal_string(call.args[0]) == "count"
+    ):
+        return None
+    if len(node.targets) != 1:
+        return None
+    target = node.targets[0]
+    subscript = _subscript_string_key(target)
+    if not subscript:
+        return None
+    target_frame, target_column = subscript
+    if target_column != "group_count":
+        return None
+
+    value = call.func.value
+    if isinstance(value, ast.Subscript):
+        value = value.value
+    if not (
+        isinstance(value, ast.Call)
+        and isinstance(value.func, ast.Attribute)
+        and value.func.attr == "groupby"
+        and isinstance(value.func.value, ast.Name)
+    ):
+        return None
+    source_frame = value.func.value.id
+    if source_frame != target_frame:
+        return None
+    keys: list[str] = []
+    if value.args:
+        keys = _literal_string_list(value.args[0])
+    if not keys:
+        keys = _literal_string_list(_keyword(value, "by"))
+    if not keys:
+        return None
+    return {
+        "frame": target_frame,
+        "column": target_column,
+        "keys": keys,
+        "line": int(getattr(node, "lineno", 0) or 0),
+        "end_line": int(getattr(node, "end_lineno", 0) or getattr(node, "lineno", 0) or 0),
+    }
+
+def _detect_groupby_transform_count_keeps_detail_rows(
+    code: str,
+    task_objective: str,
+) -> list[CodeHygieneIssue]:
+    task = " ".join(str(task_objective or "").split()).lower()
+    if not task or "group" not in task or "count" not in task or "group_count" not in task:
+        return []
+    feature_column_markers = (
+        "feature column named group_count",
+        "add a feature column named group_count",
+        "add a new column named group_count",
+    )
+    if any(marker in task for marker in feature_column_markers):
+        return []
+    if "transform" not in code or "group_count" not in code:
+        return []
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []
+
+    issues: list[CodeHygieneIssue] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign):
+            continue
+        info = _groupby_transform_count_assignment(node)
+        if not info:
+            continue
+        evidence = {
+            "frame": info["frame"],
+            "keys": info["keys"],
+            "line": info["line"],
+            "end_line": info["end_line"],
+        }
+        issues.append(
+            CodeHygieneIssue(
+                code="groupby_transform_count_keeps_detail_rows",
+                severity="warning",
+                message=(
+                    "The public task asks for a group-level count table, but the script uses transform('count'), "
+                    "which keeps one row per detail record."
+                ),
+                evidence=json.dumps(evidence, ensure_ascii=False),
+                recommendation=(
+                    "After computing group_count, collapse to one representative row per public group key and "
+                    "project group keys first before later sort/top-k/final output."
+                ),
+            )
+        )
+    return issues
+
 def _detect_append_groupby_agg_drops_payload_columns(
     code: str,
     task_objective: str,
@@ -901,6 +1036,64 @@ def _detect_payload_column_add_inner_join(
             recommendation="When public wording says to add payload columns to the current result, use a left join from the current result unless the task explicitly asks to keep only matched rows.",
         )
     ]
+
+def _detect_inner_merge_loses_left_rows_under_left_retention_language(
+    code: str,
+    task_objective: str,
+) -> list[CodeHygieneIssue]:
+    task_lower = (task_objective or "").lower()
+    if "merge" not in code or "inner" not in code:
+        return []
+    if re.search(r"\b(?:only\s+matched|matched\s+rows\s+only|intersection|inner\s+join|keep\s+only\s+matching)\b", task_lower):
+        return []
+    left_retention = re.search(
+        r"\b(?:retain(?:ing)?|preserve|keep(?:ing)?)\s+all\s+(?:rows|records)\s+from\s+(?P<left>input\d+|left|current\s+result|result)",
+        task_lower,
+    )
+    if not left_retention:
+        return []
+    left_name = left_retention.group("left").replace(" ", "_")
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []
+    spans: list[dict[str, Any]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not _is_merge_call(node):
+            continue
+        if _merge_how_keyword(node) != "inner":
+            continue
+        merge_left = _merge_left_symbol(node)
+        if left_name.startswith("input") and merge_left != left_name:
+            continue
+        start = getattr(node, "lineno", None)
+        end = getattr(node, "end_lineno", None)
+        if not start or not end:
+            continue
+        spans.append({"start_line": int(start), "end_line": int(end), "left": merge_left or ""})
+    if not spans:
+        return []
+    return [
+        CodeHygieneIssue(
+            code="inner_merge_loses_left_rows_under_left_retention_language",
+            severity="warning",
+            message="The public task asks to retain all rows from the left input, but the script uses an inner merge.",
+            evidence=json.dumps({"merge_spans": spans, "left_retention": left_name}, ensure_ascii=False),
+            recommendation="Use a left merge from the retained left input unless the public task explicitly asks for only matched rows.",
+        )
+    ]
+
+def _merge_left_symbol(node: ast.Call) -> str | None:
+    if (
+        isinstance(node.func, ast.Attribute)
+        and node.func.attr == "merge"
+        and isinstance(node.func.value, ast.Name)
+    ):
+        if node.func.value.id != "pd":
+            return node.func.value.id
+        if node.args and isinstance(node.args[0], ast.Name):
+            return node.args[0].id
+    return None
 
 def _detect_strict_mapping_transform_passthrough(
     code: str,

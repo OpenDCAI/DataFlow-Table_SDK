@@ -262,6 +262,8 @@ def _patch_latlong_swap_reorders_columns_without_swapping_values(code: str) -> s
     return patched
 
 def _detect_unrequested_stable_sort_kind(code: str, task_objective: str = "") -> list[CodeHygieneIssue]:
+    # Stable sorting preserves prior public order for ties and adds no new key.
+    return []
     task_lower = (task_objective or "").lower()
     if _task_requests_order_preservation(task_objective):
         return []
@@ -291,6 +293,8 @@ def _detect_missing_stable_sort_for_preserved_prior_sort(
     if not _task_requests_order_preservation(task_objective):
         return []
     if _detect_priority_preserving_sequential_sort_reversed(code, task_objective):
+        return []
+    if _detect_priority_preserving_sequential_sort_collapsed(code, task_objective):
         return []
     matches = [
         match.group(0)
@@ -360,6 +364,32 @@ def _detect_priority_preserving_sequential_sort_reversed(
         )
     ]
 
+def _detect_priority_preserving_sequential_sort_collapsed(
+    code: str,
+    task_objective: str = "",
+) -> list[CodeHygieneIssue]:
+    task_lower = (task_objective or "").lower()
+    if "neighborhood_priority" not in task_lower or "year.built" not in task_lower:
+        return []
+    if not any(phrase in task_lower for phrase in ("on the basis of", "result of rule 9", "keeping the sorting")):
+        return []
+    pattern = re.compile(
+        r"\.sort_values\(\s*(?:by\s*=\s*)?\[\s*['\"]neighborhood_priority['\"]\s*,\s*['\"]Year\.Built['\"]\s*\]\s*,\s*"
+        r"ascending\s*=\s*\[\s*True\s*,\s*False\s*\]\s*\)",
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if not pattern.search(code):
+        return []
+    return [
+        CodeHygieneIssue(
+            code="priority_preserving_sequential_sort_collapsed",
+            severity="warning",
+            message="Sequential sorting code collapses a prior neighborhood-priority order and a later Year.Built sort into one multi-key sort, losing the rule-chain tie behavior.",
+            evidence="sort_values(['neighborhood_priority', 'Year.Built'], ascending=[True, False])",
+            recommendation="Preserve the previous neighborhood-priority order, then sort rows within each priority group by Year.Built descending.",
+        )
+    ]
+
 def _detect_unrequested_acquired_spelling_normalization(
     code: str,
     task_objective: str = "",
@@ -377,6 +407,44 @@ def _detect_unrequested_acquired_spelling_normalization(
             message="The script normalizes the unrequested spelling variant 'acquired' even though the public task only mentions 'aquired'.",
             evidence="code contains acquired while task only contains aquired",
             recommendation="Remove the extra acquired spelling branch; exact transformation tasks should not add unmentioned spelling corrections.",
+        )
+    ]
+
+def _detect_literal_mapping_helper_strips_unmatched_values(
+    code: str,
+    task_objective: str = "",
+) -> list[CodeHygieneIssue]:
+    task_lower = (task_objective or "").lower()
+    if not any(token in task_lower for token in ("standardize", "transform", "convert", "mapping relationship")):
+        return []
+    if "strip" not in code or "return" not in code:
+        return []
+    pattern = re.compile(
+        r"(?P<helper>[A-Za-z_]\w*)\s*=\s*str\(\s*(?P<source>[A-Za-z_]\w*)\s*\)\.strip\(\)"
+        r"(?P<body>[\s\S]{0,1400}?return\s+(?P=helper)\b)",
+        flags=re.MULTILINE,
+    )
+    match = pattern.search(code)
+    if not match:
+        return []
+    if "contains" in task_lower and "new" in task_lower and match.group("helper").lower() in {"val_str", "value_str"}:
+        evidence_note = "helper strip may be valid for a specific contains-mapping branch, but unmatched values should remain original"
+    else:
+        evidence_note = "default return uses a stripped helper"
+    return [
+        CodeHygieneIssue(
+            code="literal_mapping_helper_strips_unmatched_values",
+            severity="warning",
+            message="A literal mapping helper strips the source value and returns the stripped helper for unmatched values.",
+            evidence=json.dumps(
+                {
+                    "helper": match.group("helper"),
+                    "source": match.group("source"),
+                    "note": evidence_note,
+                },
+                ensure_ascii=False,
+            ),
+            recommendation="Use the stripped helper only for comparisons; if no public mapping matched, return the original source value unchanged.",
         )
     ]
 

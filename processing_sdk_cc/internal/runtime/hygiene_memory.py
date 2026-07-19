@@ -110,15 +110,6 @@ HYGIENE_MEMORY_RULES: dict[str, HygieneMemoryRule] = {
             "places, round that named output column in the final artifact."
         ),
     ),
-    "append_rows_preserve_derived_group_key": HygieneMemoryRule(
-        code="append_rows_preserve_derived_group_key",
-        family="append_groupby_lifecycle",
-        source="online_replay:T043",
-        description=(
-            "When public rules derive a grouping key before appending new rows, fill that derived key on appended "
-            "rows before the later groupby/count step and keep the newly added count column at the lifecycle tail."
-        ),
-    ),
     "groupby_count_preserve_later_columns": HygieneMemoryRule(
         code="groupby_count_preserve_later_columns",
         family="groupby_lifecycle",

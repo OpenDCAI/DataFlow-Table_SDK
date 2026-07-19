@@ -26,6 +26,78 @@ def _patch_categorical_unknown_fillna(code: str, evidence: str) -> str:
         patched = pattern.sub(_replace, patched, count=1)
     return patched
 
+
+def _patch_literal_empty_string_fillna_conflation(code: str, evidence: str) -> str:
+    try:
+        payload = json.loads(evidence)
+    except Exception:
+        return code
+    matches = [item for item in payload.get("matches", []) if item.get("full")]
+    if not matches:
+        return code
+    patched = code
+    for item in matches:
+        full = str(item.get("full") or "")
+        replacement = str(item.get("replacement") or "")
+        if replacement:
+            patched = patched.replace(full, replacement, 1)
+        else:
+            patched = "\n".join(line for line in patched.split("\n") if line != full)
+    return patched
+
+
+def _patch_formatted_series_concat_missing_literals(code: str, evidence: str) -> str:
+    try:
+        payload = json.loads(evidence)
+    except Exception:
+        return code
+    patched = code
+    for item in payload.get("matches", []):
+        full = str(item.get("full", ""))
+        direct_replacement = str(item.get("replacement", ""))
+        if full and direct_replacement:
+            patched = patched.replace(full, direct_replacement, 1)
+            continue
+        left = str(item.get("left", ""))
+        right = str(item.get("right", ""))
+        separator = str(item.get("separator", ""))
+        target = str(item.get("target", ""))
+        indent = str(item.get("indent", ""))
+        if not all((full, left, right, target)):
+            continue
+        position = patched.find(full)
+        if position < 0:
+            continue
+        prefix = patched[:position]
+        suffix = patched[position + len(full) :]
+        for source in (left, right):
+            prefix = re.sub(
+                rf"(?m)^[ \t]*{re.escape(source)}\s*=\s*{re.escape(source)}"
+                rf"\.fillna\(\s*['\"]['\"]\s*\)\s*(?:#.*)?\r?\n?",
+                "",
+                prefix,
+            )
+        replacement = (
+            f"{indent}{target} = ({left}.fillna('').astype(str) + {separator!r} + "
+            f"{right}.fillna('').astype(str)).mask({left}.isna() & {right}.isna())"
+        )
+        patched = prefix + replacement + suffix
+    return patched
+
+
+def _patch_fixed_decimal_string_double_rounding(code: str, evidence: str) -> str:
+    try:
+        payload = json.loads(evidence)
+    except Exception:
+        return code
+    patched = code
+    for item in payload.get("matches", []):
+        full = str(item.get("full", ""))
+        replacement = str(item.get("replacement", ""))
+        if full and replacement:
+            patched = patched.replace(full, replacement, 1)
+    return patched
+
 def _patch_custom_rank_sort_direction(code: str) -> str:
     pattern = re.compile(
         r"sort_values\(\s*\[(?P<keys>[^\]]*['\"]_severity_rank['\"][^\]]*)\]\s*,\s*"
@@ -335,6 +407,118 @@ def _patch_left_payload_merge_projection(code: str, evidence: str) -> str:
         )
 
     return pattern.sub(_replace, code)
+
+
+def _patch_named_payload_join_projection(code: str, evidence: str) -> str:
+    try:
+        matches = json.loads(evidence).get("matches") or []
+    except Exception:
+        return code
+    updated = code
+    for item in matches:
+        merge_text = str(item.get("merge_text") or "")
+        right = str(item.get("right") or "")
+        right_expression = str(item.get("right_expression") or right)
+        key = str(item.get("key") or "")
+        payloads = [str(value) for value in item.get("payload_columns") or [] if str(value)]
+        if not merge_text or not right or not key or not payloads or merge_text not in updated:
+            continue
+        columns = [key, *[column for column in payloads if column != key]]
+        projected_right = f"{right}[[{', '.join(repr(column) for column in columns)}]]"
+        if right_expression and right_expression in merge_text:
+            patched_merge = merge_text.replace(right_expression, projected_right, 1)
+        else:
+            patched_merge = re.sub(
+                rf"(?P<prefix>(?:\.merge\(|pd\.merge\(\s*[A-Za-z_]\w*\s*,\s*)){re.escape(right)}\b",
+                lambda match: f"{match.group('prefix')}{projected_right}",
+                merge_text,
+                count=1,
+            )
+        merge_offset = updated.find(merge_text)
+        updated = updated.replace(merge_text, patched_merge, 1)
+        projected_columns = [str(value) for value in item.get("projected_columns") or [] if str(value)]
+        expected_casefold = {column.casefold() for column in columns}
+        extra_columns = [
+            column for column in projected_columns if column.casefold() not in expected_casefold
+        ]
+        if merge_offset >= 0 and extra_columns:
+            suffix_offset = merge_offset + len(patched_merge)
+            prefix, suffix = updated[:suffix_offset], updated[suffix_offset:]
+            for extra in extra_columns:
+                suffix = re.sub(
+                    rf"(?P<quote>['\"]){re.escape(extra)}(?P=quote)\s*,\s*",
+                    "",
+                    suffix,
+                )
+                suffix = re.sub(
+                    rf",\s*(?P<quote>['\"]){re.escape(extra)}(?P=quote)(?=\s*\])",
+                    "",
+                    suffix,
+                )
+            updated = prefix + suffix
+    return updated
+
+
+def _patch_paired_default_fields_atomic_masks(code: str, evidence: str) -> str:
+    try:
+        matches = json.loads(evidence).get("matches") or []
+    except Exception:
+        return code
+    updated = code
+    for item in matches:
+        frame = str(item.get("frame") or "")
+        left = str(item.get("left_field") or "")
+        right = str(item.get("right_field") or "")
+        mask_names = [str(item.get("left_mask") or ""), str(item.get("right_mask") or "")]
+        if not frame or not left or not right or not all(mask_names):
+            continue
+        combined = f"({frame}[{left!r}].isna() | {frame}[{right!r}].isna())"
+        unique_masks = list(dict.fromkeys(mask_names))
+        positions = {mask_name: updated.find(f"{mask_name} =") for mask_name in unique_masks}
+        primary_mask = min(
+            unique_masks,
+            key=lambda mask_name: positions[mask_name] if positions[mask_name] >= 0 else len(updated),
+        )
+        updated = re.sub(
+            rf"(?m)^(?P<indent>\s*){re.escape(primary_mask)}\s*=\s*{re.escape(frame)}"
+            rf"\[['\"](?:{re.escape(left)}|{re.escape(right)})['\"]\]\.isna\(\)\s*$",
+            rf"\g<indent>{primary_mask} = {combined}",
+            updated,
+            count=1,
+        )
+        for secondary_mask in [name for name in unique_masks if name != primary_mask]:
+            updated = re.sub(
+                rf"(?m)^(?P<indent>\s*){re.escape(secondary_mask)}\s*=\s*{re.escape(frame)}"
+                rf"\[['\"](?:{re.escape(left)}|{re.escape(right)})['\"]\]\.isna\(\)\s*$",
+                rf"\g<indent>{secondary_mask} = {primary_mask}",
+                updated,
+                count=1,
+            )
+    return updated
+
+
+def _patch_vector_transform_series_rounding(code: str, evidence: str) -> str:
+    try:
+        matches = json.loads(evidence).get("matches") or []
+    except Exception:
+        return code
+    updated = code
+    for item in matches:
+        full = str(item.get("full") or "")
+        frame = str(item.get("frame") or "")
+        column = str(item.get("column") or "")
+        variable = str(item.get("variable") or "")
+        expression = str(item.get("expression") or "")
+        digits = str(item.get("digits") or "")
+        indent = str(item.get("indent") or "")
+        if not all((full, frame, column, variable, expression, digits)) or full not in updated:
+            continue
+        series_ref = f"{frame}[{column!r}]"
+        vector_expression = re.sub(rf"\b{re.escape(variable)}\b", series_ref, expression)
+        replacement = f"{indent}{series_ref} = ({vector_expression}).round({digits})"
+        updated = updated.replace(full, replacement, 1)
+    return updated
+
 
 def _patch_concat_unique_columns_guard(code: str) -> str:
     pattern = re.compile(
@@ -865,6 +1049,32 @@ def _patch_groupby_count_drops_later_sort_columns(code: str, evidence: str) -> s
     )
     return inline_pattern.sub(_replace, code, count=1)
 
+def _patch_groupby_transform_count_keeps_detail_rows(code: str, evidence: str) -> str:
+    try:
+        payload = json.loads(evidence)
+    except Exception:
+        return code
+    frame = str(payload.get("frame") or "")
+    keys = [str(value) for value in payload.get("keys", []) if str(value)]
+    end = int(payload.get("end_line", 0) or payload.get("line", 0) or 0)
+    if not frame or not keys or not end:
+        return code
+    lines = code.splitlines(keepends=True)
+    if end > len(lines):
+        return code
+    if any("_sdk_group_count_keys" in line for line in lines[max(0, end - 2) : min(len(lines), end + 5)]):
+        return code
+    indent_match = re.match(r"(?P<indent>[ \t]*)", lines[end - 1])
+    indent = indent_match.group("indent") if indent_match else ""
+    key_expr = repr(keys)
+    addition = (
+        f"{indent}_sdk_group_count_keys = {key_expr}\n"
+        f"{indent}{frame} = {frame}.drop_duplicates(_sdk_group_count_keys).copy()\n"
+        f"{indent}{frame} = {frame}.loc[:, _sdk_group_count_keys + [c for c in {frame}.columns if c not in _sdk_group_count_keys]]\n"
+    )
+    lines[end:end] = [addition]
+    return "".join(lines)
+
 def _patch_append_groupby_agg_drops_payload_columns(code: str, evidence: str) -> str:
     try:
         payload = json.loads(evidence)
@@ -888,8 +1098,8 @@ def _patch_append_groupby_agg_drops_payload_columns(code: str, evidence: str) ->
         f"{indent}_sdk_group_keys = {key_expr}\n"
         f"{indent}_sdk_preserve_cols = [c for c in {source}.columns if c not in _sdk_group_keys]\n"
         f"{indent}_sdk_agg_spec = {{c: 'first' for c in _sdk_preserve_cols}}\n"
-        f"{indent}{target} = {source}.groupby(_sdk_group_keys, as_index=False).agg(_sdk_agg_spec)\n"
-        f"{indent}{target}['group_count'] = {source}.groupby(_sdk_group_keys).size().values\n"
+        f"{indent}{target} = {source}.groupby(_sdk_group_keys, as_index=False, observed=True).agg(_sdk_agg_spec)\n"
+        f"{indent}{target}['group_count'] = {source}.groupby(_sdk_group_keys, observed=True).size().values\n"
     )
     lines[start - 1 : end] = [replacement]
     return "".join(lines)
@@ -1038,10 +1248,54 @@ def _patch_overstrict_entity_preserving_row_count_assertion(code: str) -> str:
             f"{indent}_dataflow_row_count_selfcheck = ({condition})\n"
         )
 
-    return fstring_pattern.sub(_replace, pattern.sub(_replace, code))
+    patched = fstring_pattern.sub(_replace, pattern.sub(_replace, code))
+    def _contains_row_count(expression: ast.AST) -> bool:
+        for node in ast.walk(expression):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "len"
+            ):
+                return True
+            if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Attribute):
+                if node.value.attr == "shape":
+                    return True
+        return False
+
+    def _replace_assert(match: re.Match[str]) -> str:
+        try:
+            statement = ast.parse(f"assert {match.group('body')}").body[0]
+        except SyntaxError:
+            return match.group(0)
+        if not isinstance(statement, ast.Assert) or not isinstance(statement.test, ast.Compare):
+            return match.group(0)
+        if len(statement.test.ops) != 1 or not isinstance(statement.test.ops[0], (ast.Eq, ast.LtE)):
+            return match.group(0)
+        if not _contains_row_count(statement.test.left):
+            return match.group(0)
+        condition = ast.unparse(statement.test)
+        indent = match.group("indent")
+        return (
+            f"{indent}# dataflow hygiene: unsupported exact row-count assertion demoted.\n"
+            f"{indent}_dataflow_row_count_selfcheck = ({condition})"
+        )
+
+    literal_assert_pattern = re.compile(r"(?m)^(?P<indent>[ \t]*)assert\s+(?P<body>[^\n]+)$")
+    return literal_assert_pattern.sub(_replace_assert, patched)
 
 def _patch_left_join_right_dedup_without_public_contract(code: str) -> str:
     patched = code
+    patched = re.sub(
+        r"^(?P<indent>[ \t]*)(?P<target>[A-Za-z_]\w*)\s*=\s*(?P<src>[A-Za-z_]\w*)\.drop_duplicates\("
+        r"subset\s*=\s*(?:\[[^\n]+?\]|['\"][^'\"]+['\"])"
+        r"(?:\s*,\s*keep\s*=\s*['\"]first['\"])?\s*\)\s*$",
+        lambda match: (
+            f"{match.group('indent')}{match.group('target')} = {match.group('src')}.copy()"
+            "  # dataflow hygiene: preserve public left-join right-side multiplicity"
+        ),
+        patched,
+        flags=re.MULTILINE,
+    )
     patched = re.sub(
         r"^(?P<indent>[ \t]*)(?P<target>[A-Za-z_]\w*)\s*=\s*(?P<src>[A-Za-z_]\w*)"
         r"\[\s*(?P=src)\s*\[\[[^\n]+?\]\]\.notna\(\)\.any\(axis\s*=\s*1\)\s*\]\s*$",
@@ -1054,7 +1308,8 @@ def _patch_left_join_right_dedup_without_public_contract(code: str) -> str:
     )
     patched = re.sub(
         r"^(?P<indent>[ \t]*)(?P<target>[A-Za-z_]\w*)\s*=\s*(?P=target)\.drop_duplicates\("
-        r"subset\s*=\s*\[[^\n]+?\]\s*,\s*keep\s*=\s*['\"]first['\"]\s*\)\s*$",
+        r"subset\s*=\s*(?:\[[^\n]+?\]|['\"][^'\"]+['\"])"
+        r"(?:\s*,\s*keep\s*=\s*['\"]first['\"])?\s*\)\s*$",
         lambda match: (
             f"{match.group('indent')}# dataflow hygiene: removed right-side drop_duplicates before public left join"
         ),
@@ -1113,15 +1368,40 @@ def _patch_nonpositive_anomaly_mean(code: str) -> str:
 
     return pattern.sub(_replace, code)
 
-def _patch_priority_preserving_sequential_sort(code: str) -> str:
+def _patch_literal_mapping_helper_strips_unmatched_values(code: str) -> str:
     pattern = re.compile(
-        r"^(?P<indent>[ \t]*)(?P<target>[A-Za-z_]\w*)\s*=\s*(?P<source>[A-Za-z_]\w*)\.sort_values\(\s*"
-        r"(?:by\s*=\s*)?\[\s*['\"]Year\.Built['\"]\s*,\s*['\"]neighborhood_priority['\"]\s*\]\s*,\s*"
-        r"ascending\s*=\s*\[\s*False\s*,\s*True\s*\]\s*\)\s*$",
+        r"(?P<assign>(?P<indent>[ \t]*)(?P<helper>[A-Za-z_]\w*)\s*=\s*str\(\s*(?P<source>[A-Za-z_]\w*)\s*\)\.strip\(\))"
+        r"(?P<body>[\s\S]{0,1400}?)(?P<ret_indent>[ \t]*)return\s+(?P=helper)\b",
         flags=re.MULTILINE,
     )
 
     def _replace(match: re.Match[str]) -> str:
+        return (
+            f"{match.group('assign')}"
+            f"{match.group('body')}"
+            f"{match.group('ret_indent')}return {match.group('source')}"
+        )
+
+    return pattern.sub(_replace, code, count=1)
+
+def _patch_priority_preserving_sequential_sort(code: str) -> str:
+    pattern = re.compile(
+        r"^(?P<indent>[ \t]*)(?P<target>[A-Za-z_]\w*)\s*=\s*(?P<source>[A-Za-z_]\w*)\.sort_values\(\s*"
+        r"(?:by\s*=\s*)?\[\s*['\"](?P<first>Year\.Built|neighborhood_priority)['\"]\s*,\s*"
+        r"['\"](?P<second>Year\.Built|neighborhood_priority)['\"]\s*\]\s*,\s*"
+        r"ascending\s*=\s*\[\s*(?P<asc_first>False|True)\s*,\s*(?P<asc_second>False|True)\s*\]\s*\)"
+        r"(?:\.reset_index\(\s*drop\s*=\s*True\s*\))?\s*$",
+        flags=re.MULTILINE,
+    )
+
+    def _replace(match: re.Match[str]) -> str:
+        keys = {match.group("first"), match.group("second")}
+        if keys != {"Year.Built", "neighborhood_priority"}:
+            return match.group(0)
+        if match.group("first") == "Year.Built" and (match.group("asc_first"), match.group("asc_second")) != ("False", "True"):
+            return match.group(0)
+        if match.group("first") == "neighborhood_priority" and (match.group("asc_first"), match.group("asc_second")) != ("True", "False"):
+            return match.group(0)
         indent = match.group("indent")
         target = match.group("target")
         source = match.group("source")

@@ -18,6 +18,7 @@ from processing_sdk_cc.internal.runtime.csv_public_finalizer import finalize_pub
 from processing_sdk_cc.internal.runtime.standalone_runner import _build_public_profile, _copy_inputs
 from processing_sdk_cc.internal.runtime.workbook_public_finalizer import finalize_public_workbook_output
 from processing_sdk_cc.internal.sandbox.python_runner import run_solution_script
+from processing_sdk_cc.internal.config import ProcessingClaudeSDKConfig
 
 from .run_benchmark_smoke import (
     DEFAULT_RIT_ROOT,
@@ -153,6 +154,28 @@ def utc_now() -> str:
 
 def sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", errors="ignore")).hexdigest()
+
+
+def public_finalizer_mode(value: str) -> str:
+    mode = (value or "contract_only").strip().lower()
+    if mode in {"legacy", "legacy_semantic", "semantic", "semantic_repair"}:
+        return "legacy_semantic"
+    if mode in {"off", "none", "disabled"}:
+        return "off"
+    return "contract_only"
+
+
+def semantic_finalizer_skip_report(mode: str) -> dict[str, Any]:
+    return {
+        "schema_version": "dataflow.sdk_public_finalizer.v1",
+        "status": "skipped",
+        "mode": public_finalizer_mode(mode),
+        "reason": "semantic_mutating_public_finalizers_disabled_for_general_capability",
+        "claim_boundary": (
+            "Contract-only runs do not use deterministic benchmark-specific CSV/workbook semantic repair. "
+            "Use legacy_semantic only for historical reproduction."
+        ),
+    }
 
 
 def extract_code(text: str) -> str:
@@ -302,6 +325,7 @@ def run_one(
     exec_timeout: int,
     cache_key: str,
     cache_retention: str,
+    finalizer_mode: str,
     spreadsheetbench_data_root: Path,
     spreadsheetbench_eval_path: Path,
     excel_recalc: bool,
@@ -358,19 +382,30 @@ def run_one(
         output_dir=output_dir,
         timeout_sec=exec_timeout,
     )
-    finalizer_reports = [
-        finalize_public_csv_output(
-            task_objective=task_text,
-            processed_files=execution.output_files,
-            raw_paths=[Path(item["workspace_path"]) for item in manifest],
-        ),
-        finalize_public_workbook_output(
-            task_objective=task_text,
-            processed_files=execution.output_files,
-            raw_paths=[Path(item["workspace_path"]) for item in manifest],
-            workbook_task_contract={},
-        ),
-    ]
+    mode = public_finalizer_mode(finalizer_mode)
+    if mode == "legacy_semantic":
+        finalizer_reports = [
+            finalize_public_csv_output(
+                task_objective=task_text,
+                processed_files=execution.output_files,
+                raw_paths=[Path(item["workspace_path"]) for item in manifest],
+            ),
+            finalize_public_workbook_output(
+                task_objective=task_text,
+                processed_files=execution.output_files,
+                raw_paths=[Path(item["workspace_path"]) for item in manifest],
+                workbook_task_contract={},
+            ),
+        ]
+        for report in finalizer_reports:
+            if isinstance(report, dict):
+                report.setdefault("mode", "legacy_semantic")
+                report.setdefault(
+                    "claim_boundary",
+                    "Legacy semantic finalizer mutates outputs and must not be counted as pure prompt/general capability.",
+                )
+    else:
+        finalizer_reports = [semantic_finalizer_skip_report(mode)]
     output_files = [str(path) for path in output_dir.rglob("*") if path.is_file()]
     if dataset == "spreadsheetbench":
         benchmark = score_spreadsheet(
@@ -389,6 +424,7 @@ def run_one(
         "dataset": dataset,
         "task_id": task_id,
         "model": model,
+        "public_finalizer_mode": mode,
         "prompt_cache_key": cache_key,
         "runtime_success": execution.returncode == 0 and bool(output_files),
         "offline_success": bool(benchmark.get("success")),
@@ -414,6 +450,7 @@ def write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
         "dataset",
         "task_id",
         "model",
+        "public_finalizer_mode",
         "runtime_success",
         "offline_success",
         "offline_score",
@@ -429,6 +466,7 @@ def write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    default_config = ProcessingClaudeSDKConfig()
     parser = argparse.ArgumentParser(description="Run an AutoGen one-shot coding baseline with aligned sandbox/scoring.")
     parser.add_argument("--dataset", choices=["ritbench", "spreadsheetbench"], required=True)
     parser.add_argument("--dataset-root", default="")
@@ -436,8 +474,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--output-root", default=str(DEFAULT_OUT_ROOT / utc_now().replace(":", "").replace("+", "Z")))
     parser.add_argument("--model", default=os.getenv("DF_PROCESSING_SDK_MODEL", "claude-sonnet-4-6-thinking"))
-    parser.add_argument("--base-url", default=os.getenv("DF_API_URL", "http://127.0.0.1:18080"))
-    parser.add_argument("--api-key", default=os.getenv("DF_API_KEY", ""))
+    parser.add_argument("--base-url", default=default_config.base_url or "http://127.0.0.1:18080")
+    parser.add_argument("--api-key", default=default_config.api_key)
     parser.add_argument("--max-workers", type=int, default=1)
     parser.add_argument("--max-tokens", type=int, default=12000)
     parser.add_argument("--temperature", type=float, default=0.0)
@@ -445,6 +483,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--exec-timeout", type=int, default=600)
     parser.add_argument("--prompt-cache-key", default=os.getenv("DF_PROMPT_CACHE_KEY", "dataflow-table-autogen-baseline-v1"))
     parser.add_argument("--prompt-cache-retention", default=os.getenv("DF_PROMPT_CACHE_RETENTION", "24h"))
+    parser.add_argument(
+        "--public-finalizer-mode",
+        choices=["contract_only", "legacy_semantic", "off"],
+        default=default_config.public_finalizer_mode,
+        help="Use contract_only for general-capability baselines; legacy_semantic is historical reproduction only.",
+    )
     parser.add_argument(
         "--spreadsheetbench-data-root",
         default=str(DEFAULT_SB_BENCH_ROOT / "SpreadsheetBench_data" / "spreadsheetbench_verified_400"),
@@ -482,6 +526,7 @@ def main() -> None:
                 exec_timeout=args.exec_timeout,
                 cache_key=args.prompt_cache_key,
                 cache_retention=args.prompt_cache_retention,
+                finalizer_mode=args.public_finalizer_mode,
                 spreadsheetbench_data_root=Path(args.spreadsheetbench_data_root),
                 spreadsheetbench_eval_path=Path(args.spreadsheetbench_eval_path),
                 excel_recalc=not args.no_excel_recalc,
@@ -518,6 +563,11 @@ def main() -> None:
         "offline_accuracy": success / len(rows) if rows else 0.0,
         "runtime_success": sum(1 for row in rows if row.get("runtime_success")),
         "model": args.model,
+        "public_finalizer_mode": public_finalizer_mode(args.public_finalizer_mode),
+        "general_capability_boundary": (
+            "contract_only/off summaries do not use semantic-mutating public finalizers; "
+            "legacy_semantic summaries are historical reproduction diagnostics only."
+        ),
         "output_root": str(out_root),
         "rows": rows,
     }

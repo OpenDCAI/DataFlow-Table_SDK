@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import os
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 
 def _env_first(*names: str) -> str:
@@ -13,14 +15,186 @@ def _env_first(*names: str) -> str:
     return ""
 
 
+API_KEY_ENV_ORDER = (
+    "DF_LAB_API_KEY",
+    "DF_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "OPENAI_API_KEY",
+)
+BASE_URL_ENV_ORDER = ("DF_LAB_API_URL", "DF_API_URL", "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL")
+_API_KEY_FILE_FIELDS = (
+    "DF_LAB_API_KEY",
+    "DF_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "OPENAI_API_KEY",
+    "api_key",
+    "key",
+)
+
+
+def resolve_api_key() -> str:
+    direct = _env_first(*API_KEY_ENV_ORDER)
+    if direct:
+        return direct
+    return _api_key_from_file()
+
+
+def resolve_api_key_source() -> str:
+    for name in API_KEY_ENV_ORDER:
+        if os.getenv(name):
+            return name
+    if os.getenv("DF_API_KEY_FILE") and _api_key_from_path(Path(os.getenv("DF_API_KEY_FILE", ""))):
+        return "DF_API_KEY_FILE"
+    if _use_codex_auth() and _api_key_from_path(Path.home() / ".codex" / "auth.json"):
+        return "DF_PROCESSING_SDK_USE_CODEX_AUTH"
+    return ""
+
+
+def api_key_source_diagnostics() -> list[dict[str, Any]]:
+    """Return secret-free diagnostics for provider key discovery."""
+    diagnostics: list[dict[str, Any]] = []
+    for name in API_KEY_ENV_ORDER:
+        diagnostics.append(
+            {
+                "source": name,
+                "kind": "env",
+                "status": "present" if bool(os.getenv(name)) else "absent",
+            }
+        )
+
+    configured_key_file = os.getenv("DF_API_KEY_FILE", "").strip()
+    diagnostics.append(
+        {
+            "source": "DF_API_KEY_FILE",
+            "kind": "file",
+            "path_configured": bool(configured_key_file),
+            **(
+                _api_key_path_diagnostic(Path(configured_key_file).expanduser())
+                if configured_key_file
+                else {"status": "not_configured"}
+            ),
+        }
+    )
+
+    codex_auth_path = Path.home() / ".codex" / "auth.json"
+    codex_enabled = _use_codex_auth()
+    diagnostics.append(
+        {
+            "source": "DF_PROCESSING_SDK_USE_CODEX_AUTH",
+            "kind": "codex_auth",
+            "enabled": codex_enabled,
+            **(_api_key_path_diagnostic(codex_auth_path) if codex_enabled else {"status": "disabled"}),
+        }
+    )
+    return diagnostics
+
+
+def resolve_base_url() -> str:
+    return _env_first(*BASE_URL_ENV_ORDER)
+
+
+def resolve_base_url_source() -> str:
+    for name in BASE_URL_ENV_ORDER:
+        if os.getenv(name):
+            return name
+    return ""
+
+
+def _api_key_from_file() -> str:
+    configured = os.getenv("DF_API_KEY_FILE", "").strip()
+    if configured:
+        value = _api_key_from_path(Path(configured).expanduser())
+        if value:
+            return value
+    if _use_codex_auth():
+        return _api_key_from_path(Path.home() / ".codex" / "auth.json")
+    return ""
+
+
+def _api_key_from_path(path: Path) -> str:
+    try:
+        raw = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    if not raw:
+        return ""
+    if raw.startswith("{"):
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            return ""
+        if not isinstance(data, dict):
+            return ""
+        for key in _API_KEY_FILE_FIELDS:
+            value = data.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        return ""
+    return raw.splitlines()[0].strip()
+
+
+def _api_key_path_diagnostic(path: Path) -> dict[str, Any]:
+    try:
+        raw = path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return {"status": "missing"}
+    except OSError:
+        return {"status": "unreadable"}
+    if not raw:
+        return {"status": "empty"}
+    if not raw.startswith("{"):
+        return {"status": "usable_plain_text"}
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return {"status": "invalid_json"}
+    if not isinstance(data, dict):
+        return {"status": "json_not_object"}
+
+    field_status: dict[str, str] = {}
+    for key in _API_KEY_FILE_FIELDS:
+        if key not in data:
+            continue
+        value = data.get(key)
+        if isinstance(value, str):
+            field_status[key] = "usable" if value.strip() else "present_empty_string"
+        elif value is None:
+            field_status[key] = "present_null"
+        else:
+            field_status[key] = "present_non_string"
+        if field_status[key] == "usable":
+            return {"status": "usable_json_field", "field_status": field_status}
+    return {
+        "status": "no_usable_api_key_field" if field_status else "no_supported_api_key_field",
+        "field_status": field_status,
+        "top_level_fields": sorted(str(key) for key in data.keys()),
+    }
+
+
+def _use_codex_auth() -> bool:
+    return os.getenv("DF_PROCESSING_SDK_USE_CODEX_AUTH", "0") in {"1", "true", "True", "yes"}
+
+
 @dataclass
 class ProcessingClaudeSDKConfig:
     model_name: str = field(
         default_factory=lambda: os.getenv("DF_PROCESSING_SDK_MODEL", "claude-sonnet-4-6-thinking")
     )
     fallback_model: str | None = field(default_factory=lambda: os.getenv("DF_PROCESSING_SDK_FALLBACK_MODEL") or None)
-    api_key: str = field(default_factory=lambda: _env_first("DF_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"))
-    base_url: str = field(default_factory=lambda: _env_first("DF_API_URL", "ANTHROPIC_BASE_URL"))
+    analysis_model: str = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_ANALYSIS_MODEL", "claude-opus-4-8")
+    )
+    fast_model: str = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_FAST_MODEL", "claude-sonnet-4-6")
+    )
+    node_model_routing: bool = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_NODE_MODEL_ROUTING", "1")
+        not in {"0", "false", "False", "no", "off"}
+    )
+    api_key: str = field(default_factory=resolve_api_key)
+    base_url: str = field(default_factory=resolve_base_url)
     output_root: Path = field(default_factory=lambda: Path(os.getenv("DF_PROCESSING_SDK_RUN_ROOT", "runs")))
     max_turns: int = field(default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_MAX_TURNS", "24")))
     subagent_max_turns: int = field(default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_SUBAGENT_MAX_TURNS", "10")))
@@ -46,12 +220,39 @@ class ProcessingClaudeSDKConfig:
         default_factory=lambda: os.getenv("DF_PROCESSING_SDK_SCRIPT_REPLAY_RESPECT_FINALIZER", "1")
         not in {"0", "false", "False"}
     )
+    script_replay_only: bool = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_SCRIPT_REPLAY_ONLY", "0") in {"1", "true", "True", "yes"}
+    )
+    public_finalizer_mode: str = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_PUBLIC_FINALIZER_MODE", "contract_only").strip().lower()
+        or "contract_only"
+    )
+    semantic_acceptance_gate: bool = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_SEMANTIC_GATE", "1")
+        not in {"0", "false", "False", "no", "off"}
+    )
+    explicit_subagent_prepass: bool = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_EXPLICIT_SUBAGENT_PREPASS", "1")
+        not in {"0", "false", "False", "no"}
+    )
+    incremental_execution: str = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_INCREMENTAL_EXECUTION", "auto").strip().lower()
+        or "auto"
+    )
+    incremental_step_repairs: int = field(
+        default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_INCREMENTAL_STEP_REPAIRS", "2"))
+    )
+    incremental_fast_steps: bool = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_INCREMENTAL_FAST_STEPS", "1")
+        not in {"0", "false", "False", "no", "off"}
+    )
 
     def sdk_env(self) -> dict[str, str]:
         env: dict[str, str] = {}
         if self.api_key:
             env["ANTHROPIC_API_KEY"] = self.api_key
-            env["ANTHROPIC_AUTH_TOKEN"] = self.api_key
+            if os.getenv("DF_PROCESSING_SDK_SET_AUTH_TOKEN", "0") in {"1", "true", "True", "yes"}:
+                env["ANTHROPIC_AUTH_TOKEN"] = self.api_key
         if self.base_url:
             env["ANTHROPIC_BASE_URL"] = self.base_url
         if self.prompt_cache_key:

@@ -263,8 +263,57 @@ def _symbol_columns_with_script_assignments(code: str, raw_paths: list[str | Pat
                 columns.setdefault(frame, set()).add(key)
     return columns
 
+def _detect_invalid_openpyxl_styles_copy_import(code: str) -> list[CodeHygieneIssue]:
+    pattern = re.compile(
+        r"^\s*from\s+openpyxl\.styles\s+import\s+copy(?:\s+as\s+[A-Za-z_]\w*)?\s*$",
+        flags=re.MULTILINE,
+    )
+    match = pattern.search(code)
+    if not match:
+        return []
+    return [
+        CodeHygieneIssue(
+            code="invalid_openpyxl_styles_copy_import",
+            severity="error",
+            message="openpyxl.styles does not export copy; import copy from the Python standard library.",
+            evidence=match.group(0).strip(),
+            recommendation="Use `from copy import copy` (or preserve the existing alias).",
+        )
+    ]
+
+
 def _apply_safe_patches(code: str, issues: list[CodeHygieneIssue]) -> str:
     patched = code
+    invalid_openpyxl_copy_issues = [issue for issue in issues if issue.code == "invalid_openpyxl_styles_copy_import"]
+    if invalid_openpyxl_copy_issues:
+        updated = re.sub(
+            r"^\s*from\s+openpyxl\.styles\s+import\s+copy\s+as\s+(?P<alias>[A-Za-z_]\w*)\s*$",
+            lambda match: f"from copy import copy as {match.group('alias')}",
+            patched,
+            flags=re.MULTILINE,
+        )
+        updated = re.sub(
+            r"^\s*from\s+openpyxl\.styles\s+import\s+copy\s*$",
+            "from copy import copy",
+            updated,
+            flags=re.MULTILINE,
+        )
+        if updated != patched:
+            patched = updated
+            for issue in invalid_openpyxl_copy_issues:
+                issue.patch_applied = True
+    ordinal_header_issues = [
+        issue for issue in issues if issue.code == "workbook_excel_letters_accessed_as_ordinal_headers"
+    ]
+    if ordinal_header_issues:
+        updated = _patch_workbook_excel_letters_accessed_as_ordinal_headers(
+            patched,
+            ordinal_header_issues[0].evidence,
+        )
+        if updated != patched:
+            patched = updated
+            for issue in ordinal_header_issues:
+                issue.patch_applied = True
     fenced_issues = [issue for issue in issues if issue.code == "markdown_fenced_python_script"]
     if fenced_issues:
         updated = _patch_markdown_fenced_python_script(patched)
@@ -392,12 +441,26 @@ def _apply_safe_patches(code: str, issues: list[CodeHygieneIssue]) -> str:
             patched = updated
             for issue in current_frame_none_issues:
                 issue.patch_applied = True
+    left_retention_inner_issues = [issue for issue in issues if issue.code == "inner_merge_loses_left_rows_under_left_retention_language"]
+    if left_retention_inner_issues:
+        updated = _patch_payload_column_add_inner_join(patched, left_retention_inner_issues[0].evidence)
+        if updated != patched:
+            patched = updated
+            for issue in left_retention_inner_issues:
+                issue.patch_applied = True
     invalid_merge_rebuild_issues = [issue for issue in issues if issue.code == "invalid_merge_placeholder_before_rebuild"]
     if invalid_merge_rebuild_issues:
         updated = _patch_invalid_merge_placeholder_before_rebuild(patched, invalid_merge_rebuild_issues[0].evidence)
         if updated != patched:
             patched = updated
             for issue in invalid_merge_rebuild_issues:
+                issue.patch_applied = True
+    overwritten_invalid_merge_issues = [issue for issue in issues if issue.code == "overwritten_invalid_merge_before_rebuild"]
+    if overwritten_invalid_merge_issues:
+        updated = _patch_invalid_merge_placeholder_before_rebuild(patched, overwritten_invalid_merge_issues[0].evidence)
+        if updated != patched:
+            patched = updated
+            for issue in overwritten_invalid_merge_issues:
                 issue.patch_applied = True
     missing_dot_method_issues = [issue for issue in issues if issue.code == "pandas_method_missing_dot_after_subscript"]
     if missing_dot_method_issues:
@@ -443,7 +506,7 @@ def _apply_safe_patches(code: str, issues: list[CodeHygieneIssue]) -> str:
                 issue.patch_applied = True
     aggregation_naming_issues = [issue for issue in issues if issue.code == "aggregation_output_columns_missing_stat_suffix"]
     if aggregation_naming_issues:
-        updated = _patch_aggregation_output_columns_missing_stat_suffix(patched)
+        updated = _patch_aggregation_output_columns_missing_stat_suffix(patched, aggregation_naming_issues[0].evidence)
         if updated != patched:
             patched = updated
             for issue in aggregation_naming_issues:
@@ -533,6 +596,20 @@ def _apply_safe_patches(code: str, issues: list[CodeHygieneIssue]) -> str:
             patched = updated
             for issue in requested_stable_sort_issues:
                 issue.patch_applied = True
+    sequential_sort_issues = [issue for issue in issues if issue.code == "preserved_sequential_sort_keys_reversed"]
+    if sequential_sort_issues:
+        updated = _patch_preserved_sequential_sort_keys_reversed(patched, sequential_sort_issues[0].evidence)
+        if updated != patched:
+            patched = updated
+            for issue in sequential_sort_issues:
+                issue.patch_applied = True
+    count_pivot_fill_issues = [issue for issue in issues if issue.code == "count_pivot_missing_zero_fill"]
+    if count_pivot_fill_issues:
+        updated = _patch_count_pivot_missing_zero_fill(patched, count_pivot_fill_issues[0].evidence)
+        if updated != patched:
+            patched = updated
+            for issue in count_pivot_fill_issues:
+                issue.patch_applied = True
     if any(issue.code == "unrequested_acquired_spelling_normalization" for issue in issues):
         updated = re.sub(
             r"\s*\|\s*\([^)]*==\s*['\"]acquired['\"]\)",
@@ -556,6 +633,13 @@ def _apply_safe_patches(code: str, issues: list[CodeHygieneIssue]) -> str:
             patched = updated
             for issue in issues:
                 if issue.code == "unrequested_acquired_spelling_normalization":
+                    issue.patch_applied = True
+    if any(issue.code == "literal_mapping_helper_strips_unmatched_values" for issue in issues):
+        updated = _patch_literal_mapping_helper_strips_unmatched_values(patched)
+        if updated != patched:
+            patched = updated
+            for issue in issues:
+                if issue.code == "literal_mapping_helper_strips_unmatched_values":
                     issue.patch_applied = True
     if any(issue.code == "unrequested_population_zscore_ddof" for issue in issues):
         updated = re.sub(
@@ -597,6 +681,13 @@ def _apply_safe_patches(code: str, issues: list[CodeHygieneIssue]) -> str:
             for issue in issues:
                 if issue.code == "nonpositive_anomaly_mean_includes_anomalies":
                     issue.patch_applied = True
+    if any(issue.code == "outlier_replacement_stat_includes_anomalies" for issue in issues):
+        updated = _patch_outlier_stat_reference_population(patched)
+        if updated != patched:
+            patched = updated
+            for issue in issues:
+                if issue.code == "outlier_replacement_stat_includes_anomalies":
+                    issue.patch_applied = True
     if any(issue.code == "dataframe_split_result_unpacked_as_series" for issue in issues):
         updated = _patch_dataframe_split_unpack(patched)
         if updated != patched:
@@ -631,6 +722,72 @@ def _apply_safe_patches(code: str, issues: list[CodeHygieneIssue]) -> str:
         if updated != patched:
             patched = updated
             for issue in payload_projection_issues:
+                issue.patch_applied = True
+    named_payload_projection_issues = [
+        issue for issue in issues if issue.code == "named_payload_join_uses_whole_right_frame"
+    ]
+    if named_payload_projection_issues:
+        updated = _patch_named_payload_join_projection(patched, named_payload_projection_issues[0].evidence)
+        if updated != patched:
+            patched = updated
+            for issue in named_payload_projection_issues:
+                issue.patch_applied = True
+    named_payload_left_projection_issues = [
+        issue for issue in issues if issue.code == "named_payload_join_reads_payload_from_left_projection"
+    ]
+    if named_payload_left_projection_issues:
+        updated = _patch_named_payload_join_reads_payload_from_left_projection(
+            patched,
+            named_payload_left_projection_issues[0].evidence,
+        )
+        if updated != patched:
+            patched = updated
+            for issue in named_payload_left_projection_issues:
+                issue.patch_applied = True
+    paired_default_mask_issues = [
+        issue for issue in issues if issue.code == "paired_default_fields_use_separate_missing_masks"
+    ]
+    if paired_default_mask_issues:
+        updated = _patch_paired_default_fields_atomic_masks(patched, paired_default_mask_issues[0].evidence)
+        if updated != patched:
+            patched = updated
+            for issue in paired_default_mask_issues:
+                issue.patch_applied = True
+    vector_rounding_issues = [
+        issue for issue in issues if issue.code == "vector_transform_uses_scalar_apply_rounding"
+    ]
+    if vector_rounding_issues:
+        updated = _patch_vector_transform_series_rounding(patched, vector_rounding_issues[0].evidence)
+        if updated != patched:
+            patched = updated
+            for issue in vector_rounding_issues:
+                issue.patch_applied = True
+    literal_empty_issues = [
+        issue for issue in issues if issue.code == "literal_empty_string_rule_conflates_missing_values"
+    ]
+    if literal_empty_issues:
+        updated = _patch_literal_empty_string_fillna_conflation(patched, literal_empty_issues[0].evidence)
+        if updated != patched:
+            patched = updated
+            for issue in literal_empty_issues:
+                issue.patch_applied = True
+    formatted_concat_issues = [
+        issue for issue in issues if issue.code == "formatted_series_concat_emits_missing_literals"
+    ]
+    if formatted_concat_issues:
+        updated = _patch_formatted_series_concat_missing_literals(patched, formatted_concat_issues[0].evidence)
+        if updated != patched:
+            patched = updated
+            for issue in formatted_concat_issues:
+                issue.patch_applied = True
+    fixed_decimal_issues = [
+        issue for issue in issues if issue.code == "fixed_decimal_string_uses_double_rounding"
+    ]
+    if fixed_decimal_issues:
+        updated = _patch_fixed_decimal_string_double_rounding(patched, fixed_decimal_issues[0].evidence)
+        if updated != patched:
+            patched = updated
+            for issue in fixed_decimal_issues:
                 issue.patch_applied = True
     if any(issue.code == "deprecated_to_datetime_infer_datetime_format" for issue in issues):
         updated = re.sub(
@@ -668,6 +825,15 @@ def _apply_safe_patches(code: str, issues: list[CodeHygieneIssue]) -> str:
         if updated != patched:
             patched = updated
             for issue in string_where_issues:
+                issue.patch_applied = True
+    categorical_groupby_issues = [
+        issue for issue in issues if issue.code == "categorical_groupby_includes_unobserved_combinations"
+    ]
+    if categorical_groupby_issues:
+        updated = _patch_categorical_groupby_observed_true(patched, categorical_groupby_issues[0].evidence)
+        if updated != patched:
+            patched = updated
+            for issue in categorical_groupby_issues:
                 issue.patch_applied = True
     append_groupby_payload_issues = [
         issue for issue in issues if issue.code == "append_groupby_agg_drops_payload_columns"
@@ -831,6 +997,18 @@ def _apply_safe_patches(code: str, issues: list[CodeHygieneIssue]) -> str:
             patched = updated
             for issue in groupby_count_sort_issues:
                 issue.patch_applied = True
+    groupby_transform_count_issues = [
+        issue for issue in issues if issue.code == "groupby_transform_count_keeps_detail_rows"
+    ]
+    if groupby_transform_count_issues:
+        updated = _patch_groupby_transform_count_keeps_detail_rows(
+            patched,
+            groupby_transform_count_issues[0].evidence,
+        )
+        if updated != patched:
+            patched = updated
+            for issue in groupby_transform_count_issues:
+                issue.patch_applied = True
     split_numeric_issues = [issue for issue in issues if issue.code == "split_identifier_numeric_cast_before_sort"]
     if split_numeric_issues:
         updated = _patch_split_identifier_numeric_cast(patched, split_numeric_issues[0].evidence)
@@ -878,6 +1056,41 @@ def _apply_safe_patches(code: str, issues: list[CodeHygieneIssue]) -> str:
             patched = updated
             for issue in multi_metric_pivot_issues:
                 issue.patch_applied = True
+    pivot_column_order_issues = [issue for issue in issues if issue.code == "pivot_alphabetical_sort_moves_row_index"]
+    if pivot_column_order_issues:
+        updated = _patch_pivot_alphabetical_sort_moves_row_index(patched, pivot_column_order_issues[0].evidence)
+        if updated != patched:
+            patched = updated
+            for issue in pivot_column_order_issues:
+                issue.patch_applied = True
+    pivot_filter_issues = [issue for issue in issues if issue.code == "unrequested_pivot_axis_whitelist_filter"]
+    if pivot_filter_issues:
+        updated = _patch_unrequested_pivot_axis_whitelist_filter(patched, pivot_filter_issues[0].evidence)
+        if updated != patched:
+            patched = updated
+            for issue in pivot_filter_issues:
+                issue.patch_applied = True
+    split_projection_issues = [issue for issue in issues if issue.code == "split_replacement_final_projection_order"]
+    if split_projection_issues:
+        updated = _patch_split_replacement_final_projection_order(patched, split_projection_issues[0].evidence)
+        if updated != patched:
+            patched = updated
+            for issue in split_projection_issues:
+                issue.patch_applied = True
+    categorical_upper_bound_issues = [issue for issue in issues if issue.code == "categorical_range_upper_bound_excluded"]
+    if categorical_upper_bound_issues:
+        updated = _patch_categorical_range_upper_bound_excluded(patched, categorical_upper_bound_issues[0].evidence)
+        if updated != patched:
+            patched = updated
+            for issue in categorical_upper_bound_issues:
+                issue.patch_applied = True
+    categorical_pd_cut_issues = [issue for issue in issues if issue.code == "categorical_partition_pd_cut_mixed_closure"]
+    if categorical_pd_cut_issues:
+        updated = _patch_categorical_partition_pd_cut_mixed_closure(patched, categorical_pd_cut_issues[0].evidence)
+        if updated != patched:
+            patched = updated
+            for issue in categorical_pd_cut_issues:
+                issue.patch_applied = True
     strict_mapping_issues = [issue for issue in issues if issue.code == "strict_mapping_transform_should_not_passthrough"]
     if strict_mapping_issues:
         updated = _patch_strict_mapping_transform_passthrough(patched)
@@ -898,6 +1111,13 @@ def _apply_safe_patches(code: str, issues: list[CodeHygieneIssue]) -> str:
         if updated != patched:
             patched = updated
             for issue in column_swap_issues:
+                issue.patch_applied = True
+    ordinal_swap_issues = [issue for issue in issues if issue.code == "public_ordinal_column_swap_used_as_zero_based"]
+    if ordinal_swap_issues:
+        updated = _patch_zero_based_public_ordinal_column_swap(patched, ordinal_swap_issues[0].evidence)
+        if updated != patched:
+            patched = updated
+            for issue in ordinal_swap_issues:
                 issue.patch_applied = True
     overstrict_self_check_issues = [issue for issue in issues if issue.code == "overstrict_entity_preserving_row_count_assertion"]
     if overstrict_self_check_issues:
@@ -927,7 +1147,15 @@ def _apply_safe_patches(code: str, issues: list[CodeHygieneIssue]) -> str:
             patched = updated
             for issue in missing_final_sort_issues:
                 issue.patch_applied = True
-    sequential_sort_issues = [issue for issue in issues if issue.code == "priority_preserving_sequential_sort_reversed"]
+    sequential_sort_issues = [
+        issue
+        for issue in issues
+        if issue.code
+        in {
+            "priority_preserving_sequential_sort_reversed",
+            "priority_preserving_sequential_sort_collapsed",
+        }
+    ]
     if sequential_sort_issues:
         updated = _patch_priority_preserving_sequential_sort(patched)
         if updated != patched:
@@ -1162,7 +1390,7 @@ def _patch_mapping_merge_helper_column_leak(code: str, evidence: str) -> str:
 
         def _replace(match: re.Match[str]) -> str:
             line = match.group(0)
-            following = patched[match.end() : match.end() + 300]
+            following = patched[match.end() : match.end() + 2000]
             drop_line = f"{target} = {target}.drop(columns={right_expr}, errors='ignore')"
             existing_drop = any(
                 re.search(

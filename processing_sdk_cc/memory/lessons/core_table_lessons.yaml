@@ -1,0 +1,705 @@
+schema_version: dataflow.sdk_lesson_bank.yaml.v1
+lessons:
+  - id: csv_final_projection_output_contract
+    title: CSV final projection and helper cleanup
+    modality: csv
+    families: [schema_projection, code_hygiene]
+    trigger_terms: [output, column, columns, schema, select, project, gt.csv]
+    static_code_signals: [to_csv, _tmp, helper, "Unnamed:"]
+    public_report_signals: [EXACT_SCHEMA_MISMATCH, OUTPUT_HELPER_COLUMNS_PRESENT, OUTPUT_FILENAME_MISMATCH]
+    required_public_evidence: [requested output columns]
+    allowed_mutation_scope: [final_projection, helper_column_removal, output_csv]
+    required_subagents: [artifact_finalizer]
+    prompt_lessons:
+      - Always make final projection explicit immediately before writing gt.csv.
+      - Remove helper columns unless the public task explicitly asks for them.
+      - Preserve public column order; do not alphabetize or infer a nicer schema.
+    preflight_checks:
+      - Verify every final output column is original or derived from a public rule.
+      - Verify helper columns and normalized key columns are absent from gt.csv.
+    repair_bias:
+      - For schema-only failures, patch final projection and output write only.
+
+  - id: csv_normalized_key_join_cardinality
+    title: CSV normalized join key and cardinality discipline
+    modality: csv
+    families: [join, entity_matching]
+    trigger_terms: [join, merge, match, lookup, corresponding, key, normalize]
+    static_code_signals: [pd.merge, ".merge(", left_on, right_on, drop_duplicates, cumcount]
+    execution_error_signals: [MergeError, KeyError]
+    public_report_signals: [ROW_COUNT_MISMATCH, JOIN_CARDINALITY, public_single_key_merge_uses_extra_keys]
+    deny_terms: [fuzzy without tolerance]
+    required_public_evidence: [left table, right table, candidate join keys]
+    allowed_mutation_scope: [join_key_binding, generated_code, output_csv]
+    hygiene_rule_codes:
+      - mapping_merge_on_left_key_missing_from_right
+      - mapping_payload_join_uses_source_key_after_transform
+      - merge_overlap_payload_used_as_unsuffixed_later_key
+      - public_composite_entity_match_full_key
+      - public_entity_match_inner_join_default
+    required_subagents: [csv_schema_projector]
+    prompt_lessons:
+      - Normalize keys only with public, lossless transforms such as trim/casefold/leading-zero handling.
+      - Treat matched-entity results as inner joins unless the task explicitly preserves unmatched rows.
+      - Check join coverage and row-count bounds before later aggregation or projection.
+      - If public wording binds an exact join key set, do not add extra keys for convenience or cardinality control; handle multiplicity with public row-count evidence instead.
+      - When semantic key names must be inferred, prefer aligned high-uniqueness ID/identifier pairs over low-cardinality descriptor combinations.
+      - For peer-source entity resolution that says retain records and remove duplicates, preserve unmatched records from both sides; deduplicate exact rows or the explicitly defined entity grain, never an arbitrary identifier subset.
+    preflight_checks:
+      - List left key, right key, normalization function, join type, unmatched counts, and row-count expectation.
+      - If multiple columns define same-entity matching, use the full composite key.
+      - If a rule says "join on X", verify the generated merge uses exactly X unless another public clause explicitly names additional keys.
+    repair_bias:
+      - For join failures, repair key binding/cardinality before rewriting downstream logic.
+      - For `public_single_key_merge_uses_extra_keys`, remove only unsupported extra merge keys and keep downstream projection/sort unchanged.
+
+  - id: csv_explicit_join_key_contract
+    title: CSV explicit public join-key contract
+    modality: csv
+    families: [join, entity_matching, rowset_semantics]
+    trigger_terms:
+      - joining on
+      - join on
+      - merging on
+      - merge on
+      - joining on the
+      - merge the result
+    static_code_signals: [pd.merge, ".merge(", "on=["]
+    public_report_signals:
+      - public_single_key_merge_uses_extra_keys
+    deny_terms:
+      - also joining on
+      - composite key
+      - multiple key
+      - joining on country_code and processing_type
+      - join on country_code and processing_type
+      - merging on country_code and processing_type
+      - merge on country_code and processing_type
+      - on both fields
+    required_public_evidence: [left table, right table, candidate join keys]
+    allowed_mutation_scope: [join_key_binding, join_cardinality]
+    hygiene_rule_codes:
+      - public_single_key_merge_uses_extra_keys
+    required_subagents: [csv_rule_binder, csv_schema_projector]
+    prompt_lessons:
+      - When the public task explicitly says to join/merge on one named field, use exactly that join key set for that merge; do not add another key because it appears in both tables.
+      - Extra merge keys can silently drop valid rows from an appended or left/current branch; add row-count diagnostics instead of narrowing the key set.
+    preflight_checks:
+      - For every merge rule, write the public key list and the script key list; if the script key list has extra keys, stop unless the same public rule names those keys.
+      - If a right summary table has more grain columns than the public join key, keep the public join key and treat the extra grain columns as payload or suffix-resolved columns, not merge keys.
+    repair_bias:
+      - For public single-key merge failures, change only the merge key list and any immediate suffix/projection cleanup required by the resulting payload columns.
+    source: worker_review:explicit_join_key_contract
+    metadata:
+      lesson_type: worker_review
+      initial_prompt_priority: critical
+
+  - id: csv_join_rowset_payload_evidence
+    title: CSV join row-set versus payload evidence
+    modality: csv
+    families: [join, rowset_semantics, schema_projection, acceptance_safety]
+    trigger_terms: [join, merge, match, corresponding, row set, filter, payload, membership]
+    static_code_signals: [pd.merge, ".merge(", how="inner", "how='inner'", "[["]
+    public_report_signals:
+      - payloadless_inner_merge_after_explicit_filter
+      - key_only_payloadless_merge_without_public_effect
+      - public_merge_input_not_loaded
+    deny_terms:
+      - existence filter
+      - only records present in
+      - intersection only
+      - semi join
+    required_public_evidence: [left table, right table, candidate join keys, requested output columns]
+    allowed_mutation_scope: [join_key_binding, join_cardinality, input_selection, final_projection]
+    required_subagents: [csv_rule_binder, csv_schema_projector]
+    prompt_lessons:
+      - Before repairing a merge that uses no non-key payload columns from a public input, decide whether the public task asks for payload enrichment or for row-set membership filtering.
+      - Do not use a key-only merge to satisfy a public merge requirement unless the task explicitly asks for an existence/intersection filter.
+      - If the right table's non-key columns never influence final output or computation, treat the merge as suspicious and collect public evidence before accepting it.
+      - Do not remove a publicly required merge as a no-op unless the script loads the required inputs and verifies public key coverage/cardinality in code.
+    preflight_checks:
+      - Record left table, right table, join keys, join type, right non-key payload columns used, and row-count policy before finalizing.
+      - Check whether each public merge changes payload, row set, or both; a key-only row-set change requires explicit public wording.
+      - If claiming a merge is a no-op, load the named inputs and assert coverage/cardinality with public keys before skipping payload changes.
+    repair_bias:
+      - For key-only, payloadless, or claimed no-op merge failures, patch only join policy, input selection, explicit coverage assertions, and final projection unless execution failed.
+    metadata:
+      initial_prompt_priority: high
+      initial_prompt_required_terms: [filter]
+
+  - id: csv_left_retention_join_policy
+    title: CSV left-retention join policy
+    modality: csv
+    families: [join, rowset_semantics, acceptance_safety]
+    trigger_terms: [left join, left merge, retain all rows, retaining all rows, preserve all rows, keep all rows, all rows from, unmatched left rows]
+    static_code_signals: [pd.merge, ".merge(", how="inner", "how='inner'"]
+    public_report_signals:
+      - inner_merge_loses_left_rows_under_left_retention_language
+    deny_terms:
+      - matched rows only
+      - matched records
+      - merge matched records
+      - successfully matched records
+      - only matched
+      - intersection
+      - inner join
+      - matching rows only
+      - keep only matching
+    required_public_evidence: [left table, right table, candidate join keys]
+    allowed_mutation_scope: [join_cardinality, join_key_binding]
+    hygiene_rule_codes:
+      - inner_merge_loses_left_rows_under_left_retention_language
+    required_subagents: [csv_schema_projector]
+    prompt_lessons:
+      - Use a left-preserving join only when public text explicitly says left join/merge, retain or preserve all rows/records from the left/current result, or preserve unmatched left rows. Retaining all columns controls payload projection only.
+      - Treat matched records/results, successfully matched records, intersection, inner join, or drop unmatched rows as inner-row-set evidence unless a separate clause explicitly preserves unmatched left rows.
+      - For left-retention merge wording, assert the post-join row count is at least the left/current-result row count before applying later explicit filters or appends.
+    preflight_checks:
+      - Record whether the public merge rule asks for left retention, matched-only rows, or an explicit filter; do not classify plain "match rows" as matched-only.
+      - Do not infer row retention from "retain all columns"; quote the exact public row-set phrase before choosing left over inner.
+    repair_bias:
+      - For left-retention join failures, patch only the join type/key binding and row-count guard; do not rewrite downstream logic.
+    source: worker_review:left_retention
+    metadata:
+      lesson_type: worker_review
+      initial_prompt_priority: critical
+
+  - id: csv_rule_bound_input_usage_projection
+    title: CSV rule-bound input usage and payload projection
+    modality: csv
+    families: [schema_projection, code_hygiene, input_selection]
+    trigger_terms: [rule, rules, input, inputs, input1, input2, input3, merge, join, output, column, columns]
+    static_code_signals: [read_csv, pd.merge, ".merge(", to_csv]
+    public_report_signals: [EXACT_SCHEMA_MISMATCH, OUTPUT_EXTRA_COLUMNS, unreferenced_input_payload_columns_leaked]
+    deny_terms:
+      - merge all input files
+      - merge all input tables
+      - combine all input files
+      - combine all input tables
+      - every input file
+      - every input table
+      - all provided inputs
+    required_public_evidence: [requested output columns]
+    allowed_mutation_scope: [input_selection, final_projection, helper_column_removal]
+    required_subagents: [csv_rule_binder, csv_schema_projector]
+    prompt_lessons:
+      - For rule-driven multi-input CSV tasks, bind every input file to a public rule, requested output column, or explicit merge-all instruction before using it as a payload source.
+      - Inspecting an extra input is allowed, but merging it just because it shares keys is unsafe; unused inputs must not contribute payload columns to gt.csv.
+      - Final projection should exclude non-key payload columns from unreferenced inputs unless public text explicitly asks for those columns.
+    preflight_checks:
+      - Build an input usage ledger listing each input file as used, unused, or ambiguous, with the public rule/output column that justifies use.
+      - Before every merge, verify the right table is referenced by the public task or its payload columns are requested.
+      - Before writing gt.csv, verify every final payload column traces to a referenced input or a public derivation rule.
+    repair_bias:
+      - For extra columns from unreferenced inputs, patch input selection and final projection only; do not rewrite join/groupby semantics unless execution also failed.
+
+  - id: csv_keep_all_overlap_suffix_ledger
+    title: CSV keep-all merge overlap suffix ledger
+    modality: csv
+    families: [join, schema_projection, code_hygiene]
+    trigger_terms: [keeping all columns, keep all columns, retaining all columns, output all columns, non-duplicate columns]
+    static_code_signals: [pd.merge, ".merge(", suffixes, "_x", "_y"]
+    public_report_signals: [EXACT_SCHEMA_MISMATCH, OUTPUT_MISSING_COLUMNS, ambiguous_post_merge_payload_column]
+    required_public_evidence: [public transform rules, output schema]
+    allowed_mutation_scope: [join_payload_projection, final_projection, suffix_resolution]
+    required_subagents: [csv_rule_binder, csv_schema_projector]
+    prompt_lessons:
+      - For keep-all-columns merge rules, make a suffix ledger for non-key payload names that appear on both sides.
+      - Preserve both left and right payload variants through downstream rules unless public text explicitly resolves, deletes, or projects them.
+      - Use deterministic suffixes and assert that each overlapping public payload survives before final output.
+    preflight_checks:
+      - List overlapping non-key columns for every keep-all merge.
+      - Verify output-all-columns tasks still contain both semantic payload variants after later merges.
+    repair_bias:
+      - Patch only the merge suffix/projection block and downstream references to suffixed payloads.
+    source: worker_review:keep_all_overlap_suffix
+    metadata:
+      lesson_type: worker_review
+      initial_prompt_priority: critical
+
+  - id: csv_numbered_column_family_pairwise_transform
+    title: CSV numbered column family pairwise transform
+    modality: csv
+    families: [schema_projection, string_formatting, column_transform]
+    trigger_terms: [vehicle_size, interior_space, numbered, column family]
+    static_code_signals: [str.split, vehicle_size, interior_space, size_space]
+    public_report_signals: [OUTPUT_MISSING_COLUMNS, split_delete_source_retained, public_keep_only_columns_mismatch]
+    required_public_evidence: [public transform rules, output schema]
+    allowed_mutation_scope: [column_family_binding, final_projection, string_formatting]
+    required_subagents: [csv_rule_binder, csv_schema_projector]
+    prompt_lessons:
+      - If public text names base columns but the actual schema contains numbered families such as `vehicle_size1/2/3` and `interior_space1/2/3`, apply the operation pairwise by matching numeric suffix.
+      - Do not collapse a numbered family into one unsuffixed column unless public text explicitly asks for a single output field.
+      - Preserve the numbered output family through final projection when the final instruction says output all columns.
+    preflight_checks:
+      - Detect base-name column families and list their suffixes before writing transformation code.
+      - For each family operation, assert every expected numbered output exists.
+    repair_bias:
+      - Patch only the column-family transformation/projection block.
+    source: worker_review:numbered_column_family
+    metadata:
+      lesson_type: worker_review
+      initial_prompt_priority: critical
+
+  - id: csv_public_rule_table_ledger
+    title: CSV public rule-table ledger
+    modality: csv
+    families: [rule_table, schema_projection, join, sort, string_formatting, code_hygiene]
+    trigger_terms:
+      - provided in input
+      - merge rules provided
+      - sorting rules provided
+      - according to the merge rules
+      - according to the sorting rules
+      - rule table
+      - source_columns
+      - target_column
+      - format_template
+      - sort_order
+      - sort_direction
+      - column_name
+    static_code_signals: [read_csv, to_csv]
+    public_report_signals:
+      - public_merge_input_not_loaded
+      - rule_table_input_not_loaded
+      - rule_table_rows_not_used
+    deny_terms:
+      - example only
+      - illustrative only
+      - ignore the rule table
+    required_public_evidence: [rule table schema, requested output columns]
+    allowed_mutation_scope: [input_selection, rule_table_binding, final_projection, sort_key_binding, string_format_block]
+    required_subagents: [csv_rule_binder, csv_schema_projector]
+    prompt_lessons:
+      - When public task text says merge/sort/format rules are provided in an input table and the public profile exposes rule columns such as source_columns, target_column, format_template, column_name, sort_direction, or sort_order, read that rule table and derive the operation from its rows instead of hardcoding from task prose.
+      - For format_template rows, parse source_columns in row order, take the values from the current result before dropping source columns, and create exactly the target_column named by the rule table.
+      - For sort rule rows, build the sort key and ascending lists in the public rule-table row order; do not silently skip the rule table because the same sort keys are repeated in task prose.
+    preflight_checks:
+      - Build a rule-table ledger listing each rule input, loaded DataFrame variable, rule columns present, rows used, target column or sort key, and the code block that consumes it.
+      - Before final_script, verify every input named as a merge/sort/format rule table is loaded, and either used to drive the operation or explicitly asserted consistent with the public task.
+    repair_bias:
+      - For ignored public rule tables, patch only input loading, rule-table parsing, affected merge/format/sort blocks, and final projection unless execution failed earlier.
+    source: worker_review:public_rule_table_ledger
+    metadata:
+      lesson_type: worker_review
+      initial_prompt_priority: high
+
+  - id: csv_unreferenced_input_payload_lock
+    title: CSV unreferenced input payload lock
+    modality: csv
+    families: [schema_projection, code_hygiene, input_selection]
+    trigger_terms: [input files, input, inputs, rule, rules, output, columns, gt.csv]
+    static_code_signals: [read_csv, pd.merge, ".merge(", to_csv]
+    public_report_signals:
+      - unreferenced_input_payload_columns_leaked
+    deny_terms:
+      - merge all input files
+      - merge all input tables
+      - combine all input files
+      - combine all input tables
+      - every input file
+      - every input table
+      - all provided inputs
+    required_public_evidence: [requested output columns, unreferenced input candidates]
+    allowed_mutation_scope: [input_selection, final_projection, helper_column_removal]
+    required_subagents: [csv_rule_binder, csv_schema_projector]
+    prompt_lessons:
+      - When the workspace has extra input files not referenced by any public processing rule, do not merge or project their payload columns just because they share entity keys.
+      - Extra inputs may be inspected, but final gt.csv payload must trace to referenced inputs, requested output columns, or explicit public derivation rules.
+    preflight_checks:
+      - Write an input usage ledger that marks unreferenced extra inputs as unused unless a later public rule or requested output column binds them.
+      - Before final projection, verify no final payload columns came from unreferenced extra inputs.
+    repair_bias:
+      - For leaked columns from unreferenced inputs, patch only the input selection and final projection.
+    source: worker_review:unreferenced_input_payload
+    metadata:
+      lesson_type: worker_review
+      initial_prompt_priority: high
+
+  - id: csv_mixed_date_parser_hygiene
+    title: CSV mixed date parser hygiene
+    modality: csv
+    families: [date_time, code_hygiene, sort]
+    trigger_terms: [date, dates, datetime, time, sort by date, match date, matching date, fill date]
+    static_code_signals: [pd.to_datetime, infer_datetime_format, strftime]
+    execution_error_signals:
+      - "doesn't match format"
+      - "format='mixed'"
+      - "time data"
+      - "array_strptime"
+    required_public_evidence: [date source range]
+    allowed_mutation_scope: [generated_code, join_key_binding, sort_key_binding]
+    prompt_lessons:
+      - When public CSV rules use a date column for join, fill, sort, or display, do not call pd.to_datetime on a whole mixed-format Series without a mixed-format fallback.
+      - Use a robust date helper such as pd.to_datetime(series, format="mixed", errors="coerce") when supported, or parse each cell with a fallback loop; assert no unexpected NaT before joins/sorts.
+      - Keep typed date helper columns for joins/sorts, then write the public display format back to the final output.
+    preflight_checks:
+      - Inspect public sample date strings for mixed formats before coding date joins or date sorts.
+      - If date parsing is used in a join key, assert parsed helper coverage on both sides before merging.
+    repair_bias:
+      - For mixed date parse failures, patch only the date helper parser and dependent join/sort helper columns.
+    metadata:
+      initial_prompt_priority: critical
+
+  - id: csv_literal_vs_contains_transform_scope
+    title: CSV literal mapping versus contains-rule scope
+    modality: csv
+    families: [string_formatting, code_hygiene]
+    trigger_terms: [standardize, convert, mapping, map, contains, variants, exact, field, value]
+    static_code_signals: [replace, map, str.contains, lower, casefold]
+    public_report_signals: [row_values_or_order, VALUE_MISMATCH, public_transform_rule]
+    deny_terms:
+      - fuzzy match
+      - infer similar values
+      - normalize all variants
+    required_public_evidence: [public transform rules]
+    allowed_mutation_scope: [literal_mapping_condition, string_format_block]
+    required_subagents: [csv_rule_binder, csv_schema_projector]
+    prompt_lessons:
+      - Treat each public transform rule as either exact-literal, contains-substring, or explicitly listed variants; do not broaden an exact typo fix into a general synonym/case-normalization rule.
+      - If one rule says "values containing X" but another rule lists a single literal Y, apply contains logic only to the first rule and exact matching to the second unless the public text says variants.
+      - Preserve already-valid source values that are not explicitly covered by the public mapping rule.
+    preflight_checks:
+      - Build a transform ledger with source column, match mode (exact/contains/variant), source pattern, and output value for every standardization rule.
+      - Check code does not use str.contains/casefold replacement for a literal-only typo rule unless the task explicitly says variants.
+    repair_bias:
+      - For over-normalized string/category values, patch only the affected mapping condition and preserve downstream joins, sorting, and projection.
+    source: worker_review:literal_transform_scope
+    metadata:
+      lesson_type: worker_review
+      initial_prompt_priority: high
+
+  - id: csv_mapping_replacement_vs_enrichment
+    title: CSV mapping replacement versus enrichment lifecycle
+    modality: csv
+    families: [schema_projection, string_formatting, code_hygiene]
+    trigger_terms: [mapping, map, transform, convert, corresponding, add column, create column, rename]
+    static_code_signals: [map, merge, rename, replace]
+    public_report_signals: [EXACT_SCHEMA_MISMATCH, OUTPUT_EXTRA_COLUMNS, output_all_columns_lifecycle_order_mismatch]
+    required_public_evidence: [public transform rules, output schema]
+    allowed_mutation_scope: [mapping_block, final_projection, schema_alignment]
+    required_subagents: [csv_rule_binder, csv_schema_projector]
+    prompt_lessons:
+      - Classify every mapping rule as value replacement, rename, or enrichment before coding it.
+      - Plain wording such as "transform/convert field X values to corresponding Y values" means write mapped values back into X at X's existing lifecycle position.
+      - Retain X and append Y only when the public rule explicitly says add/create Y; rename X to Y only when it explicitly says rename or names Y as the new column.
+      - For replacement mappings into a standard/code domain, leave unmatched keys missing unless public wording explicitly preserves original values or names a fallback; do not silently fill mapped nulls from X.
+      - If a categorical standardization declares Unknown as its fallback/retained category and public data contains missing or blank values, map them to Unknown unless missing values are explicitly preserved.
+    preflight_checks:
+      - Record source field, mapping key, mapping payload, lifecycle mode, and final public column name for every mapping rule.
+      - Verify a replacement mapping does not leak the lookup payload as an extra final column.
+      - Verify strict replacement mappings do not pass unmatched source values through, and declared Unknown categories do not leave public blanks unclassified.
+    repair_bias:
+      - For mapping schema drift, patch only the mapping assignment, lookup-helper cleanup, and final projection.
+
+  - id: csv_groupby_grain_and_named_agg
+    title: CSV groupby grain and named aggregation
+    modality: csv
+    families: [aggregation, groupby]
+    trigger_terms: [group, aggregate, average, mean, sum, count, median, pivot]
+    static_code_signals: [groupby, agg, pivot_table, transform]
+    execution_error_signals: [SpecificationError, KeyError]
+    public_report_signals: [GROUPBY_GRAIN, ROW_COUNT_MISMATCH, EXACT_SCHEMA_MISMATCH]
+    required_public_evidence: [group keys, aggregation functions, output schema]
+    allowed_mutation_scope: [aggregation_block, final_projection]
+    hygiene_rule_codes:
+      - aggregate_average_alias_public_schema
+      - groupby_count_preserve_later_columns
+    required_subagents: [csv_numeric_order_reviewer]
+    prompt_lessons:
+      - Bind the output grain before coding; one output row must correspond to that public grain.
+      - Use named aggregations and preserve descriptor columns only when public task requires them.
+      - Average/mean aliases should bind back to public schema names unless a new header is explicitly requested.
+    preflight_checks:
+      - Record group keys, aggregate source columns, aggregate functions, and output column names.
+      - Verify non-aggregated output columns are part of the grain or are justified first-compatible payloads.
+    repair_bias:
+      - For aggregation failures, patch group keys/named aggregation rather than broad code rewrite.
+
+  - id: csv_pivot_metric_preservation
+    title: CSV pivot metric preservation
+    modality: csv
+    families: [pivot, aggregation]
+    trigger_terms:
+      - pivot
+      - wide
+      - into columns
+      - column index
+      - row index
+      - row dimension to column dimension
+      - row dimension
+      - column dimension
+      - rows to columns
+      - row to column
+    static_code_signals: [pivot, pivot_table, unstack]
+    public_report_signals: [PIVOT_SCHEMA, EXACT_SCHEMA_MISMATCH, ROW_COUNT_MISMATCH, pivot_drops_named_aggregate_metrics]
+    deny_terms: [as row index, as index, row index]
+    required_public_evidence: [group keys, aggregation functions, output schema]
+    allowed_mutation_scope: [pivot_block, final_projection]
+    hygiene_rule_codes:
+      - multi_metric_groupby_pivot_drops_non_pivot_metrics
+    required_subagents: [csv_numeric_order_reviewer]
+    prompt_lessons:
+      - Do not collapse a multi-metric grouped summary to a dummy single-row pivot when the public final output retains non-pivot named aggregate metrics.
+      - Keep only publicly requested sibling aggregate metrics as row attributes or index columns.
+      - Zero-fill only cells whose public pivot semantics require zero; otherwise preserve missingness.
+      - For an implicit-index multi-metric pivot, include dynamic pivot columns and sibling metrics only when final output wording retains those siblings.
+      - If a public metric/rule table lists sibling metrics for the same group key, pivot one value metric with the sibling metrics as index/row attributes instead of collapsing the result to one row.
+    preflight_checks:
+      - List pivot_value_metric and only the publicly retained non_pivot_metric_cols; verify those named siblings survive final projection.
+      - Verify pivot source, row index, column index, value column, aggregation function, and generated column names.
+      - Verify every aggregate metric explicitly retained by the final output survives final projection.
+      - When a metric table exists, bind pivot_value_metric and sibling metric columns before coding the pivot.
+    repair_bias:
+      - For pivot schema errors, patch pivot source/value metric/fill timing only.
+      - For `pivot_drops_named_aggregate_metrics`, patch only the pivot/index/final projection block to restore missing aggregate metric columns.
+    metadata:
+      initial_prompt_priority: critical
+
+  - id: csv_column_pair_swap_value_semantics
+    title: CSV column-pair swap value semantics before aggregation
+    modality: csv
+    families: [schema_projection, numeric_transform, aggregation]
+    trigger_terms: [swap, exchange, column1, column2, column pair, column pairs, field pair]
+    static_code_signals: [columns.index, "cols[", "cols.index", groupby, pivot_table, pivot]
+    public_report_signals: [VALUE_MISMATCH, row_values_or_order]
+    required_public_evidence: [output schema]
+    allowed_mutation_scope: [generated_code, aggregation_block, numeric_formula_block]
+    required_subagents: [csv_rule_binder, csv_numeric_order_reviewer]
+    prompt_lessons:
+      - When a public rule or mapping table says to swap column pairs, decide whether it means swapping cell values between the fields or only reordering headers.
+      - If later aggregation/pivot uses one of the swapped field names as a metric, value-swap semantics usually change the metric values while preserving the public header name.
+      - Do not implement a swap rule as only a column-order permutation unless the task explicitly says reorder columns or change column positions.
+    preflight_checks:
+      - Build a swap ledger listing column1, column2, swap type (value-swap or order-only), and downstream metrics affected.
+      - Before groupby/pivot after a swap, verify the metric column contains the post-swap values expected by the public rule.
+    repair_bias:
+      - For value-only mismatches after a swap followed by aggregation or pivot, patch the swap block first; preserve output schema and downstream group keys.
+
+  - id: csv_append_lifecycle_preserve_transforms
+    title: CSV append lifecycle preservation
+    modality: csv
+    families: [append, lifecycle]
+    trigger_terms: [append, concatenate, add rows, new rows, union, vertical]
+    required_public_evidence: [output schema]
+    allowed_mutation_scope: [append_block, schema_alignment]
+    prompt_lessons:
+      - Classify appended rows as same-schema rows or new-record/source-provided rows.
+      - Canonicalize same-schema appended rows to the current transformed schema before concat.
+      - Preserve source-provided appended values; do not fabricate absent derived fields unless a public rule says to.
+    preflight_checks:
+      - Verify union columns, row order, and which earlier transformations apply to appended rows.
+      - Treat explicitly added records as part of the current result: later payload/enrichment merges should preserve them with a left join unless public wording explicitly keeps matched-only/intersection rows.
+      - Track key-equivalence groups established by earlier joins. For an explicit new entity, propagate its canonical ID into already-materialized equivalent key aliases, while leaving non-key payloads and aliases introduced only by later unmatched joins missing.
+      - When a later rule fills missing payload introduced by an earlier merge, make that earlier merge left-preserving unless public text explicitly keeps matched-only/intersection rows.
+    repair_bias:
+      - For append failures, patch schema alignment and derived-key preservation only.
+
+  - id: csv_formatted_missing_component_guard
+    title: CSV formatted string missing-component guard
+    modality: csv
+    families: [string_formatting, null_semantics]
+    trigger_terms: [format, concatenate, combine, split, string, delimiter, missing, null]
+    required_public_evidence: [output schema]
+    allowed_mutation_scope: [string_format_block, final_projection]
+    hygiene_rule_codes:
+      - formatted_missing_component_literals
+      - string_array_where_with_mapped_nonstring_fill
+    prompt_lessons:
+      - Do not emit literal nan/None text inside formatted strings.
+      - If all required components are missing and no fallback is public, preserve null/blank output.
+      - Preserve visible whitespace from public source fields when a format_template is provided.
+    preflight_checks:
+      - Verify component null masks before concatenation and check a few public sample rows.
+    repair_bias:
+      - For formatted string failures, patch null-mask handling and final string construction only.
+
+  - id: csv_numeric_rounding_scale
+    title: CSV numeric scale and rounding discipline
+    modality: csv
+    families: [numeric_transform, rounding]
+    trigger_terms: [round, decimal, z-score, z score, normalize, standardize, percentage, percent]
+    required_public_evidence: [output schema]
+    allowed_mutation_scope: [numeric_formula_block, rounding]
+    hygiene_rule_codes:
+      - public_rounded_numeric_output_columns
+    required_subagents: [csv_numeric_order_reviewer]
+    prompt_lessons:
+      - Bind numeric convention explicitly: scale, ddof, percent representation, and rounding step.
+      - Round at the public requested stage, not before later aggregation unless stated.
+      - For a row-wise scalar formula followed by fixed-decimal rounding, use one scalar rounding engine consistently and probe a public half-step value; vectorized NumPy/pandas rounding can differ from Python scalar rounding because binary intermediates differ.
+      - Non-numeric-to-zero rules should not parse symbols/units unless public text asks for conversion.
+    preflight_checks:
+      - Recompute at least one boundary-row formula from public inputs before finalizing.
+      - If an unrounded public result lands on a half-step at the next decimal place, compare the chosen scalar implementation with the vectorized implementation before accepting it.
+    repair_bias:
+      - For near numeric mismatches, patch scale/rounding before changing joins or filters.
+
+  - id: csv_outlier_replacement_reference_population
+    title: CSV outlier replacement reference population lifecycle
+    modality: csv
+    families: [numeric_transform, aggregation, groupby, row_filter]
+    trigger_terms: [outlier, anomalous, anomaly, replace, median, mean, group, district, reference population]
+    static_code_signals: [median, mean, quantile, groupby, transform, where, mask]
+    public_report_signals:
+      - public_semantic_outlier_replacement_stat_includes_anomalies
+    deny_terms:
+      - include anomalous rows
+      - include outliers
+      - use all rows
+    required_public_evidence: [public transform rules, group keys, value columns, output schema]
+    allowed_mutation_scope: [numeric_formula_block, aggregation_block, generated_code]
+    required_subagents: [csv_rule_binder, csv_numeric_order_reviewer]
+    prompt_lessons:
+      - When replacing anomalous or outlier rows with a group statistic, compute the statistic from the non-anomalous reference population unless public wording says to include anomalies.
+      - Apply correction before downstream derived numeric columns, then recompute dependent output columns from the corrected values.
+      - Preserve the public anomaly mask, group key, statistic, rounding, and output projection; do not rewrite unrelated joins or filters.
+    preflight_checks:
+      - Record anomaly mask, group key, reference rows included/excluded, statistic function, replacement target column, and dependent numeric output columns.
+      - Verify at least one affected row and one unaffected row from public inputs before finalizing.
+    repair_bias:
+      - For outlier replacement lifecycle failures, patch only the anomaly mask/statistic block and dependent numeric formulas.
+
+  - id: workbook_target_region_binding
+    title: Workbook target-region binding
+    modality: xlsx
+    families: [target_range, workbook_hygiene]
+    trigger_terms: [cell, range, sheet, worksheet, workbook, answer, target]
+    static_code_signals: [openpyxl, save, output.xlsx]
+    execution_error_signals: [KeyError, AttributeError]
+    public_report_signals: [TARGET_RANGE, OUTPUT_FILENAME_MISMATCH, OUTPUT_FILE_COUNT_MISMATCH]
+    required_public_evidence: [target range]
+    allowed_mutation_scope: [target_range]
+    required_subagents: [workbook_editor, artifact_finalizer]
+    prompt_lessons:
+      - Bind target sheet, anchor cell, shape, header rows, spacer rows, and total rows before writing.
+      - Edit only the public target region and preserve unrelated workbook cells/styles/formulas.
+      - Save exactly output.xlsx under output_path_dir.
+    preflight_checks:
+      - Verify target sheet exists and intended cells/ranges were changed.
+      - Verify no CSV/helper artifact is used as final workbook answer.
+    repair_bias:
+      - For shifted-range failures, patch anchor and dimensions before changing formulas or values.
+
+  - id: workbook_formula_compatibility_cache
+    title: Workbook formula compatibility and cache hygiene
+    modality: xlsx
+    families: [formula, recalc]
+    trigger_terms: [formula, formulas, recalc, ifna, xlookup, filter, unique, aggregate]
+    static_code_signals: ["=", IFNA, XLOOKUP, FILTER, UNIQUE, AGGREGATE, _xlfn, _xludf]
+    public_report_signals: [FORMULA, RECALC, CACHE]
+    required_public_evidence: [target range]
+    allowed_mutation_scope: [formula_cells, target_range]
+    required_subagents: [workbook_editor]
+    prompt_lessons:
+      - Prefer computed values when formulas are not explicitly required.
+      - If formulas are required, use Excel-compatible formulas and avoid _xlfn/_xludf-prone functions unless the public template already uses them.
+      - Derive relative references from neighboring/template formulas.
+    preflight_checks:
+      - Scan generated formulas for IFNA, XLOOKUP, FILTER, UNIQUE, AGGREGATE, _xlfn, and _xludf.
+      - Verify formula cells start with '=' and are placed only in target cells.
+    repair_bias:
+      - If formula/cache evidence is weak, repair formula placement/reference pattern or compute values directly.
+
+  - id: workbook_lookup_fallback_literal
+    title: Workbook lookup fallback literal and axis binding
+    modality: xlsx
+    families: [lookup, fallback]
+    trigger_terms: [lookup, match, return, based on, fallback, if missing, not found]
+    required_public_evidence: [lookup table, criteria cells, target range]
+    allowed_mutation_scope: [lookup_logic, target_range]
+    required_subagents: [workbook_editor]
+    prompt_lessons:
+      - Bind lookup axes from public headers and row labels before coding.
+      - Preserve fallback literal spelling and capitalization exactly.
+      - Decide whether output is the matched source item or a payload value before writing.
+    preflight_checks:
+      - Verify criteria cells, lookup range, fallback literal, and payload column.
+    repair_bias:
+      - For lookup failures, patch axis binding/fallback literal only.
+
+  - id: workbook_ordered_slot_inverse_lookup
+    title: Workbook ordered-slot inverse lookup
+    modality: xlsx
+    families: [lookup, positional_rank, target_range]
+    trigger_terms: [rank, result, results, position, columns, completed, sample, reference]
+    required_public_evidence: [target range]
+    allowed_mutation_scope: [lookup_logic, target_range]
+    required_subagents: [workbook_editor]
+    prompt_lessons:
+      - Treat completed target rows as demonstrations of the row-key-to-source-slot relation and validate the inferred binding on several examples.
+      - When ordered source columns hold item IDs by result position, find the target row item ID in those slots and write its one-based slot position.
+      - Never use a blank target output cell as the selector for the value written back to that same cell.
+    preflight_checks:
+      - Bind meet/group keys, row item ID, ordered source slots, target output column, and unmatched-item behavior separately.
+      - Verify several completed public rows and at least one blank row before filling the remaining target cells.
+    repair_bias:
+      - For positional lookup failures, patch only row-key and ordered-slot binding while preserving completed target values.
+
+  - id: workbook_zero_display_semantics
+    title: Workbook zero display semantics
+    modality: xlsx
+    families: [style, numeric_display]
+    trigger_terms: [zero, 0, dash, hyphen, blank, display, show as]
+    required_public_evidence: [target range]
+    allowed_mutation_scope: [number_format, target_range]
+    required_subagents: [artifact_finalizer]
+    prompt_lessons:
+      - If zero should display as dash, keep numeric value 0 and use number_format; do not write literal '-'.
+      - If zero should display as blank, keep target cells blank where public task requests blanks.
+      - Distinguish blank cell, numeric zero, formula empty string, and missing cached value.
+    preflight_checks:
+      - Verify target values and number formats separately.
+    repair_bias:
+      - For display-only failures, patch cell values/formats without changing workbook logic.
+
+  - id: workbook_template_style_preservation
+    title: Workbook template and style preservation
+    modality: xlsx
+    families: [style, template]
+    trigger_terms: [style, format, template, sample, expected, example, fill, font, border]
+    required_public_evidence: [target range]
+    allowed_mutation_scope: [styles, target_range]
+    required_subagents: [workbook_editor, artifact_finalizer]
+    prompt_lessons:
+      - Inspect public Expected/example/template sheets when present.
+      - Copy number format, fill, font, alignment, border, and protection from the closest public template when style matters.
+      - Preserve public workbook labels exactly, including punctuation, casing, and spacing.
+    preflight_checks:
+      - Verify target style-bearing cells preserve or copy intended number formats/styles.
+    repair_bias:
+      - For style failures, patch style copying only and preserve computed values.
+
+  - id: workbook_block_sort_whole_rows
+    title: Workbook block sort with whole-row movement
+    modality: xlsx
+    families: [sort, workbook_blocks]
+    trigger_terms: [sort, block, blank row, separated, within each block, ascending, descending]
+    required_public_evidence: [target range]
+    allowed_mutation_scope: [row_order, target_range]
+    required_subagents: [workbook_editor]
+    prompt_lessons:
+      - Detect blank-row-separated blocks from nonblank rows.
+      - Sort entire rows within each block by evaluated key values; preserve separator rows.
+      - Recalculate or compute formula sort keys before sorting.
+    preflight_checks:
+      - Verify block boundaries, sort key column, direction, and whole-row movement.
+    repair_bias:
+      - For block-sort failures, patch row ordering and formula-key evaluation only.
+
+  - id: workbook_word_pair_positional
+    title: Workbook word-pair positional comparator
+    modality: xlsx
+    families: [string_pattern, workbook]
+    trigger_terms: [word, words, pair, same length, vowel, replace, character]
+    required_public_evidence: [target range]
+    allowed_mutation_scope: [target_range, string_match_logic]
+    required_subagents: [workbook_editor]
+    prompt_lessons:
+      - Compare original equal-length words position-by-position; do not solve an anagram problem.
+      - Non-target letters must match at the same positions.
+      - Bind candidate word pool only from the public source dictionary/list range.
+    preflight_checks:
+      - Verify output pair direction and case-insensitive visible sorting when requested.
+    repair_bias:
+      - For word-pair failures, patch comparator and candidate range only.

@@ -1005,20 +1005,11 @@ def _mentions_zero_as_blank(task_objective: str) -> bool:
     return any(term in lowered for term in blank_terms) and re.search(r"\b0s?\s+should\s+display\s+as\s+blanks?\b", lowered) is not None
 
 def _mentions_public_expected_template(task_objective: str) -> bool:
-    lowered = (task_objective or "").lower()
-    return any(
-        term in lowered
-        for term in [
-            "expected",
-            "example",
-            "template",
-            "provided an example",
-            "example spreadsheet",
-            "example workbook",
-            "provided spreadsheet",
-            "provided file",
-        ]
-    )
+    # Copying values from an Expected/example/template sheet is answer transfer,
+    # not a general table-processing capability. Keep this disabled even when
+    # legacy semantic finalizers are explicitly enabled.
+    _ = task_objective
+    return False
 
 def _mentions_leading_zero_yyyymmdd(task_objective: str) -> bool:
     lowered = (task_objective or "").lower()

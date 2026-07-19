@@ -517,29 +517,38 @@ def _round_public_explicit_numeric_columns(df: pd.DataFrame, task_objective: str
     if not task_objective or not re.search(r"\b(?:round|rounded|decimal|decimals|places)\b", task_objective, flags=re.IGNORECASE):
         return []
     changed: list[dict[str, Any]] = []
+    task_objective = task_objective.replace("\u3002", ".")
     for sentence in re.split(r"(?<=[.。])\s+", task_objective):
         lowered = sentence.lower()
         if not re.search(r"\b(?:round|rounded|decimal|decimals|places)\b", lowered):
             continue
+        if _rounding_sentence_scopes_only_replacement_value(sentence):
+            continue
         decimals = _explicit_decimal_places(sentence)
         if decimals is None:
             continue
-        mentioned_columns = [
-            str(column)
-            for column in df.columns
-            if _column_name_mentioned_in_sentence(str(column), sentence)
-        ]
-        specific_mentions = [
-            column
-            for column in mentioned_columns
-            if not any(
-                column != other
-                and _normalize_identifier(column)
-                and _normalize_identifier(column) in _normalize_identifier(other)
-                for other in mentioned_columns
-            )
-        ]
-        target_columns = specific_mentions or mentioned_columns
+        target_columns = _explicit_rounding_target_columns(sentence, df.columns)
+        if not target_columns:
+            mentioned_columns = [
+                str(column)
+                for column in df.columns
+                if _column_name_mentioned_in_sentence(str(column), sentence)
+            ]
+            if len(mentioned_columns) == 1:
+                target_columns = mentioned_columns
+            elif mentioned_columns and not _rounding_sentence_has_source_column_ambiguity(sentence):
+                specific_mentions = [
+                    column
+                    for column in mentioned_columns
+                    if not any(
+                        column != other
+                        and _normalize_identifier(column)
+                        and _normalize_identifier(column) in _normalize_identifier(other)
+                        for other in mentioned_columns
+                    )
+                ]
+                if len(specific_mentions) == 1:
+                    target_columns = specific_mentions
         for column in list(df.columns):
             name = str(column)
             if name not in target_columns:
@@ -559,6 +568,101 @@ def _round_public_explicit_numeric_columns(df: pd.DataFrame, task_objective: str
             df[column] = rounded
             changed.append({"column": name, "decimals": decimals})
     return changed
+
+def _rounding_sentence_scopes_only_replacement_value(sentence: str) -> bool:
+    lowered = str(sentence).lower()
+    if not re.search(r"\b(?:replace|fill|impute|correct|substitute)\b", lowered):
+        return False
+    if not re.search(r"\b(?:missing|null|nan|anomal\w*|outlier\w*|invalid|erroneous|fallback)\b", lowered):
+        return False
+    round_match = re.search(r"\b(?:round|rounded|decimal|decimals|places)\b", lowered)
+    if not round_match:
+        return False
+    prefix = lowered[: round_match.start()]
+    if not re.search(r"\b(?:with|using|by)\b", prefix):
+        return False
+    if _missing_fill_rounding_targets_output_field(sentence):
+        return False
+    direct_column_rounding = re.search(
+        r"\b(?:round|rounded|uniformly\s+round|convert)\s+(?:the\s+)?[a-z_][a-z0-9_. ]{0,80}?\s+"
+        r"(?:field|column)\s+(?:values?\s+)?(?:to|keeping|keep|with)\b",
+        lowered,
+    )
+    final_output_rounding = re.search(
+        r"\b(?:final|output|result(?:ing)?)\s+[a-z_][a-z0-9_. ]{0,80}?\s+"
+        r"(?:field|column|values?)\s+(?:should\s+be\s+)?(?:round|rounded)\b",
+        lowered,
+    )
+    return not (direct_column_rounding or final_output_rounding)
+
+def _explicit_rounding_target_columns(sentence: str, columns: Any) -> list[str]:
+    column_names = [str(column) for column in columns]
+    normalized_to_column = {_normalize_identifier(column): column for column in column_names}
+    normalized_sentence = _normalize_identifier(sentence)
+    if not normalized_sentence:
+        return []
+
+    new_column_match = re.search(
+        r"(?:add|create|generate)\s+(?:a\s+)?(?:new\s+)?column\s+(?P<column>[A-Za-z_][A-Za-z0-9_. ]{0,80}?)\s+",
+        sentence,
+        flags=re.IGNORECASE,
+    )
+    if new_column_match:
+        matched = _match_known_column_name(new_column_match.group("column"), normalized_to_column)
+        if matched:
+            return [matched]
+
+    field_value_match = re.search(
+        r"(?:round|rounded|uniformly\s+round|convert)\s+(?:the\s+)?(?P<column>[A-Za-z_][A-Za-z0-9_. ]{0,80}?)\s+"
+        r"(?:field|column)\s+values?",
+        sentence,
+        flags=re.IGNORECASE,
+    )
+    if field_value_match:
+        matched = _match_known_column_name(field_value_match.group("column"), normalized_to_column)
+        if matched:
+            return [matched]
+
+    missing_fill_match = re.search(
+        r"\b(?:missing|null|nan)\s+values?\s+(?:in|of)\s+(?:the\s+)?(?P<column>[A-Za-z_][A-Za-z0-9_. ]{0,80}?)\s+"
+        r"(?:field|column)\b[^\n.]{0,180}?\b(?:round|rounded|decimal|decimals|places)\b",
+        sentence,
+        flags=re.IGNORECASE,
+    )
+    if missing_fill_match:
+        matched = _match_known_column_name(missing_fill_match.group("column"), normalized_to_column)
+        if matched:
+            return [matched]
+
+    return []
+
+def _missing_fill_rounding_targets_output_field(sentence: str) -> bool:
+    return bool(
+        re.search(
+            r"\b(?:missing|null|nan)\s+values?\s+(?:in|of)\s+(?:the\s+)?[a-z_][a-z0-9_. ]{0,80}?\s+"
+            r"(?:field|column)\b[^\n.]{0,180}?\b(?:round|rounded|decimal|decimals|places)\b",
+            str(sentence),
+            flags=re.IGNORECASE,
+        )
+    )
+
+def _rounding_sentence_has_source_column_ambiguity(sentence: str) -> bool:
+    lowered = str(sentence).lower()
+    return bool(
+        re.search(r"\b(?:calculated|computed|product|sum|difference|ratio|based on|from|using)\b", lowered)
+        and re.search(r"\b(?:field|column)\b", lowered)
+    )
+
+def _match_known_column_name(raw: str, normalized_to_column: dict[str, str]) -> str | None:
+    normalized = _normalize_identifier(raw)
+    if not normalized:
+        return None
+    if normalized in normalized_to_column:
+        return normalized_to_column[normalized]
+    for candidate, column in sorted(normalized_to_column.items(), key=lambda item: len(item[0]), reverse=True):
+        if candidate and candidate in normalized:
+            return column
+    return None
 
 def _explicit_decimal_places(text: str) -> int | None:
     word_to_int = {

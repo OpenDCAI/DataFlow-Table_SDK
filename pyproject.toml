@@ -9,6 +9,7 @@ description = "Standalone DataFlow Table processing route based on Claude Agent 
 requires-python = ">=3.10"
 dependencies = [
   "claude-agent-sdk",
+  "duckdb>=1.0",
   "numpy",
   "openpyxl",
   "pandas",

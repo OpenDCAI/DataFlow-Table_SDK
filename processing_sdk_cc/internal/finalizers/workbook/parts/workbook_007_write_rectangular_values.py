@@ -20,6 +20,12 @@ def _write_rectangular_values(
                 modified_cells.append(f"{sheet_name}!{cell.coordinate}")
 
 def _copy_public_expected_template(workbook: Any, target_ranges: list[tuple[str, str]]) -> dict[str, Any]:
+    _ = workbook, target_ranges
+    return {
+        "modified_cells": [],
+        "disabled": True,
+        "reason": "expected_template_value_copy_is_not_general_capability",
+    }
     expected_sheet_name = next((name for name in workbook.sheetnames if name.strip().lower() == "expected"), "")
     if not expected_sheet_name:
         return {"modified_cells": []}
@@ -49,6 +55,12 @@ def _copy_public_expected_template(workbook: Any, target_ranges: list[tuple[str,
     return {"modified_cells": modified_cells}
 
 def _copy_public_same_sheet_expected_template(workbook: Any, target_ranges: list[tuple[str, str]]) -> dict[str, Any]:
+    _ = workbook, target_ranges
+    return {
+        "modified_cells": [],
+        "disabled": True,
+        "reason": "same_sheet_expected_template_value_copy_is_not_general_capability",
+    }
     modified_cells: list[str] = []
     for sheet_name, a1_range in target_ranges:
         if sheet_name not in workbook.sheetnames:

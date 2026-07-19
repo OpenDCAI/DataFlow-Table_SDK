@@ -436,6 +436,97 @@ def _groupby_agg_assignment_info(statement: ast.Assign) -> dict[str, Any] | None
         "end_line": int(getattr(statement, "end_lineno", 0) or getattr(statement, "lineno", 0) or 0),
     }
 
+def _groupby_projection_alias_assignment_info(
+    statement: ast.Assign,
+    groupby_outputs: dict[str, dict[str, Any]],
+) -> dict[str, Any] | None:
+    target_names = [target.id for target in statement.targets if isinstance(target, ast.Name)]
+    if not target_names:
+        return None
+    value = statement.value
+    if isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) and value.func.attr == "copy":
+        value = value.func.value
+    if not isinstance(value, ast.Subscript) or not isinstance(value.value, ast.Name):
+        return None
+    source_name = value.value.id
+    source_info = groupby_outputs.get(source_name)
+    if not source_info:
+        return None
+    projected_columns = _literal_string_list(value.slice)
+    if not projected_columns:
+        return None
+    projected = set(projected_columns)
+    if not any(key in projected for key in source_info.get("keys", [])):
+        return None
+    if not any(output in projected for output in source_info.get("outputs", [])):
+        return None
+    projected_outputs = [output for output in source_info.get("outputs", []) if output in projected]
+    if len(projected_outputs) != 1:
+        return None
+    return {
+        **source_info,
+        "target": target_names[0],
+        "patch_source": str(source_info.get("patch_source") or source_name),
+        "projected_pivot_value": projected_outputs[0],
+    }
+
+def _rename_columns_assignment_info(statement: ast.Assign) -> dict[str, Any] | None:
+    target_names = [target.id for target in statement.targets if isinstance(target, ast.Name)]
+    if not target_names:
+        return None
+    value = statement.value
+    if not isinstance(value, ast.Call):
+        return None
+    if not isinstance(value.func, ast.Attribute) or value.func.attr != "rename":
+        return None
+    if not isinstance(value.func.value, ast.Name):
+        return None
+    columns_node = _keyword(value, "columns")
+    if not isinstance(columns_node, ast.Dict):
+        return None
+    rename_map: dict[str, str] = {}
+    for key_node, value_node in zip(columns_node.keys, columns_node.values):
+        key = _literal_string(key_node)
+        renamed = _literal_string(value_node)
+        if key and renamed:
+            rename_map[key] = renamed
+    if not rename_map:
+        return None
+    return {
+        "target": target_names[0],
+        "source": value.func.value.id,
+        "rename_map": rename_map,
+    }
+
+def _rename_columns_inplace_info(statement: ast.Expr) -> dict[str, Any] | None:
+    value = statement.value
+    if not isinstance(value, ast.Call):
+        return None
+    if not isinstance(value.func, ast.Attribute) or value.func.attr != "rename":
+        return None
+    if not isinstance(value.func.value, ast.Name):
+        return None
+    inplace_node = _keyword(value, "inplace")
+    if not (isinstance(inplace_node, ast.Constant) and inplace_node.value is True):
+        return None
+    columns_node = _keyword(value, "columns")
+    if not isinstance(columns_node, ast.Dict):
+        return None
+    rename_map: dict[str, str] = {}
+    for key_node, value_node in zip(columns_node.keys, columns_node.values):
+        key = _literal_string(key_node)
+        renamed = _literal_string(value_node)
+        if key and renamed:
+            rename_map[key] = renamed
+    if not rename_map:
+        return None
+    source = value.func.value.id
+    return {
+        "target": source,
+        "source": source,
+        "rename_map": rename_map,
+    }
+
 def _pivot_table_call_info(node: ast.AST) -> dict[str, Any] | None:
     if not isinstance(node, ast.Call):
         return None
@@ -629,14 +720,38 @@ def _detect_multi_metric_groupby_pivot_drops_non_pivot_metrics(
     groupby_outputs: dict[str, dict[str, Any]] = {}
     manual_pivots: dict[str, dict[str, Any]] = {}
     replacements: list[dict[str, Any]] = []
-    assignments = sorted(
-        [statement for statement in ast.walk(tree) if isinstance(statement, ast.Assign)],
+    statements = sorted(
+        [
+            statement
+            for statement in ast.walk(tree)
+            if isinstance(statement, (ast.Assign, ast.Expr))
+        ],
         key=lambda statement: int(getattr(statement, "lineno", 0) or 0),
     )
-    for statement in assignments:
-        groupby_info = _groupby_agg_assignment_info(statement)
-        if groupby_info:
-            groupby_outputs[groupby_info["target"]] = groupby_info
+    for statement in statements:
+        if isinstance(statement, ast.Assign):
+            groupby_info = _groupby_agg_assignment_info(statement)
+            if groupby_info:
+                groupby_outputs[groupby_info["target"]] = groupby_info
+                continue
+            projection_alias_info = _groupby_projection_alias_assignment_info(statement, groupby_outputs)
+            if projection_alias_info:
+                groupby_outputs[projection_alias_info["target"]] = projection_alias_info
+                continue
+            rename_info = _rename_columns_assignment_info(statement)
+        else:
+            rename_info = _rename_columns_inplace_info(statement)
+        if rename_info:
+            source_info = groupby_outputs.get(rename_info["source"])
+            if not source_info:
+                continue
+            rename_map = rename_info["rename_map"]
+            groupby_outputs[rename_info["target"]] = {
+                **source_info,
+                "target": rename_info["target"],
+                "keys": [rename_map.get(column, column) for column in source_info.get("keys", [])],
+                "outputs": [rename_map.get(column, column) for column in source_info.get("outputs", [])],
+            }
     metric_renames = _public_metric_rename_map(
         [
             output
@@ -645,7 +760,9 @@ def _detect_multi_metric_groupby_pivot_drops_non_pivot_metrics(
         ],
         raw_paths,
     )
-    for statement in assignments:
+    for statement in statements:
+        if not isinstance(statement, ast.Assign):
+            continue
         manual_info = _manual_pivot_row_assignment_info(statement)
         if manual_info:
             manual_pivots[manual_info["pivot_var"]] = manual_info
@@ -679,12 +796,13 @@ def _detect_multi_metric_groupby_pivot_drops_non_pivot_metrics(
         end_line = int(getattr(statement, "end_lineno", 0) or start_line)
         if not start_line or not end_line:
             continue
+        patch_source = str(source_info.get("patch_source") or pivot_info["source"])
         replacements.append(
             {
                 "line": start_line,
                 "end_line": end_line,
                 "target": str(pivot_info.get("target") or target_names[0]),
-                "source": pivot_info["source"],
+                "source": patch_source,
                 "pivot_column": pivot_column,
                 "pivot_value": pivot_value,
                 "preserved_metrics": preserved_metrics,
@@ -698,7 +816,26 @@ def _detect_multi_metric_groupby_pivot_drops_non_pivot_metrics(
         r"(?P<source>[A-Za-z_]\w*)\.set_index\(\s*['\"](?P<pivot_column>[^'\"]+)['\"]\s*\)"
         r"\s*\[\s*\[\s*['\"](?P<pivot_value>[^'\"]+)['\"]\s*\]\s*\]\s*\.T\s*$"
     )
-    for match in transpose_pattern.finditer(code):
+    to_frame_transpose_pattern = re.compile(
+        r"(?m)^(?P<indent>[ \t]*)(?P<target>[A-Za-z_]\w*)\s*=\s*"
+        r"(?P<source>[A-Za-z_]\w*)\.set_index\(\s*['\"](?P<pivot_column>[^'\"]+)['\"]\s*\)"
+        r"\s*\[\s*['\"](?P<pivot_value>[^'\"]+)['\"]\s*\]\s*\.to_frame\(\)\s*\.T\s*$"
+    )
+    projected_transpose_pattern = re.compile(
+        r"(?m)^(?P<indent>[ \t]*)(?P<target>[A-Za-z_]\w*)\s*=\s*"
+        r"(?P<source>[A-Za-z_]\w*)\s*\[\s*\[\s*['\"](?P<pivot_column>[^'\"]+)['\"]\s*,\s*"
+        r"['\"](?P<pivot_value>[^'\"]+)['\"]\s*\]\s*\]\s*"
+        r"\.set_index\(\s*['\"](?P=pivot_column)['\"]\s*\)\s*\.T\s*$"
+    )
+    alias_transpose_pattern = re.compile(
+        r"(?m)^(?P<indent>[ \t]*)(?P<target>[A-Za-z_]\w*)\s*=\s*"
+        r"(?P<source>[A-Za-z_]\w*)\.set_index\(\s*['\"](?P<pivot_column>[^'\"]+)['\"]\s*\)\s*\.T\s*$"
+    )
+    for match in (
+        list(transpose_pattern.finditer(code))
+        + list(to_frame_transpose_pattern.finditer(code))
+        + list(projected_transpose_pattern.finditer(code))
+    ):
         source = match.group("source")
         source_info = groupby_outputs.get(source)
         if not source_info:
@@ -716,12 +853,45 @@ def _detect_multi_metric_groupby_pivot_drops_non_pivot_metrics(
         if not preserved_metrics:
             continue
         line = code.count("\n", 0, match.start()) + 1
+        patch_source = str(source_info.get("patch_source") or source)
         replacements.append(
             {
                 "line": line,
                 "end_line": line,
                 "target": match.group("target"),
-                "source": source,
+                "source": patch_source,
+                "pivot_column": pivot_column,
+                "pivot_value": pivot_value,
+                "preserved_metrics": preserved_metrics,
+                "metric_renames": {
+                    key: value for key, value in metric_renames.items() if key in preserved_metrics
+                },
+            }
+        )
+    for match in alias_transpose_pattern.finditer(code):
+        source = match.group("source")
+        source_info = groupby_outputs.get(source)
+        if not source_info:
+            continue
+        outputs = list(source_info["outputs"])
+        pivot_value = str(source_info.get("projected_pivot_value") or "")
+        pivot_column = match.group("pivot_column")
+        if not pivot_value or pivot_value not in outputs or pivot_column not in source_info["keys"]:
+            continue
+        preserved_metrics = [
+            column
+            for column in outputs
+            if column != pivot_value and _task_mentions_metric_column(task_objective, column)
+        ]
+        if not preserved_metrics:
+            continue
+        line = code.count("\n", 0, match.start()) + 1
+        replacements.append(
+            {
+                "line": line,
+                "end_line": line,
+                "target": match.group("target"),
+                "source": str(source_info.get("patch_source") or source),
                 "pivot_column": pivot_column,
                 "pivot_value": pivot_value,
                 "preserved_metrics": preserved_metrics,
@@ -842,7 +1012,37 @@ def _patch_multi_metric_groupby_pivot_drops_non_pivot_metrics(code: str, evidenc
             patched,
         )
         patched = re.sub(
+            rf"(?m)^[ \t]*{target}[ \t]*=[ \t]*{target}\[[ \t]*sorted\([ \t]*{target}\.columns[ \t]*\)[ \t]*\][ \t]*(?:#.*)?\r?\n?",
+            "",
+            patched,
+        )
+        patched = re.sub(
+            rf"(?m)^[ \t]*{target}[ \t]*=[ \t]*{target}\.loc\[[ \t]*:[ \t]*,[ \t]*sorted\([ \t]*{target}\.columns[ \t]*\)[ \t]*\][ \t]*(?:#.*)?\r?\n?",
+            "",
+            patched,
+        )
+        patched = re.sub(
             rf"(?m)^[ \t]*{target}[ \t]*=[ \t]*{target}\.reindex\([ \t]*sorted\([^\n]*{target}\.columns[^\n]*\)[ \t]*,[ \t]*axis[ \t]*=[ \t]*1[ \t]*\)(?:\.reset_index\([^)]*\))?[ \t]*\n?",
+            "",
+            patched,
+        )
+        patched = re.sub(
+            rf"(?m)^[ \t]*{target}[ \t]*=[ \t]*pd\.DataFrame\([ \t]*{target}\.values\.reshape\([ \t]*1[ \t]*,[ \t]*-1[ \t]*\)[^\n]*columns[ \t]*=[ \t]*sorted\([ \t]*{target}\.columns[ \t]*\)[^\n]*\)[ \t]*(?:#.*)?\r?\n?",
+            "",
+            patched,
+        )
+        patched = re.sub(
+            rf"(?m)^[ \t]*{target}[ \t]*=[ \t]*pd\.DataFrame\([ \t]*{target}\.to_numpy\(\)\.reshape\([ \t]*1[ \t]*,[ \t]*-1[ \t]*\)[^\n]*columns[ \t]*=[ \t]*sorted\([ \t]*{target}\.columns[ \t]*\)[^\n]*\)[ \t]*(?:#.*)?\r?\n?",
+            "",
+            patched,
+        )
+        patched = re.sub(
+            rf"(?m)^[ \t]*{target}[ \t]*=[ \t]*pd\.DataFrame\([ \t]*\[[^\n]*{target}\.values\[0\][^\n]*\][ \t]*,[^\n]*columns[ \t]*=[ \t]*{target}\.columns[^\n]*\)[ \t]*(?:#.*)?\r?\n?",
+            "",
+            patched,
+        )
+        patched = re.sub(
+            rf"(?m)^[ \t]*{target}[ \t]*=[ \t]*pd\.DataFrame\([ \t]*\[[^\n]*{target}\.iloc\[[ \t]*0[ \t]*\][^\n]*\][ \t]*,[^\n]*columns[ \t]*=[ \t]*{target}\.columns[^\n]*\)[ \t]*(?:#.*)?\r?\n?",
             "",
             patched,
         )
@@ -860,18 +1060,91 @@ def _patch_multi_metric_groupby_pivot_drops_non_pivot_metrics(code: str, evidenc
             patched,
             flags=re.IGNORECASE,
         )
+        patched = re.sub(
+            rf"(?ms)^[ \t]*for[ \t]+(?P<col>[A-Za-z_]\w*)[ \t]+in[ \t]+{target}\.columns[ \t]*:\r?\n"
+            rf"[ \t]+{target}\[(?P=col)\][ \t]*=[ \t]*{target}\[(?P=col)\]\.astype\([ \t]*(?:int|['\"]int['\"])[ \t]*\)[ \t]*(?:#.*)?\r?\n?",
+            "",
+            patched,
+        )
     return patched
 
-def _detect_overstrict_entity_preserving_row_count_assertion(code: str) -> list[CodeHygieneIssue]:
-    if "raise AssertionError" not in code and "raise ValueError" not in code:
-        return []
+def _detect_overstrict_entity_preserving_row_count_assertion(
+    code: str,
+    task_objective: str = "",
+) -> list[CodeHygieneIssue]:
     pattern = re.compile(
         r"raise (?:AssertionError|ValueError)\(f?(['\"])(?P<message>[^'\"]*(?:row count changed unexpectedly|expected matched entity-preserving join|row count mismatch)[^'\"]*)\1\)",
         flags=re.IGNORECASE,
     )
     messages = [match.group("message") for match in pattern.finditer(code)]
-    if not messages:
+    literal_assert_pattern = re.compile(
+        r"(?m)^[ \t]*assert\s+(?P<condition>"
+        r"(?:len\(\s*[A-Za-z_]\w*\s*\)|[A-Za-z_]\w*\.shape\s*\[\s*0\s*\])"
+        r"\s*==\s*(?P<count>\d+))\b[^\n]*$"
+    )
+    unsupported_literal_asserts: list[re.Match[str]] = []
+    left_join_equality_pattern = re.compile(
+        r"(?m)^[ \t]*assert\s+(?P<condition>"
+        r"(?:len\(\s*[A-Za-z_]\w*\s*\)|[A-Za-z_]\w*\.shape\s*\[\s*0\s*\])"
+        r"\s*==\s*(?:len\(\s*[A-Za-z_]\w*\s*\)|[A-Za-z_]\w*))\b[^\n]*$"
+    )
+    inner_join_upper_bound_pattern = re.compile(
+        r"(?m)^[ \t]*assert\s+(?P<condition>"
+        r"(?:len\(\s*[A-Za-z_]\w*\s*\)|[A-Za-z_]\w*\.shape\s*\[\s*0\s*\])"
+        r"\s*<=\s*(?:len\(\s*[A-Za-z_]\w*\s*\)|[A-Za-z_]\w*|min\([^\n]+?\)))\b[^\n]*$"
+    )
+    task_text = task_objective or ""
+    for match in literal_assert_pattern.finditer(code):
+        count = match.group("count")
+        public_count = re.search(
+            rf"(?<!\d){re.escape(count)}(?!\d)\s+(?:output\s+)?(?:rows?|records?)\b",
+            task_text,
+            re.IGNORECASE,
+        )
+        if not public_count:
+            unsupported_literal_asserts.append(match)
+    task_lower = task_text.casefold()
+    public_uniqueness = any(
+        token in task_lower
+        for token in ("unique key", "unique keys", "one-to-one", "one to one", "exactly one match")
+    )
+    code_has_left_join = bool(
+        re.search(r"\bhow\s*=\s*['\"]left['\"]", code, re.IGNORECASE)
+    )
+    unsupported_left_join_equalities = (
+        []
+        if public_uniqueness
+        or not (
+            code_has_left_join
+            or any(token in task_lower for token in ("left join", "left-join", "left merge"))
+        )
+        else list(left_join_equality_pattern.finditer(code))
+    )
+    unsupported_inner_join_upper_bounds = (
+        []
+        if public_uniqueness or not any(token in task_lower for token in ("inner join", "inner merge", "match", "matched"))
+        else list(inner_join_upper_bound_pattern.finditer(code))
+    )
+    if (
+        not messages
+        and not unsupported_literal_asserts
+        and not unsupported_left_join_equalities
+        and not unsupported_inner_join_upper_bounds
+    ):
         return []
+    sample = (
+        messages[0][:160]
+        if messages
+        else (
+            unsupported_literal_asserts[0].group("condition")
+            if unsupported_literal_asserts
+            else (
+                unsupported_left_join_equalities[0].group("condition")
+                if unsupported_left_join_equalities
+                else unsupported_inner_join_upper_bounds[0].group("condition")
+            )
+        )
+    )
     return [
         CodeHygieneIssue(
             code="overstrict_entity_preserving_row_count_assertion",
@@ -880,7 +1153,12 @@ def _detect_overstrict_entity_preserving_row_count_assertion(code: str) -> list[
                 "Generated script contains a hard row-count assertion for an entity-preserving intermediate branch; "
                 "this can block independent final outputs even when the public final artifact is valid."
             ),
-            evidence=f"assertions={len(messages)}; sample={messages[0][:160]}",
+            evidence=(
+                f"message_assertions={len(messages)}; "
+                f"unsupported_literal_assertions={len(unsupported_literal_asserts)}; sample={sample}"
+                f"; unsupported_left_join_equalities={len(unsupported_left_join_equalities)}"
+                f"; unsupported_inner_join_upper_bounds={len(unsupported_inner_join_upper_bounds)}"
+            ),
             recommendation=(
                 "Demote non-final entity-resolution row-count self-checks to diagnostic booleans. "
                 "Use hard failures only for execution-critical errors or final public artifact invariants."
@@ -997,7 +1275,7 @@ def _detect_missing_sort_before_monotonic_assertion(
             continue
         before = code[: match.start()]
         frame_sort_pattern = re.compile(
-            rf"\b{re.escape(frame)}\s*=\s*{re.escape(frame)}\.sort_values\s*\([^)]*['\"]{re.escape(column)}['\"]",
+            rf"\b{re.escape(frame)}\s*=\s*[A-Za-z_]\w*\.sort_values\s*\([^)]*['\"]{re.escape(column)}['\"]",
             flags=re.IGNORECASE | re.DOTALL,
         )
         if frame_sort_pattern.search(before):
@@ -1030,6 +1308,13 @@ def _patch_missing_sort_before_monotonic_assertion(code: str) -> str:
         frame = match.group("frame")
         column = match.group("column")
         prefix = code[: match.start()]
+        existing_sort = re.search(
+            rf"\b{re.escape(frame)}\s*=\s*[A-Za-z_]\w*\.sort_values\s*\([^)]*['\"]{re.escape(column)}['\"]",
+            prefix,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        if existing_sort:
+            return match.group(0)
         previous_lines = [line for line in prefix.splitlines() if line.strip()]
         if previous_lines and "sort_values" in previous_lines[-1] and frame in previous_lines[-1]:
             return match.group(0)
