@@ -145,9 +145,12 @@ def build_processing_mcp_server(workspace_root: str | Path):
                 return pd.read_csv(file_path, sep="\t")
             if suffix in {".xlsx", ".xlsm", ".xltx", ".xltm"}:
                 workbook = load_workbook(file_path, data_only=False, read_only=True, keep_links=False)
-                selected_sheet = sheet or workbook.sheetnames[0]
-                if _sheet_role(file_path, selected_sheet).is_isolated:
-                    return pd.DataFrame()
+                try:
+                    selected_sheet = sheet or workbook.sheetnames[0]
+                    if _sheet_role(file_path, selected_sheet).is_isolated:
+                        return pd.DataFrame()
+                finally:
+                    workbook.close()
                 return pd.read_excel(file_path, sheet_name=sheet or 0)
             if suffix == ".xls":
                 return pd.read_excel(file_path, sheet_name=sheet or 0)

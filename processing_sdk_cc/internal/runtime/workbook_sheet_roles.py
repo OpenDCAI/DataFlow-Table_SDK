@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -316,12 +317,19 @@ def isolate_workbook_sheet_values(
             "reason": "not_ooxml_workbook",
             "sheets": [],
         }
+    preserve_vba = False
+    if workbook_path.suffix.lower() in {".xlsm", ".xltm"}:
+        try:
+            with zipfile.ZipFile(workbook_path) as archive:
+                preserve_vba = "xl/vbaProject.bin" in archive.namelist()
+        except (OSError, zipfile.BadZipFile):
+            preserve_vba = False
     try:
         workbook = load_workbook(
             workbook_path,
             data_only=False,
             read_only=False,
-            keep_vba=False,
+            keep_vba=preserve_vba,
             keep_links=False,
         )
     except Exception as exc:
@@ -429,20 +437,21 @@ def isolate_workbook_sheet_values(
     else:
         removed_defined_name_count = 0
 
-    return {
+    result = {
         "schema_version": "dataflow.runtime_sheet_role_policy.v1",
         "applied": bool(isolated_names),
         "policy": "fail_closed_role_values_physically_masked_in_staged_copy",
         "classification_inputs": ["public_sheet_names", "public_task_text"],
         "evaluation_artifacts_used": False,
-        "macro_project_removed": bool(
-            isolated_names and workbook_path.suffix.lower() in {".xlsm", ".xltm"}
-        ),
+        "macro_project_removed": False,
+        "macro_project_preserved": preserve_vba,
         "isolated_sheet_count": len(isolated_names),
         "removed_defined_name_count": removed_defined_name_count,
         "removed_cross_sheet_chart_count": removed_linked_charts,
         "sheets": reports,
     }
+    workbook.close()
+    return result
 
 
 def compact_sheet_role_report(report: dict[str, Any]) -> dict[str, Any]:
@@ -457,6 +466,7 @@ def compact_sheet_role_report(report: dict[str, Any]) -> dict[str, Any]:
         "classification_inputs": list(report.get("classification_inputs") or []),
         "evaluation_artifacts_used": bool(report.get("evaluation_artifacts_used")),
         "macro_project_removed": bool(report.get("macro_project_removed")),
+        "macro_project_preserved": bool(report.get("macro_project_preserved")),
         "isolated_sheet_count": int(report.get("isolated_sheet_count") or 0),
         "reported_sheet_count": len(selected_sheets),
         "omitted_sheet_count": max(0, len(all_sheets) - len(selected_sheets)),

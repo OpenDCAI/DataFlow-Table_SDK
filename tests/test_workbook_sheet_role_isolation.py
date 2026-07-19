@@ -272,6 +272,23 @@ def test_direct_isolation_skips_non_workbooks(tmp_path: Path) -> None:
     assert report["reason"] == "not_ooxml_workbook"
 
 
+def test_macro_enabled_extension_remains_loadable_after_isolation(tmp_path: Path) -> None:
+    path = tmp_path / "source.xlsm"
+    workbook = Workbook()
+    workbook.active.title = "Expected"
+    workbook.active["A1"] = ANSWER_SENTINEL
+    workbook.save(path)
+
+    report = isolate_workbook_sheet_values(path, task_objective="")
+
+    assert report["applied"] is True
+    isolated = load_workbook(path, data_only=False, keep_vba=False)
+    try:
+        assert isolated["Expected"]["A1"].value is None
+    finally:
+        isolated.close()
+
+
 def test_legacy_workbook_fails_closed_instead_of_staging_unmasked_bytes(tmp_path: Path) -> None:
     path = tmp_path / "legacy.xls"
     path.write_bytes(b"legacy-workbook-placeholder")
