@@ -698,6 +698,8 @@ def _step_prompt(
         "For mappings and joins, assert key uniqueness or use a map/validated merge when row preservation is required. "
         "A mapping side table is lookup-only: do not retain its key, value, description, or helper columns unless the "
         "public rule explicitly requests those columns in the result. "
+        "For pivots, keep row/index columns first and order dynamic value columns lexicographically unless the public "
+        "rule supplies a different column order. "
         "`state` is the authoritative latest version selected by the public lineage contract. Do not reload its raw "
         "source from `inputs` unless the contract explicitly lists that raw input for original-value access. `inputs` "
         "contains raw tables keyed as input1, input2, etc.; `deps` contains prior rule results. Consume required raw "
@@ -972,6 +974,12 @@ def _validate_execution(
     after_columns = [str(item) for item in after.get("columns") or []]
     if len(after_columns) != len(set(after_columns)):
         issues.append("duplicate_output_columns")
+    if "join" in set(step.operations) and before_rows > 0 and after_rows > 0:
+        before_columns = {str(item) for item in before.get("columns") or []}
+        added_payload = [item for item in after_columns if item not in before_columns]
+        null_counts = after.get("null_counts") if isinstance(after.get("null_counts"), dict) else {}
+        if added_payload and all(int(null_counts.get(item) or 0) == after_rows for item in added_payload):
+            issues.append(f"join_payload_all_null:{added_payload}")
     for column in step.ir_node.get("columns_created") or []:
         if str(column) not in after_columns:
             issues.append(f"missing_created_column:{column}")

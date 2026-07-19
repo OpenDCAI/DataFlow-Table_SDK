@@ -1673,6 +1673,8 @@ def review_generated_script(
     issues.extend(_detect_malformed_pd_concat_list_missing_bracket(code))
     issues.extend(_detect_malformed_merge_keyword_self_alias(code))
     issues.extend(_detect_empty_string_path_split_or_replace(code))
+    issues.extend(_detect_input_path_joined_with_own_basename(code))
+    issues.extend(_detect_openpyxl_axis_crosses_auto_value(code))
     issues.extend(_detect_openpyxl_alignment_reading_order_keyword(code))
     issues.extend(_detect_forward_slash_basename_for_cli_input(code))
     issues.extend(_detect_generated_workbook_self_assertions(code))

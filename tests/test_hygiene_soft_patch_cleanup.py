@@ -172,3 +172,29 @@ def test_general_syntax_hygiene_still_repairs_invalid_openpyxl_import(tmp_path: 
     assert report.patched is True
     patched = Path(report.patched_script_path or "").read_text(encoding="utf-8")
     assert "from copy import copy" in patched
+
+
+def test_general_path_hygiene_removes_self_basename_join(tmp_path: Path) -> None:
+    report, _, _ = _review(
+        tmp_path,
+        "import os\nsrc = os.path.join(args.input, os.path.basename(args.input))\n",
+        "Read the public workbook from the input path.",
+    )
+
+    issue = next(item for item in report.issues if item.code == "input_path_joined_with_own_basename")
+    assert issue.patch_applied is True
+    patched = Path(report.patched_script_path or "").read_text(encoding="utf-8")
+    assert "src = args.input" in patched
+
+
+def test_general_chart_hygiene_repairs_openpyxl_axis_crosses_value(tmp_path: Path) -> None:
+    report, _, _ = _review(
+        tmp_path,
+        "chart.x_axis.crosses = 'auto'\n",
+        "Add a line chart to the public workbook.",
+    )
+
+    issue = next(item for item in report.issues if item.code == "openpyxl_axis_crosses_auto_value")
+    assert issue.patch_applied is True
+    patched = Path(report.patched_script_path or "").read_text(encoding="utf-8")
+    assert "chart.x_axis.crosses = 'autoZero'" in patched

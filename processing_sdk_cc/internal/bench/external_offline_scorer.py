@@ -355,11 +355,28 @@ def _stream_value_mismatch(
             return {"cell": actual[1], "expected": None, "actual": actual[2]}
         expected_value = expected[2]
         actual_value = actual[2]
-        if "formula_opaque" not in {expected_value[0], actual_value[0]} and expected_value != actual_value:
+        if _ooxml_values_decisively_different(expected_value, actual_value):
             return {"cell": expected[1], "expected": expected_value, "actual": actual_value}
         expected = next(expected_cells, sentinel)
         actual = next(actual_cells, sentinel)
     return None
+
+
+def _ooxml_values_decisively_different(
+    expected: tuple[str, str],
+    actual: tuple[str, str],
+) -> bool:
+    kinds = {expected[0], actual[0]}
+    if "formula_opaque" in kinds:
+        return False
+    if expected[0] == actual[0] == "number":
+        try:
+            left = float(Decimal(expected[1]))
+            right = float(Decimal(actual[1]))
+        except (InvalidOperation, ValueError, OverflowError):
+            return expected != actual
+        return not math.isclose(left, right, rel_tol=1e-9, abs_tol=1e-9)
+    return expected != actual
 
 
 def _fast_ooxml_exact_mismatch(expected_path: Path, actual_path: Path) -> dict[str, Any] | None:

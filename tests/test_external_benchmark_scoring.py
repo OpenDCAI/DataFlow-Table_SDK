@@ -3,7 +3,11 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.styles import PatternFill
 
-from processing_sdk_cc.internal.bench.external_offline_scorer import score_external_task, score_finch_workbook
+from processing_sdk_cc.internal.bench.external_offline_scorer import (
+    _stream_value_mismatch,
+    score_external_task,
+    score_finch_workbook,
+)
 
 
 def _write_book(path: Path, value: object) -> None:
@@ -34,6 +38,13 @@ def test_finch_scorer_rejects_value_difference(tmp_path: Path) -> None:
     report = score_finch_workbook(task_dir, [str(output)])
     assert report["success"] is False
     assert report["value_mismatch_count"] == 1
+
+
+def test_finch_stream_preflight_defers_close_numeric_serializations() -> None:
+    expected = iter([((5, 3), "C5", ("number", "878.17100000000005"))])
+    actual = iter([((5, 3), "C5", ("number", "878.171"))])
+
+    assert _stream_value_mismatch(expected, actual) is None
 
 
 def test_finch_scorer_compares_sparse_distant_cells_without_dense_expansion(tmp_path: Path) -> None:

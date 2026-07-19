@@ -370,6 +370,22 @@ def _apply_safe_patches(code: str, issues: list[CodeHygieneIssue]) -> str:
             patched = updated
             for issue in empty_path_split_issues:
                 issue.patch_applied = True
+    duplicated_input_path_issues = [
+        issue for issue in issues if issue.code == "input_path_joined_with_own_basename"
+    ]
+    if duplicated_input_path_issues:
+        updated = _patch_input_path_joined_with_own_basename(patched)
+        if updated != patched:
+            patched = updated
+            for issue in duplicated_input_path_issues:
+                issue.patch_applied = True
+    axis_crosses_issues = [issue for issue in issues if issue.code == "openpyxl_axis_crosses_auto_value"]
+    if axis_crosses_issues:
+        updated = _patch_openpyxl_axis_crosses_auto_value(patched)
+        if updated != patched:
+            patched = updated
+            for issue in axis_crosses_issues:
+                issue.patch_applied = True
     openpyxl_alignment_issues = [issue for issue in issues if issue.code == "openpyxl_alignment_reading_order_keyword"]
     if openpyxl_alignment_issues:
         updated = _patch_openpyxl_alignment_reading_order_keyword(patched)

@@ -1,4 +1,45 @@
 # General script hygiene detectors and bounded syntax repairs.
+def _detect_input_path_joined_with_own_basename(code: str) -> list[CodeHygieneIssue]:
+    if _patch_input_path_joined_with_own_basename(code) == code:
+        return []
+    return [
+        CodeHygieneIssue(
+            code="input_path_joined_with_own_basename",
+            severity="error",
+            message="Generated script appends the basename of --input to the same input path.",
+            evidence="found os.path.join(args.input, os.path.basename(args.input))",
+            recommendation="Use args.input directly; joining a path to its own basename produces a duplicated path.",
+        )
+    ]
+
+
+def _patch_input_path_joined_with_own_basename(code: str) -> str:
+    return re.sub(
+        r"os\.path\.join\(\s*(?P<input>args\.input)\s*,\s*"
+        r"os\.path\.basename\(\s*(?P=input)\s*\)\s*\)",
+        r"\g<input>",
+        code,
+    )
+
+
+def _detect_openpyxl_axis_crosses_auto_value(code: str) -> list[CodeHygieneIssue]:
+    if re.search(r"\.crosses\s*=\s*(['\"])auto\1", code) is None:
+        return []
+    return [
+        CodeHygieneIssue(
+            code="openpyxl_axis_crosses_auto_value",
+            severity="error",
+            message="Generated chart code uses an unsupported openpyxl axis crosses value.",
+            evidence="found .crosses = 'auto'",
+            recommendation="Use openpyxl's supported autoZero axis-crossing value.",
+        )
+    ]
+
+
+def _patch_openpyxl_axis_crosses_auto_value(code: str) -> str:
+    return re.sub(r"(\.crosses\s*=\s*)(['\"])auto\2", r"\1\2autoZero\2", code)
+
+
 def _detect_empty_string_path_split_or_replace(code: str) -> list[CodeHygieneIssue]:
     has_empty_split = re.search(r"\.split\(\s*(['\"])\s*\1\s*\)\s*\[\s*-1\s*\]", code) is not None
     has_empty_replace_path_tail = (

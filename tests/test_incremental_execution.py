@@ -724,6 +724,46 @@ def test_incremental_validator_rejects_mapping_side_table_column_leak(tmp_path: 
     assert "mapping_side_table_columns_leaked:['description']" in issues
 
 
+def test_incremental_validator_rejects_all_null_join_payload(tmp_path: Path) -> None:
+    step = IncrementalStepSpec(
+        index=1,
+        node_id="rule_1",
+        source_rule="rule_1",
+        source_text="Left join the current result with the lookup result on the public keys.",
+        dependencies=["input1", "input2"],
+        state_id="input1",
+        input_ids=["input1", "input2"],
+        operations=["join"],
+        primary_operation="join",
+        barrier=True,
+        model="openai/gpt-oss-120b",
+        ir_node={"rowset_semantics": "left_rows_retained_with_possible_expansion"},
+        optimizer_node={},
+    )
+    issues = _validate_execution(
+        step,
+        {
+            "ok": True,
+            "state_profile": {
+                "present": True,
+                "row_count": 3,
+                "columns": ["id", "amount"],
+                "null_counts": {"id": 0, "amount": 0},
+            },
+            "output_profile": {
+                "present": True,
+                "row_count": 3,
+                "columns": ["id", "amount", "category", "score"],
+                "null_counts": {"id": 0, "amount": 0, "category": 3, "score": 3},
+            },
+        },
+        checkpoint_path=tmp_path / "missing.pkl",
+        workspace_manifest=[],
+    )
+
+    assert "join_payload_all_null:['category', 'score']" in issues
+
+
 def test_incremental_validator_allows_nulls_from_strict_mapping_but_rejects_all_null_derived_column(
     tmp_path: Path,
 ) -> None:
