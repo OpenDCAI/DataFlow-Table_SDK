@@ -4,6 +4,7 @@ import pytest
 
 from processing_sdk_cc.internal.bench.run_parallel_improvement_cycle import (
     build_benchmark_command,
+    select_scoreable_cohort,
     unresolved_infrastructure_tasks,
     validate_manifest,
 )
@@ -71,3 +72,25 @@ def test_only_explicit_infrastructure_tasks_are_selected_for_retry() -> None:
         ],
     }
     assert unresolved_infrastructure_tasks(summary) == ["T003", "T009"]
+
+
+def test_scoreable_cohort_uses_file_presence_without_exposing_offline_files(tmp_path) -> None:
+    root = tmp_path / "finch"
+    grounded = root / "T001"
+    (grounded / "raw").mkdir(parents=True)
+    (grounded / "raw" / "input.xlsx").write_bytes(b"public")
+    (grounded / "gt.xlsx").write_bytes(b"offline")
+    no_gold = root / "T002"
+    (no_gold / "raw").mkdir(parents=True)
+    (no_gold / "raw" / "input.xlsx").write_bytes(b"public")
+    no_input = root / "T003"
+    no_input.mkdir(parents=True)
+    (no_input / "gt.xlsx").write_bytes(b"offline")
+    job = {
+        "dataset_root": str(root),
+        "cohort": {"require_raw_inputs": True, "require_offline_files": ["gt.xlsx"]},
+    }
+
+    selected = select_scoreable_cohort(job, workdir=tmp_path)
+
+    assert selected == ["T001"]

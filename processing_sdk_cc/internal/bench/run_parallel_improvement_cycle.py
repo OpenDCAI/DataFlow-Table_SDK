@@ -123,6 +123,29 @@ def unresolved_infrastructure_tasks(summary: dict[str, Any]) -> list[str]:
     return sorted({str(item) for item in tasks if str(item).strip()})
 
 
+def select_scoreable_cohort(job: dict[str, Any], *, workdir: Path) -> list[str] | None:
+    cohort = job.get("cohort")
+    if not isinstance(cohort, dict):
+        return None
+    dataset_root = Path(str(job["dataset_root"]))
+    if not dataset_root.is_absolute():
+        dataset_root = workdir / dataset_root
+    require_raw = bool(cohort.get("require_raw_inputs", False))
+    offline_files = [str(item) for item in cohort.get("require_offline_files") or []]
+    selected: list[str] = []
+    if not dataset_root.is_dir():
+        raise FileNotFoundError(f"dataset root does not exist: {dataset_root}")
+    for task_dir in sorted((item for item in dataset_root.iterdir() if item.is_dir()), key=lambda item: item.name):
+        if require_raw:
+            raw_dir = task_dir / "raw"
+            if not raw_dir.is_dir() or not any(item.is_file() for item in raw_dir.rglob("*")):
+                continue
+        if any(not (task_dir / relative_path).is_file() for relative_path in offline_files):
+            continue
+        selected.append(task_dir.name)
+    return selected
+
+
 def _summary_path(job: dict[str, Any], output_root: str | Path) -> Path:
     return Path(output_root) / str(job["dataset"]) / "summary.json"
 
@@ -152,8 +175,15 @@ def run_cycle(manifest_path: Path) -> dict[str, Any]:
     # shared gateway through its own worker pool without multiplying RPM caps.
     for job in manifest["jobs"]:
         workdir = Path(str(job.get("workdir") or Path.cwd()))
+        effective_job = dict(job)
+        selected_tasks = select_scoreable_cohort(job, workdir=workdir)
+        if selected_tasks is not None:
+            if not selected_tasks:
+                raise RuntimeError(f"job {job['name']} cohort selected no tasks")
+            effective_job["tasks"] = selected_tasks
+            effective_job.pop("limit", None)
         output_root = str(job["output_root"])
-        command = build_benchmark_command(job, provider_rpm_limit=rpm_limit)
+        command = build_benchmark_command(effective_job, provider_rpm_limit=rpm_limit)
         completed = subprocess.run(command, cwd=workdir, check=False)
         summary_path = workdir / _summary_path(job, output_root)
         summary = _read_json(summary_path) if summary_path.exists() else {}
@@ -187,6 +217,7 @@ def run_cycle(manifest_path: Path) -> dict[str, Any]:
             {
                 "name": job["name"],
                 "dataset": job["dataset"],
+                "selected_task_count": len(selected_tasks) if selected_tasks is not None else None,
                 "workdir": str(workdir),
                 "output_root": output_root,
                 "returncode": completed.returncode,
