@@ -44,7 +44,7 @@ from .pre_final_lesson_guard import review_pre_final_lesson_guard
 from .plan_guard import review_plan_conformance
 from .public_profile import build_public_profile, profile_csv
 from .reflection_router import build_reflection_context
-from .script_output_guard import looks_like_future_intent_output
+from .script_output_guard import data_only_workbook_save_issues, looks_like_future_intent_output
 from .script_replay import find_script_replay
 from .correctness_refiner import build_refinement_plan, load_output_df
 from .semantic_risk import build_offline_repair_hints, review_semantic_risk
@@ -276,13 +276,15 @@ def _pre_execution_script_guard(script_path: str | Path) -> dict[str, Any]:
                     "detected_signal": "future_intent_without_script_structure",
                 }
             )
+        else:
+            issues.extend(data_only_workbook_save_issues(text))
     return {
         "schema_version": "dataflow.sdk_pre_execution_script_guard.v1",
         "valid": not issues,
         "issues": issues,
         "policy": (
-            "block execution of missing, blank, or plan-only solution scripts and route to bounded "
-            "code-writer repair"
+            "block execution of missing, blank, plan-only, or formula-destructive workbook scripts "
+            "and route to bounded repair"
         ),
     }
 
