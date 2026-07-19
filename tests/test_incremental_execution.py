@@ -101,6 +101,266 @@ def test_incremental_plan_routes_simple_nodes_to_fast_model_and_keeps_barriers()
     assert steps[3].barrier is True
 
 
+def _plan_node(node_id: str, text: str, dependencies: list[str], operation: str = "transform") -> dict:
+    return {
+        "node_id": node_id,
+        "source_rule": node_id,
+        "source_text": text,
+        "dependencies": dependencies,
+        "operations": [operation],
+        "primary_operation": operation,
+    }
+
+
+def _build_steps(nodes: list[dict], optimizer_plan: dict | None = None) -> list[IncrementalStepSpec]:
+    return build_incremental_plan(
+        tabular_ir={"modality": "csv", "nodes": nodes},
+        optimizer_plan=optimizer_plan or {"logical_plan": []},
+        primary_model="openai/gpt-oss-120b",
+        fast_model="openai/gpt-oss-20b",
+    )
+
+
+def test_incremental_plan_binds_repeated_raw_target_to_latest_version() -> None:
+    nodes = [
+        _plan_node("rule_1", "Correct anomalous age values in input1.", ["input1"]),
+        _plan_node("rule_2", "Correct negative duration values in input1.", ["input1"]),
+        _plan_node(
+            "rule_3",
+            "Filter input1 based on the allowed-value list in input2.",
+            ["input1", "input2"],
+            "filter",
+        ),
+    ]
+    optimizer = {
+        "logical_plan": [
+            {
+                "node_id": "rule_3",
+                "schema_contract": {
+                    "current_input": "input2",
+                    "side_inputs": ["input1"],
+                    "ordered_schema_after": ["allowed_value"],
+                    "schema_status": "resolved",
+                },
+            }
+        ]
+    }
+    steps = _build_steps(nodes, optimizer)
+
+    assert [step.state_id for step in steps] == ["input1", "rule_1", "rule_2"]
+    assert steps[1].dependencies == ["rule_1"]
+    assert steps[2].dependencies == ["rule_2", "input2"]
+    assert steps[2].input_ids == ["input2"]
+    assert steps[2].binding_metadata["latest_version_substitutions"] == {"input1": "rule_2"}
+    assert steps[2].binding_metadata["canonical_root"] == "input1"
+    schema = steps[2].optimizer_node["schema_contract"]
+    assert schema["current_input"] == "rule_2"
+    assert schema["schema_status"] == "runtime_profile_required_after_lineage_rebind"
+    assert "ordered_schema_after" not in schema
+
+
+def test_incremental_plan_explicit_raw_state_bypasses_latest_version() -> None:
+    steps = _build_steps(
+        [
+            _plan_node("rule_1", "Correct anomalous values in input1.", ["input1"]),
+            _plan_node("rule_2", "Re-read the raw input1 and filter rows with valid ids.", ["input1"], "filter"),
+        ]
+    )
+
+    assert steps[1].state_id == "input1"
+    assert steps[1].dependencies == ["input1"]
+    assert steps[1].binding_metadata["raw_state_inputs"] == ["input1"]
+    assert steps[1].binding_metadata["latest_version_substitutions"] == {}
+
+
+def test_incremental_plan_explicit_source_state_bypasses_latest_version() -> None:
+    steps = _build_steps(
+        [
+            _plan_node("rule_1", "Correct anomalous values in input1.", ["input1"]),
+            _plan_node("rule_2", "Filter the source input1 to valid identifiers.", ["input1"], "filter"),
+        ]
+    )
+
+    assert steps[1].state_id == "input1"
+    assert steps[1].dependencies == ["input1"]
+    assert steps[1].binding_metadata["raw_state_inputs"] == ["input1"]
+    assert steps[1].binding_metadata["latest_version_substitutions"] == {}
+
+
+def test_incremental_plan_keeps_latest_state_and_adds_raw_original_value_access() -> None:
+    steps = _build_steps(
+        [
+            _plan_node("rule_1", "Correct anomalous score values in input1.", ["input1"]),
+            _plan_node(
+                "rule_2",
+                "Recalculate score in the result of rule 1 based on original score values.",
+                ["rule_1"],
+            ),
+        ]
+    )
+
+    assert steps[1].state_id == "rule_1"
+    assert steps[1].dependencies == ["rule_1", "input1"]
+    assert steps[1].input_ids == ["input1"]
+    assert steps[1].binding_metadata["raw_access_inputs"] == ["input1"]
+
+
+def test_incremental_plan_keeps_latest_state_and_adds_source_value_access() -> None:
+    steps = _build_steps(
+        [
+            _plan_node("rule_1", "Correct anomalous score values in input1.", ["input1"]),
+            _plan_node(
+                "rule_2",
+                "Recalculate score in the result of rule 1 using source score values.",
+                ["rule_1"],
+            ),
+        ]
+    )
+
+    assert steps[1].state_id == "rule_1"
+    assert steps[1].dependencies == ["rule_1", "input1"]
+    assert steps[1].input_ids == ["input1"]
+    assert steps[1].binding_metadata["raw_access_inputs"] == ["input1"]
+
+
+def test_incremental_plan_keeps_independent_input_branches_separate() -> None:
+    steps = _build_steps(
+        [
+            _plan_node("rule_1", "Normalize values in input1.", ["input1"]),
+            _plan_node("rule_2", "Normalize values in input2.", ["input2"]),
+            _plan_node("rule_3", "Filter input1 to active rows.", ["input1"], "filter"),
+            _plan_node("rule_4", "Sort input2 by timestamp.", ["input2"], "sort"),
+        ]
+    )
+
+    assert [step.state_id for step in steps] == ["input1", "input2", "rule_1", "rule_2"]
+    assert steps[2].dependencies == ["rule_1"]
+    assert steps[3].dependencies == ["rule_2"]
+
+
+def test_incremental_plan_reconverges_independent_input_versions_at_join() -> None:
+    steps = _build_steps(
+        [
+            _plan_node("rule_1", "Clean identifier values in input1.", ["input1"]),
+            _plan_node("rule_2", "Clean identifier values in input2.", ["input2"]),
+            _plan_node(
+                "rule_3",
+                "Join input1 and input2 by identifier, keeping all columns from input1.",
+                ["input1", "input2"],
+                "join",
+            ),
+            _plan_node("rule_4", "Filter input1 to rows with active status.", ["input1"], "filter"),
+        ]
+    )
+
+    assert steps[2].dependencies == ["rule_1", "rule_2"]
+    assert steps[2].state_id == "rule_1"
+    assert steps[2].binding_metadata["lineage_roots"] == ["input1", "input2"]
+    assert steps[2].binding_metadata["canonical_root"] == "input1"
+    assert steps[3].dependencies == ["rule_3"]
+    assert steps[3].state_id == "rule_3"
+
+
+def test_incremental_plan_rebinds_all_join_lineage_roots_after_reconvergence() -> None:
+    steps = _build_steps(
+        [
+            _plan_node("rule_1", "Clean identifier values in input1.", ["input1"]),
+            _plan_node("rule_2", "Clean identifier values in input2.", ["input2"]),
+            _plan_node(
+                "rule_3",
+                "Join input1 and input2 by identifier, keeping all columns from input1.",
+                ["input1", "input2"],
+                "join",
+            ),
+            _plan_node("rule_4", "Filter input2 to active rows.", ["input2"], "filter"),
+            _plan_node("rule_5", "Sort input1 by timestamp.", ["input1"], "sort"),
+        ]
+    )
+
+    assert steps[2].binding_metadata["state_lineage_roots"] == ["input1"]
+    assert steps[2].binding_metadata["output_lineage_roots"] == ["input1", "input2"]
+    assert steps[2].binding_metadata["lineage_rebound"] is True
+    assert steps[3].state_id == "rule_3"
+    assert steps[4].state_id == "rule_4"
+    assert steps[4].binding_metadata["state_lineage_roots"] == ["input1", "input2"]
+
+
+def test_incremental_plan_rebinds_append_and_pivot_lineage() -> None:
+    steps = _build_steps(
+        [
+            _plan_node("rule_1", "Clean identifier values in input1.", ["input1"]),
+            _plan_node("rule_2", "Clean identifier values in input2.", ["input2"]),
+            _plan_node("rule_3", "Append input1 and input2 by rows.", ["input1", "input2"], "append"),
+            _plan_node("rule_4", "Pivot input2 by category.", ["input2"], "pivot"),
+            _plan_node("rule_5", "Filter input1 to active rows.", ["input1"], "filter"),
+        ]
+    )
+
+    assert steps[2].binding_metadata["output_lineage_roots"] == ["input1", "input2"]
+    assert steps[3].state_id == "rule_3"
+    assert steps[3].binding_metadata["output_lineage_roots"] == ["input1", "input2"]
+    assert steps[4].state_id == "rule_4"
+
+
+def test_incremental_plan_rebinds_concat_lineage_to_latest_input_versions() -> None:
+    steps = _build_steps(
+        [
+            _plan_node("rule_1", "Clean values in input1.", ["input1"]),
+            _plan_node("rule_2", "Clean values in input2.", ["input2"]),
+            _plan_node(
+                "rule_3",
+                "Concatenate input1 and input2 by column order.",
+                ["input1", "input2"],
+                "concat_columns",
+            ),
+            _plan_node("rule_4", "Filter input2 to active rows.", ["input2"], "filter"),
+        ]
+    )
+
+    assert steps[2].dependencies == ["rule_1", "rule_2"]
+    assert steps[2].binding_metadata["output_lineage_roots"] == ["input1", "input2"]
+    assert steps[3].state_id == "rule_3"
+
+
+def test_incremental_plan_explicit_old_branch_overrides_global_latest_cursor() -> None:
+    steps = _build_steps(
+        [
+            _plan_node("rule_1", "Clean input1.", ["input1"]),
+            _plan_node("rule_2", "Normalize input1.", ["input1"]),
+            _plan_node("rule_3", "Filter the result of rule 1 to active rows.", ["rule_1"], "filter"),
+            _plan_node("rule_4", "Sort input1 by timestamp.", ["input1"], "sort"),
+        ]
+    )
+
+    assert steps[2].state_id == "rule_1"
+    assert steps[2].dependencies == ["rule_1"]
+    assert steps[3].state_id == "rule_3"
+    assert steps[3].dependencies == ["rule_3"]
+
+
+def test_incremental_plan_keeps_mapping_table_as_raw_side_input() -> None:
+    nodes = [
+        _plan_node("rule_1", "Clean status values in input1.", ["input1"]),
+        _plan_node(
+            "rule_2",
+            "According to the mapping in input2, convert status column values in input1.",
+            ["input2", "input1"],
+            "map_values",
+        ),
+    ]
+    optimizer = {
+        "logical_plan": [
+            {"node_id": "rule_2", "schema_contract": {"current_input": "input2", "schema_status": "resolved"}}
+        ]
+    }
+    steps = _build_steps(nodes, optimizer)
+
+    assert steps[1].state_id == "rule_1"
+    assert steps[1].dependencies == ["input2", "rule_1"]
+    assert steps[1].input_ids == ["input2"]
+    assert steps[1].binding_metadata["canonical_root"] == "input1"
+
+
 def test_schema_planner_binds_mapping_target_as_current_input() -> None:
     tabular_ir = {
         "modality": "csv",
