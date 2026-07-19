@@ -307,7 +307,13 @@ def _output_artifact_contract_report(
     }
 
 
-def _pre_execution_script_guard(script_path: str | Path) -> dict[str, Any]:
+def _pre_execution_script_guard(
+    script_path: str | Path,
+    *,
+    task_objective: str = "",
+    tabular_ir: dict[str, Any] | None = None,
+    workbook_task_contract: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     script = Path(script_path)
     issues: list[dict[str, Any]] = []
     if not script.exists():
@@ -344,7 +350,14 @@ def _pre_execution_script_guard(script_path: str | Path) -> dict[str, Any]:
                 }
             )
         else:
-            issues.extend(data_only_workbook_save_issues(text))
+            issues.extend(
+                data_only_workbook_save_issues(
+                    text,
+                    task_objective=task_objective,
+                    tabular_ir=tabular_ir,
+                    workbook_task_contract=workbook_task_contract,
+                )
+            )
     return {
         "schema_version": "dataflow.sdk_pre_execution_script_guard.v1",
         "valid": not issues,
@@ -1784,7 +1797,12 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
             optimizer_plan=optimizer_plan,
         )
         pre_execution_guard = _merge_pre_execution_guards(
-            script_structure_guard=_pre_execution_script_guard(execution_script),
+            script_structure_guard=_pre_execution_script_guard(
+                execution_script,
+                task_objective=task.task_objective,
+                tabular_ir=tabular_ir,
+                workbook_task_contract=task.workbook_task_contract,
+            ),
             pre_final_lesson_guard=raw_pre_final_lesson_guard,
             plan_conformance_guard=plan_conformance_report,
         )
