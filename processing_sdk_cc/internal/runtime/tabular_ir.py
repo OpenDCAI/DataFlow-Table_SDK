@@ -221,8 +221,112 @@ def _dependencies(text: str, rule_id: str) -> tuple[list[str], list[str]]:
     return list(dict.fromkeys(ordered)), list(dict.fromkeys(inputs))
 
 
+_GENERIC_JOIN_KEY_TERMS = {
+    "column",
+    "columns",
+    "common",
+    "field",
+    "fields",
+    "key",
+    "keys",
+    "matching",
+    "shared",
+    "such",
+    "these",
+    "those",
+}
+
+
+def _is_generic_join_key(value: str) -> bool:
+    return value.casefold().strip(" _.:") in _GENERIC_JOIN_KEY_TERMS
+
+
+def _columns_in_public_order(text: str, columns: list[str]) -> list[str]:
+    located: list[tuple[int, str]] = []
+    for column in columns:
+        match = re.search(
+            rf"(?<![A-Za-z0-9_]){re.escape(column)}(?![A-Za-z0-9_])",
+            text,
+            re.IGNORECASE,
+        )
+        if match:
+            located.append((match.start(), column))
+    return list(dict.fromkeys(column for _, column in sorted(located)))
+
+
+def _explicit_paired_join_keys(text: str, mentioned: list[str]) -> tuple[list[str], list[str]]:
+    known = {column.casefold(): column for column in mentioned}
+    left_keys: list[str] = []
+    right_keys: list[str] = []
+    source_ref = r"(?:input\s*\d+|(?:the\s+)?result\s+of\s+rule\s*\d+|rule\s*\d+\s+result)"
+    source = rf"(?:{source_ref}\s*(?:['\u2019]s)?\s+)?"
+    source_suffix = rf"(?:\s+in\s+(?:the\s+)?{source_ref})?"
+    article = r"(?:the\s+)?"
+    pattern = re.compile(
+        source
+        + article
+        + r"([A-Za-z_][A-Za-z0-9_.]*)\s+(?:column|field)"
+        + source_suffix
+        + r"\s+(?:with|to|=)\s+"
+        + source
+        + article
+        + r"([A-Za-z_][A-Za-z0-9_.]*)\s+(?:column|field)"
+        + source_suffix
+        + r"\b",
+        re.IGNORECASE,
+    )
+    for match in pattern.finditer(text):
+        left = known.get(match.group(1).casefold())
+        right = known.get(match.group(2).casefold())
+        if not left or not right or _is_generic_join_key(left) or _is_generic_join_key(right):
+            continue
+        left_keys.append(left)
+        right_keys.append(right)
+    return list(dict.fromkeys(left_keys)), list(dict.fromkeys(right_keys))
+
+
+def _listed_join_keys(text: str, mentioned: list[str]) -> list[str]:
+    clauses = re.finditer(
+        r"\b(?:based\s+on|using|on|through)\b\s+(?:the\s+)?"
+        r"(?P<body>[^.\n]{1,220}?)\s+(?:as\s+)?(?:key\s+)?(?:columns?|fields?)\b",
+        text,
+        re.IGNORECASE,
+    )
+    best: list[str] = []
+    for match in clauses:
+        body = re.split(
+            r"\b(?:finally|handling|including|output|retain(?:ing)?|preserv(?:e|ing)|keep(?:ing)?|"
+            r"add(?:ing)?|merge|join|calculate|compute|fill|replace)\b",
+            match.group("body"),
+            maxsplit=1,
+            flags=re.IGNORECASE,
+        )[0]
+        ordered = [
+            column
+            for column in _columns_in_public_order(body, mentioned)
+            if not _is_generic_join_key(column)
+        ]
+        if len(ordered) > len(best):
+            best = ordered
+    matching_clauses = re.finditer(
+        r"\bmatch(?:ing)?\s+(?P<body>[^.\n]{1,180}?)\s+(?:with|in)\s+"
+        r"(?:corresponding\b|(?:the\s+)?(?:input\s*\d+|result\s+of\s+rule\s*\d+))",
+        text,
+        re.IGNORECASE,
+    )
+    for match in matching_clauses:
+        ordered = [
+            column
+            for column in _columns_in_public_order(match.group("body"), mentioned)
+            if not _is_generic_join_key(column)
+        ]
+        if len(ordered) > len(best):
+            best = ordered
+    return best
+
+
 def _join_parameters(text: str, mentioned: list[str]) -> dict[str, Any]:
-    if not re.search(r"\b(?:join|merge|match|lookup)\b", text, re.IGNORECASE):
+    if not re.search(r"\b(?:join|merge|match(?:ing|ed)?|lookup)\b", text, re.IGNORECASE):
         return {}
     if _is_column_composition(text):
         return {}
@@ -236,7 +340,7 @@ def _join_parameters(text: str, mentioned: list[str]) -> dict[str, Any]:
         and re.search(r"remove\s+duplicate|deduplicat", text, re.IGNORECASE)
     )
     if re.search(r"\bleft\s+(?:outer\s+)?join\b", text, re.IGNORECASE) or re.search(
-        r"(?:retain|preserve|keep)\s+all\s+(?:rows|records)\s+from\s+(?:the\s+)?(?:left|current|result|input\s*\d+)",
+        r"(?:retain(?:ing)?|preserv(?:e|ing)|keep(?:ing)?)\s+all\s+(?:rows|records)\s+from\s+(?:the\s+)?(?:left|current|result|input\s*\d+)",
         text,
         re.IGNORECASE,
     ) or re.search(
@@ -255,23 +359,53 @@ def _join_parameters(text: str, mentioned: list[str]) -> dict[str, Any]:
         row_retention = "matched_only"
     elif integrated_entity_union:
         row_retention = "full_outer"
+    paired_left, paired_right = _explicit_paired_join_keys(text, mentioned)
+    listed_keys = _listed_join_keys(text, mentioned)
     key_pair: list[str] = []
-    pair = re.search(
-        r"(?:based\s+on|through|using|on)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_.]*)\s+and\s+([A-Za-z_][A-Za-z0-9_.]*)\s+(?:columns?|fields?)",
-        text,
-        re.IGNORECASE,
+    key_mode = "unresolved"
+    public_left_keys: list[str] = []
+    public_right_keys: list[str] = []
+    binding_source = "unresolved"
+    same_name_equality = bool(
+        len(listed_keys) >= 2
+        and re.search(r"\bboth\b[^.\n]{0,180}\b(?:exactly\s+)?match\b", text, re.IGNORECASE)
     )
-    if pair:
-        key_pair = [pair.group(1), pair.group(2)]
-    if not key_pair:
+    if not same_name_equality and len(listed_keys) >= 2:
+        same_name_equality = bool(
+            re.search(r"\b(?:composite|combination)\b[^.\n]{0,120}\b(?:key|match)", text, re.IGNORECASE)
+        )
+    if paired_left and len(paired_left) == len(paired_right):
+        public_left_keys = paired_left
+        public_right_keys = paired_right
+        key_pair = [paired_left[0], paired_right[0]] if len(paired_left) == 1 else []
+        key_mode = "paired_columns"
+        binding_source = "explicit_left_right_mapping"
+    elif len(listed_keys) >= 3 or same_name_equality:
+        public_left_keys = listed_keys
+        public_right_keys = listed_keys
+        key_pair = listed_keys
+        key_mode = "composite_same_name"
+        binding_source = "explicit_same_name_key_list" if len(listed_keys) >= 3 else "explicit_same_name_key_equality"
+    elif listed_keys:
+        key_pair = listed_keys if len(listed_keys) == 2 else [listed_keys[0], listed_keys[0]]
+        binding_source = "public_key_phrase"
+    if not key_pair and not public_left_keys:
         same_key = re.search(
             r"\b(?:join|merge|match(?:ing)?)\b[^.\n]{0,220}\b(?:by|on|through)\s+(?:the\s+)?"
             r"([A-Za-z_][A-Za-z0-9_.]*)\s+(?:columns?|fields?)\b",
             text,
             re.IGNORECASE,
         )
-        if same_key:
+        if same_key and not _is_generic_join_key(same_key.group(1)):
             key_pair = [same_key.group(1), same_key.group(1)]
+            binding_source = "public_single_key_phrase"
+    vague_key_discovery = bool(
+        re.search(
+            r"\b(?:identify|infer|find|discover)\b[^.\n]{0,100}\b(?:common|matching|shared|same\s+meaning)?\s*key\s+(?:columns?|fields?)\b",
+            text,
+            re.IGNORECASE,
+        )
+    )
     pre_join_group_keys: list[str] = []
     if re.search(r"\bgroup\b[^.\n]{0,180}\bseparately\b[^.\n]{0,180}\bmerge", text, re.IGNORECASE):
         group_match = re.search(
@@ -281,22 +415,42 @@ def _join_parameters(text: str, mentioned: list[str]) -> dict[str, Any]:
         )
         if group_match:
             pre_join_group_keys = [group_match.group(1)]
-    return {
+    result = {
         "row_retention": row_retention,
         "public_key_pair": key_pair,
-        "key_mode": "composite_or_paired_requires_profile_binding" if len(key_pair) == 2 and key_pair[0] != key_pair[1] else "same_name_single_key" if key_pair else "unresolved",
+        "key_mode": key_mode
+        if key_mode != "unresolved"
+        else "composite_or_paired_requires_profile_binding"
+        if len(key_pair) == 2 and key_pair[0] != key_pair[1]
+        else "same_name_single_key"
+        if key_pair
+        else "unresolved",
+        "key_binding_source": binding_source,
         "candidate_key_columns": mentioned,
         "retain_all_columns": bool(re.search(r"retain(?:ing)?\s+all\s+columns", text, re.IGNORECASE)),
-        "semantic_key_discovery_required": semantic_entity_resolution,
+        "semantic_key_discovery_required": semantic_entity_resolution or vague_key_discovery,
         "entity_resolution_mode": "integrated_union" if integrated_entity_union else "matched_entities" if semantic_entity_resolution else "none",
         "pre_join_group_keys": pre_join_group_keys,
     }
+    if public_left_keys and public_right_keys:
+        result["public_left_keys"] = public_left_keys
+        result["public_right_keys"] = public_right_keys
+    return result
 
 
 def _resolve_join_key_mode(join: dict[str, Any], data_profile: dict[str, Any] | None) -> dict[str, Any]:
     if not join:
         return join
+    public_left = [str(item) for item in join.get("public_left_keys") or [] if str(item)]
+    public_right = [str(item) for item in join.get("public_right_keys") or [] if str(item)]
+    if public_left and len(public_left) == len(public_right):
+        return join
     keys = [str(item) for item in join.get("public_key_pair") or [] if str(item)]
+    if len(keys) > 2:
+        join["key_mode"] = "composite_same_name"
+        join["public_left_keys"] = keys
+        join["public_right_keys"] = keys
+        return join
     if len(keys) != 2:
         return join
     if keys[0].casefold() == keys[1].casefold():
