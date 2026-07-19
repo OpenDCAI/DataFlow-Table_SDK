@@ -16,8 +16,23 @@ from typing import Any
 
 from processing_sdk_cc.internal.config import ProcessingClaudeSDKConfig
 from processing_sdk_cc.internal.entry import ProcessingClaudeSDKEntry, ProcessingTask
-from processing_sdk_cc.internal.bench.observe_run_diagnostics import observe_runs
 from processing_sdk_cc.internal.runtime.memory_snapshot import build_memory_snapshot
+
+try:
+    from processing_sdk_cc.internal.bench.observe_run_diagnostics import observe_runs
+except ModuleNotFoundError as exc:
+    if exc.name != "processing_sdk_cc.internal.bench.observe_run_diagnostics":
+        raise
+
+    def observe_runs(*, root: Path, output_dir: Path) -> dict[str, Any]:
+        return {
+            "output_dir": str(output_dir),
+            "summary": {
+                "status": "unavailable",
+                "reason": "observe_run_diagnostics module is not installed in this worktree",
+                "root": str(root),
+            },
+        }
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -40,6 +55,7 @@ DEFAULT_SHEET_ROOT = first_existing_path(
     ROOT / "data" / "SpreadsheetBench_verified_400_public",
     ROOT.parent / "Dataflow-Table" / "data" / "SpreadsheetBench_verified_400_public",
 )
+DEFAULT_SHEET_V2_PUBLIC_ROOT = ROOT / "data" / "SpreadsheetBench_v2_public_tasks"
 # External benchmark datasets — pre-converted to standard task format
 DEFAULT_SHEETRM_ROOT = first_existing_path(
     ROOT.parent / "Dataflow-Table" / "data" / "SheetRM_180",
@@ -301,6 +317,16 @@ def score_spreadsheet(
     return report
 
 
+def score_spreadsheet_v2(task_id: str, output_files: list[str], *, source_root: Path) -> dict[str, Any]:
+    from processing_sdk_cc.internal.bench.spreadsheetbench_v2_offline_scorer import SpreadsheetBenchV2OfflineScorer
+
+    return SpreadsheetBenchV2OfflineScorer(source_root=source_root, enabled=True).score(
+        task_id,
+        output_files,
+        finalized=True,
+    )
+
+
 def run_one(
     *,
     dataset: str,
@@ -310,6 +336,7 @@ def run_one(
     config: ProcessingClaudeSDKConfig,
     spreadsheetbench_data_root: Path,
     spreadsheetbench_eval_path: Path,
+    spreadsheetbench_v2_source_root: Path | None,
     excel_recalc: bool,
     sdk_semaphore: threading.Semaphore | None = None,
     run_dir_override: Path | None = None,
@@ -322,7 +349,7 @@ def run_one(
         task_objective=str(public_task.get("task_objective") or ""),
         input_paths=raw_inputs(task_dir),
         output_dir=run_dir,
-        score_rule=str(load_task_meta(task_dir).get("score_rule") or ""),
+        score_rule="" if dataset == "spreadsheetbench_v2" else str(load_task_meta(task_dir).get("score_rule") or ""),
     )
     started = time.time()
     if sdk_semaphore is None:
@@ -344,6 +371,10 @@ def run_one(
                 spreadsheetbench_eval_path=spreadsheetbench_eval_path,
                 excel_recalc=excel_recalc,
             )
+        if dataset == "spreadsheetbench_v2":
+            if spreadsheetbench_v2_source_root is None:
+                raise ValueError("SpreadsheetBench v2 source root is required for post-run offline scoring")
+            return score_spreadsheet_v2(task_id, files, source_root=spreadsheetbench_v2_source_root)
         from processing_sdk_cc.internal.bench.external_offline_scorer import score_external_task
 
         return score_external_task(dataset, task_dir, files)
@@ -545,7 +576,7 @@ def build_parser() -> argparse.ArgumentParser:
         "off",
     }
     parser = argparse.ArgumentParser(description="Run a small benchmark smoke through the cleaned processing_sdk_cc.internal route.")
-    parser.add_argument("--dataset", choices=["ritbench", "spreadsheetbench", "sheetrm", "finch", "dacomp", "mmtu_codegen"], required=True)
+    parser.add_argument("--dataset", choices=["ritbench", "spreadsheetbench", "spreadsheetbench_v2", "sheetrm", "finch", "dacomp", "mmtu_codegen"], required=True)
     parser.add_argument("--dataset-root", default="")
     parser.add_argument("--tasks", nargs="*", default=[])
     parser.add_argument("--limit", type=int, default=0)
@@ -696,6 +727,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--spreadsheetbench-eval-path",
         default=str(DEFAULT_SB_BENCH_ROOT / "SpreadsheetBench-main" / "evaluation" / "evaluation.py"),
     )
+    parser.add_argument(
+        "--spreadsheetbench-v2-source-root",
+        default="",
+        help=(
+            "Official SpreadsheetBench v2 root used only by the post-run offline scorer. "
+            "It is never copied into a task, prompt, repair context, or runtime workspace."
+        ),
+    )
     parser.add_argument("--no-excel-recalc", action="store_true")
     return parser
 
@@ -705,12 +744,15 @@ def main() -> None:
     _dataset_root_map = {
         "ritbench": DEFAULT_RIT_ROOT,
         "spreadsheetbench": DEFAULT_SHEET_ROOT,
+        "spreadsheetbench_v2": DEFAULT_SHEET_V2_PUBLIC_ROOT,
         "sheetrm": DEFAULT_SHEETRM_ROOT,
         "finch": DEFAULT_FINCH_ROOT,
         "dacomp": DEFAULT_DACOMP_ROOT,
         "mmtu_codegen": DEFAULT_MMTUCODEGEN_ROOT,
     }
     dataset_root = resolve_path(args.dataset_root) if args.dataset_root else _dataset_root_map.get(args.dataset, DEFAULT_RIT_ROOT)
+    if args.dataset == "spreadsheetbench_v2" and not args.spreadsheetbench_v2_source_root:
+        raise SystemExit("--spreadsheetbench-v2-source-root is required for dataset=spreadsheetbench_v2")
     task_ids = list(args.tasks) if args.tasks else list_tasks(dataset_root, args.dataset, limit=args.limit)
     out_root = Path(args.output_root)
     os.environ["DF_PROCESSING_SDK_PROVIDER_TIMEOUT_SEC"] = str(max(0, int(args.provider_timeout_sec)))
@@ -847,6 +889,11 @@ def main() -> None:
                     config=config,
                     spreadsheetbench_data_root=Path(args.spreadsheetbench_data_root),
                     spreadsheetbench_eval_path=Path(args.spreadsheetbench_eval_path),
+                    spreadsheetbench_v2_source_root=(
+                        resolve_path(args.spreadsheetbench_v2_source_root)
+                        if args.spreadsheetbench_v2_source_root
+                        else None
+                    ),
                     excel_recalc=not args.no_excel_recalc,
                     sdk_semaphore=sdk_semaphore,
                     run_dir_override=attempt_dir,
