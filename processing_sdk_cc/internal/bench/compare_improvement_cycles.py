@@ -79,7 +79,12 @@ def offline_exact_status(row: dict[str, Any]) -> str:
         return "unscored"
     if not _is_gold_exact_scorer(row):
         return "unscored"
-    return "correct" if bool(row.get("offline_success") or row.get("benchmark_report", {}).get("success")) else "wrong"
+    offline_success = row.get("offline_success")
+    if isinstance(offline_success, bool):
+        return "correct" if offline_success else "wrong"
+    report = row.get("benchmark_report")
+    report_success = report.get("success") if isinstance(report, dict) else False
+    return "correct" if bool(report_success) else "wrong"
 
 
 def runtime_accept_status(row: dict[str, Any]) -> str:
