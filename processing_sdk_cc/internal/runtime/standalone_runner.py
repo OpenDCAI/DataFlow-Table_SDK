@@ -875,6 +875,9 @@ def _public_feedback_from_reports(
                     "code": issue.get("code") or "HYGIENE_BLOCKING_ISSUE",
                     "message": issue.get("message") or "",
                     "source": "code_hygiene",
+                    "repair_scope": issue.get("repair_scope") or _repair_scope_for_hygiene_issue(issue),
+                    "recommendation": issue.get("recommendation") or "",
+                    "evidence": issue.get("evidence") or "",
                     "issue": issue,
                 }
             )
@@ -888,6 +891,8 @@ def _public_feedback_from_reports(
                     "code": issue.get("code") or "PRE_EXECUTION_SCRIPT_GUARD",
                     "message": issue.get("message") or "",
                     "source": "pre_execution_script_guard",
+                    "repair_scope": issue.get("repair_scope") or "",
+                    "recommendation": issue.get("recommendation") or "",
                     "issue": issue,
                 }
             )
@@ -901,6 +906,8 @@ def _public_feedback_from_reports(
                     "code": issue.get("code") or "PRE_FINAL_LESSON_GUARD",
                     "message": issue.get("message") or "",
                     "source": "pre_final_lesson_guard",
+                    "repair_scope": issue.get("repair_scope") or "",
+                    "recommendation": issue.get("recommendation") or "",
                     "issue": issue,
                 }
             )
@@ -918,6 +925,19 @@ def _public_feedback_from_reports(
                 }
             )
     return {"failure_codes": failure_codes}
+
+
+def _repair_scope_for_hygiene_issue(issue: dict[str, Any]) -> str:
+    return {
+        "unrequested_statistic_integer_narrowing": "numeric_dtype_preservation",
+        "concat_readds_existing_columns": "concat_column_lifecycle",
+        "concat_without_unique_columns_guard": "concat_column_lifecycle",
+        "split_expand_second_column_without_padding": "split_width_alignment",
+        "groupby_count_drops_later_sort_columns": "aggregate_output_projection",
+        "multi_metric_groupby_pivot_drops_non_pivot_metrics": "pivot_output_projection",
+        "missing_stable_sort_for_preserved_prior_sort": "sort_lifecycle",
+        "leading_stable_sort_before_preserved_prior_sort": "sort_lifecycle",
+    }.get(str(issue.get("code") or ""), "")
 
 
 def _semantic_failure_feedback(semantic_risk_report: dict[str, Any]) -> dict[str, Any]:
@@ -1008,6 +1028,9 @@ def _repair_target_from_attempt(attempt: AttemptResult, public_feedback: dict[st
             "pivot_drops_named_aggregate_metrics": "pivot_block",
             "count_pivot_sparse_missing_values": "pivot_block",
             "count_pivot_blanket_zero_fill_after_left_merge": "pivot_block",
+            "pivot_public_row_index_mismatch": "pivot_output_projection",
+            "pivot_row_dimension_dropped_from_projection": "pivot_output_projection",
+            "operation_plan_output_projection_violates_public_schema": "aggregate_pivot_output_projection",
             # --- Join ---
             "public_single_key_merge_uses_extra_keys": "join_key_binding",
             "public_single_key_merge_reintroduced_extra_key_filter": "join_key_binding",
@@ -1029,9 +1052,13 @@ def _repair_target_from_attempt(attempt: AttemptResult, public_feedback: dict[st
             "conditional_count_without_prefilter": "conditional_logic",
             "outlier_replacement_stat_includes_anomalies": "numeric_formula_block",
             "nonpositive_anomaly_mean_includes_anomalies": "numeric_formula_block",
+            "unrequested_statistic_integer_narrowing": "numeric_dtype_preservation",
             # --- Sort ---
             "unrequested_stable_sort_kind": "sort_order",
             "unrequested_groupby_sort_false_for_public_pivot_summary": "sort_order",
+            "prior_sort_preservation_uses_unstable_sort": "sort_lifecycle",
+            "horizontal_concat_duplicate_column_lifecycle": "concat_column_lifecycle",
+            "split_expand_width_not_guarded": "split_width_alignment",
             # --- Other semantic ---
             "model_declared_contract_ambiguity": "general_correctness",
             "groupby_grain_mismatch": "groupby_pivot_grain",

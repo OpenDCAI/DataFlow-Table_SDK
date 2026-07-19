@@ -1716,6 +1716,7 @@ def review_generated_script(
     issues.extend(_detect_cross_dataframe_groupby_transform_assignment(code))
     issues.extend(_detect_dataframe_split_result_unpacked_as_series(code))
     issues.extend(_detect_split_expand_second_column_without_padding(code, task_objective))
+    issues.extend(_detect_unrequested_statistic_integer_narrowing(code, task_objective))
     issues.extend(_detect_last_first_name_split_order_reversed(code, task_objective))
     issues.extend(_detect_split_identifier_numeric_cast_before_sort(code, task_objective))
     issues.extend(_detect_vector_transform_scalar_apply_rounding(code, task_objective))
