@@ -1077,6 +1077,12 @@ def _compact_workspace_manifest(value: Any) -> list[dict[str, Any]]:
                 "local_name": item.get("local_name") or Path(str(item.get("workspace_path") or "")).name,
                 "suffix": item.get("suffix") or Path(str(item.get("local_name") or "")).suffix,
                 "sha256_prefix": str(item.get("sha256") or "")[:16],
+                **(
+                    {"sheet_role_policy": item.get("sheet_role_policy")}
+                    if isinstance(item.get("sheet_role_policy"), dict)
+                    and item.get("sheet_role_policy", {}).get("applied")
+                    else {}
+                ),
             }
         )
     return items
@@ -1187,6 +1193,7 @@ def _compact_workbook_profile(profile: dict[str, Any]) -> dict[str, Any]:
         "preservation_contract": profile.get("preservation_contract") or [],
         "profile_policy": profile.get("profile_policy") or {},
         "profile_budget": profile.get("profile_budget") or {},
+        "sheet_role_policy": profile.get("sheet_role_policy") or {},
     }
 
 

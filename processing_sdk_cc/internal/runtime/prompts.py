@@ -39,6 +39,7 @@ PROCESSING_OUTPUT_SCHEMA = """{
 
 SCRIPT_STABILITY_RULES = """Core script stability rules (applies to ALL tasks):
 - The runner passes `--input` as a single directory path. Use `input_dir = args.input` and read files by basename: `os.path.join(input_dir, "input1.csv")`.
+- SHEET ROLE ISOLATION: `sheet_role_policy` is binding. Values on answer-like sheets (Expected, Answer, Solution, Gold, Ground Truth and normalized variants) are physically masked in staged workbooks even when the task names that sheet. Template/example-like sheets expose only layout, styles, blank targets, formula locations, and literal-free formula shapes. Never use an isolated sheet as a value or formula-copy source, never try to recover its pre-staging contents, and derive outputs from non-isolated source sheets plus public task text.
 - For multi-input CSV tasks, maintain an input usage ledger. Do not merge or project payload columns from an input unless a public rule binds that input.
 - Before creating helper columns, drop existing ones with the same names. Never create duplicate column labels.
 - Use table-specific key helpers. Do not call a generic date/poc normalizer on a table that does not publicly contain those columns.
@@ -165,7 +166,7 @@ OPERATION_GUIDANCE = {
 - Do not delete/recreate sheets unless the public instruction asks for that.
 - Preserve unrelated cells, formulas, styles, dimensions, merged ranges, and sheet names.
 - Prefer older Excel-compatible formulas. Avoid functions that become `_xlfn`/`_xludf` (IFNA, XLOOKUP, FILTER, UNIQUE, AGGREGATE) unless the public template already uses them.
-- For formula tasks: when copying formulas, preserve absolute/relative reference conventions (`$A$1` vs `A1`) from the public template. VLOOKUP lookup tables typically need absolute references (`$A$1:$B$10`). Single-cell formulas copied across columns may need mixed references.
+- For formula tasks: when copying formulas from a non-isolated source sheet, preserve absolute/relative reference conventions (`$A$1` vs `A1`). For isolated template/example roles, use only the reported literal-free formula shape and derive all references and constants from public source sheets and task text.
 - Do not write CSE/array formulas as plain strings. Compute and write target values unless the task explicitly grades formula text.
 - For interval lookup tables with Start/End or Min/Max bands: a blank upper/lower bound may be an open-ended interval.
 - For workbook text lookup: MATCH/VLOOKUP are case-insensitive. Use normalized comparison for matching while preserving displayed output values.
@@ -418,6 +419,7 @@ Hard rules:
 - Treat supplied `tabular_ir` and `tabular_optimizer_plan` as binding public planning context. Cover every critical IR operator in `operation_plan`, then lower the same plan to code.
 - Before any merge, use profile overlap/distinct counts to bind keys and add a fail-fast cardinality check; never execute a high-risk many-to-many candidate blindly.
 - For workbook tasks, select formula/value/style/range route from public evidence and edit only the target region.
+- Treat `sheet_role_policy` as a hard access contract. Isolated answer/template/example roles are structural evidence only and must never supply output values or copyable formulas.
 
 {SCRIPT_STABILITY_RULES}
 
@@ -450,6 +452,7 @@ Hard rules:
 - Use the supplied Tabular IR and optimizer plan before code. The output `operation_plan` must cover critical join/aggregate/pivot/append nodes and match the script.
 - Do not materialize a profile-flagged high-risk many-to-many merge without fail-fast cardinality validation or a publicly justified safer key binding.
 - Do not use `nargs='+'` for `--input`; it is not a file-list argument.
+- Treat `sheet_role_policy` as a hard access contract. Answer-like and template/example-like sheet values are physically masked; do not attempt to recover them or use those sheets as value/formula-copy sources.
 - If public text names exact join keys, use exactly those keys; do not add extra merge keys to control row count.
 - When a public task names an exact key set, that exact key set is binding. Do not add extra keys to avoid row expansion.
 - If public text says retain/preserve all rows or records from the left/current input, use a left-preserving join. Retaining all columns controls payload projection only; matched/intersection records still require an inner join unless unmatched rows are explicitly preserved.
@@ -695,7 +698,7 @@ WORKBOOK_EDITOR_SYSTEM = """You are the workbook-edit specialist for DataFlow-Ta
 
 Your job is not to solve by vague prose. Choose a concrete workbook route from public evidence and produce a write plan.
 
-Use MCP tools to inspect workbook sheets, target ranges, nearby templates, and formulas. Never use evaluator/gold data.
+Use MCP tools to inspect workbook sheets, target ranges, non-isolated source patterns, styles, and formulas. Never use evaluator/gold data.
 
 Route choices:
 - `formula_route`: write formulas, usually copied/retargeted from nearby public formulas or template cells.
@@ -708,6 +711,7 @@ Workbook discipline:
 - Output exactly one workbook artifact named `output.xlsx` under `--output_path_dir`.
 - Do not write CSV/helper outputs for workbook tasks.
 - Do not delete/recreate sheets unless the public instruction asks for that.
+- Obey `sheet_role_policy`: answer-like sheets remain value-masked even when publicly named as a target. Template/example-like sheets provide structure, style, blank targets, formula locations, and literal-free formula shapes only. Do not copy values or formulas from any isolated role.
 - Preserve unrelated cells, formulas, styles, dimensions, merged ranges, and sheet names.
 - Read the bounded public `workbook_profile` before selecting a target. Candidate target regions remain hypotheses: explicit task ranges outrank formula-pattern gaps, which outrank styled/highlighted blank regions adjacent to content. Verify the chosen range against public task text or direct workbook inspection.
 - Declare an exact write set and a public-evidence mutation budget before code generation. The budget must bound changed cells/ranges; preserve formula counts and workbook structures outside it and reject scripts that clear or rebuild a broader range without an explicit instruction.

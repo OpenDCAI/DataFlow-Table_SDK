@@ -398,6 +398,8 @@ def build_public_profile(
             profile = profile_workbook(path, task_objective=task_objective)
             profile["input_index"] = int(item.get("input_index") or index)
             profile["input_name"] = f"input{profile['input_index']}"
+            if isinstance(item.get("sheet_role_policy"), dict):
+                profile["sheet_role_policy"] = item["sheet_role_policy"]
             profiles.append(profile)
             continue
         if suffix != ".csv":

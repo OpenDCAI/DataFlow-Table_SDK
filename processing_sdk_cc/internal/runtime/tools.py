@@ -9,6 +9,8 @@ from openpyxl import load_workbook
 
 from claude_agent_sdk import create_sdk_mcp_server, tool
 
+from .workbook_sheet_roles import SheetRole, classify_sheet_role, formula_shape
+
 
 def _resolve_workspace_path(path: str, workspace_root: str | Path) -> Path | None:
     """Resolve public workspace paths, including SDK-style /workspace aliases."""
@@ -36,8 +38,81 @@ def _resolve_workspace_path(path: str, workspace_root: str | Path) -> Path | Non
     return candidate
 
 
+def safe_workbook_sheet_preview(
+    file_path: str | Path,
+    sheet_name: str,
+    *,
+    rows: int = 8,
+    cols: int = 12,
+    sheet_role: SheetRole | None = None,
+) -> dict[str, Any]:
+    """Return values for source sheets and structural cells for isolated roles."""
+
+    workbook = load_workbook(Path(file_path), data_only=False, keep_links=False)
+    if sheet_name not in workbook.sheetnames:
+        raise KeyError(sheet_name)
+    worksheet = workbook[sheet_name]
+    role = sheet_role or classify_sheet_role(sheet_name)
+    bounded_rows = max(1, min(int(rows), 20))
+    bounded_cols = max(1, min(int(cols), 30))
+    preview: list[list[Any]] = []
+    for row in worksheet.iter_rows(
+        min_row=1,
+        max_row=bounded_rows,
+        min_col=1,
+        max_col=bounded_cols,
+    ):
+        values: list[Any] = []
+        for cell in row:
+            value = cell.value
+            if role.values_accessible:
+                values.append(None if value is None else str(value))
+            elif value is None:
+                values.append(None)
+            elif cell.data_type == "f" or (isinstance(value, str) and value.startswith("=")):
+                values.append({"kind": "formula", "shape": formula_shape(str(value))})
+            else:
+                values.append({"kind": "value_masked"})
+        preview.append(values)
+    return {
+        "sheet": sheet_name,
+        "sheet_role": role.role,
+        "values_accessible": role.values_accessible,
+        "max_row": int(worksheet.max_row or 0),
+        "max_column": int(worksheet.max_column or 0),
+        "preview": preview,
+    }
+
+
+def _load_sheet_role_overrides(workspace_root: str | Path) -> dict[tuple[str, str], SheetRole]:
+    report_path = Path(workspace_root).resolve().parent / "sheet_role_isolation_report.json"
+    try:
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    overrides: dict[tuple[str, str], SheetRole] = {}
+    for input_report in report.get("inputs") or []:
+        if not isinstance(input_report, dict):
+            continue
+        local_name = str(input_report.get("local_name") or "").casefold()
+        for item in input_report.get("sheets") or []:
+            if not isinstance(item, dict) or not local_name:
+                continue
+            sheet_name = str(item.get("sheet") or "")
+            if not sheet_name:
+                continue
+            overrides[(local_name, sheet_name.casefold())] = SheetRole(
+                str(item.get("role") or "source"),
+                str(item.get("normalized_name") or ""),
+                bool(item.get("values_accessible")),
+                str(item.get("role_basis") or "staged_sheet_role_report"),
+            )
+    return overrides
+
+
 def build_processing_mcp_server(workspace_root: str | Path):
     root = Path(workspace_root).resolve()
+    sheet_role_overrides = _load_sheet_role_overrides(root)
 
     def _ok(payload: Any) -> dict[str, Any]:
         text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False, default=str)
@@ -52,6 +127,12 @@ def build_processing_mcp_server(workspace_root: str | Path):
             return None
         return candidate if candidate.exists() else None
 
+    def _sheet_role(file_path: Path, sheet_name: str) -> SheetRole:
+        return sheet_role_overrides.get(
+            (file_path.name.casefold(), sheet_name.casefold()),
+            classify_sheet_role(sheet_name),
+        )
+
     def _load_table(path: str, sheet: str | None = None) -> pd.DataFrame | None:
         file_path = _safe_path(path)
         if file_path is None:
@@ -62,7 +143,13 @@ def build_processing_mcp_server(workspace_root: str | Path):
                 return pd.read_csv(file_path)
             if suffix == ".tsv":
                 return pd.read_csv(file_path, sep="\t")
-            if suffix in {".xlsx", ".xls"}:
+            if suffix in {".xlsx", ".xlsm", ".xltx", ".xltm"}:
+                workbook = load_workbook(file_path, data_only=False, read_only=True, keep_links=False)
+                selected_sheet = sheet or workbook.sheetnames[0]
+                if _sheet_role(file_path, selected_sheet).is_isolated:
+                    return pd.DataFrame()
+                return pd.read_excel(file_path, sheet_name=sheet or 0)
+            if suffix == ".xls":
                 return pd.read_excel(file_path, sheet_name=sheet or 0)
             if suffix == ".json":
                 return pd.read_json(file_path)
@@ -243,9 +330,12 @@ def build_processing_mcp_server(workspace_root: str | Path):
         workbook = load_workbook(file_path, data_only=False)
         sheets = []
         for worksheet in workbook.worksheets:
+            role = _sheet_role(file_path, worksheet.title)
             sheets.append(
                 {
                     "sheet": worksheet.title,
+                    "sheet_role": role.role,
+                    "values_accessible": role.values_accessible,
                     "max_row": int(worksheet.max_row or 0),
                     "max_column": int(worksheet.max_column or 0),
                 }
@@ -262,22 +352,19 @@ def build_processing_mcp_server(workspace_root: str | Path):
         if file_path is None:
             return _err(f"missing workbook input: {args.get('path')}")
         sheet_name = str(args.get("sheet") or "")
-        workbook = load_workbook(file_path, data_only=False)
+        workbook = load_workbook(file_path, data_only=False, keep_links=False)
         if sheet_name not in workbook.sheetnames:
             return _err(f"missing sheet: {sheet_name}")
-        worksheet = workbook[sheet_name]
         rows = max(1, min(int(args.get("rows") or 8), 20))
         cols = max(1, min(int(args.get("cols") or 12), 30))
-        preview = []
-        for row in worksheet.iter_rows(min_row=1, max_row=rows, min_col=1, max_col=cols, values_only=True):
-            preview.append([None if value is None else str(value) for value in row])
         return _ok(
-            {
-                "sheet": sheet_name,
-                "max_row": int(worksheet.max_row or 0),
-                "max_column": int(worksheet.max_column or 0),
-                "preview": preview,
-            }
+            safe_workbook_sheet_preview(
+                file_path,
+                sheet_name,
+                rows=rows,
+                cols=cols,
+                sheet_role=_sheet_role(file_path, sheet_name),
+            )
         )
 
     @tool(
@@ -295,14 +382,38 @@ def build_processing_mcp_server(workspace_root: str | Path):
         if sheet_name not in workbook.sheetnames:
             return _err(f"missing sheet: {sheet_name}")
         worksheet = workbook[sheet_name]
+        role = _sheet_role(file_path, sheet_name)
         formulas = []
         for row in worksheet.iter_rows():
             for cell in row:
                 if isinstance(cell.value, str) and cell.value.startswith("="):
-                    formulas.append({"cell": cell.coordinate, "formula": cell.value})
+                    formulas.append(
+                        {
+                            "cell": cell.coordinate,
+                            **(
+                                {"formula": cell.value}
+                                if role.values_accessible
+                                else {"formula_shape": formula_shape(cell.value), "value_masked": True}
+                            ),
+                        }
+                    )
                     if len(formulas) >= limit:
-                        return _ok({"sheet": sheet_name, "formula_cells": formulas})
-        return _ok({"sheet": sheet_name, "formula_cells": formulas})
+                        return _ok(
+                            {
+                                "sheet": sheet_name,
+                                "sheet_role": role.role,
+                                "values_accessible": role.values_accessible,
+                                "formula_cells": formulas,
+                            }
+                        )
+        return _ok(
+            {
+                "sheet": sheet_name,
+                "sheet_role": role.role,
+                "values_accessible": role.values_accessible,
+                "formula_cells": formulas,
+            }
+        )
 
     return create_sdk_mcp_server(
         name="table_processing",

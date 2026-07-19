@@ -86,7 +86,7 @@ CORE_INTERNALIZED_PRINCIPLES: tuple[InternalizedPrinciple, ...] = (
         title="Workbook target binding",
         modality="xlsx",
         principle="Workbook tasks must bind target sheet/range/style/formula route from the real workbook state.",
-        prompt_hook="Inspect workbook sheets/ranges/templates and edit only the public target region.",
+        prompt_hook="Inspect workbook sheets/ranges and the sheet-role policy; use isolated templates for structure/style only and edit only the public target region.",
     ),
     InternalizedPrinciple(
         id="bounded_repair",

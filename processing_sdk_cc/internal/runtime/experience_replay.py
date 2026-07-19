@@ -1721,8 +1721,8 @@ def _csv_repair_bias(features: set[str]) -> list[str]:
 def _spreadsheet_lessons(features: set[str]) -> list[str]:
     lessons = [
         "First choose a workbook route from public evidence: formula route, value route, style route, range-copy route, or mixed route.",
-        "Inspect actual sheets, used ranges, formulas, merged cells, styles, and nearby template cells before editing.",
-        "If the public workbook contains an Expected/example/template sheet and the task mentions an example, inspect it as a public template for the target sheet/range before guessing transformations.",
+        "Inspect non-isolated source sheets, used ranges, formulas, merged cells, styles, and the sheet-role isolation report before editing.",
+        "Treat answer-like and template/example-like sheets as structural evidence only: use layout, styles, blank targets, formula locations, and literal-free formula shapes, never their values or formulas as a copy source.",
         "Preserve exact public workbook labels and headers from the target/template range, including pluralization, punctuation, casing, and spacing. Do not singularize or rewrite headers just because the prose uses a nearby phrase.",
         "If the instruction asks for a lookup, count, filter result, or extracted list but does not require formulas in the final cells, prefer writing computed values into the target range. Use formulas only when the instruction explicitly asks for formulas or the target template clearly requires formula cells.",
         "Write only the public target region; preserve workbook structure, sheet names, formulas, styles, and unrelated cells.",
@@ -1771,7 +1771,7 @@ def _spreadsheet_lessons(features: set[str]) -> list[str]:
 def _spreadsheet_checklist(features: set[str]) -> list[str]:
     checklist = [
         "Use openpyxl to inspect workbook metadata and target sheets before writing.",
-        "Check whether public Expected/example/template sheets define the intended target range shape and values.",
+        "Use the sheet-role report and public task text to bind target range shape; derive target values only from non-isolated source sheets.",
         "Choose value_route vs formula_route explicitly. If formulas are not required, assert target values are concrete cached values, not unsupported formula strings.",
         "After writing, assert target sheet exists and intended cells/ranges were changed.",
         "If target rows are appended and the first target column is sequential, assert the appended ordinal continues from the previous target row.",
