@@ -19,6 +19,19 @@ from .code_hygiene import review_generated_script
 from .config import SDKProcessingConfig
 from .csv_public_finalizer import finalize_public_csv_output
 from .candidate_selector import select_best_candidate, candidate_diversity_params
+from .public_candidate_selector import (
+    CandidateOrigin,
+    EvidenceClaim,
+    EvidenceConfidence,
+    EvidenceDimension,
+    EvidenceStatus,
+    PublicCandidate,
+    PublicExecutionEvidence,
+    PublicSelectionDecision,
+    PublicTaskEvidence,
+    SelectionStatus,
+    select_public_candidate,
+)
 from .execution_tracer import locate_failure_block, analyze_script_structure
 from .experience_replay import build_experience_replay, summarize_experience_replay
 from .models import SDKProcessingPayload
@@ -60,6 +73,8 @@ class AttemptResult:
     artifact_hashes: dict[str, str] = field(default_factory=dict)
     next_repair_context_preview: dict[str, Any] = field(default_factory=dict)
     accepted_for_runtime: bool = False
+    candidate_origin: str = ""
+    candidate_output_dir: str = ""
 
 
 @dataclass
@@ -81,6 +96,7 @@ class StandaloneRunResult:
     node_model_manifest: dict[str, Any] = field(default_factory=dict)
     incremental_execution_path: str = ""
     incremental_execution_used: bool = False
+    dual_candidate_selection: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -101,6 +117,7 @@ class StandaloneRunResult:
             "node_model_manifest": self.node_model_manifest,
             "incremental_execution_path": self.incremental_execution_path,
             "incremental_execution_used": self.incremental_execution_used,
+            "dual_candidate_selection": self.dual_candidate_selection,
         }
 
 
@@ -540,6 +557,274 @@ def _sdk_config(config: ProcessingClaudeSDKConfig) -> SDKProcessingConfig:
         execution_timeout_sec=config.execution_timeout_sec,
         explicit_subagent_prepass=config.explicit_subagent_prepass,
     )
+
+
+def _dual_candidate_mode(value: str) -> str:
+    normalized = str(value or "off").strip().lower()
+    return normalized if normalized in {"off", "auto", "always"} else "off"
+
+
+def _plan_operations(tabular_ir: dict[str, Any]) -> tuple[str, ...]:
+    operations: list[str] = []
+    for node in tabular_ir.get("nodes") or []:
+        if not isinstance(node, dict):
+            continue
+        values = [node.get("primary_operation"), *(node.get("operations") or [])]
+        for value in values:
+            operation = str(value or "").strip().lower()
+            if operation and operation not in operations:
+                operations.append(operation)
+    return tuple(operations)
+
+
+def _has_incremental_repair(incremental_report: dict[str, Any]) -> bool:
+    for step in incremental_report.get("steps") or []:
+        if isinstance(step, dict) and len(step.get("attempts") or []) > 1:
+            return True
+    return False
+
+
+def _has_unknown_critical_evidence(value: Any) -> bool:
+    critical = {"rowset", "cardinality", "aggregation", "lineage", "workbook_preservation"}
+    if isinstance(value, dict):
+        dimension = str(value.get("dimension") or value.get("kind") or "").strip().lower()
+        status = str(value.get("status") or value.get("evidence_status") or "").strip().lower()
+        if dimension in critical and status == "unknown":
+            return True
+        return any(_has_unknown_critical_evidence(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_has_unknown_critical_evidence(item) for item in value)
+    return False
+
+
+def _dual_candidate_trigger(
+    *,
+    mode: str,
+    tabular_ir: dict[str, Any],
+    optimizer_plan: dict[str, Any],
+    incremental_report: dict[str, Any],
+) -> tuple[bool, list[str]]:
+    normalized_mode = _dual_candidate_mode(mode)
+    if normalized_mode == "off":
+        return False, []
+    if normalized_mode == "always":
+        return True, ["mode_always"]
+
+    reasons: list[str] = []
+    nodes = [node for node in tabular_ir.get("nodes") or [] if isinstance(node, dict)]
+    operations = set(_plan_operations(tabular_ir))
+    for node in nodes:
+        operation = str(node.get("primary_operation") or "").lower()
+        cardinality = str(node.get("cardinality_expectation") or "").lower()
+        if operation in {"join", "merge"} and cardinality in {"", "unknown", "many_to_many", "expands"}:
+            reasons.append("join_cardinality")
+        if len(node.get("dependencies") or []) > 1:
+            reasons.append("branch_reconvergence")
+    if {"aggregate", "pivot"}.issubset(operations):
+        reasons.append("aggregate_and_pivot")
+    for node in optimizer_plan.get("logical_plan") or []:
+        if not isinstance(node, dict):
+            continue
+        status = str(node.get("status") or "").lower()
+        risk = node.get("risk") if isinstance(node.get("risk"), dict) else {}
+        if status in {"unresolved", "unknown", "needs_public_key_evidence", "needs_public_entity_key_evidence"}:
+            reasons.append("plan_unresolved")
+        if str(risk.get("level") or "").lower() == "unknown":
+            reasons.append("plan_unresolved")
+    if _has_incremental_repair(incremental_report):
+        reasons.append("incremental_repair")
+    if _has_unknown_critical_evidence(incremental_report):
+        reasons.append("critical_evidence_unknown")
+    return bool(reasons), _dedupe(reasons)
+
+
+def _public_task_evidence(
+    *,
+    manifest: list[dict[str, Any]],
+    task_objective: str,
+    workbook_task_contract: dict[str, Any],
+    tabular_ir: dict[str, Any],
+    optimizer_plan: dict[str, Any],
+) -> PublicTaskEvidence:
+    operations = _plan_operations(tabular_ir)
+    lowered = str(task_objective or "").lower()
+    schema_plan = optimizer_plan.get("schema_plan") if isinstance(optimizer_plan.get("schema_plan"), dict) else {}
+    return PublicTaskEvidence(
+        modality=_infer_run_modality(manifest, task_objective),
+        operations=operations,
+        explicit_output_schema=bool(schema_plan) or "column" in lowered or "schema" in lowered,
+        explicit_rowset_contract=any(token in lowered for token in ("retain", "only", "rows", "records", "filter")),
+        explicit_cardinality_contract=any(item in operations for item in ("join", "merge")),
+        explicit_value_constraints=any(token in lowered for token in ("must", "replace", "map", "formula")),
+        explicit_ordering=any(token in lowered for token in ("sort", "order", "rank", "top")),
+        workbook_target_range=_has_public_workbook_target_range(workbook_task_contract),
+        preserve_workbook_outside_target=bool(workbook_task_contract),
+    )
+
+
+def _evidence_claim(
+    dimension: EvidenceDimension,
+    status: EvidenceStatus,
+    *,
+    source: str,
+    code: str = "",
+    confidence: EvidenceConfidence = EvidenceConfidence.MEDIUM,
+    blocking: bool = False,
+) -> EvidenceClaim:
+    return EvidenceClaim(
+        dimension=dimension,
+        status=status,
+        confidence=confidence,
+        source=source,
+        code=code,
+        blocking=blocking,
+    )
+
+
+def _attempt_output_fingerprint(attempt: AttemptResult) -> str:
+    hashes = sorted(str(value) for value in (attempt.artifact_hashes or {}).values() if str(value))
+    if not hashes:
+        return ""
+    return hashlib.sha256("|".join(hashes).encode("utf-8")).hexdigest()
+
+
+def _attempt_public_candidate(
+    *,
+    candidate_id: str,
+    origin: CandidateOrigin,
+    attempt: AttemptResult,
+    task_evidence: PublicTaskEvidence,
+    incremental_report: dict[str, Any] | None = None,
+) -> PublicCandidate:
+    execution_result = attempt.execution_result or {}
+    output_files = [Path(path) for path in execution_result.get("output_files") or []]
+    output_dir = Path(attempt.candidate_output_dir) if attempt.candidate_output_dir else None
+    output_present = bool(output_files)
+    output_within_directory = bool(
+        output_dir is None
+        or all(output_dir.resolve() in path.resolve().parents for path in output_files)
+    )
+    expected_workbook = task_evidence.modality == "workbook"
+    modality_matches = any(
+        path.suffix.lower() in {".xlsx", ".xlsm"} if expected_workbook else path.name == "gt.csv"
+        for path in output_files
+    )
+    claims: list[EvidenceClaim] = []
+    plan_valid = bool((attempt.plan_conformance_report or {}).get("valid", False))
+    claims.append(
+        _evidence_claim(
+            EvidenceDimension.PLAN_CONFORMANCE,
+            EvidenceStatus.PASS if plan_valid else EvidenceStatus.FAIL,
+            source="public_plan_conformance_report",
+            code="plan_conformance",
+            confidence=EvidenceConfidence.HIGH,
+            blocking=not plan_valid,
+        )
+    )
+    semantic_report = attempt.semantic_risk_report or {}
+    if "valid" in semantic_report:
+        semantic_status = EvidenceStatus.PASS if semantic_report.get("valid") else EvidenceStatus.FAIL
+        operation_dimensions = {
+            "join": (EvidenceDimension.ROWSET, EvidenceDimension.CARDINALITY, EvidenceDimension.LINEAGE),
+            "merge": (EvidenceDimension.ROWSET, EvidenceDimension.CARDINALITY, EvidenceDimension.LINEAGE),
+            "aggregate": (EvidenceDimension.ROWSET, EvidenceDimension.AGGREGATION),
+            "groupby": (EvidenceDimension.ROWSET, EvidenceDimension.AGGREGATION),
+            "pivot": (EvidenceDimension.ROWSET, EvidenceDimension.AGGREGATION),
+            "sort": (EvidenceDimension.ROWSET, EvidenceDimension.ORDERING),
+        }
+        dimensions = {EvidenceDimension.SCHEMA}
+        for operation in task_evidence.operations:
+            dimensions.update(operation_dimensions.get(operation, ()))
+        for dimension in dimensions:
+            claims.append(
+                _evidence_claim(
+                    dimension,
+                    semantic_status,
+                    source="public_semantic_risk_report",
+                    code="semantic_risk",
+                    blocking=semantic_status is EvidenceStatus.FAIL,
+                )
+            )
+    for report in attempt.finalizer_reports or []:
+        if not isinstance(report, dict):
+            continue
+        status = str(report.get("status") or "").lower()
+        if status not in {"passed", "pass", "fail", "failed", "error"}:
+            continue
+        claims.append(
+            _evidence_claim(
+                EvidenceDimension.SCHEMA,
+                EvidenceStatus.PASS if status in {"passed", "pass"} else EvidenceStatus.FAIL,
+                source="public_finalizer_report",
+                code="finalizer_contract",
+                blocking=status in {"fail", "failed", "error"},
+            )
+        )
+    workbook_report = attempt.workbook_evidence_report or {}
+    checks = [item for item in workbook_report.get("public_semantic_checks") or [] if isinstance(item, dict) and item.get("applies")]
+    if checks:
+        workbook_valid = all(item.get("valid") is True for item in checks)
+        claims.append(
+            _evidence_claim(
+                EvidenceDimension.WORKBOOK_PRESERVATION,
+                EvidenceStatus.PASS if workbook_valid else EvidenceStatus.FAIL,
+                source="public_workbook_evidence_report",
+                code="workbook_preservation",
+                blocking=not workbook_valid,
+            )
+        )
+    if origin is CandidateOrigin.INCREMENTAL and isinstance(incremental_report, dict) and incremental_report.get("success"):
+        steps = [item for item in incremental_report.get("steps") or [] if isinstance(item, dict)]
+        if steps and all(item.get("success") is True for item in steps):
+            claims.append(
+                _evidence_claim(
+                    EvidenceDimension.LINEAGE,
+                    EvidenceStatus.PASS,
+                    source="public_incremental_checkpoint_report",
+                    code="checkpoint_lineage",
+                )
+            )
+    return PublicCandidate(
+        candidate_id=candidate_id,
+        origin=origin,
+        execution=PublicExecutionEvidence(
+            execution_ok=execution_result.get("returncode") == 0,
+            output_present=output_present,
+            output_readable=all(path.is_file() and path.stat().st_size >= 0 for path in output_files),
+            output_within_directory=output_within_directory,
+            input_unchanged=True,
+            modality_matches=modality_matches,
+        ),
+        claims=tuple(claims),
+        output_fingerprint=_attempt_output_fingerprint(attempt),
+        plan_conformance_valid=plan_valid,
+        semantic_risk_valid=bool(semantic_report.get("valid", False)),
+        public_checks_valid=_public_semantic_checks_valid(workbook_report),
+    )
+
+
+def _public_selection_dict(decision: PublicSelectionDecision, *, reasons: list[str]) -> dict[str, Any]:
+    return {
+        "enabled": True,
+        "trigger_reasons": list(reasons),
+        "status": decision.status.value,
+        "selected_candidate_id": decision.selected_candidate_id,
+        "reason": decision.reason,
+        "identical_output": decision.identical_output,
+        "evaluations": [
+            {
+                "candidate_id": item.candidate_id,
+                "origin": item.origin.value,
+                "coverage": item.coverage,
+                "support_score": item.support_score,
+                "eligible": item.eligible,
+                "selectable": item.selectable,
+                "hard_rejections": list(item.hard_rejections),
+                "unresolved_dimensions": [dimension.value for dimension in item.unresolved_dimensions],
+            }
+            for item in decision.evaluations
+        ],
+    }
 
 
 def _write_json(path: Path, payload: Any) -> None:
@@ -1147,7 +1432,34 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
             mode=config.incremental_execution,
         )
 
+    dual_task_evidence = _public_task_evidence(
+        manifest=manifest,
+        task_objective=task.task_objective,
+        workbook_task_contract=task.workbook_task_contract,
+        tabular_ir=tabular_ir,
+        optimizer_plan=optimizer_plan,
+    )
+    dual_candidate_enabled = False
+    dual_candidate_reasons: list[str] = []
+    if incremental_result is not None and incremental_result.success:
+        dual_candidate_enabled, dual_candidate_reasons = _dual_candidate_trigger(
+            mode=sdk_cfg.dual_candidate_mode,
+            tabular_ir=tabular_ir,
+            optimizer_plan=optimizer_plan,
+            incremental_report=incremental_result.report,
+        )
+    dual_candidate_attempts: dict[str, AttemptResult] = {}
+    dual_candidate_selection: dict[str, Any] = {
+        "enabled": dual_candidate_enabled,
+        "trigger_reasons": list(dual_candidate_reasons),
+    }
+    dual_selected_attempt: int | None = None
+    dual_abstain_repair_used = False
+    dual_abstain_repair_in_flight = False
+
     max_attempts = config.repair_rounds + 1 + (1 if replay_match is not None else 0)
+    if dual_candidate_enabled:
+        max_attempts = max(max_attempts, 2)
     if config.script_replay_only:
         max_attempts = 1 if replay_match is not None else 1
     effective_max_attempts = max_attempts
@@ -1165,6 +1477,11 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
     consecutive_provider_timeouts = 0
     attempt_index = 0
     while attempt_index < effective_max_attempts:
+        dual_initial_origin = ""
+        if dual_candidate_enabled and attempt_index == 0:
+            dual_initial_origin = CandidateOrigin.INCREMENTAL.value
+        elif dual_candidate_enabled and attempt_index == 1:
+            dual_initial_origin = CandidateOrigin.MONOLITHIC.value
         use_replay = replay_match is not None and not replay_consumed
         replay_kind = ""
         if use_replay:
@@ -1234,7 +1551,7 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
             try:
                 # Phase E: Best-of-N candidate generation (default N=1, off)
                 bon = max(1, sdk_cfg.best_of_n)
-                if bon > 1 and not repair_context:
+                if bon > 1 and not repair_context and not dual_initial_origin:
                     # Only use Best-of-N for initial attempt, not repair
                     candidates_raw: list[tuple[SDKProcessingPayload, str, dict[str, Any]]] = []
                     for ci in range(bon):
@@ -1279,7 +1596,7 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
                         data_profiling=profile,
                         tabular_ir=tabular_ir,
                         optimizer_plan=optimizer_plan,
-                        repair_context=repair_context,
+                        repair_context=None if dual_initial_origin == CandidateOrigin.MONOLITHIC.value else repair_context,
                     )
             except Exception as exc:
                 prompt_budget_seed = json.dumps(
@@ -1315,7 +1632,10 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
                     parse_error=repr(exc),
                 )
         combined_artifacts.merge(sdk_artifacts)
-        attempt_dir = attempts_dir / f"attempt_{attempt_index + 1}"
+        if dual_initial_origin:
+            attempt_dir = run_dir / "candidates" / dual_initial_origin
+        else:
+            attempt_dir = attempts_dir / f"attempt_{attempt_index + 1}"
         output_dir = attempt_dir / "output"
         script_path = attempt_dir / "solution.py"
         attempt_dir.mkdir(parents=True, exist_ok=True)
@@ -1468,6 +1788,8 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
             plan_conformance_report=plan_conformance_report,
             artifact_hashes=_artifact_hashes(output_dir),
             accepted_for_runtime=accepted,
+            candidate_origin=dual_initial_origin,
+            candidate_output_dir=str(output_dir),
         )
         # Semantic quality: independent from runtime acceptance.
         # Even when gate is off and script ran, unresolved issues signal refinement needed.
@@ -1479,7 +1801,9 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         # Generate repair context for two cases:
         #   1. not accepted (standard: runtime or semantic gate rejection)
         #   2. accepted but semantic issues remain (gate-off refinement)
-        should_repair = not accepted or (accepted and not semantic_ok)
+        should_repair = (not dual_initial_origin and not dual_abstain_repair_in_flight) and (
+            not accepted or (accepted and not semantic_ok)
+        )
         if should_repair:
             repair_context = _repair_context_from_attempt(
                 attempt,
@@ -1490,6 +1814,8 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
             )
             attempt.next_repair_context_preview = _repair_context_public_preview(repair_context)
         attempts.append(attempt)
+        if dual_initial_origin:
+            dual_candidate_attempts[dual_initial_origin] = attempt
         _write_json(attempt_dir / "attempt.json", asdict(attempt))
         _write_json(attempt_dir / "model_operation_plan.json", payload.operation_plan)
         _write_json(
@@ -1505,6 +1831,62 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         # Phase A: persist script structure analysis alongside attempt
         if script_structure:
             _write_json(attempt_dir / "script_structure.json", script_structure)
+        if dual_candidate_enabled and dual_initial_origin == CandidateOrigin.INCREMENTAL.value:
+            attempt_index += 1
+            continue
+        if dual_candidate_enabled and dual_initial_origin == CandidateOrigin.MONOLITHIC.value:
+            incremental_attempt = dual_candidate_attempts[CandidateOrigin.INCREMENTAL.value]
+            monolithic_attempt = dual_candidate_attempts[CandidateOrigin.MONOLITHIC.value]
+            decision = select_public_candidate(
+                (
+                    _attempt_public_candidate(
+                        candidate_id=CandidateOrigin.INCREMENTAL.value,
+                        origin=CandidateOrigin.INCREMENTAL,
+                        attempt=incremental_attempt,
+                        task_evidence=dual_task_evidence,
+                        incremental_report=incremental_result.report if incremental_result is not None else None,
+                    ),
+                    _attempt_public_candidate(
+                        candidate_id=CandidateOrigin.MONOLITHIC.value,
+                        origin=CandidateOrigin.MONOLITHIC,
+                        attempt=monolithic_attempt,
+                        task_evidence=dual_task_evidence,
+                    ),
+                ),
+                dual_task_evidence,
+            )
+            dual_candidate_selection = _public_selection_dict(decision, reasons=dual_candidate_reasons)
+            _write_json(run_dir / "dual_candidate_selection.json", dual_candidate_selection)
+            if decision.status is SelectionStatus.SELECTED:
+                selected_attempt = dual_candidate_attempts[decision.selected_candidate_id]
+                dual_selected_attempt = selected_attempt.attempt_index
+                break
+            if sdk_cfg.dual_candidate_abstain_repair_seed and not dual_abstain_repair_used:
+                eligible = [item for item in decision.evaluations if item.eligible]
+                if eligible:
+                    seed = max(eligible, key=lambda item: (item.coverage, item.support_score, item.candidate_id))
+                    seed_attempt = dual_candidate_attempts[seed.candidate_id]
+                    repair_context = _repair_context_from_attempt(
+                        seed_attempt,
+                        task_objective=task.task_objective,
+                        workspace_manifest=manifest,
+                        workbook_task_contract=task.workbook_task_contract,
+                        data_profiling=profile,
+                    )
+                    dual_abstain_repair_used = True
+                    dual_abstain_repair_in_flight = True
+                    effective_max_attempts = max(effective_max_attempts, attempt_index + 2)
+                    attempt_index += 1
+                    continue
+            break
+        if dual_abstain_repair_in_flight:
+            if accepted and semantic_ok:
+                dual_selected_attempt = attempt.attempt_index
+                dual_candidate_selection["repair_seed_result"] = "accepted"
+            else:
+                dual_candidate_selection["repair_seed_result"] = "not_accepted"
+            _write_json(run_dir / "dual_candidate_selection.json", dual_candidate_selection)
+            break
         # Phase 8: track consecutive provider timeouts and stop early. Repair
         # cannot fix an infrastructure timeout, and each extra attempt burns a
         # full task-timeout window. Only count true provider/runtime timeouts.
@@ -1548,7 +1930,11 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
             "num_turns": combined_artifacts.num_turns,
         },
     )
-    selected = next((attempt.attempt_index for attempt in attempts if attempt.accepted_for_runtime), None)
+    selected = (
+        dual_selected_attempt
+        if dual_candidate_enabled
+        else next((attempt.attempt_index for attempt in attempts if attempt.accepted_for_runtime), None)
+    )
     result = StandaloneRunResult(
         task_id=task.task_id,
         run_dir=str(run_dir),
@@ -1567,6 +1953,7 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         node_model_manifest=sdk_cfg.node_model_manifest(),
         incremental_execution_path=str(run_dir / "incremental_execution" / "report.json"),
         incremental_execution_used=bool(incremental_result is not None and incremental_result.success),
+        dual_candidate_selection=dual_candidate_selection,
     )
     _write_json(run_dir / "run_summary.json", result.to_dict())
     return result

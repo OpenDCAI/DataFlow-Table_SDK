@@ -61,6 +61,17 @@ class SDKProcessingConfig:
     # Phase E: Best-of-N candidate generation (generates N scripts, scores, picks best)
     best_of_n: int = 1  # Default off for clean deterministic runs; set DF_PROCESSING_SDK_BEST_OF_N=2 to enable.
     candidate_temperature_diversity: float = 0.5  # Higher = more diverse candidates
+    # Run an independent monolithic initial candidate beside a successful
+    # incremental candidate only when the public plan is genuinely risky.
+    dual_candidate_mode: str = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_DUAL_CANDIDATE", "off").strip().lower() or "off"
+    )
+    dual_candidate_abstain_repair_seed: bool = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_DUAL_CANDIDATE_ABSTAIN_REPAIR", "0")
+        .strip()
+        .lower()
+        in {"1", "true", "yes", "on", "enabled"}
+    )
 
     _ANALYSIS_NODES: ClassVar[frozenset[str]] = frozenset(
         {
@@ -160,6 +171,15 @@ class SDKProcessingConfig:
             explicit_subagent_prepass=os.getenv("DF_PROCESSING_SDK_EXPLICIT_SUBAGENT_PREPASS", "1") not in {"0", "false", "False"},
             best_of_n=int(os.getenv("DF_PROCESSING_SDK_BEST_OF_N", "1")),
             candidate_temperature_diversity=float(os.getenv("DF_PROCESSING_SDK_CANDIDATE_TEMP_DIVERSITY", "0.5")),
+            dual_candidate_mode=(
+                os.getenv("DF_PROCESSING_SDK_DUAL_CANDIDATE", "off").strip().lower() or "off"
+            ),
+            dual_candidate_abstain_repair_seed=os.getenv(
+                "DF_PROCESSING_SDK_DUAL_CANDIDATE_ABSTAIN_REPAIR", "0"
+            )
+            .strip()
+            .lower()
+            in {"1", "true", "yes", "on", "enabled"},
         )
 
 
