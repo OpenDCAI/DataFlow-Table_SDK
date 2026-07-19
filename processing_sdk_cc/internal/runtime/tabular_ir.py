@@ -206,6 +206,51 @@ def _operations(text: str) -> list[str]:
     return found
 
 
+def _workbook_mutation_scope(text: str, operations: list[str]) -> dict[str, Any]:
+    """Lower explicit whole-workbook/sheet wording into a public mutation scope."""
+
+    global_workbook = bool(
+        re.search(r"\b(?:entire|whole)\s+workbook\b", text, re.IGNORECASE)
+        or re.search(r"\b(?:all|every)\s+(?:worksheets?|sheets?)\b", text, re.IGNORECASE)
+        or re.search(r"\b(?:throughout|across)\s+(?:the\s+)?workbook\b", text, re.IGNORECASE)
+    )
+    global_sheets = bool(
+        re.search(r"\b(?:entire|whole)\s+(?:worksheet|sheet|table)\b", text, re.IGNORECASE)
+        or re.search(r"\ball\s+(?:cells|rows|columns)\s+(?:in|of|on)\s+(?:the\s+)?(?:worksheet|sheet|table)\b", text, re.IGNORECASE)
+    )
+    if not global_workbook and not global_sheets:
+        return {}
+
+    facets: set[str] = set()
+    if any(item in operations for item in ("map_values", "fill_missing", "derive", "filter", "sort", "reorder_rows", "reorder_columns")):
+        facets.update(("cell_values", "cell_formulas", "cell_styles"))
+    if "format" in operations:
+        facets.add("cell_styles")
+    if "reorder_rows" in operations:
+        facets.update(("row_dimensions", "merged_ranges", "tables"))
+    if "reorder_columns" in operations:
+        facets.update(("column_dimensions", "merged_ranges", "tables"))
+    if re.search(r"\b(?:merge|unmerge)\s+(?:the\s+)?cells?\b", text, re.IGNORECASE):
+        facets.add("merged_ranges")
+    if re.search(r"\b(?:row\s+height|hide\s+rows?|unhide\s+rows?)\b", text, re.IGNORECASE):
+        facets.add("row_dimensions")
+    if re.search(r"\b(?:column\s+width|hide\s+columns?|unhide\s+columns?)\b", text, re.IGNORECASE):
+        facets.add("column_dimensions")
+    if re.search(r"\b(?:defined|named)\s+(?:name|range)s?\b", text, re.IGNORECASE):
+        facets.add("defined_names")
+    if re.search(r"\b(?:excel|structured)\s+tables?\b", text, re.IGNORECASE):
+        facets.add("tables")
+    if re.search(r"\b(?:add|create|delete|remove|rename)\b[^.\n]{0,100}\b(?:worksheet|sheet|tab)s?\b", text, re.IGNORECASE):
+        facets.add("sheet_set")
+    if re.search(r"\b(?:reorder|move|sort)\b[^.\n]{0,100}\b(?:worksheet|sheet|tab)s?\b", text, re.IGNORECASE):
+        facets.add("sheet_order")
+    return {
+        "mode": "global_workbook" if global_workbook else "global_sheets",
+        "allowed_facets": sorted(facets),
+        "source": "explicit_public_global_workbook_wording",
+    }
+
+
 def _dependencies(text: str, rule_id: str) -> tuple[list[str], list[str]]:
     mentions: list[tuple[int, str]] = []
     inputs: list[str] = []
@@ -979,6 +1024,7 @@ def build_tabular_ir(
             "derive": _derive_parameters(text, mentioned, created),
             "positional": _positional_parameters(text),
             "projection": _projection_parameters(text, mentioned),
+            "workbook_mutation_scope": _workbook_mutation_scope(text, operations),
             "sequential_rule_position": index,
         }
         parameters = {key: value for key, value in parameters.items() if value not in ({}, [], "")}
