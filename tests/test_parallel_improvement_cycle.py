@@ -42,6 +42,7 @@ def test_command_enforces_clean_general_capability_settings(monkeypatch) -> None
     assert "--no-node-model-routing" in command
     assert command[command.index("--incremental-provider-retries") + 1] == "9"
     assert command[command.index("--provider-rpm-limit") + 1] == "180"
+    assert command[command.index("--task-retries") + 1] == "0"
     assert command[command.index("--limit") + 1] == "90"
 
 

@@ -106,7 +106,7 @@ def build_benchmark_command(
         "--provider-error-extra-attempts",
         str(int(job.get("provider_error_extra_attempts", 9))),
         "--task-retries",
-        str(int(job.get("task_retries", 1))),
+        str(int(job.get("task_retries", 0))),
     ]
     if retry_tasks is not None:
         command.extend(["--tasks", *retry_tasks])
