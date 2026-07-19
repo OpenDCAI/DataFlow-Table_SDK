@@ -49,9 +49,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--public-finalizer-mode",
-        choices=["contract_only", "legacy_semantic", "off"],
+        choices=["contract_only", "off"],
         default=ProcessingClaudeSDKConfig().public_finalizer_mode,
-        help="Use contract_only for general-capability runs; legacy_semantic is historical reproduction only.",
+        help="Production finalizer policy. Neither mode performs semantic output mutation.",
     )
     return parser
 

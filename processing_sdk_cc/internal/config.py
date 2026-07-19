@@ -33,6 +33,25 @@ _API_KEY_FILE_FIELDS = (
     "key",
 )
 
+PRODUCTION_PUBLIC_FINALIZER_MODES = ("contract_only", "off")
+
+
+def normalize_public_finalizer_mode(value: str | None) -> str:
+    mode = str(value or "contract_only").strip().lower() or "contract_only"
+    if mode not in PRODUCTION_PUBLIC_FINALIZER_MODES:
+        allowed = ", ".join(PRODUCTION_PUBLIC_FINALIZER_MODES)
+        raise ValueError(
+            f"public_finalizer_mode must be one of: {allowed}. "
+            "Semantic-mutating legacy finalizers are not available in the production runtime."
+        )
+    return mode
+
+
+def resolve_public_finalizer_mode() -> str:
+    return normalize_public_finalizer_mode(
+        os.getenv("DF_PROCESSING_SDK_PUBLIC_FINALIZER_MODE", "contract_only")
+    )
+
 
 def resolve_api_key() -> str:
     direct = _env_first(*API_KEY_ENV_ORDER)
@@ -224,8 +243,7 @@ class ProcessingClaudeSDKConfig:
         default_factory=lambda: os.getenv("DF_PROCESSING_SDK_SCRIPT_REPLAY_ONLY", "0") in {"1", "true", "True", "yes"}
     )
     public_finalizer_mode: str = field(
-        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_PUBLIC_FINALIZER_MODE", "contract_only").strip().lower()
-        or "contract_only"
+        default_factory=resolve_public_finalizer_mode
     )
     semantic_acceptance_gate: bool = field(
         default_factory=lambda: os.getenv("DF_PROCESSING_SDK_SEMANTIC_GATE", "1")
@@ -246,6 +264,9 @@ class ProcessingClaudeSDKConfig:
         default_factory=lambda: os.getenv("DF_PROCESSING_SDK_INCREMENTAL_FAST_STEPS", "1")
         not in {"0", "false", "False", "no", "off"}
     )
+
+    def __post_init__(self) -> None:
+        self.public_finalizer_mode = normalize_public_finalizer_mode(self.public_finalizer_mode)
 
     def sdk_env(self) -> dict[str, str]:
         env: dict[str, str] = {}
