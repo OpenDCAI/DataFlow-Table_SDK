@@ -711,6 +711,128 @@ def _detect_split_expand_second_column_without_padding(code: str, task_objective
         )
     ]
 
+
+def _detect_unrequested_statistic_integer_narrowing(
+    code: str,
+    task_objective: str = "",
+) -> list[CodeHygieneIssue]:
+    statistic_methods = {"median", "mean", "quantile", "std", "var", "average"}
+    integer_dtypes = {
+        "int",
+        "integer",
+        "int8",
+        "int16",
+        "int32",
+        "int64",
+        "uint8",
+        "uint16",
+        "uint32",
+        "uint64",
+    }
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []
+
+    statistic_names: dict[str, set[str]] = {}
+
+    def statistics_in(node: ast.AST) -> set[str]:
+        result = {
+            item.func.attr.casefold()
+            for item in ast.walk(node)
+            if isinstance(item, ast.Call)
+            and isinstance(item.func, ast.Attribute)
+            and item.func.attr.casefold() in statistic_methods
+        }
+        for item in ast.walk(node):
+            if isinstance(item, ast.Name):
+                result.update(statistic_names.get(item.id, set()))
+        return result
+
+    assignments = sorted(
+        [item for item in ast.walk(tree) if isinstance(item, (ast.Assign, ast.AnnAssign))],
+        key=lambda item: int(getattr(item, "lineno", 0)),
+    )
+    for node in assignments:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        statistics = statistics_in(node.value)
+        for target in targets:
+            if not isinstance(target, ast.Name):
+                continue
+            if statistics:
+                statistic_names[target.id] = set(statistics)
+            else:
+                statistic_names.pop(target.id, None)
+
+    integer_request = re.compile(
+        r"\b(?:u?int(?:eger|8|16|32|64)?|whole[-\s]+number|nearest\s+whole|zero\s+decimal|0\s+decimal|"
+        r"truncate|truncation|floor|ceiling|ceil)\b",
+        flags=re.IGNORECASE,
+    )
+    task_lower = str(task_objective or "").casefold()
+    sites: list[dict[str, Any]] = []
+    for call in [item for item in ast.walk(tree) if isinstance(item, ast.Call)]:
+        cast = ""
+        cast_input: ast.AST | None = None
+        if isinstance(call.func, ast.Name) and call.func.id.casefold() in integer_dtypes:
+            cast = call.func.id
+            cast_input = call.args[0] if call.args else None
+        elif isinstance(call.func, ast.Attribute) and call.func.attr.casefold() in integer_dtypes:
+            cast = call.func.attr
+            cast_input = call.args[0] if call.args else None
+        elif isinstance(call.func, ast.Attribute) and call.func.attr == "astype" and call.args:
+            dtype: Any = None
+            if isinstance(call.args[0], ast.Name):
+                dtype = call.args[0].id
+            elif isinstance(call.args[0], ast.Attribute):
+                dtype = call.args[0].attr
+            else:
+                try:
+                    dtype = ast.literal_eval(call.args[0])
+                except (ValueError, TypeError, SyntaxError):
+                    dtype = None
+            normalized = str(dtype or "").casefold().replace("numpy.", "").replace("np.", "")
+            if normalized in integer_dtypes or re.fullmatch(r"u?int\d*", normalized):
+                cast = f"astype({dtype})"
+                cast_input = call.func.value
+        if not cast or cast_input is None:
+            continue
+        for statistic in sorted(statistics_in(cast_input)):
+            public_sentence = next(
+                (
+                    sentence
+                    for sentence in re.split(r"[.\n]", task_lower)
+                    if statistic in sentence and integer_request.search(sentence)
+                ),
+                "",
+            )
+            if public_sentence:
+                continue
+            sites.append(
+                {
+                    "line": int(getattr(call, "lineno", 0)),
+                    "cast": cast,
+                    "statistic": statistic,
+                }
+            )
+    if not sites:
+        return []
+    return [
+        CodeHygieneIssue(
+            code="unrequested_statistic_integer_narrowing",
+            severity="error",
+            message=(
+                "The script narrows a median/mean/quantile or related statistic to an integer without a public "
+                "dtype, rounding, or truncation request. This can silently discard fractional results."
+            ),
+            evidence=json.dumps({"sites": sites}, ensure_ascii=False),
+            recommendation=(
+                "Remove only the reported integer cast and preserve the statistic's native pandas/NumPy precision. "
+                "Keep the selected population and downstream assignment unchanged."
+            ),
+        )
+    ]
+
 def _detect_last_first_name_split_order_reversed(code: str, task_objective: str = "") -> list[CodeHygieneIssue]:
     task_lower = (task_objective or "").lower()
     if not re.search(r"split\s+[^.\n]{0,120}name[^.\n]{0,120}\binto\s+last[_ ]name\s+and\s+first[_ ]name", task_lower):

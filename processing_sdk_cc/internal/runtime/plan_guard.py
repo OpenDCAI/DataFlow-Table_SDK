@@ -276,6 +276,726 @@ def _degenerate_normalization_denominators(
     return sites
 
 
+_STATISTIC_METHODS = {"median", "mean", "quantile", "std", "var", "average"}
+_INTEGER_DTYPE_NAMES = {
+    "int",
+    "integer",
+    "int8",
+    "int16",
+    "int32",
+    "int64",
+    "uint8",
+    "uint16",
+    "uint32",
+    "uint64",
+}
+
+
+def _keyword_node(node: ast.Call, name: str) -> ast.AST | None:
+    for item in node.keywords:
+        if item.arg == name:
+            return item.value
+    return None
+
+
+def _public_ir_nodes(tabular_ir: dict[str, Any] | None) -> list[dict[str, Any]]:
+    return [
+        node
+        for node in (tabular_ir or {}).get("nodes") or []
+        if isinstance(node, dict)
+    ]
+
+
+def _node_operations(node: dict[str, Any]) -> set[str]:
+    return {
+        str(item).casefold()
+        for item in (node.get("operations") or [node.get("primary_operation")])
+        if str(item)
+    }
+
+
+def _public_requests_integer_statistic(
+    statistic: str,
+    tabular_ir: dict[str, Any] | None,
+) -> bool:
+    integer_request = re.compile(
+        r"\b(?:u?int(?:eger|8|16|32|64)?|whole[-\s]+number|nearest\s+whole|zero\s+decimal|0\s+decimal|"
+        r"truncate|truncation|floor|ceiling|ceil)\b",
+        flags=re.IGNORECASE,
+    )
+    for node in _public_ir_nodes(tabular_ir):
+        text = " ".join(
+            [str(node.get("source_text") or ""), *[str(item) for item in node.get("public_evidence") or []]]
+        )
+        if statistic in text.casefold() and integer_request.search(text):
+            return True
+    return False
+
+
+def _statistic_methods_in_expression(node: ast.AST, statistic_names: dict[str, set[str]]) -> set[str]:
+    methods = {
+        item.func.attr.casefold()
+        for item in ast.walk(node)
+        if isinstance(item, ast.Call)
+        and isinstance(item.func, ast.Attribute)
+        and item.func.attr.casefold() in _STATISTIC_METHODS
+    }
+    for item in ast.walk(node):
+        if isinstance(item, ast.Name):
+            methods.update(statistic_names.get(item.id, set()))
+    return methods
+
+
+def _integer_cast_kind(node: ast.Call) -> str:
+    if isinstance(node.func, ast.Name) and node.func.id.casefold() in _INTEGER_DTYPE_NAMES:
+        return node.func.id
+    if isinstance(node.func, ast.Attribute):
+        if node.func.attr.casefold() in _INTEGER_DTYPE_NAMES:
+            return node.func.attr
+        if node.func.attr == "astype" and node.args:
+            dtype = _literal(node.args[0])
+            if isinstance(node.args[0], ast.Name):
+                dtype = node.args[0].id
+            elif isinstance(node.args[0], ast.Attribute):
+                dtype = node.args[0].attr
+            normalized = str(dtype or "").casefold().replace("numpy.", "").replace("np.", "")
+            if normalized in _INTEGER_DTYPE_NAMES or re.fullmatch(r"u?int\d*", normalized):
+                return f"astype({dtype})"
+    return ""
+
+
+def _statistic_integer_narrowing_sites(
+    script: str,
+    tabular_ir: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    try:
+        tree = ast.parse(script)
+    except SyntaxError:
+        return []
+    statistic_names: dict[str, set[str]] = {}
+    assignments = sorted(
+        [item for item in ast.walk(tree) if isinstance(item, (ast.Assign, ast.AnnAssign))],
+        key=lambda item: int(getattr(item, "lineno", 0)),
+    )
+    for node in assignments:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        methods = _statistic_methods_in_expression(node.value, statistic_names)
+        for target in targets:
+            if isinstance(target, ast.Name):
+                if methods:
+                    statistic_names[target.id] = set(methods)
+                else:
+                    statistic_names.pop(target.id, None)
+
+    sites: list[dict[str, Any]] = []
+    for call in [item for item in ast.walk(tree) if isinstance(item, ast.Call)]:
+        cast = _integer_cast_kind(call)
+        if not cast:
+            continue
+        cast_input: ast.AST | None
+        if isinstance(call.func, ast.Attribute) and call.func.attr == "astype":
+            cast_input = call.func.value
+        else:
+            cast_input = call.args[0] if call.args else None
+        if cast_input is None:
+            continue
+        statistics = _statistic_methods_in_expression(cast_input, statistic_names)
+        for statistic in sorted(statistics):
+            if _public_requests_integer_statistic(statistic, tabular_ir):
+                continue
+            sites.append(
+                {
+                    "line": int(getattr(call, "lineno", 0)),
+                    "cast": cast,
+                    "statistic": statistic,
+                }
+            )
+    return sites
+
+
+def _assignment_values(tree: ast.AST) -> dict[str, list[tuple[int, ast.AST]]]:
+    result: dict[str, list[tuple[int, ast.AST]]] = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+            continue
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        for target in targets:
+            if isinstance(target, ast.Name):
+                result.setdefault(target.id, []).append((int(getattr(node, "lineno", 0)), node.value))
+    for values in result.values():
+        values.sort(key=lambda item: item[0])
+    return result
+
+
+def _frame_projection(
+    node: ast.AST,
+    assignments: dict[str, list[tuple[int, ast.AST]]],
+    before_line: int,
+    seen: set[str] | None = None,
+) -> dict[str, Any] | None:
+    visited = set(seen or set())
+    if isinstance(node, ast.Name):
+        if node.id in visited:
+            return {"root": node.id, "columns": None, "excluded": set()}
+        previous = [item for item in assignments.get(node.id, []) if item[0] < before_line]
+        if previous:
+            visited.add(node.id)
+            resolved = _frame_projection(previous[-1][1], assignments, previous[-1][0], visited)
+            if resolved:
+                return resolved
+        return {"root": node.id, "columns": None, "excluded": set()}
+    if isinstance(node, ast.Subscript):
+        base = _frame_projection(node.value, assignments, before_line, visited)
+        columns = _key_list(_literal(node.slice))
+        if base and columns:
+            return {"root": base["root"], "columns": set(columns), "excluded": set()}
+        return base
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        if node.func.attr not in {"copy", "reset_index", "sort_values", "drop", "reindex"}:
+            return None
+        base = _frame_projection(node.func.value, assignments, before_line, visited)
+        if not base:
+            return None
+        if node.func.attr in {"copy", "reset_index", "sort_values"}:
+            return base
+        if node.func.attr == "drop":
+            dropped = set(_key_list(_keyword(node, "columns")))
+            if base["columns"] is None:
+                return {
+                    "root": base["root"],
+                    "columns": None,
+                    "excluded": set(base["excluded"]) | dropped,
+                }
+            return {
+                "root": base["root"],
+                "columns": set(base["columns"]) - dropped,
+                "excluded": set(),
+            }
+        if node.func.attr == "reindex":
+            columns = _key_list(_keyword(node, "columns"))
+            if columns:
+                return {"root": base["root"], "columns": set(columns), "excluded": set()}
+        return base
+    return None
+
+
+def _projection_overlap(left: dict[str, Any], right: dict[str, Any]) -> list[str]:
+    if left["root"] != right["root"]:
+        return []
+    left_columns = left["columns"]
+    right_columns = right["columns"]
+    if left_columns is not None and right_columns is not None:
+        return sorted(set(left_columns).intersection(right_columns))
+    if left_columns is not None:
+        return sorted(set(left_columns) - set(right["excluded"]))
+    if right_columns is not None:
+        return sorted(set(right_columns) - set(left["excluded"]))
+    return ["<all shared source columns>"]
+
+
+def _concat_duplicate_column_sites(script: str) -> list[dict[str, Any]]:
+    try:
+        tree = ast.parse(script)
+    except SyntaxError:
+        return []
+    assignments = _assignment_values(tree)
+    sites: list[dict[str, Any]] = []
+    calls = sorted(
+        [item for item in ast.walk(tree) if isinstance(item, ast.Call)],
+        key=lambda item: int(getattr(item, "lineno", 0)),
+    )
+    for call in calls:
+        if not (
+            isinstance(call.func, ast.Attribute)
+            and call.func.attr == "concat"
+            and isinstance(call.func.value, ast.Name)
+            and call.func.value.id == "pd"
+            and call.args
+            and isinstance(call.args[0], (ast.List, ast.Tuple))
+        ):
+            continue
+        axis = _keyword(call, "axis")
+        if axis is None and len(call.args) > 1:
+            axis = _literal(call.args[1])
+        if axis not in {1, "columns"} or _keyword_node(call, "keys") is not None:
+            continue
+        line = int(getattr(call, "lineno", 0))
+        projections = [
+            _frame_projection(item, assignments, line)
+            for item in call.args[0].elts
+        ]
+        overlaps: list[dict[str, Any]] = []
+        for left_index, left in enumerate(projections):
+            if not left:
+                continue
+            for right_index in range(left_index + 1, len(projections)):
+                right = projections[right_index]
+                if not right:
+                    continue
+                columns = _projection_overlap(left, right)
+                if columns:
+                    overlaps.append(
+                        {
+                            "left_component": left_index,
+                            "right_component": right_index,
+                            "source_root": left["root"],
+                            "overlapping_columns": columns,
+                        }
+                    )
+        if overlaps:
+            sites.append({"line": line, "overlaps": overlaps})
+    return sites
+
+
+def _split_expand_call(node: ast.AST) -> ast.Call | None:
+    for item in ast.walk(node):
+        if not (
+            isinstance(item, ast.Call)
+            and isinstance(item.func, ast.Attribute)
+            and item.func.attr in {"split", "rsplit"}
+        ):
+            continue
+        if _keyword(item, "expand") is True:
+            return item
+    return None
+
+
+def _range_width(node: ast.AST | None) -> int:
+    if not (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "range"
+        and node.args
+    ):
+        return 0
+    value = _literal(node.args[-1])
+    return int(value) if isinstance(value, int) and value > 0 else 0
+
+
+def _split_access(node: ast.Subscript, frame: str) -> int | None:
+    if isinstance(node.value, ast.Name) and node.value.id == frame:
+        value = _literal(node.slice)
+        return value if isinstance(value, int) and value >= 0 else None
+    if (
+        isinstance(node.value, ast.Attribute)
+        and node.value.attr == "iloc"
+        and isinstance(node.value.value, ast.Name)
+        and node.value.value.id == frame
+        and isinstance(node.slice, ast.Tuple)
+        and len(node.slice.elts) >= 2
+    ):
+        value = _literal(node.slice.elts[1])
+        return value if isinstance(value, int) and value >= 0 else None
+    return None
+
+
+def _split_expand_alignment_sites(script: str) -> list[dict[str, Any]]:
+    try:
+        tree = ast.parse(script)
+    except SyntaxError:
+        return []
+    split_frames: dict[str, int] = {}
+    initial_widths: dict[str, int] = {}
+    padding: dict[str, list[tuple[int, int]]] = {}
+    direct_sites: list[dict[str, Any]] = []
+    assignments = sorted(
+        [item for item in ast.walk(tree) if isinstance(item, (ast.Assign, ast.AnnAssign))],
+        key=lambda item: int(getattr(item, "lineno", 0)),
+    )
+    for node in assignments:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        line = int(getattr(node, "lineno", 0))
+        split_call = _split_expand_call(node.value)
+        if split_call:
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    split_frames[target.id] = line
+                    initial_widths[target.id] = max(
+                        [
+                            _range_width(_keyword_node(call, "columns"))
+                            for call in ast.walk(node.value)
+                            if isinstance(call, ast.Call)
+                            and isinstance(call.func, ast.Attribute)
+                            and call.func.attr == "reindex"
+                        ]
+                        or [1]
+                    )
+                elif isinstance(target, ast.Subscript):
+                    width = len(_key_list(_literal(target.slice)))
+                    if width > 1 and not (
+                        isinstance(node.value, ast.Call)
+                        and isinstance(node.value.func, ast.Attribute)
+                        and node.value.func.attr == "reindex"
+                    ):
+                        direct_sites.append({"line": line, "required_width": width, "frame": "<direct split>"})
+        for target in targets:
+            if not isinstance(target, ast.Name) or not isinstance(node.value, ast.Call):
+                continue
+            call = node.value
+            for inner in [item for item in ast.walk(call) if isinstance(item, ast.Call)]:
+                if not (
+                    isinstance(inner.func, ast.Attribute)
+                    and inner.func.attr == "reindex"
+                    and isinstance(inner.func.value, ast.Name)
+                    and inner.func.value.id == target.id
+                ):
+                    continue
+                width = _range_width(_keyword_node(inner, "columns"))
+                if width:
+                    padding.setdefault(target.id, []).append((line, width))
+
+    sites = list(direct_sites)
+    for frame, split_line in split_frames.items():
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Subscript) or not isinstance(node.ctx, ast.Load):
+                continue
+            index = _split_access(node, frame)
+            access_line = int(getattr(node, "lineno", 0))
+            if index is None or index < 1 or access_line <= split_line:
+                continue
+            required_width = index + 1
+            available = max(
+                [width for line, width in padding.get(frame, []) if split_line < line < access_line]
+                or [initial_widths.get(frame, 1)]
+            )
+            if available < required_width:
+                sites.append(
+                    {
+                        "line": access_line,
+                        "split_line": split_line,
+                        "frame": frame,
+                        "required_width": required_width,
+                    }
+                )
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Subscript) or not isinstance(node.ctx, ast.Load):
+            continue
+        if not _split_expand_call(node.value):
+            continue
+        index = _literal(node.slice)
+        if isinstance(index, int) and index >= 1:
+            sites.append(
+                {
+                    "line": int(getattr(node, "lineno", 0)),
+                    "frame": "<direct split>",
+                    "required_width": index + 1,
+                }
+            )
+    deduped: list[dict[str, Any]] = []
+    seen: set[tuple[int, str, int]] = set()
+    for site in sites:
+        key = (int(site.get("line") or 0), str(site.get("frame") or ""), int(site.get("required_width") or 0))
+        if key not in seen:
+            seen.add(key)
+            deduped.append(site)
+    return deduped
+
+
+def _public_pivot_contracts(tabular_ir: dict[str, Any] | None) -> list[dict[str, str]]:
+    contracts: list[dict[str, str]] = []
+    row_patterns = (
+        r"\bwith\s+(?P<value>[A-Za-z_]\w*)\s+as\s+(?:the\s+)?row\s+index\b",
+        r"\brow\s+index\s+(?:is|=)\s*(?P<value>[A-Za-z_]\w*)\b",
+    )
+    column_patterns = (
+        r"\b(?P<value>[A-Za-z_]\w*)\s+as\s+(?:the\s+)?column\s+index\b",
+        r"\bcolumn\s+index\s+(?:is|=)\s*(?P<value>[A-Za-z_]\w*)\b",
+    )
+    for node in _public_ir_nodes(tabular_ir):
+        if "pivot" not in _node_operations(node):
+            continue
+        text = str(node.get("source_text") or "")
+        row = next(
+            (
+                match.group("value")
+                for pattern in row_patterns
+                for match in [re.search(pattern, text, flags=re.IGNORECASE)]
+                if match
+            ),
+            "",
+        )
+        column = next(
+            (
+                match.group("value")
+                for pattern in column_patterns
+                for match in [re.search(pattern, text, flags=re.IGNORECASE)]
+                if match
+            ),
+            "",
+        )
+        if row:
+            contracts.append(
+                {
+                    "node_id": str(node.get("node_id") or ""),
+                    "row_index": row,
+                    "column_index": column,
+                }
+            )
+    return contracts
+
+
+def _pivot_call(node: ast.AST) -> tuple[ast.Call | None, bool, bool]:
+    materialized = False
+    dropped = False
+    current = node
+    while isinstance(current, ast.Call) and isinstance(current.func, ast.Attribute):
+        if current.func.attr == "reset_index":
+            materialized = True
+            dropped = _keyword(current, "drop") is True
+            current = current.func.value
+            continue
+        if current.func.attr in {"copy", "sort_values", "rename_axis"}:
+            current = current.func.value
+            continue
+        if current.func.attr in {"pivot", "pivot_table"}:
+            return current, materialized, dropped
+        break
+    return None, materialized, dropped
+
+
+def _pivot_projection_sites(script: str, tabular_ir: dict[str, Any] | None) -> list[dict[str, Any]]:
+    contracts = _public_pivot_contracts(tabular_ir)
+    if not contracts:
+        return []
+    try:
+        tree = ast.parse(script)
+    except SyntaxError:
+        return []
+    states: dict[str, dict[str, Any]] = {}
+    sites: list[dict[str, Any]] = []
+    statements = sorted(
+        [item for item in ast.walk(tree) if isinstance(item, (ast.Assign, ast.AnnAssign, ast.Expr))],
+        key=lambda item: int(getattr(item, "lineno", 0)),
+    )
+    for statement in statements:
+        if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call):
+            call = statement.value
+            if (
+                isinstance(call.func, ast.Attribute)
+                and call.func.attr == "reset_index"
+                and isinstance(call.func.value, ast.Name)
+                and call.func.value.id in states
+                and _keyword(call, "inplace") is True
+            ):
+                states[call.func.value.id] = {
+                    **states[call.func.value.id],
+                    "materialized": True,
+                    "dropped": _keyword(call, "drop") is True,
+                }
+            continue
+        if not isinstance(statement, (ast.Assign, ast.AnnAssign)):
+            continue
+        targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
+        target_names = [target.id for target in targets if isinstance(target, ast.Name)]
+        if not target_names:
+            continue
+        value = statement.value
+        pivot, materialized, dropped = _pivot_call(value)
+        if pivot:
+            actual_row = _key_list(_keyword(pivot, "index"))
+            contract = next(
+                (item for item in contracts if not actual_row or item["row_index"].casefold() in {v.casefold() for v in actual_row}),
+                contracts[0],
+            )
+            if actual_row and contract["row_index"].casefold() not in {value.casefold() for value in actual_row}:
+                sites.append(
+                    {
+                        "code": "pivot_public_row_index_mismatch",
+                        "line": int(getattr(pivot, "lineno", 0)),
+                        "node_id": contract["node_id"],
+                        "expected_row_index": contract["row_index"],
+                        "observed_row_index": actual_row,
+                    }
+                )
+            state = {
+                "node_id": contract["node_id"],
+                "row_index": contract["row_index"],
+                "materialized": materialized,
+                "dropped": dropped,
+                "projection": None,
+                "pivot_line": int(getattr(pivot, "lineno", 0)),
+            }
+            for target in target_names:
+                states[target] = dict(state)
+            continue
+        if isinstance(value, ast.Name) and value.id in states:
+            for target in target_names:
+                states[target] = dict(states[value.id])
+            continue
+        if (
+            isinstance(value, ast.Call)
+            and isinstance(value.func, ast.Attribute)
+            and value.func.attr == "reset_index"
+            and isinstance(value.func.value, ast.Name)
+            and value.func.value.id in states
+        ):
+            state = {
+                **states[value.func.value.id],
+                "materialized": True,
+                "dropped": _keyword(value, "drop") is True,
+            }
+            for target in target_names:
+                states[target] = dict(state)
+            continue
+        if isinstance(value, ast.Subscript) and isinstance(value.value, ast.Name) and value.value.id in states:
+            projection = _key_list(_literal(value.slice))
+            state = {**states[value.value.id], "projection": projection or None}
+            for target in target_names:
+                states[target] = dict(state)
+
+    for call in [item for item in ast.walk(tree) if isinstance(item, ast.Call)]:
+        if not (
+            isinstance(call.func, ast.Attribute)
+            and call.func.attr == "to_csv"
+            and isinstance(call.func.value, ast.Name)
+            and call.func.value.id in states
+        ):
+            continue
+        state = states[call.func.value.id]
+        writes_index = _keyword(call, "index") is not False
+        row = str(state["row_index"])
+        projection = [str(item) for item in state.get("projection") or []]
+        if state.get("dropped") or (state.get("materialized") and projection and row not in projection):
+            sites.append(
+                {
+                    "code": "pivot_row_dimension_dropped_from_projection",
+                    "line": int(getattr(call, "lineno", 0)),
+                    "node_id": state["node_id"],
+                    "row_index": row,
+                    "projection": projection,
+                }
+            )
+        elif not state.get("materialized") and not writes_index:
+            sites.append(
+                {
+                    "code": "pivot_row_dimension_dropped_from_projection",
+                    "line": int(getattr(call, "lineno", 0)),
+                    "node_id": state["node_id"],
+                    "row_index": row,
+                    "projection": [],
+                }
+            )
+    return sites
+
+
+def _prior_sort_preservation_sites(script: str, tabular_ir: dict[str, Any] | None) -> list[dict[str, Any]]:
+    contracts: list[dict[str, Any]] = []
+    for node in _public_ir_nodes(tabular_ir):
+        if "sort" not in _node_operations(node):
+            continue
+        parameters = node.get("parameters") if isinstance(node.get("parameters"), dict) else {}
+        sort = parameters.get("sort") if isinstance(parameters.get("sort"), dict) else {}
+        text = str(node.get("source_text") or "")
+        explicit_preservation = re.search(
+            r"\b(?:preserv|maintain|keep|retain)\w*\b[^.\n]{0,80}\b(?:prior|previous|existing|original|tie)\w*\b[^.\n]{0,40}\b(?:sort|order)",
+            text,
+            flags=re.IGNORECASE,
+        )
+        if not sort.get("stable_ties_required") and not explicit_preservation:
+            continue
+        columns = [str(item) for item in sort.get("columns_in_public_order") or [] if str(item)]
+        if columns:
+            contracts.append({"node_id": str(node.get("node_id") or ""), "columns": columns})
+    if not contracts:
+        return []
+    try:
+        tree = ast.parse(script)
+    except SyntaxError:
+        return []
+    sites: list[dict[str, Any]] = []
+    for call in [item for item in ast.walk(tree) if isinstance(item, ast.Call)]:
+        if not isinstance(call.func, ast.Attribute) or call.func.attr != "sort_values":
+            continue
+        observed = _key_list(_keyword(call, "by"))
+        if not observed and call.args:
+            observed = _key_list(_literal(call.args[0]))
+        contract = next((item for item in contracts if item["columns"] == observed), None)
+        if not contract:
+            continue
+        kind = str(_keyword(call, "kind") or "").casefold()
+        if kind not in {"mergesort", "stable"}:
+            sites.append(
+                {
+                    "line": int(getattr(call, "lineno", 0)),
+                    "node_id": contract["node_id"],
+                    "columns": observed,
+                    "observed_kind": kind or "default_unstable",
+                }
+            )
+    return sites
+
+
+def _operation_plan_lifecycle_gaps(operation_plan: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    gaps: list[dict[str, Any]] = []
+    required_by_operation = {
+        "concat_columns": ("output_projection", "column_collision_policy", "ordering_after"),
+        "split": ("output_projection", "split_width_policy", "ordering_after"),
+        "aggregate": ("row_grain_after", "output_projection", "ordering_after", "dtype_policy"),
+        "pivot": ("row_grain_after", "output_projection", "ordering_after", "dtype_policy"),
+        "sort": ("ordering_after",),
+        "project": ("output_projection",),
+    }
+    for index, item in enumerate(operation_plan or []):
+        if not isinstance(item, dict):
+            continue
+        operation = str(item.get("operation") or "").casefold()
+        required_fields = required_by_operation.get(operation, ())
+        missing = [field for field in required_fields if item.get(field) is None or item.get(field) == "" or item.get(field) == []]
+        if missing:
+            gaps.append(
+                {
+                    "step": item.get("step", index + 1),
+                    "node_id": item.get("node_id") or "",
+                    "operation": operation,
+                    "missing_fields": missing,
+                }
+            )
+    return gaps
+
+
+def _operation_plan_projection_mismatches(
+    operation_plan: list[dict[str, Any]] | None,
+    optimizer_plan: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    expected_by_node: dict[str, list[str]] = {}
+    for node in (optimizer_plan or {}).get("logical_plan") or []:
+        if not isinstance(node, dict):
+            continue
+        operation = str(node.get("logical_operator") or "").casefold()
+        if operation not in {"aggregate", "pivot"}:
+            continue
+        schema = node.get("schema_contract") if isinstance(node.get("schema_contract"), dict) else {}
+        expected = [str(item) for item in schema.get("ordered_schema_after") or [] if str(item)]
+        if expected:
+            expected_by_node[str(node.get("node_id") or "")] = expected
+    mismatches: list[dict[str, Any]] = []
+    wildcard_terms = {"*", "all", "all_columns", "current_columns", "dynamic_columns"}
+    for index, item in enumerate(operation_plan or []):
+        if not isinstance(item, dict):
+            continue
+        node_id = str(item.get("node_id") or "")
+        expected = expected_by_node.get(node_id)
+        projection = item.get("output_projection")
+        if not expected or not isinstance(projection, (list, tuple)) or not projection:
+            continue
+        normalized = {str(value).strip().casefold() for value in projection if str(value).strip()}
+        if normalized.intersection(wildcard_terms) or any("dynamic" in value for value in normalized):
+            continue
+        missing = [column for column in expected if column.casefold() not in normalized]
+        if missing:
+            mismatches.append(
+                {
+                    "step": item.get("step", index + 1),
+                    "node_id": node_id,
+                    "operation": str(item.get("operation") or ""),
+                    "declared_output_projection": [str(value) for value in projection],
+                    "public_expected_projection": expected,
+                    "missing_columns": missing,
+                }
+            )
+    return mismatches
+
+
 def _script_operations(script: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str | None]:
     try:
         tree = ast.parse(script)
@@ -842,6 +1562,104 @@ def review_plan_conformance(
                 "sites": degenerate_denominators,
             }
         )
+    statistic_narrowing = _statistic_integer_narrowing_sites(script, tabular_ir)
+    if statistic_narrowing:
+        issues.append(
+            {
+                "code": "unrequested_statistic_integer_narrowing",
+                "message": (
+                    "Generated code narrows a median/mean/quantile or related statistic to an integer without "
+                    "a public dtype, rounding, or truncation request. Preserve the statistic's native precision."
+                ),
+                "severity": "blocking",
+                "repair_scope": "numeric_dtype_preservation",
+                "recommendation": (
+                    "Remove only the integer cast around the reported statistic. Keep the population, statistic, "
+                    "assignment target, and downstream operations unchanged."
+                ),
+                "sites": statistic_narrowing,
+            }
+        )
+    concat_overlaps = _concat_duplicate_column_sites(script)
+    if concat_overlaps:
+        issues.append(
+            {
+                "code": "horizontal_concat_duplicate_column_lifecycle",
+                "message": (
+                    "A horizontal concat re-adds columns from the same source projection, producing duplicate "
+                    "labels or an ambiguous later-column lineage."
+                ),
+                "severity": "blocking",
+                "repair_scope": "concat_column_lifecycle",
+                "recommendation": (
+                    "Make concat inputs statically disjoint before concatenation. Drop every re-added column from "
+                    "the base projection, then concatenate once in the public lifecycle order."
+                ),
+                "sites": concat_overlaps,
+            }
+        )
+    split_alignment = _split_expand_alignment_sites(script)
+    if split_alignment:
+        issues.append(
+            {
+                "code": "split_expand_width_not_guarded",
+                "message": (
+                    "An expand=True split reads multiple output positions without first padding/reindexing the "
+                    "split result, so single-token or blank public rows can fail or misalign assignments."
+                ),
+                "severity": "blocking",
+                "repair_scope": "split_width_alignment",
+                "recommendation": (
+                    "Materialize the split frame, reindex its columns to range(required_width), then bind output "
+                    "columns by position. Preserve fragment text and the public column lifecycle order."
+                ),
+                "sites": split_alignment,
+            }
+        )
+    pivot_projection = _pivot_projection_sites(script, tabular_ir)
+    for code in ("pivot_public_row_index_mismatch", "pivot_row_dimension_dropped_from_projection"):
+        sites = [site for site in pivot_projection if site.get("code") == code]
+        if not sites:
+            continue
+        if code == "pivot_public_row_index_mismatch":
+            message = "The script lowers an explicit public pivot with a different row-index field."
+            recommendation = "Bind pivot index/columns/values to the explicit public pivot contract."
+        else:
+            message = (
+                "The final CSV projection drops the explicit public pivot row dimension by resetting with "
+                "drop=True, projecting it away, or writing index=False before materializing it."
+            )
+            recommendation = (
+                "Materialize the public row index with reset_index(), keep it in the final projection, and write "
+                "the CSV without an additional pandas index."
+            )
+        issues.append(
+            {
+                "code": code,
+                "message": message,
+                "severity": "blocking",
+                "repair_scope": "pivot_output_projection",
+                "recommendation": recommendation,
+                "sites": sites,
+            }
+        )
+    prior_sort = _prior_sort_preservation_sites(script, tabular_ir)
+    if prior_sort:
+        issues.append(
+            {
+                "code": "prior_sort_preservation_uses_unstable_sort",
+                "message": (
+                    "A public sort that must retain prior/tie order is lowered with pandas' unstable default sort."
+                ),
+                "severity": "blocking",
+                "repair_scope": "sort_lifecycle",
+                "recommendation": (
+                    "Keep the same sort keys and directions and set kind='mergesort' or kind='stable' on the "
+                    "later sort. Do not add an unrelated leading sort."
+                ),
+                "sites": prior_sort,
+            }
+        )
     canonical_omissions = _canonical_source_projection_omissions(merges, optimizer_plan)
     if canonical_omissions:
         issues.append(
@@ -922,6 +1740,36 @@ def review_plan_conformance(
                 "message": "The final payload omitted the operation plan required to lower the public Tabular IR.",
                 "severity": "blocking",
                 "repair_scope": "operation_plan",
+            }
+        )
+    lifecycle_gaps = _operation_plan_lifecycle_gaps(operation_plan)
+    if lifecycle_gaps:
+        advisories.append(
+            {
+                "code": "model_plan_missing_lifecycle_contract",
+                "message": (
+                    "Shape-sensitive operation_plan entries should declare output projection, row grain, ordering, "
+                    "dtype, and concat/split collision policies before code lowering."
+                ),
+                "sites": lifecycle_gaps,
+            }
+        )
+    projection_mismatches = _operation_plan_projection_mismatches(operation_plan, optimizer_plan)
+    if projection_mismatches:
+        issues.append(
+            {
+                "code": "operation_plan_output_projection_violates_public_schema",
+                "message": (
+                    "An aggregate/pivot operation_plan entry explicitly drops columns required by the public "
+                    "optimizer schema at that node's lifecycle boundary."
+                ),
+                "severity": "blocking",
+                "repair_scope": "aggregate_pivot_output_projection",
+                "recommendation": (
+                    "Correct only the reported node's output_projection before lowering code. Preserve the public "
+                    "row grain and ordered schema; a later explicit project node may narrow it separately."
+                ),
+                "sites": projection_mismatches,
             }
         )
     critical_ops = {"join", "aggregate", "pivot", "append", "concat_columns"}
@@ -1209,6 +2057,7 @@ def review_plan_conformance(
         "policy": {
             "public_only": True,
             "blocks_resource_explosion_before_execution": True,
+            "blocks_statically_provable_lifecycle_and_precision_loss": True,
             "semantic_rewrites_are_not_applied_by_guard": True,
             "supports_pandas_and_duckdb_sql_lowering": True,
         },

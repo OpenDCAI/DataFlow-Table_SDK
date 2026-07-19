@@ -995,6 +995,9 @@ def _compact_repair_context_for_prompt(value: Any) -> dict[str, Any]:
                     "source": item.get("source") or "",
                     "code": item.get("code") or "",
                     "message": str(item.get("message") or "")[:300],
+                    "repair_scope": str(item.get("repair_scope") or "")[:120],
+                    "recommendation": str(item.get("recommendation") or "")[:500],
+                    "evidence": str(item.get("evidence") or "")[:500],
                 }
             )
     semantic_blockers: list[dict[str, Any]] = []
