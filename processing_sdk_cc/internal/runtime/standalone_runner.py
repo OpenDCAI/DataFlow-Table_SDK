@@ -186,7 +186,14 @@ def _runtime_accepts(execution: PythonExecutionResult, output_dir: Path) -> bool
     return any(path.name == "gt.csv" for path in artifacts) or any(path.suffix.lower() in {".xlsx", ".xlsm"} for path in artifacts)
 
 
-def _public_semantic_checks_valid(workbook_evidence_report: dict[str, Any]) -> bool:
+def _workbook_evidence_valid(workbook_evidence_report: dict[str, Any]) -> bool:
+    if not workbook_evidence_report:
+        return True
+    if workbook_evidence_report.get("applies"):
+        if workbook_evidence_report.get("valid") is not True:
+            return False
+        if workbook_evidence_report.get("blocking_issues"):
+            return False
     for check in workbook_evidence_report.get("public_semantic_checks") or []:
         if not isinstance(check, dict):
             continue
@@ -764,14 +771,21 @@ def _attempt_public_candidate(
         )
     workbook_report = attempt.workbook_evidence_report or {}
     checks = [item for item in workbook_report.get("public_semantic_checks") or [] if isinstance(item, dict) and item.get("applies")]
-    if checks:
-        workbook_valid = all(item.get("valid") is True for item in checks)
+    workbook_applies = bool(workbook_report.get("applies") or checks or expected_workbook)
+    workbook_valid = _workbook_evidence_valid(workbook_report) and bool(workbook_report or not expected_workbook)
+    if workbook_applies:
+        top_level_blockers = [
+            str(item.get("code") or "")
+            for item in workbook_report.get("blocking_issues") or []
+            if isinstance(item, dict)
+        ]
         claims.append(
             _evidence_claim(
                 EvidenceDimension.WORKBOOK_PRESERVATION,
                 EvidenceStatus.PASS if workbook_valid else EvidenceStatus.FAIL,
                 source="public_workbook_evidence_report",
-                code="workbook_preservation",
+                code=next((code for code in top_level_blockers if code), "workbook_preservation"),
+                confidence=EvidenceConfidence.HIGH,
                 blocking=not workbook_valid,
             )
         )
@@ -801,7 +815,7 @@ def _attempt_public_candidate(
         output_fingerprint=_attempt_output_fingerprint(attempt),
         plan_conformance_valid=plan_valid,
         semantic_risk_valid=bool(semantic_report.get("valid", False)),
-        public_checks_valid=_public_semantic_checks_valid(workbook_report),
+        public_checks_valid=workbook_valid,
     )
 
 
@@ -1721,6 +1735,7 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
             raw_paths=[Path(item["workspace_path"]) for item in manifest],
             processed_files=post_finalizer_files,
             workbook_task_contract=task.workbook_task_contract,
+            tabular_ir=tabular_ir,
         )
         semantic_risk_report = review_semantic_risk(
             task_objective=task.task_objective,
@@ -1735,11 +1750,11 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         ).to_dict()
         basic_accepted = _runtime_accepts(execution, output_dir)
         semantic_gate_valid = bool(semantic_risk_report.get("valid", True))
-        public_semantic_checks_valid = _public_semantic_checks_valid(workbook_evidence_report)
+        workbook_evidence_valid = _workbook_evidence_valid(workbook_evidence_report)
         accepted_before_reflection_guard = bool(
             basic_accepted
             and (semantic_gate_valid or not config.semantic_acceptance_gate)
-            and public_semantic_checks_valid
+            and workbook_evidence_valid
         )
         reflection_report = build_reflection_context(
             task_objective=task.task_objective,
@@ -1757,7 +1772,8 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
                 "semantic_gate_valid": semantic_gate_valid,
                 "semantic_risk_report": semantic_risk_report,
                 "workbook_evidence_report": workbook_evidence_report,
-                "public_semantic_checks_valid": public_semantic_checks_valid,
+                "workbook_evidence_valid": workbook_evidence_valid,
+                "public_semantic_checks_valid": workbook_evidence_valid,
             },
             public_evidence=_public_evidence_for_run(manifest, task.task_objective, task.workbook_task_contract, profile),
         )
