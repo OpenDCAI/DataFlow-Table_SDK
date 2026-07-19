@@ -256,6 +256,18 @@ def _report_is_unscored(report: Mapping[str, Any]) -> bool:
     return _contains_any(scope_text, UNSCORED_MARKERS)
 
 
+def _report_declares_exact_metric(report: Mapping[str, Any]) -> bool:
+    metric_text = _normalize_text(
+        [
+            report.get("source"),
+            report.get("metric_scope"),
+            report.get("metric"),
+            report.get("comparison_mode"),
+        ]
+    ).casefold()
+    return "exact" in metric_text
+
+
 def _exact_boolean(row: Mapping[str, Any]) -> bool | None:
     report = row.get("benchmark_report")
     report = report if isinstance(report, Mapping) else {}
@@ -265,14 +277,21 @@ def _exact_boolean(row: Mapping[str, Any]) -> bool | None:
     if _contains_any(evaluation_status, UNSCORED_MARKERS):
         return None
 
-    for container in (row, report):
-        for key in ("gold_exact", "exact_match", "offline_success", "success"):
-            value = container.get(key)
-            if isinstance(value, bool):
-                return value
-    score = row.get("offline_score")
-    if isinstance(score, (int, float)) and not isinstance(score, bool):
-        return float(score) == 1.0
+    for key in ("offline_success", "gold_exact", "exact_match"):
+        value = row.get(key)
+        if isinstance(value, bool):
+            return value
+    for key in ("gold_exact", "exact_match"):
+        value = report.get(key)
+        if isinstance(value, bool):
+            return value
+    if _report_declares_exact_metric(report):
+        success = report.get("success")
+        if isinstance(success, bool):
+            return success
+        score = row.get("offline_score")
+        if isinstance(score, (int, float)) and not isinstance(score, bool):
+            return float(score) == 1.0
     return None
 
 

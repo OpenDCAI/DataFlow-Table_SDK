@@ -201,6 +201,24 @@ def test_nested_public_runtime_stop_reason_is_infrastructure_not_semantic(tmp_pa
     assert loaded["status_counts"][SEMANTIC_WRONG] == 0
 
 
+def test_generic_report_success_is_not_treated_as_exact_gold(tmp_path: Path) -> None:
+    root = tmp_path / "run"
+    row = _row("T001", exact=None, evaluation_status="artifact_valid")
+    row["scored_task"] = True
+    row["benchmark_report"] = {
+        "source": "artifact_validator",
+        "metric_scope": "workbook can be opened",
+        "scored": True,
+        "success": True,
+    }
+    _write_summary(root, [row])
+
+    loaded = load_run(RunSpec("run", (root,)))
+
+    assert loaded["status_counts"]["unscored"] == 1
+    assert loaded["exact_gold"]["correct"] == 0
+
+
 def test_taxonomy_uses_only_public_evidence_and_gold_contributes_counts_only(tmp_path: Path) -> None:
     root = tmp_path / "run"
     public_runtime = {
