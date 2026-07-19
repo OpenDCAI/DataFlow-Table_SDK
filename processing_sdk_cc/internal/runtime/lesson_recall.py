@@ -50,7 +50,6 @@ _FAMILY_ALIASES: dict[str, set[str]] = {
     "date_time": {"date_time", "date", "datetime", "time", "code_hygiene"},
     "workbook_range": {"target_range", "range", "workbook", "workbook_hygiene", "style", "formatting"},
     "formula": {"formula", "recalc"},
-    "workbook_word_pair": {"string_pattern", "string_pair_transform", "workbook", "sort", "target_anchor"},
     "null": {"null_semantics", "string_formatting"},
 }
 
@@ -184,7 +183,6 @@ def operation_family_from_failure_families(failure_families: Iterable[str]) -> s
 
 def operation_families_from_failure_families(failure_families: Iterable[str]) -> list[str]:
     priority = (
-        "workbook_word_pair",
         "join",
         "groupby",
         "pivot",
@@ -198,7 +196,6 @@ def operation_families_from_failure_families(failure_families: Iterable[str]) ->
         "output_path",
         "formula",
         "target_range",
-        "workbook_word_pair",
         "null_semantics",
     )
     normalized = {_canonical_operation_family(item) for item in failure_families}
@@ -210,8 +207,6 @@ def operation_families_from_failure_families(failure_families: Iterable[str]) ->
     for family in normalized:
         if family not in result:
             result.append(family)
-    if "workbook_word_pair" in result:
-        result = [family for family in result if family != "workbook_range"]
     return result or ["other"]
 
 
@@ -229,7 +224,7 @@ def observed_problem_from_failure_families(failure_families: Iterable[str]) -> s
         return "schema_order"
     if families & {"numeric_transform", "null_semantics", "string_formatting"}:
         return "semantic_ambiguity"
-    if families & {"formula", "target_range", "workbook_word_pair"}:
+    if families & {"formula", "target_range"}:
         return "semantic_ambiguity"
     return "no_observed_problem" if not families else "semantic_ambiguity"
 

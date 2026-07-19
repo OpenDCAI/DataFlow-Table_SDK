@@ -334,6 +334,12 @@ def _workbook_diff(raw_wb: Any, out_wb: Any, scope: dict[str, Any]) -> dict[str,
 def _mutation_issues(scope: dict[str, Any], diff: dict[str, Any]) -> list[dict[str, Any]]:
     mode = scope["mode"]
     facets = set(scope.get("allowed_facets") or [])
+    target_sheets = set(scope.get("target_sheets") or [])
+    new_target_sheets_only = (
+        not diff["missing_sheets"]
+        and bool(diff["new_sheets"])
+        and set(diff["new_sheets"]).issubset(target_sheets)
+    )
     issues: list[dict[str, Any]] = []
     if mode == "new_sheet_only":
         if not diff["new_sheets"]:
@@ -363,7 +369,7 @@ def _mutation_issues(scope: dict[str, Any], diff: dict[str, Any]) -> list[dict[s
             )
     else:
         if diff["new_sheets"] or diff["missing_sheets"]:
-            if "sheet_set" not in facets:
+            if "sheet_set" not in facets and not new_target_sheets_only:
                 issues.append(
                     {
                         "code": "workbook_sheet_set_changed_outside_write_set",
@@ -372,7 +378,8 @@ def _mutation_issues(scope: dict[str, Any], diff: dict[str, Any]) -> list[dict[s
                         "repair_scope": "workbook_preservation",
                     }
                 )
-        if diff["sheet_order_changed"] and "sheet_order" not in facets:
+        append_only_target_creation = new_target_sheets_only and not diff["existing_sheet_relative_order_changed"]
+        if diff["sheet_order_changed"] and "sheet_order" not in facets and not append_only_target_creation:
             issues.append(
                 {
                     "code": "workbook_sheet_order_changed_outside_write_set",

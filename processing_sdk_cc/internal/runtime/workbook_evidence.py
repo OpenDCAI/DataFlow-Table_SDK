@@ -9,7 +9,6 @@ from openpyxl import load_workbook
 from openpyxl.utils import range_boundaries
 
 from .workbook_mutation_evidence import review_workbook_mutation_evidence
-from .workbook_word_pair_evidence import review_workbook_word_pair_evidence
 
 
 def review_workbook_output_evidence(
@@ -119,16 +118,6 @@ def review_workbook_output_evidence(
                 "repair_hint": "Bind the target sheet/range from public text and write the requested values/styles there.",
             }
         )
-    word_pair_report = review_workbook_word_pair_evidence(
-        task_objective=task_objective,
-        raw_workbook=raw_workbook,
-        output_workbook=output_workbook,
-        target_ranges=target_ranges,
-    )
-    if word_pair_report.get("applies"):
-        report["public_semantic_checks"].append(word_pair_report)
-        if word_pair_report.get("valid") is False:
-            report["valid"] = False
     for semantic_report in (
         _review_continuation_target_preservation(
             task_objective=task_objective,

@@ -149,67 +149,6 @@ def test_workbook_evidence_tolerates_stray_sheet_quote_in_target_range(tmp_path)
     assert report["target_ranges"] == ["Sheet1!A1"]
 
 
-WORD_PAIR_TASK = (
-    "Find all pairs of words where one word is identical to the other except that all instances of S "
-    "in one word are replaced by the same vowel (A, E, I, O, or U) in the other word; words must be "
-    "the same length and all non-S letters must match exactly. Output only those pairs (no headers) "
-    "to columns G and H. Target sheet: Sheet1. Target range: Sheet1!G1:H2."
-)
-
-
-def _write_word_pair_book(path, pairs):
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Sheet1"
-    for row, word in enumerate(["BASS", "BAAA", "CATS", "CATA"], start=1):
-        ws.cell(row=row, column=1).value = word
-    for row, pair in enumerate(pairs, start=1):
-        ws.cell(row=row, column=7).value = pair[0]
-        ws.cell(row=row, column=8).value = pair[1]
-    wb.save(path)
-
-
-def test_workbook_word_pair_evidence_accepts_public_candidate_set(tmp_path):
-    raw = tmp_path / "input.xlsx"
-    out = tmp_path / "output.xlsx"
-    _write_word_pair_book(raw, [])
-    _write_word_pair_book(out, [("BASS", "BAAA"), ("CATS", "CATA")])
-
-    report = review_workbook_output_evidence(
-        task_objective=WORD_PAIR_TASK,
-        raw_paths=[raw],
-        processed_files=[str(out)],
-        workbook_task_contract={},
-    )
-
-    semantic = report["public_semantic_checks"][0]
-    assert report["valid"] is True
-    assert semantic["applies"] is True
-    assert semantic["valid"] is True
-    assert semantic["evidence"]["source_column"] == "A"
-    assert semantic["evidence"]["expected_pair_count"] == 2
-
-
-def test_workbook_word_pair_evidence_blocks_wrong_public_pair_set(tmp_path):
-    raw = tmp_path / "input.xlsx"
-    out = tmp_path / "output.xlsx"
-    _write_word_pair_book(raw, [])
-    _write_word_pair_book(out, [("KAGOULE", "KAGOULS"), ("CATS", "CATA")])
-
-    report = review_workbook_output_evidence(
-        task_objective=WORD_PAIR_TASK,
-        raw_paths=[raw],
-        processed_files=[str(out)],
-        workbook_task_contract={},
-    )
-
-    semantic = report["public_semantic_checks"][0]
-    assert report["valid"] is False
-    assert semantic["valid"] is False
-    codes = {issue["code"] for issue in semantic["blocking_issues"]}
-    assert "word_pair_public_candidate_set_mismatch" in codes
-
-
 def test_worker_public_semantic_focus_surfaces_blocking_checks():
     session = {
         "task_bundle": {
@@ -219,12 +158,12 @@ def test_worker_public_semantic_focus_surfaces_blocking_checks():
                     "workbook_evidence_report": {
                         "public_semantic_checks": [
                             {
-                                "schema_version": "dataflow.sdk_workbook_word_pair_evidence.v1",
+                                "schema_version": "dataflow.sdk_workbook_mutation_evidence.v1",
                                 "applies": True,
                                 "valid": False,
-                                "blocking_issues": [{"code": "word_pair_public_candidate_set_mismatch"}],
+                                "blocking_issues": [{"code": "workbook_public_scope_violation"}],
                                 "warnings": [],
-                                "evidence": {"expected_pair_count": 2, "output_pair_count": 1},
+                                "evidence": {"changed_outside_target_count": 1},
                             }
                         ]
                     },
@@ -237,33 +176,7 @@ def test_worker_public_semantic_focus_surfaces_blocking_checks():
 
     assert focus["check_count"] == 1
     assert focus["blocking_check_count"] == 1
-    assert focus["checks"][0]["blocking_issue_codes"] == ["word_pair_public_candidate_set_mismatch"]
-
-
-def test_worker_public_semantic_focus_can_recompute_posthoc_from_public_artifacts(tmp_path):
-    run_dir = tmp_path / "run" / "spreadsheetbench" / "146-49"
-    workspace = run_dir / "workspace"
-    output_dir = run_dir / "attempts" / "attempt_1" / "output"
-    workspace.mkdir(parents=True)
-    output_dir.mkdir(parents=True)
-    raw = workspace / "input.xlsx"
-    out = output_dir / "output.xlsx"
-    _write_word_pair_book(raw, [])
-    _write_word_pair_book(out, [("KAGOULE", "KAGOULS"), ("CATS", "CATA")])
-    session = {
-        "task_bundle": {
-            "public_task": {"task_objective": WORD_PAIR_TASK},
-            "run_dir": str(run_dir),
-            "output_files": [str(out)],
-            "attempts": [],
-        }
-    }
-
-    focus = _public_semantic_focus(session)
-
-    assert focus["check_count"] == 1
-    assert focus["blocking_check_count"] == 1
-    assert focus["checks"][0]["source"] == "posthoc_public_input_output"
+    assert focus["checks"][0]["blocking_issue_codes"] == ["workbook_public_scope_violation"]
 
 
 def test_workbook_evidence_blocks_unsupported_target_formula(tmp_path):

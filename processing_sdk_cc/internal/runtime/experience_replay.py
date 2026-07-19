@@ -1463,7 +1463,6 @@ def _detect_features(lowered: str) -> set[str]:
         "workbook_lookup": ["lookup", "index", "match", "return the value", "based on", "matching"],
         "workbook_count": ["count how many", "number of", "countif", "countifs", "operates in", "> 0"],
         "workbook_block_sort": ["block", "blank row", "sort only", "within each block", "separated by"],
-        "workbook_word_pair": ["pairs of words", "same length", "non-", "replaced by the same vowel", "do not duplicate word"],
         "workbook_weighted_average": ["weighted average", "sample file", "reference"],
         "fuzzy_key": [
             "ignore case",
@@ -1753,10 +1752,6 @@ def _spreadsheet_lessons(features: set[str]) -> list[str]:
     if "workbook_block_sort" in features:
         lessons.append("For blank-row-separated block sorting, detect each block from nonblank rows, sort entire rows within each block by the evaluated numeric key, preserve exactly one blank separator row, and keep formulas/styles with their moved rows.")
         lessons.append("If a workbook sort key column contains formulas or text-stored formulas, compute or recalculate the key values before sorting. Do not sort by formula strings or treat formula cells as missing numeric keys.")
-    if "workbook_word_pair" in features:
-        lessons.append("For word-pair pattern tasks, compare original equal-length words position-by-position. Do not sort letters or solve an anagram problem. Non-target letters must match in the same positions, and the changed positions must be exactly the stated replacement rule.")
-        lessons.append("For S-to-vowel word-pair tasks, orient output pairs with the S-containing source word first and the vowel-replaced word second, then sort rows case-insensitively by the visible output columns.")
-        lessons.append("For workbook word-list tasks, bind the public source dictionary/list range before collecting candidates. Exclude target/output ranges, existing answer columns, sorted-letter helper columns, and previously generated pair columns from the candidate word pool.")
     if "workbook_weighted_average" in features:
         lessons.append("For weighted-average workbook tasks with a sample/reference region, inspect the sample/template orientation and compute each requested row/column separately. Do not write one global weighted-average formula into every target row unless the public template proves the aggregate is shared.")
     if "range" in features:
@@ -1790,10 +1785,6 @@ def _spreadsheet_checklist(features: set[str]) -> list[str]:
     if "workbook_block_sort" in features:
         checklist.append("Assert blank-separated block boundaries, sort key column, descending/ascending flag, and whole-row movement before saving.")
         checklist.append("Assert formula sort keys have numeric evaluated keys before rows are reordered.")
-    if "workbook_word_pair" in features:
-        checklist.append("Assert the word-pair comparator uses original positional characters and final case-insensitive sorting of the two-column result range.")
-        checklist.append("Assert output pair direction follows the public transformation direction, such as S-word first and vowel-replacement word second.")
-        checklist.append("Assert the candidate word pool comes only from the public source dictionary/list range and not from target or helper columns.")
     if "workbook_weighted_average" in features:
         checklist.append("Assert each target row/column weighted-average formula or value is derived from the corresponding public sample/template row.")
     if "style" in features:

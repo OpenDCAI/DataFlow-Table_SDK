@@ -82,18 +82,6 @@ _FAMILY_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("groupby", ("groupby", "aggregate", "aggregation", "named aggregation", "pivot_table")),
     ("pivot", ("pivot", "unstack", "wide", "dynamic columns")),
     ("sort", ("sort", "top_k", "top-k", "ascending", "descending", "rank")),
-    (
-        "workbook_word_pair",
-        (
-            "word_pair_public_candidate_set_mismatch",
-            "word_pair_sort_order_mismatch",
-            "word_pair_invalid_pair_definition",
-            "word_pair_header_leak",
-            "same-vowel",
-            "same vowel",
-            "s-to-vowel",
-        ),
-    ),
     ("numeric_transform", ("round", "decimal", "z-score", "z score", "ddof", "numeric", "percentage")),
     ("null_semantics", ("null", "nan", "none", "fillna", "missing", "fallback")),
     ("formula", ("formula", "_xlfn", "_xludf", "xlookup", "ifna", "filter(", "unique(")),
@@ -111,7 +99,6 @@ _SCOPE_BY_FAMILY: dict[str, tuple[str, ...]] = {
     "groupby": ("aggregation_block", "final_projection"),
     "pivot": ("pivot_block", "final_projection"),
     "sort": ("sort_key_binding", "sort_direction", "limit_timing"),
-    "workbook_word_pair": ("string_match_logic", "target_range", "sort_key_binding", "sort_direction"),
     "numeric_transform": ("numeric_formula_block", "rounding"),
     "string_formatting": ("literal_mapping_condition", "string_format_block", "final_projection"),
     "null_semantics": ("null_handling", "fallback_semantics"),
@@ -387,7 +374,7 @@ def _repair_strategy(failure_families: list[str], repair_scopes: list[str]) -> s
         return "deterministic_or_small_code_hygiene_repair"
     if any(
         family in failure_families
-        for family in ("schema_projection", "sort", "workbook_word_pair", "numeric_transform", "null_semantics")
+        for family in ("schema_projection", "sort", "numeric_transform", "null_semantics")
     ):
         return "localized_semantic_repair"
     if any(family in failure_families for family in ("join", "groupby", "pivot", "formula", "target_range")):
@@ -407,7 +394,7 @@ def _protected_invariants_for_reflection(modality: str, failure_families: list[s
         invariants.append("sort key/direction and top-k timing must stay public-evidence-bound")
     if families & {"numeric_transform", "null_semantics"}:
         invariants.append("numeric/null conventions must be derived from public wording")
-    if (modality or "").lower() == "xlsx" or families & {"target_range", "formula", "style", "workbook_word_pair"}:
+    if (modality or "").lower() == "xlsx" or families & {"target_range", "formula", "style"}:
         invariants.append("workbook target sheet/range must not drift")
     return invariants
 
@@ -469,7 +456,6 @@ def _allowed_lesson_families(failure_families: list[str]) -> set[str]:
         "groupby": ("aggregation", "groupby", "groupby_pivot_semantics"),
         "pivot": ("pivot", "aggregation", "groupby_pivot_semantics"),
         "sort": ("sort", "topk"),
-        "workbook_word_pair": ("string_pattern", "string_pair_transform", "workbook", "sort", "target_anchor"),
         "numeric_transform": ("numeric_transform", "numeric_formatting", "rounding"),
         "null_semantics": ("null_semantics", "string_formatting"),
         "formula": ("formula", "recalc"),
@@ -491,7 +477,7 @@ def _stop_reasons(evidence: ReflectionEvidence, failure_families: list[str], rep
             reasons.append("provider_timeout")
     if _contains_forbidden_oracle_text(evidence):
         reasons.append("forbidden_oracle_signal_detected")
-    semantic_families = {"join", "groupby", "pivot", "formula", "target_range", "workbook_word_pair"}
+    semantic_families = {"join", "groupby", "pivot", "formula", "target_range"}
     if set(failure_families) & semantic_families and not repair_scopes:
         reasons.append("semantic_failure_without_eligible_public_repair_scope")
     if "semantic_unknown" in failure_families and not evidence.public_evidence:
