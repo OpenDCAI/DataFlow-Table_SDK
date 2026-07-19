@@ -53,6 +53,40 @@ def _join_binding(node: dict[str, Any]) -> dict[str, Any]:
     return join
 
 
+def _candidate_keys(candidate: dict[str, Any], side: str) -> list[str]:
+    plural = candidate.get(f"{side}_columns")
+    if isinstance(plural, list) and plural:
+        return [str(item) for item in plural if str(item)]
+    singular = candidate.get(f"{side}_column")
+    return [str(singular)] if singular else []
+
+
+def _explicit_join_keys(binding: dict[str, Any]) -> tuple[list[str], list[str]]:
+    left = [str(item) for item in binding.get("public_left_keys") or [] if str(item)]
+    right = [str(item) for item in binding.get("public_right_keys") or [] if str(item)]
+    if left and len(left) == len(right):
+        return left, right
+    pair = [str(item) for item in binding.get("public_key_pair") or [] if str(item)]
+    if len(pair) == 2:
+        if str(binding.get("key_mode") or "") == "composite_same_name":
+            return pair, pair
+        return [pair[0]], [pair[1]]
+    if len(pair) > 2:
+        return pair, pair
+    return [], []
+
+
+def _candidate_coverage(binding: dict[str, Any], candidate: dict[str, Any]) -> float:
+    left = float(candidate.get("left_overlap_coverage") or 0.0)
+    right = float(candidate.get("right_overlap_coverage") or 0.0)
+    retention = str(binding.get("row_retention") or "unspecified")
+    if retention == "left":
+        return left
+    if retention == "right":
+        return right
+    return min(left, right)
+
+
 def _candidate_score(node: dict[str, Any], candidate: dict[str, Any]) -> tuple[float, list[str]]:
     score = 0.0
     reasons: list[str] = []
@@ -66,59 +100,104 @@ def _candidate_score(node: dict[str, Any], candidate: dict[str, Any]) -> tuple[f
         score += 4.0
         reasons.append("input_pair_matches_public_rule")
     binding = _join_binding(node)
-    explicit = [str(item).casefold() for item in binding.get("public_key_pair") or []]
-    candidate_keys = [str(candidate.get("left_column") or "").casefold(), str(candidate.get("right_column") or "").casefold()]
-    if len(explicit) == 2 and candidate_keys == explicit:
-        score += 10.0
-        reasons.append("exact_public_key_pair")
-    elif len(explicit) == 2 and candidate_keys == list(reversed(explicit)):
-        score += 9.5
-        reasons.append("exact_public_key_pair_reversed")
-    elif len(explicit) == 2:
-        return -100.0, ["rejected_key_pair_conflicts_with_explicit_public_keys"]
+    explicit_left, explicit_right = _explicit_join_keys(binding)
+    explicit_left_folded = [item.casefold() for item in explicit_left]
+    explicit_right_folded = [item.casefold() for item in explicit_right]
+    candidate_left = [item.casefold() for item in _candidate_keys(candidate, "left")]
+    candidate_right = [item.casefold() for item in _candidate_keys(candidate, "right")]
+    exact_public = candidate_left == explicit_left_folded and candidate_right == explicit_right_folded
+    reversed_public = candidate_left == explicit_right_folded and candidate_right == explicit_left_folded
+    if explicit_left and exact_public:
+        score += 10.0 + max(0, len(explicit_left) - 1)
+        reasons.append("exact_public_composite_keys" if len(explicit_left) > 1 else "exact_public_key_pair")
+    elif explicit_left and reversed_public:
+        score += 9.5 + max(0, len(explicit_left) - 1)
+        reasons.append("exact_public_composite_keys_reversed" if len(explicit_left) > 1 else "exact_public_key_pair_reversed")
+    elif explicit_left:
+        return -100.0, ["rejected_partial_or_conflicting_public_join_keys"]
     mentions = {str(item).casefold() for item in node.get("columns_read") or []}
-    if all(key in mentions for key in candidate_keys):
+    candidate_keys = candidate_left + candidate_right
+    if candidate_keys and all(key in mentions for key in candidate_keys):
         score += 3.0
         reasons.append("both_keys_named_in_rule")
-    overlap = max(float(candidate.get("left_overlap_coverage") or 0), float(candidate.get("right_overlap_coverage") or 0))
+    overlap = _candidate_coverage(binding, candidate)
     name_similarity = float(candidate.get("name_similarity") or 0)
     both_key_like = bool(
         float(candidate.get("left_key_likelihood") or 0) >= 0.72
         and float(candidate.get("right_key_likelihood") or 0) >= 0.72
     )
-    if not explicit and name_similarity < 0.45 and not (both_key_like and overlap >= 0.7):
+    if not explicit_left and name_similarity < 0.45 and not (both_key_like and overlap >= 0.7):
         return -100.0, ["rejected_weak_semantic_key_evidence"]
     score += min(3.0, overlap * 3.0)
     if overlap >= 0.8:
-        reasons.append("strong_public_value_overlap")
-    if candidate.get("left_unique") or candidate.get("right_unique"):
+        reasons.append("strong_retained_side_overlap" if str(binding.get("row_retention")) == "left" else "strong_public_value_overlap")
+    retention = str(binding.get("row_retention") or "unspecified")
+    if retention == "left" and candidate.get("right_unique"):
+        score += 2.5
+        reasons.append("right_side_unique_for_left_join")
+    elif candidate.get("left_unique") or candidate.get("right_unique"):
         score += 1.5
         reasons.append("one_side_unique")
     if candidate.get("many_to_many"):
         score -= 5.0
         reasons.append("many_to_many_penalty")
+    risk = _join_risk(candidate, binding)
+    if not explicit_left and risk["level"] in {"medium", "high", "critical"}:
+        score -= {"medium": 1.0, "high": 3.0, "critical": 6.0}[risk["level"]]
+        reasons.append(f"{risk['level']}_cardinality_risk_penalty")
     return score, reasons
 
 
-def _join_risk(candidate: dict[str, Any]) -> dict[str, Any]:
+def _join_risk(candidate: dict[str, Any], binding: dict[str, Any] | None = None) -> dict[str, Any]:
+    binding = binding if isinstance(binding, dict) else {}
     left_rows = int(candidate.get("left_rows") or 0)
     right_rows = int(candidate.get("right_rows") or 0)
+    estimate_available = candidate.get("estimated_inner_rows") is not None
     estimated_rows = int(candidate.get("estimated_inner_rows") or 0)
     estimated_bytes = int(candidate.get("estimated_materialized_bytes_lower_bound") or 0)
-    expansion = estimated_rows / max(1, max(left_rows, right_rows))
-    if estimated_bytes >= 1_000_000_000 or estimated_rows >= 5_000_000:
+    retention = str(binding.get("row_retention") or "unspecified")
+    if retention == "left":
+        reference_rows = left_rows
+        estimated_output_rows = max(left_rows, estimated_rows)
+    elif retention == "right":
+        reference_rows = right_rows
+        estimated_output_rows = max(right_rows, estimated_rows)
+    elif retention == "full_outer":
+        reference_rows = max(left_rows, right_rows)
+        estimated_output_rows = max(reference_rows, estimated_rows)
+    else:
+        reference_rows = max(left_rows, right_rows)
+        estimated_output_rows = estimated_rows
+    expansion = estimated_output_rows / max(1, reference_rows)
+    if not estimate_available or not left_rows or not right_rows:
+        level = "unknown"
+    elif estimated_bytes >= 1_000_000_000 or estimated_output_rows >= 5_000_000:
         level = "critical"
-    elif candidate.get("many_to_many") and (estimated_rows >= 500_000 or expansion >= 3):
+    elif candidate.get("many_to_many") and (estimated_output_rows >= 500_000 or expansion >= 3):
         level = "high"
     elif candidate.get("many_to_many") or expansion > 1.25:
         level = "medium"
     else:
         level = "low"
+    if candidate.get("left_unique") and candidate.get("right_unique"):
+        cardinality = "one_to_one"
+    elif candidate.get("right_unique"):
+        cardinality = "many_to_one"
+    elif candidate.get("left_unique"):
+        cardinality = "one_to_many"
+    elif candidate.get("many_to_many"):
+        cardinality = "many_to_many"
+    else:
+        cardinality = "unknown"
     return {
         "level": level,
         "estimated_rows": estimated_rows,
+        "estimated_output_rows_lower_bound": estimated_output_rows,
         "estimated_materialized_bytes_lower_bound": estimated_bytes,
         "expansion_factor": round(expansion, 4),
+        "expansion_reference": "retained_left_rows" if retention == "left" else "retained_right_rows" if retention == "right" else "larger_input_rows",
+        "expected_key_cardinality": cardinality,
+        "estimate_confidence": str(candidate.get("cardinality_confidence") or "exact_public_frequency_profile"),
         "many_to_many": bool(candidate.get("many_to_many")),
     }
 
@@ -136,18 +215,199 @@ _ENTITY_HELPER_SUFFIXES = (
 _IDENTITY_ROOTS = {"id", "identifier", "key", "code", "uuid"}
 
 
-def _profile_columns_by_input(data_profiling: dict[str, Any] | None) -> dict[str, list[str]]:
+def _profile_input_name(item: dict[str, Any], index: int) -> str:
+    name = str(item.get("input_name") or "").casefold()
+    if name:
+        return name
+    stem = Path(str(item.get("path") or "")).stem.casefold()
+    return stem if re.fullmatch(r"input\d+", stem) else f"input{index}"
+
+
+def _profiles_by_input(data_profiling: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
     raw = data_profiling if isinstance(data_profiling, dict) else {}
-    result: dict[str, list[str]] = {}
-    for index, item in enumerate(raw.get("inputs") or [], start=1):
+    return {
+        _profile_input_name(item, index): item
+        for index, item in enumerate(raw.get("inputs") or [], start=1)
+        if isinstance(item, dict)
+    }
+
+
+def _profile_columns_by_input(data_profiling: dict[str, Any] | None) -> dict[str, list[str]]:
+    return {
+        name: [str(column) for column in item.get("columns") or []]
+        for name, item in _profiles_by_input(data_profiling).items()
+    }
+
+
+def _profile_rows(profile: dict[str, Any]) -> int:
+    shape = profile.get("shape") if isinstance(profile.get("shape"), list) else []
+    try:
+        return int(shape[0]) if shape else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def _compound_key_stats(profile: dict[str, Any], keys: list[str]) -> dict[str, Any]:
+    folded = {item.casefold() for item in keys}
+    if len(keys) == 1:
+        row_count = _profile_rows(profile)
+        unique_counts = profile.get("unique_counts") if isinstance(profile.get("unique_counts"), dict) else {}
+        distinct = next(
+            (int(value) for name, value in unique_counts.items() if str(name).casefold() in folded),
+            0,
+        )
+        return {
+            "distinct_count": distinct,
+            "unique": bool(row_count and distinct == row_count),
+            "profiled": bool(distinct or row_count == 0),
+        }
+    for item in profile.get("compound_key_profiles") or []:
         if not isinstance(item, dict):
             continue
-        name = str(item.get("input_name") or "").casefold()
-        if not name:
-            stem = Path(str(item.get("path") or "")).stem.casefold()
-            name = stem if re.fullmatch(r"input\d+", stem) else f"input{index}"
-        result[name] = [str(column) for column in item.get("columns") or []]
-    return result
+        columns = [str(value) for value in item.get("columns") or []]
+        if len(columns) != len(keys) or {value.casefold() for value in columns} != folded:
+            continue
+        uniqueness = float(item.get("uniqueness_ratio") or 0.0)
+        return {
+            "distinct_count": int(item.get("distinct_count") or 0),
+            "unique": bool(uniqueness >= 0.999999 and int(item.get("null_row_count") or 0) == 0),
+            "profiled": True,
+        }
+    return {"distinct_count": 0, "unique": False, "profiled": False}
+
+
+def _node_input_order(node: dict[str, Any]) -> list[str]:
+    values = list(node.get("dependencies") or []) + list(node.get("input_tables") or [])
+    return list(
+        dict.fromkeys(
+            str(item).casefold()
+            for item in values
+            if str(item).casefold().startswith("input")
+        )
+    )
+
+
+def _oriented_relationship(
+    relationships: list[dict[str, Any]],
+    *,
+    left_input: str,
+    right_input: str,
+    left_key: str,
+    right_key: str,
+) -> dict[str, Any] | None:
+    for item in relationships:
+        item_left = str(item.get("left_input") or "").casefold()
+        item_right = str(item.get("right_input") or "").casefold()
+        item_left_key = str(item.get("left_column") or "").casefold()
+        item_right_key = str(item.get("right_column") or "").casefold()
+        if (
+            item_left == left_input
+            and item_right == right_input
+            and item_left_key == left_key.casefold()
+            and item_right_key == right_key.casefold()
+        ):
+            return dict(item)
+        if (
+            item_left == right_input
+            and item_right == left_input
+            and item_left_key == right_key.casefold()
+            and item_right_key == left_key.casefold()
+        ):
+            result = dict(item)
+            for suffix in (
+                "input",
+                "column",
+                "rows",
+                "distinct",
+                "key_likelihood",
+                "unique",
+                "overlap_coverage",
+            ):
+                left_name = f"left_{suffix}"
+                right_name = f"right_{suffix}"
+                result[left_name], result[right_name] = result.get(right_name), result.get(left_name)
+            return result
+    return None
+
+
+def _explicit_composite_candidate(
+    node: dict[str, Any],
+    relationships: list[dict[str, Any]],
+    data_profiling: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    binding = _join_binding(node)
+    left_keys, right_keys = _explicit_join_keys(binding)
+    inputs = _node_input_order(node)
+    if len(inputs) != 2 or len(left_keys) <= 1 or len(left_keys) != len(right_keys):
+        return None
+    components = [
+        _oriented_relationship(
+            relationships,
+            left_input=inputs[0],
+            right_input=inputs[1],
+            left_key=left_key,
+            right_key=right_key,
+        )
+        for left_key, right_key in zip(left_keys, right_keys)
+    ]
+    present = [item for item in components if item is not None]
+    profiles = _profiles_by_input(data_profiling)
+    left_profile = profiles.get(inputs[0], {})
+    right_profile = profiles.get(inputs[1], {})
+    left_rows = _profile_rows(left_profile) or max((int(item.get("left_rows") or 0) for item in present), default=0)
+    right_rows = _profile_rows(right_profile) or max((int(item.get("right_rows") or 0) for item in present), default=0)
+    left_joint = _compound_key_stats(left_profile, left_keys)
+    right_joint = _compound_key_stats(right_profile, right_keys)
+    left_unique = bool(left_joint["unique"] or any(item.get("left_unique") for item in present))
+    right_unique = bool(right_joint["unique"] or any(item.get("right_unique") for item in present))
+    estimates = [int(item.get("estimated_inner_rows") or 0) for item in present if item.get("estimated_inner_rows") is not None]
+    estimate = min(estimates) if len(present) == len(components) and estimates else None
+    byte_estimates = [
+        int(item.get("estimated_materialized_bytes_lower_bound") or 0)
+        for item in present
+        if item.get("estimated_materialized_bytes_lower_bound") is not None
+    ]
+    coverage_left = min((float(item.get("left_overlap_coverage") or 0.0) for item in present), default=0.0)
+    coverage_right = min((float(item.get("right_overlap_coverage") or 0.0) for item in present), default=0.0)
+    many_to_many = bool(
+        estimate is not None
+        and not left_unique
+        and not right_unique
+        and estimate > max(left_rows, right_rows) * 1.5
+    )
+    return {
+        "candidate_kind": "explicit_composite_public_key",
+        "left_input": inputs[0],
+        "right_input": inputs[1],
+        "left_column": left_keys[0],
+        "right_column": right_keys[0],
+        "left_columns": left_keys,
+        "right_columns": right_keys,
+        "key_arity": len(left_keys),
+        "component_relationships": present,
+        "profiled_component_count": len(present),
+        "left_rows": left_rows,
+        "right_rows": right_rows,
+        "left_distinct": int(left_joint["distinct_count"] or 0),
+        "right_distinct": int(right_joint["distinct_count"] or 0),
+        "left_unique": left_unique,
+        "right_unique": right_unique,
+        "left_overlap_coverage": coverage_left,
+        "right_overlap_coverage": coverage_right,
+        "left_key_likelihood": min((float(item.get("left_key_likelihood") or 0.0) for item in present), default=0.0),
+        "right_key_likelihood": min((float(item.get("right_key_likelihood") or 0.0) for item in present), default=0.0),
+        "name_similarity": min((float(item.get("name_similarity") or 0.0) for item in present), default=1.0),
+        "estimated_inner_rows": estimate,
+        "estimated_materialized_bytes_lower_bound": min(byte_estimates) if len(byte_estimates) == len(components) and byte_estimates else 0,
+        "many_to_many": many_to_many,
+        "cardinality_confidence": (
+            "component_frequency_upper_bound_with_joint_uniqueness"
+            if len(present) == len(components) and (left_joint["profiled"] or right_joint["profiled"])
+            else "component_frequency_upper_bound"
+            if len(present) == len(components)
+            else "partial_public_profile_requires_runtime_preflight"
+        ),
+    }
 
 
 def _entity_helper_root(column: str) -> tuple[str, str]:
@@ -290,7 +550,7 @@ def _join_physical_choice(node: dict[str, Any], candidate: dict[str, Any] | None
         else "public_rule_bound"
     )
     key_mode = str(binding.get("key_mode") or "")
-    if key_mode == "composite_same_name":
+    if key_mode == "composite_same_name" and candidate is None:
         left_keys = [str(item) for item in binding.get("public_left_keys") or []]
         right_keys = [str(item) for item in binding.get("public_right_keys") or []]
         return {
@@ -333,19 +593,27 @@ def _join_physical_choice(node: dict[str, Any], candidate: dict[str, Any] | None
             "status": "needs_public_key_evidence",
             "required_checks": ["bind exact left/right keys", "measure overlap", "measure duplicate multiplicity"],
         }
-    risk = _join_risk(candidate)
+    risk = _join_risk(candidate, binding)
     exact_public_binding = any(
-        reason in {"exact_public_key_pair", "exact_public_key_pair_reversed"}
+        reason
+        in {
+            "exact_public_key_pair",
+            "exact_public_key_pair_reversed",
+            "exact_public_composite_keys",
+            "exact_public_composite_keys_reversed",
+        }
         for reason in candidate.get("selection_reasons") or []
     )
     pre_join_group_keys = {str(item).casefold() for item in binding.get("pre_join_group_keys") or []}
-    candidate_keys = {
-        str(candidate.get("left_column") or "").casefold(),
-        str(candidate.get("right_column") or "").casefold(),
-    }
+    left_keys = _candidate_keys(candidate, "left")
+    right_keys = _candidate_keys(candidate, "right")
+    candidate_keys = {str(item).casefold() for item in left_keys + right_keys}
     aggregate_proves_unique = bool(pre_join_group_keys and candidate_keys.issubset(pre_join_group_keys))
     if aggregate_proves_unique:
         implementation = "pandas_groupby_then_merge_one_to_one_validate"
+        validate = "one_to_one"
+    elif candidate.get("left_unique") and candidate.get("right_unique"):
+        implementation = "pandas_merge_one_to_one_validate"
         validate = "one_to_one"
     elif candidate.get("right_unique") and how == "left":
         implementation = "pandas_merge_many_to_one_validate"
@@ -353,6 +621,9 @@ def _join_physical_choice(node: dict[str, Any], candidate: dict[str, Any] | None
     elif candidate.get("left_unique") and how == "inner":
         implementation = "pandas_merge_one_to_many_validate"
         validate = "one_to_many"
+    elif candidate.get("right_unique") and how in {"inner", "public_rule_bound"}:
+        implementation = "pandas_merge_many_to_one_validate"
+        validate = "many_to_one"
     elif risk["level"] == "high" and exact_public_binding:
         implementation = "pandas_projected_merge_with_budget_guard"
         validate = "many_to_many_public_key_explicit"
@@ -367,16 +638,33 @@ def _join_physical_choice(node: dict[str, Any], candidate: dict[str, Any] | None
         "join_type": how,
         "left_input": candidate.get("left_input"),
         "right_input": candidate.get("right_input"),
-        "left_key": candidate.get("left_column"),
-        "right_key": candidate.get("right_column"),
+        "left_key": left_keys[0] if len(left_keys) == 1 else None,
+        "right_key": right_keys[0] if len(right_keys) == 1 else None,
+        "left_keys": left_keys,
+        "right_keys": right_keys,
+        "key_arity": len(left_keys),
         "validate": validate,
         "risk": risk,
         "status": "replan_required" if risk["level"] == "critical" else "planned",
         "exact_public_binding": exact_public_binding,
         "aggregate_proves_unique_before_join": aggregate_proves_unique,
+        "join_constraints": {
+            "allowed_join_types": [how] if how != "public_rule_bound" else ["inner", "left", "outer"],
+            "required_validate": validate,
+            "prohibit_partial_composite_key": len(left_keys) > 1,
+            "prohibit_cartesian_join": True,
+            "preserved_side": "left" if how == "left" else "both" if how == "outer" else "matched_rows",
+            "preferred_hash_build_input": (
+                candidate.get("left_input")
+                if int(candidate.get("left_rows") or 0) <= int(candidate.get("right_rows") or 0)
+                else candidate.get("right_input")
+            ),
+            "replan_before_materialization": risk["level"] in {"high", "critical"} and not exact_public_binding,
+        },
         "required_checks": [
             "normalize representation in helper keys without changing source payload",
-            "log left/right row count, distinct key count, overlap, and expected output rows before merge",
+            "use every public composite key component in the same merge when key arity is greater than one",
+            "log left/right row count, joint distinct key count, overlap, and expected output rows before merge",
             "assert actual output cardinality against the public row-set contract",
             "project each input to columns required by downstream nodes before a high-cardinality merge",
         ],
@@ -414,20 +702,23 @@ def _logical_node(
             if str(item).casefold().startswith("rule_")
         ]
         direct_inputs = _node_inputs(node)
-        candidate_pool = relationships if len(direct_inputs) >= 2 and not rule_dependencies else []
+        candidate_pool = list(relationships) if len(direct_inputs) >= 2 and not rule_dependencies else []
+        composite = _explicit_composite_candidate(node, candidate_pool, data_profiling)
+        if composite is not None:
+            candidate_pool.insert(0, composite)
         for candidate in candidate_pool:
             score, reasons = _candidate_score(node, candidate)
             if score <= 0:
                 rejected_item = dict(candidate)
                 rejected_item["optimizer_score"] = round(score, 4)
                 rejected_item["rejection_reasons"] = reasons
-                rejected_item["risk"] = _join_risk(candidate)
+                rejected_item["risk"] = _join_risk(candidate, _join_binding(node))
                 rejected.append(rejected_item)
                 continue
             item = dict(candidate)
             item["optimizer_score"] = round(score, 4)
             item["selection_reasons"] = reasons
-            item["risk"] = _join_risk(candidate)
+            item["risk"] = _join_risk(candidate, _join_binding(node))
             ranked.append(item)
         ranked.sort(key=lambda item: (-float(item["optimizer_score"]), {"low": 0, "medium": 1, "high": 2, "critical": 3}.get(item["risk"]["level"], 4)))
         selected = ranked[0] if ranked else None
@@ -460,6 +751,145 @@ def _logical_node(
     return result
 
 
+def _candidate_order_key(candidate: dict[str, Any]) -> tuple[int, int, float]:
+    risk = candidate.get("risk") if isinstance(candidate.get("risk"), dict) else {}
+    return (
+        {"low": 0, "medium": 1, "unknown": 2, "high": 3, "critical": 4}.get(str(risk.get("level")), 5),
+        int(risk.get("estimated_output_rows_lower_bound") or candidate.get("estimated_inner_rows") or 0),
+        -float(candidate.get("optimizer_score") or 0.0),
+    )
+
+
+def _safe_multiway_sequence(
+    *,
+    inputs: list[str],
+    candidates: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    edges = sorted(
+        (
+            item
+            for item in candidates
+            if str((item.get("risk") or {}).get("level")) in {"low", "medium"}
+            and (item.get("risk") or {}).get("estimated_output_rows_lower_bound") is not None
+        ),
+        key=_candidate_order_key,
+    )
+    if not edges:
+        return []
+    sequence: list[dict[str, Any]] = []
+    connected: set[str] = set()
+    remaining = set(inputs)
+    while remaining:
+        edge = next(
+            (
+                item
+                for item in edges
+                if {
+                    str(item.get("left_input") or "").casefold(),
+                    str(item.get("right_input") or "").casefold(),
+                }.issubset(set(inputs))
+                and (
+                    not connected
+                    or len(
+                        {
+                            str(item.get("left_input") or "").casefold(),
+                            str(item.get("right_input") or "").casefold(),
+                        }
+                        & connected
+                    )
+                    == 1
+                )
+                and not {
+                    str(item.get("left_input") or "").casefold(),
+                    str(item.get("right_input") or "").casefold(),
+                }.issubset(connected)
+            ),
+            None,
+        )
+        if edge is None:
+            return []
+        pair = {
+            str(edge.get("left_input") or "").casefold(),
+            str(edge.get("right_input") or "").casefold(),
+        }
+        connected.update(pair)
+        remaining = set(inputs) - connected
+        sequence.append(
+            {
+                "left_input": edge.get("left_input"),
+                "right_input": edge.get("right_input"),
+                "left_keys": _candidate_keys(edge, "left"),
+                "right_keys": _candidate_keys(edge, "right"),
+                "risk": (edge.get("risk") or {}).get("level"),
+                "estimated_output_rows_lower_bound": (edge.get("risk") or {}).get(
+                    "estimated_output_rows_lower_bound"
+                ),
+            }
+        )
+    return sequence if connected == set(inputs) else []
+
+
+def _annotate_join_order_constraints(
+    *,
+    logical_nodes: list[dict[str, Any]],
+    ir_nodes: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    result: list[dict[str, Any]] = []
+    ir_by_id = {str(item.get("node_id")): item for item in ir_nodes}
+    for sequence_index, logical in enumerate(logical_nodes, start=1):
+        if logical.get("logical_operator") != "join":
+            continue
+        ir_node = ir_by_id.get(str(logical.get("node_id")), {})
+        dependencies = [str(item).casefold() for item in logical.get("dependencies") or []]
+        raw_inputs = _node_input_order(ir_node)
+        rule_dependencies = [item for item in dependencies if item.startswith("rule_")]
+        binding = _join_binding(ir_node)
+        retention = str(binding.get("row_retention") or "unspecified")
+        associative_inner = bool(
+            len(raw_inputs) > 2
+            and not rule_dependencies
+            and retention == "matched_only"
+            and str(binding.get("entity_resolution_mode") or "none") == "none"
+        )
+        pair_sequence = (
+            _safe_multiway_sequence(
+                inputs=raw_inputs,
+                candidates=[item for item in logical.get("join_candidates") or [] if isinstance(item, dict)],
+            )
+            if associative_inner
+            else []
+        )
+        reorderable = bool(pair_sequence and len(pair_sequence) == len(raw_inputs) - 1)
+        constraint = {
+            "node_id": logical.get("node_id"),
+            "sequence_index": sequence_index,
+            "dependency_order": dependencies,
+            "must_execute_after": rule_dependencies,
+            "reorder_scope": "associative_inner_raw_inputs_only" if reorderable else "none",
+            "order_locked": not reorderable,
+            "lock_reason": (
+                "public_rule_or_intermediate_dependency_order"
+                if not associative_inner
+                else "public_profile_does_not_connect_every_input_with_safe_key_evidence"
+                if not reorderable
+                else ""
+            ),
+            "preserve_left_anchor": retention == "left",
+            "recommended_pair_sequence": pair_sequence,
+            "constraints": [
+                "never move a join across a numbered rule or derived intermediate dependency",
+                "never reorder left/full-outer/entity-resolution joins",
+                "cost-based order may choose only among public-key-equivalent inner joins",
+                "each materialized join must pass its key-cardinality and expansion guard",
+            ],
+        }
+        physical = logical.get("physical_plan") if isinstance(logical.get("physical_plan"), dict) else {}
+        physical["join_order_constraints"] = constraint
+        logical["physical_plan"] = physical
+        result.append(constraint)
+    return result
+
+
 def _optimizer_passes(tabular_ir: dict[str, Any]) -> list[dict[str, Any]]:
     numbered = bool(tabular_ir.get("numbered_rules"))
     return [
@@ -476,7 +906,7 @@ def _optimizer_passes(tabular_ir: dict[str, Any]) -> list[dict[str, Any]]:
         {
             "pass": "join_binding_and_order",
             "applied": True,
-            "effect": "ranks public key evidence and rejects cost-only key changes",
+            "effect": "ranks complete public key vectors, estimates retained-side expansion, and locks unsafe join reorderings",
         },
         {
             "pass": "sort_coalescing",
@@ -567,6 +997,7 @@ def build_tabular_optimizer_plan(
         logical_plan=logical_nodes,
     )
     attach_execution_route(logical_nodes, execution_route)
+    join_order_plan = _annotate_join_order_constraints(logical_nodes=logical_nodes, ir_nodes=ir_nodes)
     join_nodes = [node for node in logical_nodes if node.get("logical_operator") == "join"]
     critical = [
         node
@@ -598,6 +1029,7 @@ def build_tabular_optimizer_plan(
             "requires_replan_before_execution": bool(critical),
         },
         "execution_route": execution_route,
+        "join_order_plan": join_order_plan,
         "schema_plan": schema_plan,
         "model_plan_requirements": {
             "one_entry_per_ir_node": True,
@@ -616,6 +1048,8 @@ def build_tabular_optimizer_plan(
             "model operation plan covers every high-confidence IR node",
             "script merge keys and join type conform to public bindings",
             "critical many-to-many candidates are replanned before materialization",
+            "every composite public key is lowered atomically; no subset-key merge is allowed",
+            "join order follows the public dependency DAG except for profile-supported associative inner multiway joins",
             "generated code follows the routed execution engine or records a bounded semantics-equivalent fallback",
             "groupby/pivot grain and final projection are explicit",
             "local intermediate retention is separated from downstream join payload and final schema",
