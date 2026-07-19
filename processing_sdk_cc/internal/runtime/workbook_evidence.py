@@ -45,6 +45,15 @@ def review_workbook_output_evidence(
     if not raw_workbook or not output_workbook:
         return report
     if not target_ranges:
+        preservation_report = _review_new_sheet_existing_content_preservation(
+            task_objective=task_objective,
+            raw_workbook=raw_workbook,
+            output_workbook=output_workbook,
+        )
+        if preservation_report.get("applies"):
+            report["public_semantic_checks"].append(preservation_report)
+            if preservation_report.get("valid") is False:
+                report["valid"] = False
         report["warnings"].append(
             {
                 "code": "workbook_no_public_target_range",
@@ -173,6 +182,118 @@ def review_workbook_output_evidence(
             if semantic_report.get("valid") is False:
                 report["valid"] = False
     return report
+
+
+def _review_new_sheet_existing_content_preservation(
+    *,
+    task_objective: str,
+    raw_workbook: Path,
+    output_workbook: Path,
+) -> dict[str, Any]:
+    check = _empty_semantic_check("workbook_new_sheet_existing_content_preservation_evidence")
+    task_lower = str(task_objective or "").lower()
+    if not _task_requests_new_sheet_only(task_lower):
+        return check
+    check["applies"] = True
+    try:
+        raw_wb = load_workbook(raw_workbook, data_only=False)
+        out_wb = load_workbook(output_workbook, data_only=False)
+    except Exception as exc:
+        check["valid"] = False
+        check["blocking_issues"].append(
+            {
+                "code": "workbook_new_sheet_preservation_evidence_unreadable",
+                "message": f"Could not inspect existing-sheet preservation: {type(exc).__name__}: {exc}",
+            }
+        )
+        return check
+
+    try:
+        raw_sheet_names = list(raw_wb.sheetnames)
+        missing_sheets = [name for name in raw_sheet_names if name not in out_wb.sheetnames]
+        new_sheets = [name for name in out_wb.sheetnames if name not in raw_sheet_names]
+        changed_cells: list[str] = []
+        changed_cell_count = 0
+        for sheet_name in raw_sheet_names:
+            if sheet_name not in out_wb.sheetnames:
+                continue
+            raw_ws = raw_wb[sheet_name]
+            out_ws = out_wb[sheet_name]
+            max_row = max(raw_ws.max_row, out_ws.max_row)
+            max_col = max(raw_ws.max_column, out_ws.max_column)
+            for row in range(1, max_row + 1):
+                for col in range(1, max_col + 1):
+                    if not _cell_changed(raw_ws.cell(row=row, column=col), out_ws.cell(row=row, column=col)):
+                        continue
+                    changed_cell_count += 1
+                    if len(changed_cells) < 50:
+                        changed_cells.append(f"{sheet_name}!{out_ws.cell(row=row, column=col).coordinate}")
+
+        check.update(
+            {
+                "raw_sheet_count": len(raw_sheet_names),
+                "new_sheets": new_sheets,
+                "missing_existing_sheets": missing_sheets,
+                "changed_existing_cell_count": changed_cell_count,
+                "changed_existing_cells": changed_cells,
+            }
+        )
+        if not new_sheets:
+            check["valid"] = False
+            check["blocking_issues"].append(
+                {
+                    "code": "workbook_requested_new_sheet_missing",
+                    "message": "The public task requests a new worksheet, but the output contains no new sheet.",
+                    "repair_hint": "Create the requested worksheet while retaining every existing worksheet.",
+                }
+            )
+        if missing_sheets:
+            check["valid"] = False
+            check["blocking_issues"].append(
+                {
+                    "code": "workbook_existing_sheet_removed_during_new_sheet_task",
+                    "message": "Existing worksheets were removed while adding a new worksheet.",
+                    "evidence": missing_sheets[:50],
+                    "repair_hint": "Start from the public input workbook and add the new sheet without removing existing sheets.",
+                }
+            )
+        if changed_cell_count:
+            check["valid"] = False
+            check["blocking_issues"].append(
+                {
+                    "code": "workbook_existing_content_changed_during_new_sheet_task",
+                    "message": "Existing worksheet content changed even though the public task confines output to a new worksheet.",
+                    "evidence": changed_cells,
+                    "changed_cell_count": changed_cell_count,
+                    "repair_hint": "Preserve existing values, formulas, and styles; write consolidation results only to the new sheet.",
+                }
+            )
+    finally:
+        raw_wb.close()
+        out_wb.close()
+    return check
+
+
+def _task_requests_new_sheet_only(task_lower: str) -> bool:
+    if not re.search(r"\bnew\b.{0,80}\b(?:worksheet|sheet|tab)\b", task_lower, flags=re.DOTALL):
+        return False
+    if not any(
+        token in task_lower
+        for token in ("create", "add", "build", "generate", "produce", "consolidate", "summarize", "copy", "move")
+    ):
+        return False
+    explicit_existing_edits = (
+        "modify the existing",
+        "update the existing",
+        "edit the existing",
+        "replace the existing",
+        "delete the existing",
+        "remove the existing",
+        "rename the existing",
+        "reformat the existing",
+        "change the existing",
+    )
+    return not any(token in task_lower for token in explicit_existing_edits)
 
 
 def _review_continuation_target_preservation(
