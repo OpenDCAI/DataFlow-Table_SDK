@@ -17,6 +17,7 @@ VALID_SUMMARY_ROWS_KEY = "rows"
 class RunSpec:
     label: str
     path: Path
+    attempt_policy: str = "selected"
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -32,6 +33,23 @@ def parse_run_spec(value: str) -> RunSpec:
         return RunSpec(label=label.strip(), path=Path(raw_path.strip()))
     path = Path(value)
     return RunSpec(label=path.name if path.name else path.stem, path=path)
+
+
+def _row_for_attempt_policy(row: dict[str, Any], attempt_policy: str) -> dict[str, Any]:
+    if attempt_policy == "selected":
+        return row
+    if attempt_policy != "first":
+        raise ValueError(f"unsupported attempt policy: {attempt_policy}")
+    history = row.get("retry_history")
+    if not isinstance(history, list) or not history or not isinstance(history[0], dict):
+        return row
+    first = history[0]
+    normalized = dict(row)
+    for key in ("offline_success", "offline_score", "scored_task", "evaluation_status", "runtime_success"):
+        if key in first:
+            normalized[key] = first[key]
+    normalized["selected_attempt"] = int(first.get("attempt") or 1)
+    return normalized
 
 
 def _is_infrastructure(row: dict[str, Any]) -> bool:
@@ -155,7 +173,8 @@ def _rows_from_path(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
 def load_run(spec: RunSpec) -> dict[str, Any]:
     rows, sources = _rows_from_path(spec.path)
     tasks: dict[str, dict[str, dict[str, Any]]] = {}
-    for row in rows:
+    for raw_row in rows:
+        row = _row_for_attempt_policy(raw_row, spec.attempt_policy)
         dataset = str(row.get("dataset") or "").strip()
         task_id = str(row.get("task_id") or "").strip()
         if not dataset or not task_id:
@@ -190,6 +209,7 @@ def load_run(spec: RunSpec) -> dict[str, Any]:
     return {
         "label": spec.label,
         "path": str(spec.path),
+        "attempt_policy": spec.attempt_policy,
         "sources": sources,
         "task_count": task_count,
         "tasks": tasks,
@@ -492,9 +512,18 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--json-name", default="improvement_cycle_comparison.json")
     parser.add_argument("--markdown-name", default="improvement_cycle_comparison.md")
+    parser.add_argument(
+        "--attempt-policy",
+        choices=["selected", "first"],
+        default="selected",
+        help="Use the final selected task result or the first scheduler attempt from retry_history.",
+    )
     args = parser.parse_args()
 
-    specs = [parse_run_spec(value) for value in args.runs]
+    specs = [
+        RunSpec(label=spec.label, path=spec.path, attempt_policy=args.attempt_policy)
+        for spec in (parse_run_spec(value) for value in args.runs)
+    ]
     report = build_comparison(specs)
     json_path, markdown_path = write_comparison(
         report,

@@ -211,3 +211,34 @@ def test_writes_json_and_markdown_with_regression_and_net_change(tmp_path: Path)
         report["baseline_to_latest"]["overall"]["net_change"] == -1
         and report["baseline_to_latest"]["overall"]["transitions"]["C->W"] == 1
     )
+
+
+def test_first_attempt_policy_does_not_count_retry_recovery_as_one_shot(tmp_path: Path) -> None:
+    root = tmp_path / "retried"
+    row = _row("ritbench", "T001", offline_success=True, runtime_success=True)
+    row["retry_history"] = [
+        {
+            "attempt": 1,
+            "offline_success": False,
+            "offline_score": 0.0,
+            "scored_task": True,
+            "evaluation_status": "scored",
+            "runtime_success": False,
+        },
+        {
+            "attempt": 2,
+            "offline_success": True,
+            "offline_score": 1.0,
+            "scored_task": True,
+            "evaluation_status": "scored",
+            "runtime_success": True,
+        },
+    ]
+    _summary(root, "ritbench", [row])
+
+    selected = load_run(RunSpec("selected", root))
+    first = load_run(RunSpec("first", root, attempt_policy="first"))
+
+    assert selected["offline_gold_exact"]["correct"] == 1
+    assert first["offline_gold_exact"]["wrong"] == 1
+    assert first["runtime_accept"]["rejected"] == 1
