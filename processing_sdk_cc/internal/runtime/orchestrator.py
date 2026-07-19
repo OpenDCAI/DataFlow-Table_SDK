@@ -1089,6 +1089,7 @@ def _compact_data_profile(value: Any) -> dict[str, Any]:
     for profile in profiles:
         if not isinstance(profile, dict):
             continue
+        workbook_profile = _compact_workbook_profile(profile)
         columns = [str(column) for column in profile.get("columns") or []]
         dtypes = profile.get("dtypes") if isinstance(profile.get("dtypes"), dict) else {}
         null_counts = profile.get("null_counts") if isinstance(profile.get("null_counts"), dict) else {}
@@ -1144,6 +1145,7 @@ def _compact_data_profile(value: Any) -> dict[str, Any]:
                 ),
                 "column_profiles": compact_column_profiles,
                 "compound_key_profiles": list(profile.get("compound_key_profiles") or [])[:12],
+                **({"workbook_profile": workbook_profile} if workbook_profile else {}),
             }
         )
     relationships = [
@@ -1155,6 +1157,33 @@ def _compact_data_profile(value: Any) -> dict[str, Any]:
         "schema_version": value.get("schema_version"),
         "inputs": compact_inputs,
         "cross_table_relationships": relationships[:24],
+    }
+
+
+def _compact_workbook_profile(profile: dict[str, Any]) -> dict[str, Any]:
+    if profile.get("schema_version") != "dataflow.sdk_public_workbook_profile.v1":
+        return {}
+    if profile.get("read_error"):
+        return {
+            "schema_version": profile.get("schema_version"),
+            "read_error": _compact_cell(profile.get("read_error")),
+            "profile_policy": profile.get("profile_policy") or {},
+        }
+    # The producer already enforces a conservative 6k-token/UTF-8-byte cap.
+    # Keep its structured fields intact so a target range does not turn into an
+    # unusable truncated JSON prefix in the model prompt.
+    return {
+        "schema_version": profile.get("schema_version"),
+        "workbook_type": profile.get("workbook_type"),
+        "sheet_count": profile.get("sheet_count"),
+        "active_sheet": profile.get("active_sheet"),
+        "sheets": profile.get("sheets") or [],
+        "omitted_sheet_count": profile.get("omitted_sheet_count") or 0,
+        "workbook_named_ranges": profile.get("workbook_named_ranges") or [],
+        "target_candidate_policy": profile.get("target_candidate_policy") or {},
+        "preservation_contract": profile.get("preservation_contract") or [],
+        "profile_policy": profile.get("profile_policy") or {},
+        "profile_budget": profile.get("profile_budget") or {},
     }
 
 

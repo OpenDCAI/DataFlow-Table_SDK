@@ -17,6 +17,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from .workbook_public_profile import profile_workbook
+
 
 _KEY_NAME_RE = re.compile(r"(?:^|_)(?:id|key|code|name|rownames?|number|no|uuid)(?:$|_)", re.IGNORECASE)
 _DATE_NAME_RE = re.compile(r"date|time|year|month|day|timestamp", re.IGNORECASE)
@@ -391,8 +393,15 @@ def build_public_profile(
     csv_profiles: list[dict[str, Any]] = []
     for index, item in enumerate(manifest, start=1):
         path = Path(item["workspace_path"])
-        if path.suffix.lower() != ".csv":
-            profiles.append({"path": str(path), "suffix": path.suffix.lower(), "profile": "workbook_or_binary"})
+        suffix = path.suffix.lower()
+        if suffix in {".xlsx", ".xlsm", ".xltx", ".xltm"}:
+            profile = profile_workbook(path, task_objective=task_objective)
+            profile["input_index"] = int(item.get("input_index") or index)
+            profile["input_name"] = f"input{profile['input_index']}"
+            profiles.append(profile)
+            continue
+        if suffix != ".csv":
+            profiles.append({"path": str(path), "suffix": suffix, "profile": "binary_or_unsupported_tabular"})
             continue
         profile = profile_csv(path)
         profile["input_index"] = int(item.get("input_index") or index)

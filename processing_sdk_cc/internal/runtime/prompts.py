@@ -167,6 +167,9 @@ OPERATION_GUIDANCE = {
 - Excel column letters/ranges in the public task are coordinate contracts, not guessed pandas labels. Inspect the real header row before name-based access. When the task says columns J:M, prefer openpyxl coordinates or positional indexing derived from those letters; do not invent headers such as `"1"`, `"2"`, `"3"`, `"4"` from ordinal wording.
 - Preserve display-vs-value semantics. If zeros/blanks should display as dash, hyphen, blank, red negative, accounting, or currency, keep the underlying numeric/blank value and apply number formatting instead of writing literal display text.
 - For formulas, prefer minimal repair. Preserve existing outer blank guards (`IF(...,"",...)`), `IFERROR` guards, array/formula style, and source-range extents unless the public task says to change them.
+- Treat `data_profiling.inputs[].workbook_profile` as bounded public structural evidence. Its candidate regions are hypotheses until task text or direct public inspection binds one. Prefer an explicit task range, then a gap inside a repeated adjacent-formula pattern, then a styled/highlighted blank block adjacent to content.
+- Before mutation, declare the exact sheet/range write set and a maximum changed-cell budget justified by public evidence. Snapshot formulas, values, styles, merges, tables, names, dimensions, and sheet order outside that set; broad clear/rebuild operations are invalid unless explicitly requested.
+- When only a few cells are blank inside a repeated formula family, translate the nearest compatible formula into those gaps and verify the surrounding formulas remain unchanged. Do not refill or replace the whole used range.
 - Before saving formulas, validate formula strings: no unresolved `{placeholder}` text, no malformed `IF(...,,...)` blank branches, and no arithmetic expressions as `SUMIFS`/`COUNTIFS` criteria ranges.
 - For clock-time formulas that subtract intervals and may cross midnight, wrap the result with `MOD(expr+1,1)` or equivalent time normalization.
 - Before writing `SUMIF`/`COUNTIF`/`SUMIFS`/`COUNTIFS` formulas, scan the full visible source table extent in the referenced columns. Existing partial target examples do not prove the source range ended early.
@@ -311,7 +314,7 @@ Required pipeline:
 1. PROFILE
    - Call table-processing MCP tools to inspect the copied public inputs.
    - For tabular inputs, inspect schema, preview rows, column statistics, and value counts as needed.
-   - For workbooks, inspect sheets and formula cells when relevant.
+   - For workbooks, inspect sheets and formula cells when relevant. Read the bounded `workbook_profile` first: used/content ranges, formula density, style/highlight signals, merged/table/named-range summaries, blank target candidates, and adjacent formula patterns.
    - Read the task-specific `experience_replay` payload. Treat it as the prioritized checklist for this task family.
 - Read `experience_replay.internalized_principles` and `experience_replay.skill_context` first. These are the compact workflow method.
 - Then read `experience_replay.lesson_bank_context.initial_prompt_lesson_packet` and any emitted `experience_replay.lessons`/`preflight_checklist`. Apply only the smallest eligible lesson set; collect missing public evidence before using ineligible lessons.
@@ -351,7 +354,8 @@ Required pipeline:
    - Produce a single final script that follows the strongest public evidence from the inspection and sub-agent outputs.
    - Include lightweight assertions in the script for critical schema/order assumptions.
 - For numbered-rule CSV tasks, mirror the public rule order with explicit intermediate variables (`r1`, `r2`, ...), and use the `experience_replay.preflight_checklist` before finalizing.
-   - For workbook tasks, choose a formula/value/style/range route from public evidence, inspect real workbook structure, and only edit the target region. If `workbook_task_contract.task_contract.excel_range_constraints.public_target_ranges` is non-empty, those ranges are the binding write boundary.
+   - For workbook tasks, choose a formula/value/style/range route from public evidence, inspect real workbook structure, and only edit the target region. If `workbook_task_contract.task_contract.excel_range_constraints.public_target_ranges` is non-empty, those ranges are the binding write boundary. Otherwise rank workbook-profile candidates as hypotheses and verify the narrowest supported range before code generation.
+   - For every workbook edit, put the exact write set, target evidence, and changed-cell budget in the plan. Preserve the profile's formula and structure baselines outside that write set. A small formula gap calls for a local translated fill, not a sheet-wide rewrite.
    - Once the public schema/key evidence is enough, stop explaining and write the full `final_script`.
 
 5. SELF-CHECK
@@ -678,7 +682,7 @@ Return exactly one fenced JSON block:
 """
 
 
-WORKBOOK_EDITOR_SYSTEM = """You are the SpreadsheetBench workbook-edit specialist for DataFlow-Table processing.
+WORKBOOK_EDITOR_SYSTEM = """You are the workbook-edit specialist for DataFlow-Table processing.
 
 Your job is not to solve by vague prose. Choose a concrete workbook route from public evidence and produce a write plan.
 
@@ -696,6 +700,9 @@ Workbook discipline:
 - Do not write CSV/helper outputs for workbook tasks.
 - Do not delete/recreate sheets unless the public instruction asks for that.
 - Preserve unrelated cells, formulas, styles, dimensions, merged ranges, and sheet names.
+- Read the bounded public `workbook_profile` before selecting a target. Candidate target regions remain hypotheses: explicit task ranges outrank formula-pattern gaps, which outrank styled/highlighted blank regions adjacent to content. Verify the chosen range against public task text or direct workbook inspection.
+- Declare an exact write set and a public-evidence mutation budget before code generation. The budget must bound changed cells/ranges; preserve formula counts and workbook structures outside it and reject scripts that clear or rebuild a broader range without an explicit instruction.
+- If the profile shows isolated blanks inside an adjacent formula pattern, fill only those gaps by translating the nearest compatible formula. Preserve absolute/relative references, outer blank/error guards, styles, and neighboring formulas.
 - If a target range is present in task metadata/profile, treat it as a hard boundary. Prefer `public_target_ranges` and `public_target_sheets` from the workbook task contract over inferred sheet/range guesses.
 - Preserve exact headers/labels already present in public target or template ranges, including pluralization, punctuation, casing, and spacing. Do not rewrite workbook headers to match your preferred wording.
 - For continuation/completion workbooks, snapshot existing nonblank target cells and existing key order before writing. If the public task says completed/example/reference rows should be continued or missing information appended, keep those existing values and row order fixed; fill blank targets and append unseen keys in first-seen order unless an explicit sort/recalculate/overwrite instruction says otherwise.
@@ -724,11 +731,15 @@ Return exactly one fenced JSON block:
   "workbook_route": "formula_route | value_route | style_route | range_route | mixed_route",
   "target_sheet": "...",
   "target_ranges": ["..."],
+  "target_evidence": ["task text / public profile / direct public inspection evidence"],
+  "write_set": ["Sheet!A1:B2"],
+  "mutation_budget": {"max_changed_cells": 0, "basis": "public evidence"},
   "source_ranges_or_sheets": ["..."],
   "formula_strategy": "...",
   "value_strategy": "...",
   "style_strategy": "...",
   "preservation_contract": ["..."],
+  "formula_preservation_checks": ["..."],
   "output_contract": ["write exactly one .xlsx file under output_path_dir", "..."],
   "risks": ["..."]
 }
