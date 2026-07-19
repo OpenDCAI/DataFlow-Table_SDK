@@ -537,8 +537,7 @@ def write_provider_blocked_summary(
         "script_replay_only": bool(config.script_replay_only),
         "public_finalizer_mode": str(config.public_finalizer_mode),
         "general_capability_boundary": (
-            "contract_only/off summaries do not use semantic-mutating public finalizers; "
-            "legacy_semantic summaries are historical reproduction diagnostics only."
+            "contract_only/off summaries do not use semantic-mutating public finalizers."
         ),
         "explicit_subagent_prepass": bool(config.explicit_subagent_prepass),
         "subagent_max_turns": int(config.subagent_max_turns),
@@ -712,12 +711,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--public-finalizer-mode",
-        choices=["contract_only", "legacy_semantic", "off"],
+        choices=["contract_only", "off"],
         default=default_config.public_finalizer_mode,
-        help=(
-            "contract_only keeps semantic-mutating CSV/workbook finalizers disabled. "
-            "legacy_semantic is for historical reproduction only, not fresh general-capability claims."
-        ),
+        help="Production finalizer policy. Neither mode performs semantic output mutation.",
     )
     parser.add_argument(
         "--spreadsheetbench-data-root",
@@ -772,8 +768,6 @@ def main() -> None:
     os.environ["DF_PROCESSING_SDK_SEMANTIC_GATE"] = "1" if args.semantic_gate else "0"
     if args.fresh_online and (args.script_replay or args.script_replay_only or args.script_replay_library):
         raise SystemExit("--fresh-online cannot be combined with script replay flags")
-    if args.fresh_online and args.public_finalizer_mode == "legacy_semantic":
-        raise SystemExit("--fresh-online cannot be combined with legacy semantic finalizers")
     os.environ["DF_PROCESSING_SDK_SCRIPT_REPLAY"] = "0" if args.fresh_online else ("1" if args.script_replay else "0")
     os.environ["DF_PROCESSING_SDK_SCRIPT_REPLAY_ONLY"] = "0" if args.fresh_online else ("1" if args.script_replay_only else "0")
     os.environ["DF_PROCESSING_SDK_PUBLIC_FINALIZER_MODE"] = str(args.public_finalizer_mode)
@@ -997,8 +991,7 @@ def main() -> None:
         "script_replay_only": bool(config.script_replay_only),
         "public_finalizer_mode": str(config.public_finalizer_mode),
         "general_capability_boundary": (
-            "contract_only/off summaries do not use semantic-mutating public finalizers; "
-            "legacy_semantic summaries are historical reproduction diagnostics only."
+            "contract_only/off summaries do not use semantic-mutating public finalizers."
         ),
         "semantic_acceptance_gate": bool(config.semantic_acceptance_gate),
         "explicit_subagent_prepass": bool(config.explicit_subagent_prepass),

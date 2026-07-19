@@ -13,12 +13,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from processing_sdk_cc.internal.config import (
+    ProcessingClaudeSDKConfig,
+    normalize_public_finalizer_mode,
+)
 from processing_sdk_cc.internal.runtime.code_hygiene import review_generated_script
-from processing_sdk_cc.internal.runtime.csv_public_finalizer import finalize_public_csv_output
 from processing_sdk_cc.internal.runtime.standalone_runner import _build_public_profile, _copy_inputs
-from processing_sdk_cc.internal.runtime.workbook_public_finalizer import finalize_public_workbook_output
 from processing_sdk_cc.internal.sandbox.python_runner import run_solution_script
-from processing_sdk_cc.internal.config import ProcessingClaudeSDKConfig
 
 from .run_benchmark_smoke import (
     DEFAULT_RIT_ROOT,
@@ -158,12 +159,7 @@ def sha256_text(text: str) -> str:
 
 
 def public_finalizer_mode(value: str) -> str:
-    mode = (value or "contract_only").strip().lower()
-    if mode in {"legacy", "legacy_semantic", "semantic", "semantic_repair"}:
-        return "legacy_semantic"
-    if mode in {"off", "none", "disabled"}:
-        return "off"
-    return "contract_only"
+    return normalize_public_finalizer_mode(value)
 
 
 def semantic_finalizer_skip_report(mode: str) -> dict[str, Any]:
@@ -173,8 +169,7 @@ def semantic_finalizer_skip_report(mode: str) -> dict[str, Any]:
         "mode": public_finalizer_mode(mode),
         "reason": "semantic_mutating_public_finalizers_disabled_for_general_capability",
         "claim_boundary": (
-            "Contract-only runs do not use deterministic benchmark-specific CSV/workbook semantic repair. "
-            "Use legacy_semantic only for historical reproduction."
+            "Production finalizer modes do not use deterministic CSV/workbook semantic repair or mutate outputs."
         ),
     }
 
@@ -331,6 +326,7 @@ def run_one(
     spreadsheetbench_eval_path: Path,
     excel_recalc: bool,
 ) -> dict[str, Any]:
+    mode = public_finalizer_mode(finalizer_mode)
     task_dir = dataset_root / task_id
     run_dir = (out_root / dataset / task_id).resolve()
     workspace_dir = run_dir / "workspace"
@@ -388,30 +384,7 @@ def run_one(
         output_dir=output_dir,
         timeout_sec=exec_timeout,
     )
-    mode = public_finalizer_mode(finalizer_mode)
-    if mode == "legacy_semantic":
-        finalizer_reports = [
-            finalize_public_csv_output(
-                task_objective=task_text,
-                processed_files=execution.output_files,
-                raw_paths=[Path(item["workspace_path"]) for item in manifest],
-            ),
-            finalize_public_workbook_output(
-                task_objective=task_text,
-                processed_files=execution.output_files,
-                raw_paths=[Path(item["workspace_path"]) for item in manifest],
-                workbook_task_contract={},
-            ),
-        ]
-        for report in finalizer_reports:
-            if isinstance(report, dict):
-                report.setdefault("mode", "legacy_semantic")
-                report.setdefault(
-                    "claim_boundary",
-                    "Legacy semantic finalizer mutates outputs and must not be counted as pure prompt/general capability.",
-                )
-    else:
-        finalizer_reports = [semantic_finalizer_skip_report(mode)]
+    finalizer_reports = [semantic_finalizer_skip_report(mode)]
     output_files = [str(path) for path in output_dir.rglob("*") if path.is_file()]
     if dataset == "spreadsheetbench":
         benchmark = score_spreadsheet(
@@ -491,9 +464,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--prompt-cache-retention", default=os.getenv("DF_PROMPT_CACHE_RETENTION", "24h"))
     parser.add_argument(
         "--public-finalizer-mode",
-        choices=["contract_only", "legacy_semantic", "off"],
+        choices=["contract_only", "off"],
         default=default_config.public_finalizer_mode,
-        help="Use contract_only for general-capability baselines; legacy_semantic is historical reproduction only.",
+        help="Production finalizer policy. Neither mode performs semantic output mutation.",
     )
     parser.add_argument(
         "--spreadsheetbench-data-root",
@@ -571,8 +544,7 @@ def main() -> None:
         "model": args.model,
         "public_finalizer_mode": public_finalizer_mode(args.public_finalizer_mode),
         "general_capability_boundary": (
-            "contract_only/off summaries do not use semantic-mutating public finalizers; "
-            "legacy_semantic summaries are historical reproduction diagnostics only."
+            "contract_only/off summaries do not use semantic-mutating public finalizers."
         ),
         "output_root": str(out_root),
         "rows": rows,

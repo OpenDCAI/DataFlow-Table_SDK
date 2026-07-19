@@ -13,11 +13,10 @@ from typing import Any
 
 import pandas as pd
 
-from ..config import ProcessingClaudeSDKConfig
+from ..config import ProcessingClaudeSDKConfig, normalize_public_finalizer_mode
 from ..sandbox.python_runner import PythonExecutionResult, run_solution_script
 from .code_hygiene import review_generated_script
 from .config import SDKProcessingConfig
-from .csv_public_finalizer import finalize_public_csv_output
 from .candidate_selector import select_best_candidate, candidate_diversity_params
 from .public_candidate_selector import (
     CandidateOrigin,
@@ -51,7 +50,6 @@ from .semantic_risk import build_offline_repair_hints, review_semantic_risk
 from .tabular_ir import build_tabular_ir
 from .tabular_optimizer import build_tabular_optimizer_plan
 from .workbook_evidence import review_workbook_output_evidence
-from .workbook_public_finalizer import finalize_public_workbook_output
 from .workbook_sheet_roles import compact_sheet_role_report, isolate_workbook_sheet_values
 
 
@@ -1405,16 +1403,7 @@ async def _run_processing_orchestrator_with_task_timeout(**kwargs: Any) -> tuple
 
 
 def _public_finalizer_mode(config: ProcessingClaudeSDKConfig) -> str:
-    mode = str(getattr(config, "public_finalizer_mode", "") or "contract_only").strip().lower()
-    if mode in {"legacy", "legacy_semantic", "semantic", "semantic_repair"}:
-        return "legacy_semantic"
-    if mode in {"off", "none", "disabled"}:
-        return "off"
-    return "contract_only"
-
-
-def _semantic_public_finalizers_enabled(config: ProcessingClaudeSDKConfig) -> bool:
-    return _public_finalizer_mode(config) == "legacy_semantic"
+    return normalize_public_finalizer_mode(getattr(config, "public_finalizer_mode", None))
 
 
 def _semantic_public_finalizer_skip_report(config: ProcessingClaudeSDKConfig) -> dict[str, Any]:
@@ -1425,8 +1414,7 @@ def _semantic_public_finalizer_skip_report(config: ProcessingClaudeSDKConfig) ->
         "mode": mode,
         "reason": "semantic_mutating_public_finalizers_disabled_for_general_capability",
         "claim_boundary": (
-            "Contract-only runs do not use deterministic benchmark-specific CSV/workbook semantic repair. "
-            "Set DF_PROCESSING_SDK_PUBLIC_FINALIZER_MODE=legacy_semantic only for historical reproduction."
+            "Production finalizer modes do not use deterministic CSV/workbook semantic repair or mutate outputs."
         ),
     }
 
@@ -1434,10 +1422,6 @@ def _semantic_public_finalizer_skip_report(config: ProcessingClaudeSDKConfig) ->
 def _build_public_finalizer_reports(
     *,
     config: ProcessingClaudeSDKConfig,
-    task_objective: str,
-    processed_files: list[str],
-    raw_paths: list[Path],
-    workbook_task_contract: dict[str, Any],
     output_artifact_contract_report: dict[str, Any],
     replay_kind: str,
 ) -> list[dict[str, Any]]:
@@ -1452,35 +1436,12 @@ def _build_public_finalizer_reports(
             }
         )
         return reports
-    if not _semantic_public_finalizers_enabled(config):
-        reports.append(_semantic_public_finalizer_skip_report(config))
-        return reports
-    reports.extend(
-        [
-            finalize_public_csv_output(
-                task_objective=task_objective,
-                processed_files=processed_files,
-                raw_paths=raw_paths,
-            ),
-            finalize_public_workbook_output(
-                task_objective=task_objective,
-                processed_files=processed_files,
-                raw_paths=raw_paths,
-                workbook_task_contract=workbook_task_contract,
-            ),
-        ]
-    )
-    for report in reports[1:]:
-        if isinstance(report, dict):
-            report.setdefault("mode", "legacy_semantic")
-            report.setdefault(
-                "claim_boundary",
-                "Legacy semantic finalizer mutates outputs and must not be counted as pure prompt/general capability.",
-            )
+    reports.append(_semantic_public_finalizer_skip_report(config))
     return reports
 
 
 async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -> StandaloneRunResult:
+    _public_finalizer_mode(config)
     run_dir = Path(task.output_dir).resolve()
     workspace_dir = run_dir / "workspace"
     attempts_dir = run_dir / "attempts"
@@ -1829,10 +1790,6 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         )
         finalizer_reports = _build_public_finalizer_reports(
             config=config,
-            task_objective=task.task_objective,
-            processed_files=processed_files,
-            raw_paths=[Path(item["workspace_path"]) for item in manifest],
-            workbook_task_contract=task.workbook_task_contract,
             output_artifact_contract_report=output_artifact_contract_report,
             replay_kind=replay_kind,
         )
