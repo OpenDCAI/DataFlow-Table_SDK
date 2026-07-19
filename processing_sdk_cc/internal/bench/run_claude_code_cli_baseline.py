@@ -38,6 +38,7 @@ SYSTEM_PROMPT = """You are Claude Code running a table-processing benchmark task
 Use only public files copied into this workspace.
 Do not read parent directories, repository files, evaluator, eval.py, gold, answer, hidden, or ground_truth files.
 Do not use the network.
+Obey the staged workbook `sheet_role_policy`: answer/template/example role values are masked and must not be recovered or used as value/formula-copy sources.
 
 You may inspect files, write small helper scripts, run Python, and create the final artifact.
 For CSV/RITBench-style tasks, write output/gt.csv with a header.
@@ -258,9 +259,14 @@ def run_one(
     (workspace_dir / "output").mkdir(parents=True, exist_ok=True)
     (workspace_dir / "work").mkdir(parents=True, exist_ok=True)
     started = time.time()
-    manifest = _copy_inputs(raw_inputs(task_dir), raw_dir)
-    profile = _build_public_profile(manifest)
     task_text = load_task_text(task_dir)
+    manifest = _copy_inputs(
+        raw_inputs(task_dir),
+        raw_dir,
+        task_objective=task_text,
+        isolation_report_path=run_dir / "sheet_role_isolation_report.json",
+    )
+    profile = _build_public_profile(manifest, task_text)
     prompt = build_prompt(task_text, manifest, profile)
     write_json(
         run_dir / "prompt_manifest.json",

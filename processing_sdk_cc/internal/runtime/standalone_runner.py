@@ -52,6 +52,7 @@ from .tabular_ir import build_tabular_ir
 from .tabular_optimizer import build_tabular_optimizer_plan
 from .workbook_evidence import review_workbook_output_evidence
 from .workbook_public_finalizer import finalize_public_workbook_output
+from .workbook_sheet_roles import compact_sheet_role_report, isolate_workbook_sheet_values
 
 
 logger = logging.getLogger(__name__)
@@ -93,6 +94,7 @@ class StandaloneRunResult:
     optimizer_plan_path: str = ""
     schema_plan_path: str = ""
     public_profile_path: str = ""
+    sheet_role_report_path: str = ""
     node_model_manifest: dict[str, Any] = field(default_factory=dict)
     incremental_execution_path: str = ""
     incremental_execution_used: bool = False
@@ -114,6 +116,7 @@ class StandaloneRunResult:
             "optimizer_plan_path": self.optimizer_plan_path,
             "schema_plan_path": self.schema_plan_path,
             "public_profile_path": self.public_profile_path,
+            "sheet_role_report_path": self.sheet_role_report_path,
             "node_model_manifest": self.node_model_manifest,
             "incremental_execution_path": self.incremental_execution_path,
             "incremental_execution_used": self.incremental_execution_used,
@@ -136,9 +139,16 @@ def _read_text_safely(path: str | Path) -> str:
         return ""
 
 
-def _copy_inputs(input_paths: list[Path], workspace_dir: Path) -> list[dict[str, Any]]:
+def _copy_inputs(
+    input_paths: list[Path],
+    workspace_dir: Path,
+    *,
+    task_objective: str = "",
+    isolation_report_path: Path | None = None,
+) -> list[dict[str, Any]]:
     workspace_dir.mkdir(parents=True, exist_ok=True)
     manifest: list[dict[str, Any]] = []
+    reports: list[dict[str, Any]] = []
     for index, source in enumerate(input_paths, start=1):
         source_path = Path(source)
         local_name = source_path.name
@@ -147,6 +157,19 @@ def _copy_inputs(input_paths: list[Path], workspace_dir: Path) -> list[dict[str,
             target = workspace_dir / f"input{index}{source_path.suffix}"
             local_name = target.name
         shutil.copy2(source_path, target)
+        try:
+            role_report = isolate_workbook_sheet_values(target, task_objective=task_objective)
+        except Exception:
+            target.unlink(missing_ok=True)
+            raise
+        compact_role_report = compact_sheet_role_report(role_report)
+        reports.append(
+            {
+                "input_index": index,
+                "local_name": local_name,
+                **role_report,
+            }
+        )
         manifest.append(
             {
                 "input_index": index,
@@ -155,7 +178,18 @@ def _copy_inputs(input_paths: list[Path], workspace_dir: Path) -> list[dict[str,
                 "local_name": local_name,
                 "suffix": source_path.suffix.lower(),
                 "sha256": _sha256_file(target),
+                "sheet_role_policy": compact_role_report,
             }
+        )
+    if isolation_report_path is not None:
+        _write_json(
+            isolation_report_path,
+            {
+                "schema_version": "dataflow.runtime_sheet_role_isolation_report.v1",
+                "policy": "public_sheet_names_and_task_text_only",
+                "evaluation_artifacts_used": False,
+                "inputs": reports,
+            },
         )
     return manifest
 
@@ -169,6 +203,32 @@ def _build_public_profile(
     task_objective: str = "",
 ) -> dict[str, Any]:
     return build_public_profile(manifest, task_objective=task_objective)
+
+
+def _manifest_has_isolated_workbook(manifest: list[dict[str, Any]]) -> bool:
+    return any(
+        isinstance(item.get("sheet_role_policy"), dict)
+        and bool(item.get("sheet_role_policy", {}).get("applied"))
+        for item in manifest
+    )
+
+
+def _select_runtime_public_profile(
+    manifest: list[dict[str, Any]],
+    *,
+    task_objective: str,
+    provided_profile: dict[str, Any] | None,
+) -> dict[str, Any]:
+    if not _manifest_has_isolated_workbook(manifest):
+        return provided_profile or _build_public_profile(manifest, task_objective)
+    profile = _build_public_profile(manifest, task_objective)
+    profile.setdefault("profile_policy", {}).update(
+        {
+            "runtime_profile_source": "staged_sheet_role_isolated_inputs",
+            "provided_profile_ignored_for_isolation": bool(provided_profile),
+        }
+    )
+    return profile
 
 
 def _find_artifacts(output_dir: Path) -> list[Path]:
@@ -1370,8 +1430,18 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
     run_dir = Path(task.output_dir).resolve()
     workspace_dir = run_dir / "workspace"
     attempts_dir = run_dir / "attempts"
-    manifest = _copy_inputs([Path(path) for path in task.input_paths], workspace_dir)
-    profile = task.data_profiling or _build_public_profile(manifest, task.task_objective)
+    sheet_role_report_path = run_dir / "sheet_role_isolation_report.json"
+    manifest = _copy_inputs(
+        [Path(path) for path in task.input_paths],
+        workspace_dir,
+        task_objective=task.task_objective,
+        isolation_report_path=sheet_role_report_path,
+    )
+    profile = _select_runtime_public_profile(
+        manifest,
+        task_objective=task.task_objective,
+        provided_profile=task.data_profiling,
+    )
     tabular_ir = build_tabular_ir(
         task_objective=task.task_objective,
         workspace_manifest=manifest,
@@ -1952,6 +2022,7 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         optimizer_plan_path=str(optimizer_plan_path),
         schema_plan_path=str(schema_plan_path),
         public_profile_path=str(public_profile_path),
+        sheet_role_report_path=str(sheet_role_report_path),
         node_model_manifest=sdk_cfg.node_model_manifest(),
         incremental_execution_path=str(run_dir / "incremental_execution" / "report.json"),
         incremental_execution_used=bool(incremental_result is not None and incremental_result.success),

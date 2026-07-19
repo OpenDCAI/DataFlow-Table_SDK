@@ -139,7 +139,7 @@ CORE_SKILLS: tuple[SkillSpec, ...] = (
         trigger_terms=("workbook", "worksheet", "sheet", "cell", "range", "target", "answer"),
         purpose="Bind workbook target sheet/range/route and preserve non-target regions.",
         workflow_hooks=(
-            "inspect sheet names, used ranges, formulas, and nearby templates",
+            "inspect sheet names, used ranges, formulas, and sheet-role-isolated structural templates",
             "choose value/formula/style/range route from public evidence",
             "write only output.xlsx and only mutate public target regions",
         ),

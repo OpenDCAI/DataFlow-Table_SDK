@@ -48,6 +48,7 @@ python solution.py --input <input_dir> --output_path_dir <output_dir>
 Rules:
 - Use only public input files under --input.
 - Never read evaluator, eval.py, gold, answer, hidden, ground_truth, parent directories, repository files, or network.
+- Obey the staged workbook `sheet_role_policy`: answer/template/example role values are masked and must not be recovered or used as value/formula-copy sources.
 - For CSV tasks, write --output_path_dir/gt.csv with a header.
 - For workbook tasks, write --output_path_dir/output.xlsx.
 - Preserve source workbook sheets/styles when possible.
@@ -336,9 +337,14 @@ def run_one(
     attempt_dir = run_dir / "attempt_1"
     output_dir = attempt_dir / "output"
     started = time.time()
-    manifest = _copy_inputs(raw_inputs(task_dir), workspace_dir)
-    profile = _build_public_profile(manifest)
     task_text = load_task_text(task_dir)
+    manifest = _copy_inputs(
+        raw_inputs(task_dir),
+        workspace_dir,
+        task_objective=task_text,
+        isolation_report_path=run_dir / "sheet_role_isolation_report.json",
+    )
+    profile = _build_public_profile(manifest, task_text)
     prompt = build_prompt(task_text, manifest, profile)
     write_json(
         run_dir / "prompt_manifest.json",

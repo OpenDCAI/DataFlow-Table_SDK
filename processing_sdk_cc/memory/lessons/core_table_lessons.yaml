@@ -662,8 +662,8 @@ lessons:
     allowed_mutation_scope: [styles, target_range]
     required_subagents: [workbook_editor, artifact_finalizer]
     prompt_lessons:
-      - Inspect public Expected/example/template sheets when present.
-      - Copy number format, fill, font, alignment, border, and protection from the closest public template when style matters.
+      - Read the runtime sheet-role report before inspecting workbook examples or templates; isolated roles expose structure and style only.
+      - Copy number format, fill, font, alignment, border, and protection when style matters, but never copy cell values or formulas from an isolated answer/template/example role.
       - Preserve public workbook labels exactly, including punctuation, casing, and spacing.
     preflight_checks:
       - Verify target style-bearing cells preserve or copy intended number formats/styles.
