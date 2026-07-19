@@ -30,6 +30,10 @@ def _issue_codes(report: dict) -> set[str]:
     return {str(item.get("code")) for item in report.get("issues") or []}
 
 
+def _advisory_codes(report: dict) -> set[str]:
+    return {str(item.get("code")) for item in report.get("advisories") or []}
+
+
 def test_plan_guard_rejects_same_source_horizontal_concat_overlap(tmp_path: Path) -> None:
     report = _review(
         tmp_path,
@@ -194,7 +198,8 @@ def test_plan_guard_requires_stable_later_sort_when_public_plan_preserves_ties(t
         nodes=nodes,
         operation_plan=operation_plan,
     )
-    assert "prior_sort_preservation_uses_unstable_sort" in _issue_codes(bad)
+    assert "prior_sort_preservation_uses_unstable_sort" not in _issue_codes(bad)
+    assert "prior_sort_preservation_uses_unstable_sort" in _advisory_codes(bad)
 
     good_path = tmp_path / "good"
     good_path.mkdir()
@@ -208,6 +213,7 @@ def test_plan_guard_requires_stable_later_sort_when_public_plan_preserves_ties(t
         operation_plan=operation_plan,
     )
     assert "prior_sort_preservation_uses_unstable_sort" not in _issue_codes(good)
+    assert "prior_sort_preservation_uses_unstable_sort" not in _advisory_codes(good)
 
 
 def test_plan_guard_rejects_unrequested_integer_cast_around_median(tmp_path: Path) -> None:

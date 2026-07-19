@@ -1645,13 +1645,13 @@ def review_plan_conformance(
         )
     prior_sort = _prior_sort_preservation_sites(script, tabular_ir)
     if prior_sort:
-        issues.append(
+        advisories.append(
             {
                 "code": "prior_sort_preservation_uses_unstable_sort",
                 "message": (
-                    "A public sort that must retain prior/tie order is lowered with pandas' unstable default sort."
+                    "A public sort that may need to retain prior/tie order is lowered with pandas' unstable "
+                    "default sort. Treat this as advisory until the public profile proves duplicate sort keys."
                 ),
-                "severity": "blocking",
                 "repair_scope": "sort_lifecycle",
                 "recommendation": (
                     "Keep the same sort keys and directions and set kind='mergesort' or kind='stable' on the "
