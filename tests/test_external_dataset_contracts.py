@@ -47,18 +47,27 @@ def _write_workbook(path: Path, value: object = "unchanged") -> None:
     workbook.save(path)
 
 
-def _write_artifact_validity_evaluator(path: Path) -> None:
-    path.write_text(
-        """from pathlib import Path
-
-def evaluate(output_paths: list[str]) -> float:
+def _write_artifact_validity_evaluator(path: Path, *, signature: str = "output_paths") -> None:
+    if signature == "output_paths":
+        function = """def evaluate(output_paths: list[str]) -> float:
     output = Path(output_paths[0])
     if not output.is_file():
         return 0.0
     from openpyxl import load_workbook
     load_workbook(output).close()
     return 1.0
-""",
+"""
+    elif signature == "output_path_task_dir":
+        function = """def evaluate(output_path: str, task_dir: str) -> dict:
+    output = Path(output_path)
+    from openpyxl import load_workbook
+    load_workbook(output).close()
+    return {"pass": Path(task_dir).name == "T001", "reason": "Output is valid Excel"}
+"""
+    else:
+        raise ValueError(signature)
+    path.write_text(
+        "from pathlib import Path\n\n" + function,
         encoding="utf-8",
     )
 
@@ -94,7 +103,7 @@ def test_public_payload_exposes_objective_but_not_reference_text(tmp_path: Path)
     assert "expected_output" in payload["sensitive_fields_redacted"]
 
 
-def test_sheetrm_evaluator_measures_artifact_validity_only(tmp_path: Path) -> None:
+def test_sheetrm_one_argument_evaluator_measures_artifact_validity_only(tmp_path: Path) -> None:
     task_dir = tmp_path / "T001"
     task_dir.mkdir()
     _write_artifact_validity_evaluator(task_dir / "eval.py")
@@ -105,7 +114,78 @@ def test_sheetrm_evaluator_measures_artifact_validity_only(tmp_path: Path) -> No
 
     assert report["success"] is True
     assert report["score"] == 1.0
-    assert "validity only" in report["metric_scope"]
+    assert report["metric_scope"].startswith("artifact validity only")
+    assert report["evaluator_call_style"] == "evaluate(output_paths)"
+
+
+def test_sheetrm_two_argument_evaluator_is_supported(tmp_path: Path) -> None:
+    task_dir = tmp_path / "T001"
+    task_dir.mkdir()
+    _write_artifact_validity_evaluator(task_dir / "eval.py", signature="output_path_task_dir")
+    output = tmp_path / "result.xlsx"
+    _write_workbook(output)
+
+    report = score_external_task("sheetrm", task_dir, [str(output)])
+
+    assert report["scored"] is True
+    assert report["success"] is True
+    assert report["evaluator_call_style"] == "evaluate(output_path, task_dir)"
+    assert report["evaluator_result"]["reason"] == "Output is valid Excel"
+
+
+def test_sheetrm_two_argument_evaluator_reports_ambiguous_outputs(tmp_path: Path) -> None:
+    task_dir = tmp_path / "T001"
+    task_dir.mkdir()
+    _write_artifact_validity_evaluator(task_dir / "eval.py", signature="output_path_task_dir")
+    first = tmp_path / "first.xlsx"
+    second = tmp_path / "second.xlsx"
+    _write_workbook(first)
+    _write_workbook(second)
+
+    report = score_external_task("sheetrm", task_dir, [str(first), str(second)])
+
+    assert report["scored"] is False
+    assert report["score"] is None
+    assert report["failure_class"] == "output_ambiguity"
+    assert report["evaluation_status"] == "unscored_output_ambiguity"
+    assert report["ambiguity"] is True
+    assert report["output_candidates"] == [str(first), str(second)]
+
+
+def test_sheetrm_evaluator_exception_is_not_a_model_zero(tmp_path: Path) -> None:
+    task_dir = tmp_path / "T001"
+    task_dir.mkdir()
+    (task_dir / "eval.py").write_text(
+        "def evaluate(output_paths):\n    raise TypeError('internal evaluator bug')\n",
+        encoding="utf-8",
+    )
+    output = tmp_path / "result.xlsx"
+    _write_workbook(output)
+
+    report = score_external_task("sheetrm", task_dir, [str(output)])
+
+    assert report["scored"] is False
+    assert report["score"] is None
+    assert report["evaluation_status"] == "infrastructure_or_scorer_error"
+    assert report["failure_class"] == "infrastructure-or-scorer-error"
+    assert "internal evaluator bug" in report["error"]
+
+
+def test_sheetrm_invalid_evaluator_result_is_scorer_error(tmp_path: Path) -> None:
+    task_dir = tmp_path / "T001"
+    task_dir.mkdir()
+    (task_dir / "eval.py").write_text(
+        "def evaluate(output_paths):\n    return 'valid'\n",
+        encoding="utf-8",
+    )
+    output = tmp_path / "result.xlsx"
+    _write_workbook(output)
+
+    report = score_external_task("sheetrm", task_dir, [str(output)])
+
+    assert report["scored"] is False
+    assert report["score"] is None
+    assert report["failure_class"] == "infrastructure-or-scorer-error"
 
 
 def test_finch_task_without_workbook_gold_is_unscored(tmp_path: Path) -> None:
