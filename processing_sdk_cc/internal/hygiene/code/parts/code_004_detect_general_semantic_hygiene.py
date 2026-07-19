@@ -1,80 +1,4 @@
-def _pivot_hair_reference_whitelist_vars(code: str) -> list[str]:
-    vars_found: set[str] = set()
-    for match in re.finditer(r"(?m)^[ \t]*(?P<var>[A-Za-z_]\w*)\s*=\s*(?P<expr>[^\n]*hair_color[^\n]*)$", code):
-        vars_found.add(match.group("var"))
-    return sorted(vars_found)
-
-def _patch_pivot_columns_whitelisted_before_sort_all_categories(code: str) -> str:
-    patched = code
-    for var in _pivot_hair_reference_whitelist_vars(code):
-        var_re = re.escape(var)
-        patched = re.sub(rf"(?m)^[ \t]*{var_re}\s*=\s*[^\n]*hair_color[^\n]*\n", "", patched)
-        patched = re.sub(rf"(?m)^[ \t]*{var_re}\s*=\s*list\(dict\.fromkeys\(\s*{var_re}\s*\)\)\s*\n", "", patched)
-        patched = re.sub(
-            rf"(?m)^(?P<indent>[ \t]*)if\s+{var_re}\s*:\s*\n"
-            rf"(?P<body_indent>[ \t]+)(?P<target>[A-Za-z_]\w*)\s*=\s*(?P<src>[A-Za-z_]\w*)\.reindex\(\s*columns\s*=\s*{var_re}(?:\s*,\s*fill_value\s*=\s*0\s*)?\s*\)\.reset_index\(\)\s*\n"
-            rf"(?P=indent)else\s*:\s*\n"
-            rf"(?P=body_indent)(?P=target)\s*=\s*(?P=src)\.reset_index\(\)\s*\n",
-            lambda match: f"{match.group('indent')}{match.group('target')} = {match.group('src')}.reset_index()\n",
-            patched,
-        )
-        patched = re.sub(
-            rf"(?m)^(?P<indent>[ \t]*)if\s+{var_re}\s*:\s*\n"
-            rf"(?P<body_indent>[ \t]+)(?P<src>[A-Za-z_]\w*)\s*=\s*(?P=src)\.reindex\(\s*columns\s*=\s*{var_re}(?:\s*,\s*fill_value\s*=\s*0\s*)?\s*\)\s*\n",
-            "",
-            patched,
-        )
-        patched = re.sub(
-            rf"(?m)^(?P<indent>[ \t]*)(?P<target>[A-Za-z_]\w*)\s*=\s*(?P<src>[A-Za-z_]\w*)\.reindex\(\s*columns\s*=\s*{var_re}(?:\s*,\s*fill_value\s*=\s*0\s*)?\s*\)\.reset_index\(\)\s*$",
-            lambda match: f"{match.group('indent')}{match.group('target')} = {match.group('src')}.reset_index()",
-            patched,
-        )
-        patched = re.sub(
-            rf"(?m)^[ \t]*(?P<src>[A-Za-z_]\w*)\s*=\s*(?P=src)\.reindex\(\s*columns\s*=\s*{var_re}(?:\s*,\s*fill_value\s*=\s*0\s*)?\s*\)\s*\n",
-            "",
-            patched,
-        )
-    return patched
-
-def _detect_unrequested_total_cost_rounding(code: str, task_objective: str = "") -> list[CodeHygieneIssue]:
-    task_lower = (task_objective or "").lower()
-    if not {"total_cost", "price_usd", "operating_cost"} <= set(re.findall(r"[a-z_]+", task_lower)):
-        return []
-    if not _task_formula_sentence_lacks_rounding(task_lower, "total_cost", ("price_usd", "operating_cost")):
-        return []
-    pattern = (
-        r"(?m)^[ \t]*[A-Za-z_]\w*\[\s*['\"]total_cost['\"]\s*\]\s*=\s*"
-        r"\([^\n]*(?:price_usd[^\n]*operating_cost|operating_cost[^\n]*price_usd)[^\n]*\)\.round\(2\)"
-    )
-    if not re.search(pattern, code):
-        return []
-    return [
-        CodeHygieneIssue(
-            code="unrequested_total_cost_rounding",
-            severity="warning",
-            message="The script rounds total_cost even though the public formula sentence does not request rounding total_cost.",
-            evidence="total_cost assignment from price_usd and operating_cost ends with .round(2)",
-            recommendation="Remove rounding from total_cost; apply rounding only to fields whose public rule explicitly asks for it.",
-        )
-    ]
-
-def _task_formula_sentence_lacks_rounding(task_lower: str, target: str, sources: tuple[str, ...]) -> bool:
-    sentences = re.split(r"[\n.;。]+", task_lower)
-    for sentence in sentences:
-        if target not in sentence:
-            continue
-        if not all(source in sentence for source in sources):
-            continue
-        return not any(marker in sentence for marker in ("round", "rounded", "decimal", "保留", "小数"))
-    return False
-
-def _patch_unrequested_total_cost_rounding(code: str) -> str:
-    pattern = (
-        r"(?m)^(?P<prefix>[ \t]*[A-Za-z_]\w*\[\s*['\"]total_cost['\"]\s*\]\s*=\s*"
-        r"\([^\n]*(?:price_usd[^\n]*operating_cost|operating_cost[^\n]*price_usd)[^\n]*\))\.round\(2\)(?P<suffix>\s*)$"
-    )
-    return re.sub(pattern, lambda match: f"{match.group('prefix')}{match.group('suffix')}", code)
-
+# General public-contract semantic checks.
 def _detect_unrequested_percent_strip_before_non_numeric_zero(
     code: str,
     task_objective: str = "",
@@ -227,40 +151,6 @@ def _patch_string_array_where_with_mapped_nonstring_fill(code: str) -> str:
 
     return where_pattern.sub(_replace, code)
 
-def _patch_latlong_swap_reorders_columns_without_swapping_values(code: str) -> str:
-    def _replace_projection(match: re.Match[str]) -> str:
-        lhs = match.group("lhs")
-        src = match.group("src")
-        return (
-            f'{lhs}{src}.rename(columns={{"average_longitude": "avg_latitude", '
-            f'"average_latitude": "avg_longitude"}})[["state", "avg_latitude", "avg_longitude"]]'
-        )
-
-    patched = re.sub(
-        r"(?P<lhs>\w+\s*=\s*)(?P<src>\w+)\[\s*\[\s*['\"]state['\"]\s*,\s*['\"]average_longitude['\"]\s*,\s*['\"]average_latitude['\"]\s*\]\s*\]",
-        _replace_projection,
-        code,
-    )
-    patched = re.sub(
-        r"\.sort_values\(\s*['\"]average_latitude['\"]",
-        '.sort_values("avg_latitude"',
-        patched,
-    )
-    patched = re.sub(
-        r"\.sort_values\(\s*by\s*=\s*['\"]average_latitude['\"]",
-        '.sort_values(by="avg_latitude"',
-        patched,
-    )
-    patched = patched.replace(
-        '["state", "average_longitude", "average_latitude"]',
-        '["state", "avg_latitude", "avg_longitude"]',
-    )
-    patched = patched.replace(
-        "['state', 'average_longitude', 'average_latitude']",
-        "['state', 'avg_latitude', 'avg_longitude']",
-    )
-    return patched
-
 def _detect_unrequested_stable_sort_kind(code: str, task_objective: str = "") -> list[CodeHygieneIssue]:
     # Stable sorting preserves prior public order for ties and adds no new key.
     return []
@@ -291,10 +181,6 @@ def _detect_missing_stable_sort_for_preserved_prior_sort(
     task_objective: str = "",
 ) -> list[CodeHygieneIssue]:
     if not _task_requests_order_preservation(task_objective):
-        return []
-    if _detect_priority_preserving_sequential_sort_reversed(code, task_objective):
-        return []
-    if _detect_priority_preserving_sequential_sort_collapsed(code, task_objective):
         return []
     matches = [
         match.group(0)
@@ -338,78 +224,6 @@ def _detect_leading_stable_sort_before_preserved_prior_sort(
         )
     ]
 
-def _detect_priority_preserving_sequential_sort_reversed(
-    code: str,
-    task_objective: str = "",
-) -> list[CodeHygieneIssue]:
-    task_lower = (task_objective or "").lower()
-    if "neighborhood_priority" not in task_lower or "year.built" not in task_lower:
-        return []
-    if not any(phrase in task_lower for phrase in ("on the basis of", "result of rule 9", "keeping the sorting")):
-        return []
-    pattern = re.compile(
-        r"\.sort_values\(\s*(?:by\s*=\s*)?\[\s*['\"]Year\.Built['\"]\s*,\s*['\"]neighborhood_priority['\"]\s*\]\s*,\s*"
-        r"ascending\s*=\s*\[\s*False\s*,\s*True\s*\]\s*\)",
-        flags=re.IGNORECASE | re.DOTALL,
-    )
-    if not pattern.search(code):
-        return []
-    return [
-        CodeHygieneIssue(
-            code="priority_preserving_sequential_sort_reversed",
-            severity="warning",
-            message="Sequential sorting code makes Year.Built the primary key even though the public rule chain first orders by neighborhood priority.",
-            evidence="sort_values(['Year.Built', 'neighborhood_priority'], ascending=[False, True])",
-            recommendation="Preserve the previous neighborhood-priority order, then sort rows within each priority group by Year.Built descending.",
-        )
-    ]
-
-def _detect_priority_preserving_sequential_sort_collapsed(
-    code: str,
-    task_objective: str = "",
-) -> list[CodeHygieneIssue]:
-    task_lower = (task_objective or "").lower()
-    if "neighborhood_priority" not in task_lower or "year.built" not in task_lower:
-        return []
-    if not any(phrase in task_lower for phrase in ("on the basis of", "result of rule 9", "keeping the sorting")):
-        return []
-    pattern = re.compile(
-        r"\.sort_values\(\s*(?:by\s*=\s*)?\[\s*['\"]neighborhood_priority['\"]\s*,\s*['\"]Year\.Built['\"]\s*\]\s*,\s*"
-        r"ascending\s*=\s*\[\s*True\s*,\s*False\s*\]\s*\)",
-        flags=re.IGNORECASE | re.DOTALL,
-    )
-    if not pattern.search(code):
-        return []
-    return [
-        CodeHygieneIssue(
-            code="priority_preserving_sequential_sort_collapsed",
-            severity="warning",
-            message="Sequential sorting code collapses a prior neighborhood-priority order and a later Year.Built sort into one multi-key sort, losing the rule-chain tie behavior.",
-            evidence="sort_values(['neighborhood_priority', 'Year.Built'], ascending=[True, False])",
-            recommendation="Preserve the previous neighborhood-priority order, then sort rows within each priority group by Year.Built descending.",
-        )
-    ]
-
-def _detect_unrequested_acquired_spelling_normalization(
-    code: str,
-    task_objective: str = "",
-) -> list[CodeHygieneIssue]:
-    task_lower = (task_objective or "").lower()
-    code_lower = code.lower()
-    if "aquired" not in task_lower or _task_mentions_acquired_as_source(task_lower):
-        return []
-    if "acquired" not in code_lower:
-        return []
-    return [
-        CodeHygieneIssue(
-            code="unrequested_acquired_spelling_normalization",
-            severity="warning",
-            message="The script normalizes the unrequested spelling variant 'acquired' even though the public task only mentions 'aquired'.",
-            evidence="code contains acquired while task only contains aquired",
-            recommendation="Remove the extra acquired spelling branch; exact transformation tasks should not add unmentioned spelling corrections.",
-        )
-    ]
-
 def _detect_literal_mapping_helper_strips_unmatched_values(
     code: str,
     task_objective: str = "",
@@ -447,16 +261,6 @@ def _detect_literal_mapping_helper_strips_unmatched_values(
             recommendation="Use the stripped helper only for comparisons; if no public mapping matched, return the original source value unchanged.",
         )
     ]
-
-def _task_mentions_acquired_as_source(task_lower: str) -> bool:
-    for match in re.finditer(r"['\"]acquired['\"]", task_lower):
-        before = task_lower[max(0, match.start() - 12) : match.start()]
-        after = task_lower[match.end() : match.end() + 16]
-        if re.search(r"(?:to|->|为|成)\s*$", before):
-            continue
-        if re.match(r"\s*(?:to|->|为|成|,|and|or|，|、)", after):
-            return True
-    return False
 
 def _detect_unrequested_population_zscore_ddof(
     code: str,

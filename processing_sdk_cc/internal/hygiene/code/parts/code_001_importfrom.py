@@ -342,13 +342,6 @@ def _apply_safe_patches(code: str, issues: list[CodeHygieneIssue]) -> str:
             patched = updated
             for issue in literal_case_issues:
                 issue.patch_applied = True
-    interval_upper_issues = [issue for issue in issues if issue.code == "workbook_interval_lookup_skips_blank_upper_bound"]
-    if interval_upper_issues:
-        updated = _patch_workbook_interval_lookup_blank_upper_bound(patched)
-        if updated != patched:
-            patched = updated
-            for issue in interval_upper_issues:
-                issue.patch_applied = True
     malformed_rename_issues = [issue for issue in issues if issue.code == "malformed_rename_columns_missing_brace"]
     if malformed_rename_issues:
         updated = _patch_malformed_rename_columns_missing_brace(patched)
@@ -490,47 +483,12 @@ def _apply_safe_patches(code: str, issues: list[CodeHygieneIssue]) -> str:
             patched = updated
             for issue in drop_rename_issues:
                 issue.patch_applied = True
-    geo_seq_issues = [issue for issue in issues if issue.code == "geographic_merge_uses_ordinal_sequence_key"]
-    if geo_seq_issues:
-        updated = _patch_geographic_merge_uses_ordinal_sequence_key(patched)
-        if updated != patched:
-            patched = updated
-            for issue in geo_seq_issues:
-                issue.patch_applied = True
-    entity_seq_issues = [issue for issue in issues if issue.code == "entity_attribute_merge_uses_ordinal_sequence_key"]
-    if entity_seq_issues:
-        updated = _patch_entity_attribute_merge_uses_ordinal_sequence_key(patched)
-        if updated != patched:
-            patched = updated
-            for issue in entity_seq_issues:
-                issue.patch_applied = True
     aggregation_naming_issues = [issue for issue in issues if issue.code == "aggregation_output_columns_missing_stat_suffix"]
     if aggregation_naming_issues:
         updated = _patch_aggregation_output_columns_missing_stat_suffix(patched, aggregation_naming_issues[0].evidence)
         if updated != patched:
             patched = updated
             for issue in aggregation_naming_issues:
-                issue.patch_applied = True
-    pivot_whitelist_issues = [issue for issue in issues if issue.code == "pivot_columns_whitelisted_before_sort_all_categories"]
-    if pivot_whitelist_issues:
-        updated = _patch_pivot_columns_whitelisted_before_sort_all_categories(patched)
-        if updated != patched:
-            patched = updated
-            for issue in pivot_whitelist_issues:
-                issue.patch_applied = True
-    total_cost_rounding_issues = [issue for issue in issues if issue.code == "unrequested_total_cost_rounding"]
-    if total_cost_rounding_issues:
-        updated = _patch_unrequested_total_cost_rounding(patched)
-        if updated != patched:
-            patched = updated
-            for issue in total_cost_rounding_issues:
-                issue.patch_applied = True
-    latlong_swap_issues = [issue for issue in issues if issue.code == "latlong_swap_reorders_columns_without_swapping_values"]
-    if latlong_swap_issues:
-        updated = _patch_latlong_swap_reorders_columns_without_swapping_values(patched)
-        if updated != patched:
-            patched = updated
-            for issue in latlong_swap_issues:
                 issue.patch_applied = True
     replacements = {
         'r"\\\\D"': 'r"\\D"',
@@ -610,30 +568,6 @@ def _apply_safe_patches(code: str, issues: list[CodeHygieneIssue]) -> str:
             patched = updated
             for issue in count_pivot_fill_issues:
                 issue.patch_applied = True
-    if any(issue.code == "unrequested_acquired_spelling_normalization" for issue in issues):
-        updated = re.sub(
-            r"\s*\|\s*\([^)]*==\s*['\"]acquired['\"]\)",
-            "",
-            patched,
-            flags=re.IGNORECASE,
-        )
-        updated = re.sub(
-            r"\s*\|\s*\w+\.str\.contains\(\s*['\"]acquired['\"]\s*,\s*na\s*=\s*False\s*\)",
-            "",
-            updated,
-            flags=re.IGNORECASE,
-        )
-        updated = re.sub(
-            r"\s+or\s+['\"]acquired['\"]\s+in\s+\w+",
-            "",
-            updated,
-            flags=re.IGNORECASE,
-        )
-        if updated != patched:
-            patched = updated
-            for issue in issues:
-                if issue.code == "unrequested_acquired_spelling_normalization":
-                    issue.patch_applied = True
     if any(issue.code == "literal_mapping_helper_strips_unmatched_values" for issue in issues):
         updated = _patch_literal_mapping_helper_strips_unmatched_values(patched)
         if updated != patched:
@@ -835,18 +769,6 @@ def _apply_safe_patches(code: str, issues: list[CodeHygieneIssue]) -> str:
             patched = updated
             for issue in categorical_groupby_issues:
                 issue.patch_applied = True
-    append_groupby_payload_issues = [
-        issue for issue in issues if issue.code == "append_groupby_agg_drops_payload_columns"
-    ]
-    if append_groupby_payload_issues:
-        updated = _patch_append_groupby_agg_drops_payload_columns(
-            patched,
-            append_groupby_payload_issues[0].evidence,
-        )
-        if updated != patched:
-            patched = updated
-            for issue in append_groupby_payload_issues:
-                issue.patch_applied = True
     concat_readd_issues = [issue for issue in issues if issue.code == "concat_readds_existing_columns"]
     if concat_readd_issues:
         updated = _patch_concat_readds_existing_columns(patched)
@@ -918,13 +840,6 @@ def _apply_safe_patches(code: str, issues: list[CodeHygieneIssue]) -> str:
             patched = updated
             for issue in unknown_fill_issues:
                 issue.patch_applied = True
-    rank_sort_issues = [issue for issue in issues if issue.code == "custom_rank_sort_ascending_for_descending_task"]
-    if rank_sort_issues:
-        updated = _patch_custom_rank_sort_direction(patched)
-        if updated != patched:
-            patched = updated
-            for issue in rank_sort_issues:
-                issue.patch_applied = True
     concat_guard_issues = [issue for issue in issues if issue.code == "concat_without_unique_columns_guard"]
     if concat_guard_issues:
         updated = _patch_concat_unique_columns_guard(patched)
@@ -978,36 +893,6 @@ def _apply_safe_patches(code: str, issues: list[CodeHygieneIssue]) -> str:
         if updated != patched:
             patched = updated
             for issue in entity_inner_issues:
-                issue.patch_applied = True
-    append_group_key_issues = [
-        issue for issue in issues if issue.code == "append_rows_missing_derived_group_key"
-    ]
-    if append_group_key_issues:
-        updated = _patch_append_rows_missing_derived_group_key(patched)
-        if updated != patched:
-            patched = updated
-            for issue in append_group_key_issues:
-                issue.patch_applied = True
-    groupby_count_sort_issues = [
-        issue for issue in issues if issue.code == "groupby_count_drops_later_sort_columns"
-    ]
-    if groupby_count_sort_issues:
-        updated = _patch_groupby_count_drops_later_sort_columns(patched, groupby_count_sort_issues[0].evidence)
-        if updated != patched:
-            patched = updated
-            for issue in groupby_count_sort_issues:
-                issue.patch_applied = True
-    groupby_transform_count_issues = [
-        issue for issue in issues if issue.code == "groupby_transform_count_keeps_detail_rows"
-    ]
-    if groupby_transform_count_issues:
-        updated = _patch_groupby_transform_count_keeps_detail_rows(
-            patched,
-            groupby_transform_count_issues[0].evidence,
-        )
-        if updated != patched:
-            patched = updated
-            for issue in groupby_transform_count_issues:
                 issue.patch_applied = True
     split_numeric_issues = [issue for issue in issues if issue.code == "split_identifier_numeric_cast_before_sort"]
     if split_numeric_issues:
@@ -1146,21 +1031,6 @@ def _apply_safe_patches(code: str, issues: list[CodeHygieneIssue]) -> str:
         if updated != patched:
             patched = updated
             for issue in missing_final_sort_issues:
-                issue.patch_applied = True
-    sequential_sort_issues = [
-        issue
-        for issue in issues
-        if issue.code
-        in {
-            "priority_preserving_sequential_sort_reversed",
-            "priority_preserving_sequential_sort_collapsed",
-        }
-    ]
-    if sequential_sort_issues:
-        updated = _patch_priority_preserving_sequential_sort(patched)
-        if updated != patched:
-            patched = updated
-            for issue in sequential_sort_issues:
                 issue.patch_applied = True
     missing_isin_paren_issues = [issue for issue in issues if issue.code == "missing_isin_filter_parenthesis"]
     if missing_isin_paren_issues:

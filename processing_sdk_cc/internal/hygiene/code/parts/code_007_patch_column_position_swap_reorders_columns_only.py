@@ -1669,7 +1669,6 @@ def review_generated_script(
     issues.extend(_detect_literal_escaped_newlines(code))
     issues.extend(_detect_escaped_quote_tokens_in_script(code))
     issues.extend(_detect_public_new_literal_case_mismatch(code, task_objective))
-    issues.extend(_detect_workbook_interval_lookup_skips_blank_upper_bound(code, task_objective))
     issues.extend(_detect_malformed_rename_columns_missing_brace(code))
     issues.extend(_detect_malformed_pd_concat_list_missing_bracket(code))
     issues.extend(_detect_malformed_merge_keyword_self_alias(code))
@@ -1737,7 +1736,6 @@ def review_generated_script(
     issues.extend(_detect_mapping_merge_helper_column_leak(code))
     issues.extend(_detect_nonunique_duplicate_payload_merge(code, raw_paths))
     issues.extend(_detect_categorical_unknown_missing_values_not_filled(code, task_objective))
-    issues.extend(_detect_custom_rank_sort_ascending_for_descending_task(code, task_objective))
     issues.extend(_detect_concat_without_unique_columns_guard(code))
     issues.extend(_detect_raw_input_merge_without_overlap_projection(code, raw_paths))
     issues.extend(_detect_merge_on_right_payload_key(code, raw_paths))
@@ -1747,10 +1745,6 @@ def review_generated_script(
         issues.extend(_detect_public_composite_entity_match_single_key(code, task_objective, raw_paths))
     if is_hygiene_memory_rule_enabled("public_entity_match_inner_join_default"):
         issues.extend(_detect_public_entity_match_left_join(code, task_objective))
-    if is_hygiene_memory_rule_enabled("groupby_count_preserve_later_columns"):
-        issues.extend(_detect_groupby_count_drops_later_sort_columns(code, task_objective))
-        issues.extend(_detect_groupby_transform_count_keeps_detail_rows(code, task_objective))
-        issues.extend(_detect_append_groupby_agg_drops_payload_columns(code, task_objective))
     issues.extend(_detect_payload_column_add_inner_join(code, task_objective))
     issues.extend(_detect_inner_merge_loses_left_rows_under_left_retention_language(code, task_objective))
     issues.extend(_detect_strict_mapping_transform_passthrough(code, task_objective))
