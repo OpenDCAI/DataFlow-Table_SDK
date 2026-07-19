@@ -110,15 +110,6 @@ HYGIENE_MEMORY_RULES: dict[str, HygieneMemoryRule] = {
             "places, round that named output column in the final artifact."
         ),
     ),
-    "groupby_count_preserve_later_columns": HygieneMemoryRule(
-        code="groupby_count_preserve_later_columns",
-        family="groupby_lifecycle",
-        source="online_replay:T043",
-        description=(
-            "When a public workflow groups only to compute a count but later sorts or outputs non-key columns, "
-            "preserve first-value payload columns during the count aggregation instead of returning a count-only table."
-        ),
-    ),
 }
 
 

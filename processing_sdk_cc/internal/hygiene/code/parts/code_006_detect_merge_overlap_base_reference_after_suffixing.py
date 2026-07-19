@@ -424,7 +424,7 @@ def _groupby_agg_assignment_info(statement: ast.Assign) -> dict[str, Any] | None
         return None
     outputs = [keyword.arg for keyword in value.keywords if keyword.arg]
     has_star_kwargs = any(keyword.arg is None for keyword in value.keywords)
-    if len(outputs) < 2 and not (has_star_kwargs and "group_count" in outputs):
+    if len(outputs) < 2:
         return None
     return {
         "target": target_names[0],

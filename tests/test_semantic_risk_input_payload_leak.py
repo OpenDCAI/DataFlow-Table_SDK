@@ -24,7 +24,7 @@ def _workspace(tmp_path: Path) -> tuple[Path, Path, Path]:
     return workspace, attempt, output
 
 
-def test_hygiene_collapses_groupby_transform_count_to_group_grain(tmp_path: Path) -> None:
+def test_hygiene_does_not_rewrite_literal_group_count_workflow(tmp_path: Path) -> None:
     script = tmp_path / "solution.py"
     script.write_text(
         "\n".join(
@@ -40,6 +40,7 @@ def test_hygiene_collapses_groupby_transform_count_to_group_grain(tmp_path: Path
         encoding="utf-8",
     )
 
+    source = script.read_text(encoding="utf-8")
     report = review_generated_script(
         script,
         task_objective=(
@@ -48,11 +49,9 @@ def test_hygiene_collapses_groupby_transform_count_to_group_grain(tmp_path: Path
         ),
     )
 
-    issue = next(issue for issue in report.issues if issue.code == "groupby_transform_count_keeps_detail_rows")
-    assert issue.patch_applied is True
-    patched = Path(report.patched_script_path or "").read_text(encoding="utf-8")
-    assert "drop_duplicates(_sdk_group_count_keys)" in patched
-    assert "_sdk_group_count_keys + [c for c in r8.columns if c not in _sdk_group_count_keys]" in patched
+    assert "groupby_transform_count_keeps_detail_rows" not in {issue.code for issue in report.issues}
+    assert report.patched is False
+    assert script.read_text(encoding="utf-8") == source
 
 
 def test_hygiene_keeps_transform_count_for_feature_column_tasks(tmp_path: Path) -> None:
