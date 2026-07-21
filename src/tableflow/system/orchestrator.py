@@ -18,6 +18,7 @@ from tableflow.core.config import (
     claude_sdk_env,
     claude_setting_sources,
     find_claude_settings_path,
+    get_model,
 )
 
 from .prompts import build_router_system
@@ -73,7 +74,7 @@ async def run_router(
     registry: StageRegistry,
     context: dict[str, Any],
     *,
-    model_name: str = "claude-sonnet-4-6",
+    model_name: str = "",
     permission_mode: str = "bypassPermissions",
     max_turns: int = 20,
     deep_thinking: bool = False,
@@ -117,7 +118,7 @@ async def run_router(
 
     option_kwargs = {
         "system_prompt": build_router_system(registry, deep_thinking=deep_thinking),
-        "model": model_name,
+        "model": model_name or get_model(),
         "mcp_servers": {"dataflow": server},
         "allowed_tools": allowed,
         "disallowed_tools": disallowed,

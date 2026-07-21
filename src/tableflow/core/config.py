@@ -19,6 +19,40 @@ from urllib.parse import urlparse
 
 DEFAULT_LOCAL_CLAUDE_PROXY_URL = "http://127.0.0.1:18080"
 
+#: The canonical default model used everywhere in the project unless overridden.
+DEFAULT_MODEL = "claude-sonnet-4-6"
+
+
+def get_model() -> str:
+    """Resolve the unified model name from a single source of truth.
+
+    Priority (first non-empty wins):
+    1. ``DF_MODEL`` — the single recommended entry point for users
+    2. ``DF_PROCESSING_SDK_MODEL`` / ``EXTRACTION_SDK_MODEL`` / ``INSIGHT_SDK_MODEL``
+       — legacy per-stage overrides (still respected for backwards compat)
+    3. ``DF_ROUTER_MODEL`` — router-specific override
+    4. ``DEFAULT_MODEL`` — the hard-coded fallback
+
+    Set ``DF_MODEL`` in the shell or in ``config.local.py`` to change the model
+    for the entire project in one place.
+    """
+    for name in ("DF_MODEL",):
+        value = (os.getenv(name) or "").strip()
+        if value:
+            return value
+    for name in (
+        "DF_PROCESSING_SDK_MODEL",
+        "EXTRACTION_SDK_MODEL",
+        "INSIGHT_SDK_MODEL",
+    ):
+        value = (os.getenv(name) or "").strip()
+        if value:
+            return value
+    value = (os.getenv("DF_ROUTER_MODEL") or "").strip()
+    if value:
+        return value
+    return DEFAULT_MODEL
+
 
 def get_api_key() -> str:
     """Resolve API key from DataFlow, Anthropic, or local Ikun aliases."""

@@ -21,6 +21,7 @@ from typing import Any, Callable
 
 from .orchestrator import run_router
 from .registry import StageRegistry, default_registry
+from tableflow.core.config import get_model
 from tableflow.core.logging_setup import setup_logging
 
 logger = logging.getLogger(__name__)
@@ -40,21 +41,14 @@ class DataFlowSystem:
     ) -> None:
         setup_logging()
         self.registry = registry or default_registry()
-        # Stages do the real work with the capable model; the router only picks
-        # which stage(s) to run, so it can use a faster/cheaper model. Defaults
-        # to a Haiku router unless explicitly overridden (env DF_ROUTER_MODEL).
-        self.model_name = (
-            model_name
-            or os.getenv("INSIGHT_SDK_MODEL")
-            or "claude-sonnet-4-6"
-        )
+        # All stages share one unified model, resolved from DF_MODEL (or legacy
+        # per-stage env vars) via get_model(). The router can optionally use a
+        # cheaper/faster model via DF_ROUTER_MODEL, but defaults to the same.
+        self.model_name = model_name or get_model()
         self.router_model = (
             router_model
             or os.getenv("DF_ROUTER_MODEL")
-            or os.getenv("EXTRACTION_SDK_MODEL")
-            or os.getenv("INSIGHT_SDK_MODEL")
             or self.model_name
-            or "claude-sonnet-4-6"
         )
         self.work_dir = Path(work_dir)
         self.permission_mode = permission_mode

@@ -30,7 +30,17 @@ def _set_defaults(names: tuple[str, ...], value: str) -> None:
 
 _set_defaults(("DF_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"), _KEY)
 _set_defaults(("DF_API_URL", "ANTHROPIC_BASE_URL"), _BASE_URL)
+# DF_MODEL is the single unified entry point. It is propagated to every
+# per-stage legacy env var so existing code keeps working without changes.
+# TABLEFLOW_VISION_MODEL and DF_ROUTER_MODEL are intentionally NOT set here —
+# they fall through to get_model() at import time, so changing DF_MODEL alone
+# is sufficient to change the model for every component.
 _set_defaults(
-    ("DF_PROCESSING_SDK_MODEL", "EXTRACTION_SDK_MODEL", "INSIGHT_SDK_MODEL"),
+    (
+        "DF_MODEL",
+        "DF_PROCESSING_SDK_MODEL",
+        "EXTRACTION_SDK_MODEL",
+        "INSIGHT_SDK_MODEL",
+    ),
     _MODEL,
 )

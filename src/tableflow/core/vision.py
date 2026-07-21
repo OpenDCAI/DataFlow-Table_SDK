@@ -11,7 +11,7 @@ pipeline still works in offline / unit-test scenarios.
 Env vars:
   DF_API_KEY / ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN — API key (in that order)
   DF_API_URL / ANTHROPIC_BASE_URL                       — API base URL
-  TABLEFLOW_VISION_MODEL                                — vision model (default claude-sonnet-4-6)
+  TABLEFLOW_VISION_MODEL                                — vision model (default: same as DF_MODEL / get_model())
   TABLEFLOW_VISION_TIMEOUT                              — per-call timeout seconds (default 60)
 """
 
@@ -24,9 +24,11 @@ import os
 from pathlib import Path
 from typing import Optional, Tuple
 
+from .config import get_model
+
 logger = logging.getLogger(__name__)
 
-VISION_MODEL = os.environ.get("TABLEFLOW_VISION_MODEL", "claude-sonnet-4-6")
+VISION_MODEL = os.environ.get("TABLEFLOW_VISION_MODEL") or get_model()
 
 _SUPPORTED_MEDIA = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 

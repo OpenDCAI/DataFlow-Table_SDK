@@ -7,10 +7,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from tableflow.core.config import get_model
 from tableflow.core.vision import VISION_MODEL
 
 
-DEFAULT_MODEL = os.environ.get("EXTRACTION_SDK_MODEL", "claude-sonnet-4-6")
+DEFAULT_MODEL = get_model()
 DEFAULT_BASE_SAVEDIR = "./tableflow_runs/extraction"
 DEFAULT_MAX_TURNS = int(os.environ.get("EXTRACTION_SDK_MAX_TURNS", "7"))
 DEFAULT_PERMISSION_MODE = os.environ.get("EXTRACTION_SDK_PERMISSION_MODE", "dontAsk")
@@ -60,7 +61,7 @@ class ExtractionConfig:
     semantic_judge_mode: str = "off"
     semantic_judge_api_base: Optional[str] = None
     semantic_judge_api_key: Optional[str] = None
-    semantic_judge_model: str = "gpt-4.1"
+    semantic_judge_model: str = DEFAULT_MODEL
     vision_model: str = VISION_MODEL
     enable_image_tools: bool = True
 

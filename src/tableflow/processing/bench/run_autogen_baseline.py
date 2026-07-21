@@ -435,7 +435,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--tasks", nargs="*", default=[])
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--output-root", default=str(DEFAULT_OUT_ROOT / utc_now().replace(":", "").replace("+", "Z")))
-    parser.add_argument("--model", default=os.getenv("DF_PROCESSING_SDK_MODEL", "claude-sonnet-4-6-thinking"))
+    parser.add_argument("--model", default=os.getenv("DF_PROCESSING_SDK_MODEL") or os.getenv("DF_MODEL") or "claude-sonnet-4-6-thinking")
     parser.add_argument("--base-url", default=os.getenv("DF_API_URL", "http://127.0.0.1:18080"))
     parser.add_argument("--api-key", default=os.getenv("DF_API_KEY", ""))
     parser.add_argument("--max-workers", type=int, default=1)

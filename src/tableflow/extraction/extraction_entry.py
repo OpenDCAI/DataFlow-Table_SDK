@@ -8,6 +8,7 @@ from typing import Any, Dict, Optional, Sequence
 
 from .agents.sql_agent import ClaudeSQLAgent
 from .config import ExtractionConfig
+from tableflow.core.config import get_model
 from tableflow.core.logging_setup import setup_logging
 
 logger = logging.getLogger(__name__)
@@ -18,12 +19,14 @@ class ExtractionEntry:
 
     def __init__(
         self,
-        model_name: str = "claude-sonnet-4-6",
+        model_name: str = "",
         base_savedir: str = "./HDRBench-Exp-Results/extraction_sdk",
         settings_path: Optional[str] = "_claude_settings.local.json",
         max_turns: int = 7,
     ) -> None:
         setup_logging()
+        if not model_name:
+            model_name = get_model()
         self.config = ExtractionConfig(
             model_name=model_name,
             base_savedir=base_savedir,

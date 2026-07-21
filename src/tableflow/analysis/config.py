@@ -11,8 +11,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from tableflow.core.config import get_model
 
-DEFAULT_MODEL = os.environ.get("INSIGHT_SDK_MODEL", "claude-sonnet-4-6")
+
+DEFAULT_MODEL = get_model()
 # Analysis deliberately uses one model end-to-end.  A second fallback model
 # makes quality and latency unpredictable and conflicts with inherited
 # sub-agent behavior.

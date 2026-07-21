@@ -80,7 +80,10 @@ def _target_model(default: str = "gpt-4.1") -> str:
         )
     ):
         return explicit
-    for name in ("INSIGHT_SDK_MODEL", "DF_ROUTER_MODEL", "EXTRACTION_SDK_MODEL"):
+    # Try DF_MODEL and per-stage legacy env vars. If the resolved model is
+    # non-claude (e.g. gpt-4.1), it is a valid OpenAI target. Claude model
+    # names don't make sense for an OpenAI-compatible endpoint, so skip them.
+    for name in ("DF_MODEL", "INSIGHT_SDK_MODEL", "DF_ROUTER_MODEL", "EXTRACTION_SDK_MODEL", "DF_PROCESSING_SDK_MODEL"):
         candidate = (os.getenv(name) or "").strip()
         if candidate and not candidate.lower().startswith("claude"):
             return candidate

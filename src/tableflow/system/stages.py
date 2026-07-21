@@ -22,6 +22,7 @@ from typing import Any
 import pandas as pd
 
 from .registry import StageSpec
+from tableflow.core.config import get_model
 
 logger = logging.getLogger(__name__)
 
@@ -318,7 +319,7 @@ async def run_extraction_stage(
     from tableflow.extraction import ExtractionEntry
 
     work_dir = Path(context.get("work_dir", "./dataflow_runs"))
-    model = inputs.get("model_name", context.get("model_name", "claude-sonnet-4-6"))
+    model = inputs.get("model_name", context.get("model_name", get_model()))
 
     question = inputs.get("question") or inputs.get("task") or inputs.get("query")
     if not question:
@@ -413,7 +414,7 @@ async def run_analysis_stage(
     from tableflow.analysis import InsightEntry
 
     work_dir = Path(context.get("work_dir", "./dataflow_runs"))
-    model = inputs.get("model_name", context.get("model_name", "claude-sonnet-4-6"))
+    model = inputs.get("model_name", context.get("model_name", get_model()))
 
     global_inputs = context.get("global_inputs", {})
     data_folder = (
@@ -472,7 +473,7 @@ async def run_visualization_stage(
     logger.info("visualization start: source=%s, mode=%s", inputs.get("path") or "auto", inputs.get("mode", "conversation"))
 
     work_dir = Path(context.get("work_dir", "./dataflow_runs"))
-    model = inputs.get("model_name", context.get("model_name", "claude-sonnet-4-6"))
+    model = inputs.get("model_name", context.get("model_name", get_model()))
     source = _visualization_source(inputs, context)
     task_text = (
         inputs.get("task")

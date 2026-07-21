@@ -4,6 +4,8 @@ import os
 from dataclasses import dataclass, field
 from typing import Any
 
+from tableflow.core.config import get_model
+
 
 DEFAULT_ALLOWED_TOOLS = [
     "Task",
@@ -60,7 +62,7 @@ class SDKProcessingConfig:
             (request.get("model") if isinstance(request, dict) else getattr(request, "model", ""))
             or os.getenv("DF_PROCESSING_SDK_MODEL")
             or os.getenv("DF_MODEL")
-            or "claude-sonnet-4-6-thinking"
+            or get_model()
         )
         fallback_model = os.getenv("DF_PROCESSING_SDK_FALLBACK_MODEL") or None
         short_context_mode = os.getenv("DF_PROCESSING_SDK_SHORT_CONTEXT", "0").strip().lower() in {

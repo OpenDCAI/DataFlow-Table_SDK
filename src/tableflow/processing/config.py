@@ -8,14 +8,13 @@ from tableflow.core.config import (
     claude_sdk_env,
     get_api_key as _get_api_key,
     get_claude_base_url as _get_claude_base_url,
+    get_model as _get_model,
 )
 
 
 @dataclass
 class ProcessingClaudeSDKConfig:
-    model_name: str = field(
-        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_MODEL", "claude-sonnet-4-6")
-    )
+    model_name: str = field(default_factory=_get_model)
     fallback_model: str | None = field(default_factory=lambda: os.getenv("DF_PROCESSING_SDK_FALLBACK_MODEL") or None)
     api_key: str = field(default_factory=_get_api_key)
     base_url: str = field(default_factory=_get_claude_base_url)
