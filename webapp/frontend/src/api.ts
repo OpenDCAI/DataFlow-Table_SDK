@@ -1,9 +1,11 @@
 import type {
   ArtifactInfo,
+  AnalysisEvent,
   ChartRecommendation,
   ChartRequest,
   ChartResponse,
   ConversationHistoryItem,
+  ClarificationOption,
   DataPreview,
   FileInfo,
   ProgressEvent,
@@ -81,10 +83,17 @@ export async function listArtifacts(sid: string): Promise<ArtifactInfo[]> {
   return data.artifacts;
 }
 
-export async function previewFile(sid: string, relPath: string, sheet?: string): Promise<DataPreview> {
-  let url = `${BASE}/sessions/${sid}/preview?path=${encodeURIComponent(relPath)}`;
-  if (sheet) url += `&sheet=${encodeURIComponent(sheet)}`;
-  return asJson(await fetch(url));
+export async function previewFile(
+  sid: string,
+  relPath: string,
+  options: { sheet?: string; table?: string } = {}
+): Promise<DataPreview> {
+  const params = new URLSearchParams({ path: relPath });
+  if (options.sheet) params.set("sheet", options.sheet);
+  if (options.table) params.set("table", options.table);
+  return asJson(
+    await fetch(`${BASE}/sessions/${sid}/preview?${params.toString()}`)
+  );
 }
 
 export async function recommendCharts(
@@ -147,8 +156,29 @@ export async function startChat(
   return data.run_id;
 }
 
+export async function resumeAnalysis(
+  sid: string,
+  runId: string,
+  resumeToken: string,
+  option: ClarificationOption
+): Promise<string> {
+  const data = await asJson<{ run_id: string }>(
+    await fetch(`${BASE}/sessions/${sid}/runs/${runId}/resume`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        resume_token: resumeToken,
+        option_id: option.id,
+        option_label: option.label,
+      }),
+    })
+  );
+  return data.run_id;
+}
+
 export interface StreamHandlers {
   onProgress?: (e: ProgressEvent) => void;
+  onAnalysisEvent?: (e: AnalysisEvent) => void;
   onResult?: (e: ResultEvent) => void;
   onError?: (message: string) => void;
   onCancelled?: () => void;
@@ -168,6 +198,9 @@ export function streamRun(
 
   es.addEventListener("progress", (ev) =>
     handlers.onProgress?.(JSON.parse((ev as MessageEvent).data))
+  );
+  es.addEventListener("analysis_event", (ev) =>
+    handlers.onAnalysisEvent?.(JSON.parse((ev as MessageEvent).data))
   );
   es.addEventListener("cancelled", () => handlers.onCancelled?.());
   es.addEventListener("result", (ev) =>

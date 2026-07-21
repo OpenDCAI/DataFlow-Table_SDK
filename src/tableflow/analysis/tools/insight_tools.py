@@ -444,29 +444,42 @@ async def image_metadata(args: Dict[str, Any]) -> Dict[str, Any]:
     return _ok(json.dumps(info, ensure_ascii=False))
 
 
-def build_insight_mcp_server():
-    """Construct the in-process MCP server bundling all whitelist tools."""
+def build_insight_mcp_server(allowed_tools: Optional[List[str]] = None):
+    """Construct an MCP server containing only route-relevant tools.
+
+    Reducing the advertised tool menu improves selection accuracy and prompt
+    size.  ``allowed_tools`` accepts the SDK-qualified names used by callers.
+    """
+
+    core_tools = {
+        "list_flag_inputs": list_flag_inputs,
+        "describe_table": describe_table,
+        "list_columns": list_columns,
+        "pandas_query": pandas_query,
+        "groupby_agg": groupby_agg,
+        "value_counts": value_counts,
+        "topk": topk,
+        "corr": corr,
+        "time_series": time_series,
+        "list_sqlite_tables": list_sqlite_tables,
+        "read_sqlite_table": read_sqlite_table,
+        "read_text_file": read_text_file,
+        "describe_image": describe_image_tool,
+        "extract_image_table": extract_image_table_tool,
+        "image_metadata": image_metadata,
+    }
+    if allowed_tools is None:
+        selected = [*core_tools.values(), *CHART_TOOLS, cite_evidence_tool]
+    else:
+        short_names = {
+            name.rsplit("__", 1)[-1]
+            for name in allowed_tools
+            if name.startswith("mcp__insight__")
+        }
+        selected = [tool_obj for name, tool_obj in core_tools.items() if name in short_names]
 
     return create_sdk_mcp_server(
         name="insight",
         version="0.1.0",
-        tools=[
-            list_flag_inputs,
-            describe_table,
-            list_columns,
-            pandas_query,
-            groupby_agg,
-            value_counts,
-            topk,
-            corr,
-            time_series,
-            list_sqlite_tables,
-            read_sqlite_table,
-            read_text_file,
-            describe_image_tool,
-            extract_image_table_tool,
-            image_metadata,
-            *CHART_TOOLS,
-            cite_evidence_tool,
-        ],
+        tools=selected,
     )

@@ -17,7 +17,7 @@ import asyncio
 import logging
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .orchestrator import run_router
 from .registry import StageRegistry, default_registry
@@ -32,7 +32,7 @@ class DataFlowSystem:
     def __init__(
         self,
         registry: StageRegistry | None = None,
-        model_name: str = "claude-sonnet-4-6",
+        model_name: str | None = None,
         work_dir: str | Path = "./dataflow_runs",
         permission_mode: str = "bypassPermissions",
         max_turns: int = 20,
@@ -43,27 +43,49 @@ class DataFlowSystem:
         # Stages do the real work with the capable model; the router only picks
         # which stage(s) to run, so it can use a faster/cheaper model. Defaults
         # to a Haiku router unless explicitly overridden (env DF_ROUTER_MODEL).
-        self.model_name = model_name
+        self.model_name = (
+            model_name
+            or os.getenv("INSIGHT_SDK_MODEL")
+            or "claude-sonnet-4-6"
+        )
         self.router_model = (
             router_model
             or os.getenv("DF_ROUTER_MODEL")
-            or "claude-haiku-4-5-20251001"
+            or os.getenv("EXTRACTION_SDK_MODEL")
+            or os.getenv("INSIGHT_SDK_MODEL")
+            or self.model_name
+            or "claude-sonnet-4-6"
         )
         self.work_dir = Path(work_dir)
         self.permission_mode = permission_mode
         self.max_turns = max_turns
 
-    def _new_context(self) -> dict[str, Any]:
-        return {
+    def _new_context(
+        self,
+        task: str = "",
+        progress_callback: Callable[[dict[str, Any]], None] | None = None,
+    ) -> dict[str, Any]:
+        context = {
             "work_dir": str(self.work_dir),
             "model_name": self.model_name,
+            "task": task,
             "results": {},
         }
+        if progress_callback is not None:
+            context["progress_callback"] = progress_callback
+        return context
 
-    async def run_async(self, task: str, inputs: dict[str, Any] | None = None, *, deep_thinking: bool = False) -> dict[str, Any]:
+    async def run_async(
+        self,
+        task: str,
+        inputs: dict[str, Any] | None = None,
+        *,
+        deep_thinking: bool = False,
+        progress_callback: Callable[[dict[str, Any]], None] | None = None,
+    ) -> dict[str, Any]:
         """Route one task. The router agent decides which stages to invoke."""
         logger.info("router start: task=%r, deep_thinking=%s", (task or "")[:120], deep_thinking)
-        context = self._new_context()
+        context = self._new_context(task, progress_callback)
         result = await run_router(
             task,
             inputs or {},
@@ -75,6 +97,24 @@ class DataFlowSystem:
             deep_thinking=deep_thinking,
         )
         called = [c.get("name") for c in (result.get("tool_calls") or [])]
+        stage_calls = [
+            name for name in called if isinstance(name, str) and "run_" in name
+        ]
+        analysis_result = (context.get("results") or {}).get("analysis") or {}
+        if (
+            stage_calls
+            and str(stage_calls[-1]).endswith("run_analysis")
+            and analysis_result.get("answer")
+            and not result.get("error")
+        ):
+            # The analysis stage already produced the contractually formatted,
+            # evidence-aware user answer. Preserve it verbatim instead of
+            # letting the thin router turn it back into a generic summary.
+            result["router_final_text"] = result.get("final_text", "")
+            result["final_text"] = analysis_result["answer"]
+            result["summary"] = analysis_result.get("summary") or analysis_result["answer"]
+        else:
+            result.setdefault("summary", result.get("final_text", ""))
         logger.info(
             "router done: stages_called=%s, error=%s",
             called or "none",

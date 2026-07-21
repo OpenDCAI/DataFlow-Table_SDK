@@ -35,7 +35,18 @@ export interface DataPreview {
   columns: PreviewColumn[];
   head: Record<string, unknown>[];
   truncated: boolean;
-  sheets?: string[];
+  rel_path?: string | null;
+  kind?: string;
+  preview_type?: "table" | "workbook" | "json" | "image" | "sqlite" | "text" | "unsupported";
+  is_tabular?: boolean;
+  sheets?: { name: string; active?: boolean; rows?: number | null }[];
+  active_sheet?: string | null;
+  database_tables?: { name: string; rows?: number | null; active?: boolean }[];
+  active_table?: string | null;
+  json_structure?: { path: string; type: string; size?: number; sample?: unknown }[];
+  json_sample?: unknown;
+  text_sample?: string | null;
+  message?: string | null;
 }
 
 export interface ArtifactPreview {
@@ -56,6 +67,8 @@ export interface ChartRequest {
   chart_type: string;
   x?: string | null;
   y?: string | null;
+  sheet?: string | null;
+  table?: string | null;
   title?: string | null;
   limit?: number;
 }
@@ -74,11 +87,125 @@ export interface ProgressEvent {
   line: string;
 }
 
+export interface AnalysisEvent {
+  type: "analysis_event";
+  analysis_id: string;
+  attempt_id?: number;
+  parent_attempt_id?: number | null;
+  seq: number;
+  phase: "route" | "prepare" | "inspect" | "compute" | "delegate" | "synthesize" | "complete" | string;
+  status: "started" | "completed" | "failed" | "running" | "needs_input" | "degraded";
+  title: string;
+  detail?: string;
+  elapsed_ms: number;
+  duration_ms?: number;
+  route?: "direct" | "focused" | "deep";
+  execution_mode?: "quick" | "standard" | "expanded";
+  delivery_mode?: "chat" | "report";
+  response_language?: "zh-CN" | "en";
+  message_key?: string;
+  visibility?: "user" | "debug";
+  recovered?: boolean;
+  reason_code?: string;
+  response_type?: "direct_answer" | "brief_analysis" | "analysis_report";
+  source_count?: number;
+  tool_name?: string;
+  tool_use_id?: string;
+  tool_input?: Record<string, unknown>;
+  result_preview?: string;
+  agent_id?: string;
+  agent_type?: string;
+  report_generated?: boolean;
+  resume_token?: string;
+  options?: ClarificationOption[];
+  needs_input?: NeedsInput;
+}
+
+export interface ClarificationOption {
+  id: string;
+  label: string;
+  description?: string;
+}
+
+export interface NeedsInput {
+  status: "needs_input";
+  question: string;
+  reason: string;
+  options: ClarificationOption[];
+  allow_free_text: boolean;
+  resume_token: string;
+  preliminary_result?: {
+    title: string;
+    summary: string;
+    observations: string[];
+  };
+}
+
 export interface ResultEvent {
   final_text: string;
   tool_calls: { name: string; input?: unknown }[];
   artifacts: ArtifactInfo[];
   artifact_previews?: ArtifactPreview[];
+  analysis_details?: AnalysisDetails | null;
+}
+
+export interface EvidenceTrace {
+  evidence_id: string;
+  attempt_id?: number;
+  title: string;
+  tool: string;
+  tool_input?: Record<string, unknown>;
+  summary: string;
+  explanation?: string;
+  source?: string | null;
+  duration_ms?: number;
+  code: string;
+  result: unknown;
+}
+
+export interface AnalysisFinding {
+  title: string;
+  finding: string;
+  evidence: string[];
+  sources: string[];
+  confidence: "high" | "medium" | "low";
+  evidence_refs?: string[];
+}
+
+export interface QuestionAnswer {
+  question: string;
+  answer: string;
+  evidence: string[];
+  limitation?: string;
+  evidence_refs?: string[];
+}
+
+export interface FollowUpSuggestion {
+  label: string;
+  question: string;
+  rationale?: string;
+}
+
+export interface AnalysisDetails {
+  status: "completed" | "needs_input" | string;
+  needs_input?: NeedsInput;
+  response_type?: "direct_answer" | "brief_analysis" | "analysis_report";
+  question_answers: QuestionAnswer[];
+  key_findings: AnalysisFinding[];
+  limitations: string[];
+  evidence_traces: EvidenceTrace[];
+  follow_up_suggestions: FollowUpSuggestion[];
+  analysis_logic?: AnalysisLogic;
+}
+
+export interface AnalysisLogic {
+  summary: string;
+  planned_steps: string[];
+  actual_steps: {
+    title: string;
+    description: string;
+    evidence_refs: string[];
+  }[];
 }
 
 export interface ChatMessage {
@@ -86,8 +213,10 @@ export interface ChatMessage {
   role: "user" | "assistant";
   text: string;
   trace?: string[];
+  analysisEvents?: AnalysisEvent[];
   artifacts?: ArtifactInfo[];
   artifactPreviews?: ArtifactPreview[];
+  analysisDetails?: AnalysisDetails | null;
   running?: boolean;
   cancelled?: boolean;
   error?: string;
@@ -95,6 +224,7 @@ export interface ChatMessage {
   filePaths?: string[];
   // Timestamp when the message was created (ms epoch)
   timestamp?: number;
+  runId?: string;
 }
 
 export interface ConversationHistoryItem {

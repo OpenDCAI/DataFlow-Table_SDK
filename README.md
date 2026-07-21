@@ -6,7 +6,7 @@ entry point:
 
 - **extraction** — query structured data out of datasources (CSV / SQLite / Parquet) with SQL
 - **processing** — clean / reshape / transform tabular files by generating and executing Python
-- **analysis** — synthesize cross-source insights from heterogeneous data (CSV / Excel / JSON / SQLite / text / image)
+- **analysis** — answer analytical questions over heterogeneous data with adaptive direct, focused, or deep routes
 - **visualization** — render charts (bar / line / scatter / histogram) from tabular data with an LLM planner
 
 Each route is a self-contained pipeline with its own orchestrator agent,
@@ -24,7 +24,7 @@ User task (natural language)
        │  └─ complex data task → route to stages:
        ├─ run_extraction     → ExtractionEntry             (single agent + SQL tools)
        ├─ run_processing     → ProcessingClaudeSDKEntry    (8 sub-agents + hygiene/sandbox/finalizers)
-       ├─ run_analysis       → InsightEntry                (6-stage pipeline + 2 sub-agents)
+       ├─ run_analysis       → InsightEntry                (direct / focused / deep adaptive routes)
        └─ run_visualization  → render_chart / ECharts      (LLM planner + deterministic renderer)
 ```
 

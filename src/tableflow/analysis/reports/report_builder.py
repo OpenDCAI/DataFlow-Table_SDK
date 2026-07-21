@@ -1,19 +1,8 @@
-"""Render result.json + charts/ + citations into a polished markdown report.
+"""Render a question-led Markdown analysis report.
 
-Structure (when output_mode = report):
-
-  1. Title
-  2. 关键结论卡片 / KPI 行 (TL;DR)
-  3. 执行摘要
-  4. 各分析章节 — 一个 prefix 一个 H2，单条结论不再编号；多条按粗体子标题分。
-  5. 数据源汇总
-  6. 跨数据源发现 / 图片证据
-  7. 输入文件清单
-  8. 运行元信息
-  9. 引用索引
-
-The structure is driven by `result.detailed_appendix.report` if present so the
-orchestrator can shape narrative without code changes.
+Reports are produced only for the deep route.  Their sections follow the
+user's question and the model's key findings instead of a fixed insight
+taxonomy.
 """
 
 from __future__ import annotations
@@ -21,21 +10,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
-
-INSIGHT_PREFIXES = ("Trend", "Comparison", "Extreme", "Attribution")
-PREFIX_LABEL_CN = {
-    "Trend": "趋势",
-    "Comparison": "对比",
-    "Extreme": "极值",
-    "Attribution": "归因",
-}
-PREFIX_LEAD = {
-    "Trend": "📈",
-    "Comparison": "⚖️",
-    "Extreme": "🚩",
-    "Attribution": "🧭",
-}
+from typing import Any, Dict, List, Optional
 
 
 @dataclass
@@ -43,9 +18,14 @@ class ReportContext:
     flag: str
     title: str
     goal: str
+    answer: str
     summary: str
-    insights: List[str]
-    raw_insights: List[str]
+    response_language: str
+    question_answers: List[Dict[str, Any]]
+    key_findings: List[Dict[str, Any]]
+    supporting_details: List[str]
+    recommendations: List[str]
+    limitations: List[str]
     appendix: Dict[str, Any]
     citations: List[Dict[str, Any]]
     charts: Dict[str, Dict[str, Any]]
@@ -58,453 +38,321 @@ def _load_charts(charts_dir: Path) -> Dict[str, Dict[str, Any]]:
     out: Dict[str, Dict[str, Any]] = {}
     if not charts_dir.exists():
         return out
-    for jp in sorted(charts_dir.glob("*.json")):
-        if jp.name == "citations.json":
+    for path in sorted(charts_dir.glob("*.json")):
+        if path.name == "citations.json":
             continue
         try:
-            with open(jp, "r", encoding="utf-8") as fh:
-                rec = json.load(fh)
+            record = json.loads(path.read_text(encoding="utf-8"))
         except Exception:
             continue
-        cid = rec.get("chart_id") or jp.stem
-        rec.setdefault("image_path", str(jp.with_suffix(".png")))
-        out[cid] = rec
+        chart_id = record.get("chart_id") or path.stem
+        record.setdefault("image_path", str(path.with_suffix(".png")))
+        out[str(chart_id)] = record
     return out
 
 
 def _load_citations(charts_dir: Path) -> List[Dict[str, Any]]:
-    cp = charts_dir / "citations.json"
-    if not cp.exists():
+    path = charts_dir / "citations.json"
+    if not path.exists():
         return []
     try:
-        with open(cp, "r", encoding="utf-8") as fh:
-            payload = json.load(fh)
+        payload = json.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return []
-    return list(payload.get("records", []))
+    return list(payload.get("records") or [])
+
+
+def _legacy_findings(result: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return [
+        {
+            "title": f"关键发现 {index}",
+            "finding": str(text),
+            "evidence": [],
+            "sources": [],
+            "confidence": "medium",
+        }
+        for index, text in enumerate(result.get("synthesized_insights") or [], 1)
+    ]
 
 
 def load_context(savedir: str, charts_dir: Optional[str] = None) -> ReportContext:
     save_path = Path(savedir)
-    with open(save_path / "result.json", "r", encoding="utf-8") as fh:
-        result = json.load(fh)
+    result = json.loads((save_path / "result.json").read_text(encoding="utf-8"))
     meta = result.get("meta") or {}
     private = result.get("_meta") or {}
-    cd = Path(charts_dir) if charts_dir else save_path / "charts"
+    response_language = str(private.get("response_language") or "zh-CN")
+    chart_path = Path(charts_dir) if charts_dir else save_path / "charts"
+    findings = result.get("key_findings") or _legacy_findings(result)
     return ReportContext(
-        flag=private.get("flag", save_path.name),
-        title=meta.get("title") or meta.get("classifier_cn") or private.get("flag", "Insight Report"),
-        goal=meta.get("goal", ""),
-        summary=result.get("summary", ""),
-        insights=list(result.get("synthesized_insights", [])),
-        raw_insights=list(result.get("raw_insights", [])),
-        appendix=result.get("detailed_appendix", {}) or {},
-        citations=_load_citations(cd),
-        charts=_load_charts(cd),
-        inputs=list(private.get("inputs", [])),
-        artifacts=private.get("artifacts", {}) or {},
+        flag=str(private.get("flag") or save_path.name),
+        title=str(
+            meta.get("title")
+            or meta.get("classifier_cn")
+            or private.get("flag")
+            or ("数据分析" if response_language == "zh-CN" else "Data Analysis")
+        ),
+        goal=str(meta.get("goal") or meta.get("question") or ""),
+        answer=str(result.get("answer") or result.get("summary") or ""),
+        summary=str(result.get("summary") or ""),
+        response_language=response_language,
+        question_answers=list(result.get("question_answers") or []),
+        key_findings=list(findings),
+        supporting_details=list(result.get("supporting_details") or []),
+        recommendations=list(result.get("recommendations") or []),
+        limitations=list(result.get("limitations") or []),
+        appendix=result.get("detailed_appendix") or {},
+        citations=_load_citations(chart_path),
+        charts=_load_charts(chart_path),
+        inputs=list(private.get("inputs") or []),
+        artifacts=private.get("artifacts") or {},
         meta=meta,
     )
 
 
-def _split_insight(text: str) -> Tuple[str, str]:
-    for pref in INSIGHT_PREFIXES:
-        if text.startswith(pref + ":"):
-            return pref, text[len(pref) + 1:].strip()
-        if text.startswith(pref + "："):
-            return pref, text[len(pref) + 1:].strip()
-    return "", text.strip()
-
-
-def _citation_for(insight: str, citations: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    norm = insight.strip()
-    for c in citations:
-        if c.get("insight", "").strip() == norm:
-            return c
-    head = norm.split(":", 1)[-1][:40].strip()
-    if head:
-        for c in citations:
-            if head and head in c.get("insight", ""):
-                return c
+def _citation_for(finding: str, citations: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    normalized = finding.strip()
+    for citation in citations:
+        candidate = str(citation.get("insight") or "").strip()
+        if candidate == normalized or (normalized[:48] and normalized[:48] in candidate):
+            return citation
     return None
 
 
-def _img_md(image_path: str, caption: str = "") -> str:
-    rel = Path(image_path).name
-    alt = caption or "chart"
-    return f"![{alt}](charts/{rel})"
-
-
 class ChartRegistry:
-    """Number charts on first sight, then emit text-only references later.
+    def __init__(self, response_language: str = "zh-CN") -> None:
+        self.order: List[str] = []
+        self.rendered: set[str] = set()
+        self.zh = response_language == "zh-CN"
 
-    First reference inlines the PNG with an HTML anchor and a numbered caption.
-    Subsequent references render as a single line `（见图 N · <title>）` so a
-    chart cited by N insights is rendered exactly once.
-    """
-
-    def __init__(self) -> None:
-        self._order: List[str] = []
-        self._meta: Dict[str, Dict[str, Any]] = {}
-
-    def _ensure(self, cid: str, rec: Dict[str, Any]) -> int:
-        if cid not in self._meta:
-            self._order.append(cid)
-            self._meta[cid] = {
-                "rec": rec,
-                "number": len(self._order),
-                "rendered": False,
-            }
-        return self._meta[cid]["number"]
-
-    def render(self, cid: str, rec: Dict[str, Any]) -> List[str]:
-        number = self._ensure(cid, rec)
-        entry = self._meta[cid]
-        title = rec.get("title", cid)
-        caption = rec.get("caption") or ""
-        if not entry["rendered"]:
-            entry["rendered"] = True
+    def render(self, chart_id: str, record: Dict[str, Any]) -> List[str]:
+        if chart_id not in self.order:
+            self.order.append(chart_id)
+        number = self.order.index(chart_id) + 1
+        title = str(record.get("title") or chart_id)
+        if chart_id in self.rendered:
             return [
+                (f"> 见 [图 {number} · {title}](#chart-{chart_id})" if self.zh else f"> See [Figure {number} · {title}](#chart-{chart_id})"),
                 "",
-                f'<a id="chart-{cid}"></a>',
-                _img_md(rec["image_path"], title),
-                f"<sub>图 {number}：{title}{(' · ' + caption) if caption else ''}</sub>",
             ]
-        return [f"> 见 [图 {number} · {title}](#chart-{cid})"]
+        self.rendered.add(chart_id)
+        image_path = Path(str(record.get("image_path") or "")).name
+        caption = str(record.get("caption") or "")
+        suffix = f" · {caption}" if caption else ""
+        return [
+            f'<a id="chart-{chart_id}"></a>',
+            f"![{title}](charts/{image_path})",
+            (f"<sub>图 {number}：{title}{suffix}</sub>" if self.zh else f"<sub>Figure {number}: {title}{suffix}</sub>"),
+            "",
+        ]
 
-    def index(self) -> List[str]:
-        if not self._order:
+    def index(self, charts: Dict[str, Dict[str, Any]]) -> List[str]:
+        if not self.order:
             return []
-        lines = ["## 📊 图表索引", ""]
-        for cid in self._order:
-            entry = self._meta[cid]
-            rec = entry["rec"]
-            title = rec.get("title", cid)
-            caption = rec.get("caption") or ""
-            line = f"- 图 {entry['number']} · [{title}](#chart-{cid})"
-            if caption:
-                line += f" — {caption}"
-            lines.append(line)
+        lines = ["## 图表索引" if self.zh else "## Figure index", ""]
+        for number, chart_id in enumerate(self.order, 1):
+            title = charts.get(chart_id, {}).get("title") or chart_id
+            lines.append(
+                f"- [图 {number} · {title}](#chart-{chart_id})"
+                if self.zh
+                else f"- [Figure {number} · {title}](#chart-{chart_id})"
+            )
         lines.append("")
         return lines
 
 
-def _format_evidence_block(
+def _evidence_block(
+    finding: Dict[str, Any],
     citation: Optional[Dict[str, Any]],
     charts: Dict[str, Dict[str, Any]],
-    registry: Optional[ChartRegistry] = None,
+    registry: ChartRegistry,
+    response_language: str = "zh-CN",
 ) -> List[str]:
-    if not citation:
-        return []
+    zh = response_language == "zh-CN"
     lines: List[str] = []
-    chart_ids = citation.get("chart_ids", []) or []
-    for cid in chart_ids:
-        rec = charts.get(cid)
-        if not rec:
-            continue
-        if registry is not None:
-            lines.extend(registry.render(cid, rec))
-        else:
-            title = rec.get("title", cid)
-            caption = rec.get("caption") or ""
-            lines.append("")
-            lines.append(_img_md(rec["image_path"], title))
-            lines.append(f"<sub>图：{title}{(' · ' + caption) if caption else ''}</sub>")
-    sources = citation.get("sources") or []
-    method = citation.get("method") or ""
-    confidence = citation.get("confidence") or ""
-    tool_calls = citation.get("tool_calls") or []
-    detail_bits: List[str] = []
+    evidence = [str(item) for item in finding.get("evidence") or []]
+    sources = [str(item) for item in finding.get("sources") or []]
+    confidence = str(finding.get("confidence") or "medium")
+    if evidence:
+        lines.append("**依据**" if zh else "**Evidence**")
+        lines.extend(f"- {item}" for item in evidence)
+        lines.append("")
+    meta_bits = []
     if sources:
-        detail_bits.append("数据来源 " + ", ".join(f"`{s}`" for s in sources))
-    if method:
-        detail_bits.append(f"方法 {method}")
-    if tool_calls:
-        detail_bits.append("工具 " + ", ".join(f"`{t}`" for t in tool_calls))
+        meta_bits.append(("数据源 " if zh else "Sources ") + ", ".join(f"`{source}`" for source in sources))
     if confidence:
-        bd = citation.get("confidence_breakdown") or []
-        score = citation.get("confidence_score")
-        score_part = f" ({score}/5)" if score is not None and score != 0 else ""
-        if bd:
-            detail_bits.append(
-                f"置信度 **{confidence}**{score_part}：{' / '.join(bd)}"
-            )
-        else:
-            detail_bits.append(f"置信度 **{confidence}**{score_part}")
-    if detail_bits:
+        confidence_labels = {"high": "高", "medium": "中", "low": "低"}
+        meta_bits.append(
+            f"置信度 {confidence_labels.get(confidence, confidence)}"
+            if zh
+            else f"Confidence {confidence}"
+        )
+    if citation:
+        method = citation.get("method")
+        if method:
+            meta_bits.append(f"方法 {method}" if zh else f"Method {method}")
+        for chart_id in citation.get("chart_ids") or []:
+            record = charts.get(str(chart_id))
+            if record:
+                lines.extend(registry.render(str(chart_id), record))
+    if meta_bits:
+        lines.append("> " + " · ".join(meta_bits))
         lines.append("")
-        lines.append("> " + "  · ".join(detail_bits))
     return lines
 
 
-def _render_insight_item(
-    insight: str,
-    citation: Optional[Dict[str, Any]],
-    charts: Dict[str, Dict[str, Any]],
-    subtitle: Optional[str] = None,
-    registry: Optional[ChartRegistry] = None,
+def _inputs_table(
+    inputs: List[Dict[str, Any]], response_language: str = "zh-CN"
 ) -> List[str]:
-    _, body = _split_insight(insight)
-    lines: List[str] = []
-    if subtitle:
-        lines.append(f"**{subtitle}**")
-        lines.append("")
-    lines.append(body)
-    lines.extend(_format_evidence_block(citation, charts, registry))
-    lines.append("")
-    return lines
-
-
-def _section_for_prefix(
-    prefix: str,
-    insights: Iterable[str],
-    citations: List[Dict[str, Any]],
-    charts: Dict[str, Dict[str, Any]],
-    subtitles: Optional[Dict[str, str]] = None,
-    registry: Optional[ChartRegistry] = None,
-) -> List[str]:
-    items = [t for t in insights if t.startswith(prefix + ":") or t.startswith(prefix + "：")]
-    if not items:
-        return []
-    icon = PREFIX_LEAD.get(prefix, "")
-    label = PREFIX_LABEL_CN.get(prefix, prefix)
-    lines: List[str] = [f"## {icon} {prefix} · {label}", ""]
-    if len(items) == 1:
-        cit = _citation_for(items[0], citations)
-        sub = (subtitles or {}).get(items[0])
-        lines.extend(_render_insight_item(items[0], cit, charts, sub, registry))
-    else:
-        for item in items:
-            cit = _citation_for(item, citations)
-            sub = (subtitles or {}).get(item) or _split_insight(item)[1].split("，")[0][:30]
-            lines.extend(_render_insight_item(item, cit, charts, sub, registry))
-    return lines
-
-
-def _per_source_section(appendix: Dict[str, Any]) -> List[str]:
-    per_source = appendix.get("per_source") or {}
-    if not per_source:
-        return []
-    lines: List[str] = ["## 📁 数据源汇总", ""]
-    for name, info in per_source.items():
-        lines.append(f"### `{name}`")
-        summary = info.get("summary") if isinstance(info, dict) else None
-        if summary:
-            lines.append("")
-            lines.append(summary)
-        bullets = info.get("insights") if isinstance(info, dict) else None
-        if bullets:
-            lines.append("")
-            for b in bullets:
-                lines.append(f"- {b}")
-        lines.append("")
-    return lines
-
-
-def _inputs_table(inputs: List[Dict[str, Any]]) -> List[str]:
     if not inputs:
         return []
-    lines = ["## 🗂️ 输入文件清单", "", "| 文件 | 类型 | 大小 (KB) |", "| --- | --- | --- |"]
-    for it in inputs:
-        size_kb = round(int(it.get("size_bytes", 0)) / 1024, 1)
-        lines.append(f"| `{it.get('name','')}` | {it.get('category','')} | {size_kb} |")
+    lines = (
+        ["## 使用的数据", "", "| 文件 | 类型 | 大小 |", "|---|---:|---:|"]
+        if response_language == "zh-CN"
+        else ["## Data used", "", "| File | Type | Size |", "|---|---:|---:|"]
+    )
+    for item in inputs:
+        size_kb = round(float(item.get("size_bytes") or 0) / 1024, 1)
+        lines.append(
+            f"| `{item.get('name', '')}` | {item.get('category', '')} | {size_kb} KB |"
+        )
     lines.append("")
     return lines
 
 
-def _run_metadata_section(ctx: ReportContext) -> List[str]:
-    art = ctx.artifacts or {}
-    lines = ["## ⚙️ 运行元信息", ""]
-    lines.append(f"- Flag：`{ctx.flag}`")
-    if ctx.meta.get("classifier_cn"):
-        lines.append(f"- 行业：{ctx.meta.get('classifier_cn')}")
-    if art.get("num_turns"):
-        lines.append(f"- 对话轮数：{art['num_turns']}")
-    if art.get("tool_call_count"):
-        lines.append(f"- 工具调用次数：{art['tool_call_count']}")
-    if art.get("cost_usd"):
-        lines.append(f"- 成本：${art['cost_usd']:.4f}")
-    if art.get("duration_ms"):
-        lines.append(f"- 耗时：{round(art['duration_ms']/1000, 1)} 秒")
-    if art.get("repaired"):
-        lines.append("- 触发了 JSON repair")
+def _run_metadata(ctx: ReportContext) -> List[str]:
+    if not ctx.artifacts:
+        return []
+    route = ctx.artifacts.get("route") or {}
+    zh = ctx.response_language == "zh-CN"
+    lines = ["## 分析说明" if zh else "## Analysis notes", ""]
+    if route.get("execution_mode"):
+        labels = {
+            "quick": "快速分析",
+            "standard": "标准分析",
+            "expanded": "扩展分析",
+        }
+        value = route["execution_mode"]
+        lines.append(
+            f"- 分析方式：{labels.get(value, value)}"
+            if zh
+            else f"- Analysis depth: {value}"
+        )
+    if ctx.artifacts.get("duration_ms"):
+        seconds = round(ctx.artifacts["duration_ms"] / 1000, 1)
+        lines.append(f"- 分析耗时：{seconds} 秒" if zh else f"- Analysis time: {seconds} seconds")
     lines.append("")
-    return lines
-
-
-def _sources_index(citations: List[Dict[str, Any]]) -> List[str]:
-    if not citations:
-        return []
-    lines = ["## 🔗 引用索引", ""]
-    for idx, c in enumerate(citations, 1):
-        line = f"{idx}. **{c.get('insight_type','')}**: {c.get('insight','')}"
-        bits: List[str] = []
-        if c.get("sources"):
-            bits.append("源 " + ", ".join(c["sources"]))
-        if c.get("chart_ids"):
-            bits.append("图 " + ", ".join(c["chart_ids"]))
-        if c.get("method"):
-            bits.append(f"方法 {c['method']}")
-        if bits:
-            line += "  \n   " + " · ".join(bits)
-        lines.append(line)
-    lines.append("")
-    return lines
-
-
-def _kpi_strip(report_cfg: Dict[str, Any]) -> List[str]:
-    kpis = report_cfg.get("kpis") or []
-    if not kpis:
-        return []
-    cells = []
-    for k in kpis:
-        label = k.get("label", "")
-        value = k.get("value", "")
-        delta = k.get("delta") or ""
-        cell = f"<td align='center'><b>{value}</b><br><sub>{label}"
-        if delta:
-            cell += f" · {delta}"
-        cell += "</sub></td>"
-        cells.append(cell)
-    if not cells:
-        return []
-    return [
-        "<table align='center'><tr>" + "".join(cells) + "</tr></table>",
-        "",
-    ]
-
-
-def _tldr_block(report_cfg: Dict[str, Any]) -> List[str]:
-    tldr = report_cfg.get("tldr") or []
-    if not tldr:
-        return []
-    lines = ["## ✨ 核心结论 (TL;DR)", ""]
-    for bullet in tldr:
-        lines.append(f"- {bullet}")
-    lines.append("")
-    return lines
-
-
-def _narrative_section(
-    title: str,
-    blocks: List[Dict[str, Any]],
-    citations: List[Dict[str, Any]],
-    charts: Dict[str, Dict[str, Any]],
-    registry: Optional[ChartRegistry] = None,
-) -> List[str]:
-    if not blocks:
-        return []
-    lines: List[str] = [f"## {title}", ""]
-    for block in blocks:
-        heading = block.get("heading")
-        if heading:
-            lines.append(f"### {heading}")
-            lines.append("")
-        body = block.get("body")
-        if body:
-            lines.append(body)
-            lines.append("")
-        for ins in block.get("insights", []) or []:
-            cit = _citation_for(ins, citations)
-            _, txt = _split_insight(ins)
-            lines.append(f"- {txt}")
-            ev = _format_evidence_block(cit, charts, registry)
-            if ev:
-                lines.extend(ev)
-        lines.append("")
     return lines
 
 
 def render_markdown(ctx: ReportContext) -> str:
-    registry = ChartRegistry()
-    lines: List[str] = []
-    lines.append(f"# 数据洞察报告 · {ctx.title}")
-    lines.append("")
+    registry = ChartRegistry(ctx.response_language)
+    zh = ctx.response_language == "zh-CN"
+    lines: List[str] = [
+        f"# 数据分析报告 · {ctx.title}" if zh else f"# Data Analysis Report · {ctx.title}",
+        "",
+    ]
     if ctx.goal:
-        lines.append(f"> **🎯 分析目标**：{ctx.goal}")
+        lines.extend([f"> **用户问题**：{ctx.goal}" if zh else f"> **User question**: {ctx.goal}", ""])
+
+    lines.extend(["## 结论先行" if zh else "## Executive answer", "", ctx.answer or ctx.summary, ""])
+
+    if ctx.question_answers:
+        lines.extend(["## 逐问回答" if zh else "## Answers by question", ""])
+        for index, item in enumerate(ctx.question_answers, 1):
+            lines.extend([f"### {index}. {item.get('question', '')}", "", str(item.get("answer") or ""), ""])
+            evidence = item.get("evidence") or []
+            if evidence:
+                lines.append("**依据**" if zh else "**Evidence**")
+                lines.extend(f"- {value}" for value in evidence)
+                lines.append("")
+            if item.get("limitation"):
+                label = "限制" if zh else "Limitation"
+                lines.extend([f"> **{label}**: {item['limitation']}", ""])
+
+    if ctx.key_findings:
+        lines.extend(["## 关键发现" if zh else "## Key findings", ""])
+        for index, finding in enumerate(ctx.key_findings, 1):
+            title = str(finding.get("title") or f"发现 {index}")
+            claim = str(finding.get("finding") or "")
+            lines.extend([f"### {index}. {title}", "", claim, ""])
+            citation = _citation_for(claim, ctx.citations)
+            lines.extend(
+                _evidence_block(
+                    finding,
+                    citation,
+                    ctx.charts,
+                    registry,
+                    ctx.response_language,
+                )
+            )
+
+    if ctx.supporting_details:
+        lines.extend(["## 补充说明" if zh else "## Supporting details", ""])
+        lines.extend(f"- {item}" for item in ctx.supporting_details)
         lines.append("")
 
-    report_cfg = (ctx.appendix.get("report") or {}) if isinstance(ctx.appendix, dict) else {}
-
-    lines.extend(_kpi_strip(report_cfg))
-    lines.extend(_tldr_block(report_cfg))
-
-    if ctx.summary:
-        lines.append("## 📝 执行摘要")
-        lines.append("")
-        lines.append(ctx.summary)
+    cross_findings = ctx.appendix.get("cross_findings") or []
+    if cross_findings:
+        lines.extend(["## 跨数据源核验" if zh else "## Cross-source validation", ""])
+        lines.extend(f"- {item}" for item in cross_findings)
         lines.append("")
 
-    drivers = report_cfg.get("drivers") or []
-    impacts = report_cfg.get("impacts") or []
-    if drivers:
-        lines.extend(_narrative_section("🔍 增长驱动因素", drivers, ctx.citations, ctx.charts, registry))
-    if impacts:
-        lines.extend(_narrative_section("🌐 对行业发展的影响", impacts, ctx.citations, ctx.charts, registry))
-
-    subtitles = report_cfg.get("insight_subtitles") or {}
-    for prefix in INSIGHT_PREFIXES:
-        lines.extend(_section_for_prefix(prefix, ctx.insights, ctx.citations, ctx.charts, subtitles, registry))
-
-    cross = ctx.appendix.get("cross_findings") or []
-    if cross:
-        lines.append("## 🔁 跨数据源发现")
-        lines.append("")
-        for cf in cross:
-            lines.append(f"- {cf}")
+    image_findings = ctx.appendix.get("image_findings") or []
+    if image_findings:
+        lines.extend(["## 图片与文档证据" if zh else "## Image and document evidence", ""])
+        lines.extend(f"- {item}" for item in image_findings)
         lines.append("")
 
-    images = ctx.appendix.get("image_findings") or []
-    if images:
-        lines.append("## 🖼️ 图片证据")
-        lines.append("")
-        for im in images:
-            lines.append(f"- {im}")
+    if ctx.recommendations:
+        lines.extend(["## 建议" if zh else "## Recommendations", ""])
+        lines.extend(f"- {item}" for item in ctx.recommendations)
         lines.append("")
 
-    risks = report_cfg.get("risks") or []
-    if risks:
-        lines.append("## ⚠️ 风险与盲区")
-        lines.append("")
-        for r in risks:
-            lines.append(f"- {r}")
+    if ctx.limitations:
+        lines.extend(["## 边界与限制" if zh else "## Limitations", ""])
+        lines.extend(f"- {item}" for item in ctx.limitations)
         lines.append("")
 
-    actions = report_cfg.get("recommendations") or []
-    if actions:
-        lines.append("## 🚀 行动建议")
-        lines.append("")
-        for r in actions:
-            lines.append(f"- {r}")
-        lines.append("")
+    per_source = ctx.appendix.get("per_source") or {}
+    if per_source:
+        lines.extend(["## 数据源贡献" if zh else "## Source contributions", ""])
+        for name, item in per_source.items():
+            lines.append(f"### `{name}`")
+            lines.append("")
+            if item.get("summary"):
+                lines.extend([str(item["summary"]), ""])
+            source_findings = item.get("findings") or item.get("insights") or []
+            lines.extend(f"- {value}" for value in source_findings)
+            if source_findings:
+                lines.append("")
 
-    lines.extend(_per_source_section(ctx.appendix))
-    lines.extend(_inputs_table(ctx.inputs))
-    lines.extend(_run_metadata_section(ctx))
-    lines.extend(registry.index())
-    lines.extend(_sources_index(ctx.citations))
+    lines.extend(_inputs_table(ctx.inputs, ctx.response_language))
+    lines.extend(_run_metadata(ctx))
+    lines.extend(registry.index(ctx.charts))
     return "\n".join(lines).rstrip() + "\n"
 
 
-def build_report(savedir: str, charts_dir: Optional[str] = None,
-                 out_path: Optional[str] = None) -> str:
-    ctx = load_context(savedir, charts_dir)
-    md = render_markdown(ctx)
+def build_report(
+    savedir: str,
+    charts_dir: Optional[str] = None,
+    out_path: Optional[str] = None,
+) -> str:
+    context = load_context(savedir, charts_dir)
     target = Path(out_path or Path(savedir) / "report.md")
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(md, encoding="utf-8")
+    target.write_text(render_markdown(context), encoding="utf-8")
     return str(target)
 
 
 def main() -> None:  # pragma: no cover
     import argparse
-    p = argparse.ArgumentParser(description="Build a markdown report")
-    p.add_argument("--savedir", required=True)
-    p.add_argument("--charts-dir", default=None)
-    p.add_argument("--out", default=None)
-    args = p.parse_args()
-    out = build_report(args.savedir, args.charts_dir, args.out)
-    print(out)
+
+    parser = argparse.ArgumentParser(description="Build an adaptive analysis report")
+    parser.add_argument("--savedir", required=True)
+    parser.add_argument("--charts-dir", default=None)
+    parser.add_argument("--out", default=None)
+    args = parser.parse_args()
+    print(build_report(args.savedir, args.charts_dir, args.out))
 
 
 if __name__ == "__main__":  # pragma: no cover

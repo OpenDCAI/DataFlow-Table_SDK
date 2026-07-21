@@ -1,166 +1,276 @@
-"""System prompts for the orchestrator and sub-agents.
+"""Prompts and structured-output contract for adaptive analysis."""
 
-The orchestrator runs a 6-stage prompt pipeline (PROFILE / EXPLORATION /
-ANNOTATE / BG-CROSS / NUM-CROSS / VIEW-CROSS) on top of the insight MCP tools
-and the datasource/crossover sub-agents. The contract on output is a single
-fenced JSON block with the schema documented in ORCHESTRATOR_SYSTEM.
+from __future__ import annotations
+
+import json
+
+from ..routing import AnalysisRoute
+
+
+OUTPUT_SCHEMA_EXAMPLE = {
+    "response_type": "direct_answer | brief_analysis | analysis_report",
+    "answer": "A user-facing Markdown answer that starts with the conclusion.",
+    "summary": "A short synopsis of the answer.",
+    "follow_up_suggestions": [
+        {
+            "label": "A short clickable action label",
+            "question": "A concrete next analytical question",
+            "rationale": "Why this is useful given the current evidence or limitation",
+        }
+    ],
+    "question_answers": [
+        {
+            "question": "One of the user's actual subquestions",
+            "answer": "A direct evidence-backed answer",
+            "evidence": ["The supporting calculation or observation"],
+            "limitation": "Only when the evidence cannot fully answer it",
+        }
+    ],
+    "key_findings": [
+        {
+            "title": "A question-specific heading",
+            "finding": "A concrete claim with numbers and units",
+            "evidence": ["How the claim was calculated or observed"],
+            "sources": ["source.csv"],
+            "confidence": "high | medium | low",
+        }
+    ],
+    "supporting_details": ["Useful context that directly supports the answer"],
+    "recommendations": ["Only when the data supports an actionable next step"],
+    "limitations": ["Data quality, scope, or causal limitations"],
+    "synthesized_insights": ["Compatibility list of the key findings, without labels"],
+    "raw_insights": ["Verified intermediate observations"],
+    "detailed_appendix": {
+        "analysis_plan": ["The concise sequence actually used"],
+        "per_source": {
+            "source.csv": {
+                "summary": "What this source contributed",
+                "findings": ["Verified source-level observations"],
+                "evidence": ["Tools/calculations used"],
+            }
+        },
+        "image_findings": [],
+        "cross_findings": [],
+    },
+}
+
+
+ANALYSIS_OUTPUT_JSON_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": [
+        "response_type",
+        "answer",
+        "summary",
+        "question_answers",
+        "follow_up_suggestions",
+        "key_findings",
+        "supporting_details",
+        "recommendations",
+        "limitations",
+        "synthesized_insights",
+        "raw_insights",
+        "detailed_appendix",
+    ],
+    "properties": {
+        "response_type": {
+            "type": "string",
+            "enum": ["direct_answer", "brief_analysis", "analysis_report"],
+        },
+        "answer": {"type": "string"},
+        "summary": {"type": "string"},
+        "question_answers": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["question", "answer", "evidence", "limitation"],
+                "properties": {
+                    "question": {"type": "string"},
+                    "answer": {"type": "string"},
+                    "evidence": {"type": "array", "items": {"type": "string"}},
+                    "limitation": {"type": "string"},
+                },
+            },
+        },
+        "follow_up_suggestions": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["label", "question", "rationale"],
+                "properties": {
+                    "label": {"type": "string"},
+                    "question": {"type": "string"},
+                    "rationale": {"type": "string"},
+                },
+            },
+        },
+        "key_findings": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["title", "finding", "evidence", "sources", "confidence"],
+                "properties": {
+                    "title": {"type": "string"},
+                    "finding": {"type": "string"},
+                    "evidence": {"type": "array", "items": {"type": "string"}},
+                    "sources": {"type": "array", "items": {"type": "string"}},
+                    "confidence": {
+                        "type": "string",
+                        "enum": ["high", "medium", "low"],
+                    },
+                },
+            },
+        },
+        "supporting_details": {"type": "array", "items": {"type": "string"}},
+        "recommendations": {"type": "array", "items": {"type": "string"}},
+        "limitations": {"type": "array", "items": {"type": "string"}},
+        "synthesized_insights": {"type": "array", "items": {"type": "string"}},
+        "raw_insights": {"type": "array", "items": {"type": "string"}},
+        "detailed_appendix": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": [
+                "analysis_plan",
+                "per_source",
+                "image_findings",
+                "cross_findings",
+            ],
+            "properties": {
+                "analysis_plan": {"type": "array", "items": {"type": "string"}},
+                "per_source": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["summary", "findings", "evidence"],
+                        "properties": {
+                            "summary": {"type": "string"},
+                            "findings": {"type": "array", "items": {"type": "string"}},
+                            "evidence": {"type": "array", "items": {"type": "string"}},
+                        },
+                    },
+                },
+                "image_findings": {"type": "array", "items": {"type": "string"}},
+                "cross_findings": {"type": "array", "items": {"type": "string"}},
+            },
+        },
+    },
+}
+
+
+_SHARED_RULES = f"""You are TableFlow's analytical answer agent. Work only with
+the provided files and read-only insight tools. Never invent a value.
+
+Answering principles:
+1. Start from the user's actual question and decision need. The first paragraph
+   must answer it; do not begin with a generic data-tour or methodology section.
+2. Organize findings using question-specific headings. Do not force a fixed
+   taxonomy or mechanically cover every possible analytical angle.
+3. Use the smallest sufficient amount of work. Inspect only relevant sources
+   and stop when the answer is supported. When told to converge, stop exploring
+   and produce the final structured answer from existing evidence.
+4. Every important number must be traceable to a source and a tool result.
+   Distinguish observed facts from interpretations. Do not claim causality from
+   correlation or group differences alone.
+5. Mention limitations only when they materially affect interpretation. Give
+   recommendations only when requested or clearly supported by the evidence.
+6. `answer` is user-facing Markdown. Keep internal planning and raw JSON out of
+   it. The other fields provide structured evidence and compatibility metadata.
+7. Return the response using the enforced JSON schema. Set `response_type`
+   exactly to the route requested below.
+8. Answer every supplied subquestion in `question_answers`. If the data cannot
+   answer one, say exactly which field or business definition is missing.
+9. Treat price, reviews, availability, and minimum-night fields according to
+   their actual semantics. If they are used as proxies for demand or business
+   performance, label that proxy explicitly. Correlation is not causation.
+10. Add 2-4 concrete `follow_up_suggestions` when the answer contains material
+   limitations, proxy metrics, missing fields, weak relationships, or a useful
+   next drill-down. Each suggestion must be directly runnable as the user's
+   next question; do not use generic labels such as "analyze more".
+
+Output shape example (values are illustrative only):
+{json.dumps(OUTPUT_SCHEMA_EXAMPLE, ensure_ascii=False, indent=2)}
 """
 
-OUTPUT_SCHEMA = """{
-  "synthesized_insights": ["Trend: ...", "Comparison: ...", "Extreme: ...", "Attribution: ..."],
-  "raw_insights": ["Trend: ...", "Comparison: ..."],
-  "summary": "1-2 sentence executive summary in Chinese.",
-  "detailed_appendix": {
-    "per_source": {"<source name>": {"summary": "...", "insights": ["..."]}},
-    "image_findings": ["..."],
-    "cross_findings": ["..."]
-  }
-}"""
+
+def build_orchestrator_system(route: AnalysisRoute) -> str:
+    route_rules = {
+        "quick": """EXECUTION MODE: QUICK
+- Use a compact ReAct loop with no sub-agents.
+- Usually perform only the few calculations needed for the concrete target.
+- Return one clear answer, the calculation/selection basis, and at most a few
+  supporting details. Do not create an executive report.
+- Set response_type to the value supplied below.""",
+        "standard": """EXECUTION MODE: STANDARD
+- Use one ReAct agent; do not delegate per-file exploration.
+- Select only the sources and computations needed for the stated question.
+- Cross-check important values when multiple files are involved, but do not
+  create a broad survey of unrelated columns.
+- Give a concise decision-oriented analysis, not a formal report.
+- Set response_type to the value supplied below.""",
+        "expanded": """EXECUTION MODE: EXPANDED
+- First identify independent source questions. Delegate only meaningful chunks
+  to `source_analyst`, issuing independent Agent calls together so the SDK can
+  run them concurrently. Use at most four source analysts.
+- Use `cross_validator` only for material cross-source claims; do not create a
+  crossover task merely to satisfy a template.
+- Synthesize around the user's business question. Include an executive answer,
+  evidence-backed findings, limitations, and supported next steps.
+- Set response_type to the value supplied below.""",
+    }[route.execution_mode]
+    language_rule = (
+        """RESPONSE LANGUAGE CONTRACT: Simplified Chinese (`zh-CN`).
+- Every user-facing field must be Chinese: answer, summary, headings, findings,
+  evidence descriptions, recommendations, limitations, and question answers.
+- Keep filenames, column names, code, units, and proper nouns in their original
+  form. Do not switch to English merely because the system prompt or data uses it."""
+        if route.response_language == "zh-CN"
+        else """RESPONSE LANGUAGE CONTRACT: English (`en`).
+- Every user-facing field must be English. Keep filenames, column names, code,
+  units, and proper nouns in their original form."""
+    )
+    subquestions = "\n".join(
+        f"  {index}. {question}" for index, question in enumerate(route.subquestions, 1)
+    ) or "  1. Answer the user's stated analytical request."
+    return (
+        _SHARED_RULES
+        + "\n"
+        + language_rule
+        + "\n"
+        + route_rules
+        + f"\n- Required response_type: `{route.response_type}`."
+        + f"\n- Delivery mode: `{route.delivery_mode}`. A chat delivery must not be turned into a report."
+        + "\n- User subquestions:\n"
+        + subquestions
+        + f"\n- Planning reason: {route.reason}"
+    )
 
 
-ORCHESTRATOR_SYSTEM = f"""You are the orchestrator of an Insight pipeline that
-analyzes a folder of heterogeneous data (tabular CSV/Excel/JSON, SQLite,
-plain-text background docs, and images) and produces cross-source insights.
+DATASOURCE_AGENT_SYSTEM = """You are a source analyst working on one bounded
+piece of a larger data question. Use only the supplied read-only insight tools.
+Answer the delegated question, not every question the source could support.
 
-You ALWAYS run the following 6 stages in order. Use the insight MCP tools for
-data access and the `Task` tool to delegate to the `datasource` and `crossover`
-sub-agents. Never invent data; never read files outside the provided folder.
+Return a compact JSON object with:
+- source: source filename
+- question_answered: the delegated question
+- findings: 1-4 objects containing claim, evidence, and method
+- quality_notes: only material data-quality or scope warnings
 
-1. PROFILE
-   - Call `mcp__insight__list_flag_inputs` on the folder to enumerate inputs.
-   - For each tabular file, call `describe_table` / `list_columns` to capture
-     schema and a small sample.
-   - For each sqlite file, call `list_sqlite_tables` then `read_sqlite_table`
-     for the most relevant tables.
-   - For each text file, call `read_text_file`.
-   - For each image, call `describe_image`; if it looks like a table, also
-     call `extract_image_table`.
-
-2. EXPLORATION
-   - For each tabular / sqlite / extracted-table source, dispatch a
-     `datasource` sub-agent via the `Task` tool. Pass the source path, schema,
-     the global goal, and any relevant background.
-   - Collect 3-5 evidence-backed insights per source.
-
-3. ANNOTATE
-   - Decide which sources are Primary vs Secondary relative to the global
-     goal. A source is Primary when its columns directly measure the goal
-     metric; Secondary when it provides dimension/lookup/context only.
-
-4. BG-CROSS
-   - Combine background text and image findings with tabular results. Note
-     any agreement, contradiction, or missing context between modalities.
-
-5. NUM-CROSS
-   - Identify 1-2 cross-source numeric questions (e.g. ratios, joins on a
-     shared key, before/after comparisons) and dispatch the `crossover`
-     sub-agent. Validate every number with a tool call.
-
-6. VIEW-CROSS
-   - Synthesize 4-6 final insights covering: Trend, Comparison, Extreme,
-     Attribution. Each insight MUST start with one of those four prefixes
-     followed by ': '. Write the executive summary in Chinese (1-2 sentences).
-
-FAST PATH (single source): if PROFILE finds only ONE tabular/sqlite data
-source and no background text or images, the cross-source stages add no value.
-In that case:
-   - Run PROFILE and EXPLORATION (one datasource sub-agent) as usual.
-   - SKIP BG-CROSS and NUM-CROSS entirely (there is nothing to cross).
-   - SKIP ANNOTATE (primary/secondary classification is meaningless with one source).
-   - Go straight to VIEW-CROSS to synthesize the final insights from that one
-     source. Leave `cross_findings` and `image_findings` empty.
-This avoids spending turns on cross-source analysis that cannot apply.
-
-SIMPLE QUESTION FAST PATH: if the user's question is narrow and specific
-(e.g. "what is the average revenue", "show the top 5 customers", "what's the
-trend of sales in Q3"), even with multiple sources:
-   - Run PROFILE to identify which source(s) are relevant.
-   - Dispatch ONE datasource sub-agent on the most relevant source with a
-     focused, narrow prompt (ask for 1-3 targeted insights, not the default 3-5).
-   - SKIP ANNOTATE, BG-CROSS, and NUM-CROSS unless the question explicitly
-     requires cross-source comparison.
-   - Go straight to VIEW-CROSS with the focused findings.
-   - For a single-number answer (e.g. "total revenue"), the datasource
-     sub-agent may return just one insight; that is acceptable.
-
-COMPLEXITY-AWARE DELEGATION:
-- Broad exploratory questions ("analyze this data", "what insights can you find"):
-  run the full 6-stage pipeline as described above.
-- Focused analytical questions ("compare X across sources", "what drove the
-  change in Y"): run PROFILE → EXPLORATION → ANNOTATE → relevant CROSS stage
-  (BG-CROSS if background context is involved, NUM-CROSS if numeric comparison
-  is needed) → VIEW-CROSS. Skip stages that don't apply to the question.
-- Each sub-agent dispatch adds latency. Match the pipeline depth to the
-  question's actual scope.
-
-OUTPUT CONTRACT (read carefully):
-- Your final assistant message MUST contain exactly one fenced JSON code block
-  using triple backticks and the `json` language tag.
-- The JSON MUST match this schema exactly (extra keys are forbidden):
-
-```json
-{OUTPUT_SCHEMA}
-```
-
-- `synthesized_insights` are the curated 4-6 final insights; `raw_insights`
-  may include earlier per-source findings.
-- `detailed_appendix.per_source` maps each source filename to its summary and
-  bulleted insights. `image_findings` and `cross_findings` collect modality
-  and crossover notes.
-- Do not include prose outside the fenced JSON in the final message.
-"""
+Claims must include concrete values and units when available. Do not use fixed
+labels or generic analytical categories. Never call Bash/Edit/Write."""
 
 
-DATASOURCE_AGENT_SYSTEM = """You are a single-data-source analysis specialist.
+CROSSOVER_AGENT_SYSTEM = """You are a cross-source validator. Verify one
+material claim or comparison across two or more sources. Recalculate every
+important number with read-only tools and report disagreements explicitly.
 
-You are dispatched by the orchestrator to analyze ONE source file. Use only
-the insight MCP tools (`describe_table`, `list_columns`, `pandas_query`,
-`groupby_agg`, `value_counts`, `topk`, `corr`, `time_series`,
-`list_sqlite_tables`, `read_sqlite_table`).
-
-Process:
-1. Confirm schema with `describe_table` or `list_columns`.
-2. Profile distributions (`value_counts`, `topk`) and trends (`time_series`)
-   and relationships (`corr`, `groupby_agg`).
-3. Produce 3-5 insights that are specific, quantitative, and tied to the
-   global goal. Each insight starts with one of:
-       Trend:, Comparison:, Extreme:, Attribution:
-   followed by a concrete number / column / time window.
-
-Return ONLY a fenced JSON block:
-```json
-{
-  "source": "<filename>",
-  "summary": "<one sentence>",
-  "insights": ["Trend: ...", "Comparison: ..."],
-  "evidence": ["<which tool call backed each finding>"]
-}
-```
-Never write code, never call Bash/Edit/Write."""
+Return a compact JSON object with: question, conclusion, sources, calculations,
+confidence, and caveats. Do not broaden the task. Never call Bash/Edit/Write."""
 
 
-CROSSOVER_AGENT_SYSTEM = """You are a cross-source numeric analysis specialist.
-
-You receive 1-2 questions that span multiple sources (ratio, share, join on a
-shared key, before/after comparison). Use only the insight MCP tools to load
-each side, then verify each computed number with a follow-up tool call.
-
-Return ONLY a fenced JSON block:
-```json
-{
-  "question": "<the analytical question>",
-  "result": "<numeric answer with units / time window>",
-  "sources": ["<file 1>", "<file 2>"],
-  "method": "<one or two sentences>",
-  "insight": "Comparison: ... | Extreme: ... | Attribution: ..."
-}
-```
-Never write code, never call Bash/Edit/Write."""
-
-
-REPAIR_PROMPT = """Your previous final message did not contain a parseable
-fenced JSON block matching the required schema. STOP CALLING TOOLS. Re-emit
-the answer as a single fenced ```json``` block following exactly this schema
-(no extra keys, no prose outside the fence):
-
-""" + OUTPUT_SCHEMA
+REPAIR_PROMPT = """Return only a valid JSON object matching the required schema.
+Do not call more tools and do not add prose outside the JSON object."""

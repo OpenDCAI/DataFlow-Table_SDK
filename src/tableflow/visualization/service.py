@@ -220,7 +220,25 @@ def _resolve_tabular(path: str | Path) -> Path:
 
 def _normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
-    df.columns = [str(c) for c in df.columns]
+    # Pandas permits duplicate column labels, but selecting one of those labels
+    # returns a DataFrame instead of a Series.  Downstream profiling/grouping
+    # then fails with errors such as "Grouper ... not 1-dimensional".  Give
+    # every column a stable, user-visible name at the visualization boundary.
+    raw_names = [str(c) for c in df.columns]
+    reserved = set(raw_names)
+    used: set[str] = set()
+    normalized: list[str] = []
+    for base in raw_names:
+        candidate = base
+        if candidate in used:
+            suffix = 2
+            candidate = f"{base} ({suffix})"
+            while candidate in used or candidate in reserved:
+                suffix += 1
+                candidate = f"{base} ({suffix})"
+        used.add(candidate)
+        normalized.append(candidate)
+    df.columns = normalized
     # Filter out special columns that are not suitable for visualization
     # (rownames is often added from R data formats or database queries)
     special_cols = {"rownames", "index", "_index", "level_0"}
@@ -297,22 +315,23 @@ def _draw_bar(
     limit: int,
 ) -> dict[str, Any]:
     x_col = _column(df, x, _categorical_columns(df) or [str(df.columns[0])])
-    if y and y in df.columns and pd.api.types.is_numeric_dtype(df[y]):
-        # Use positional indexing to avoid ambiguity when duplicate column names exist.
-        x_idx = df.columns.get_loc(x_col)
-        x_idx = int(x_idx) if isinstance(x_idx, int) else int(x_idx[0])
-        y_idx = df.columns.get_loc(y)
-        y_idx = int(y_idx) if isinstance(y_idx, int) else int(y_idx[0])
-        sub = df.iloc[:, [x_idx, y_idx]].dropna()
-        sub.columns = [x_col, y]
+    actual_y: str | None = None
+    if (
+        y
+        and y != x_col
+        and y in df.columns
+        and pd.api.types.is_numeric_dtype(df[y])
+    ):
+        actual_y = y
+        sub = df[[x_col, actual_y]].dropna()
         grouped = (
-            sub.groupby(x_col, dropna=True)[y]
+            sub.groupby(x_col, dropna=True)[actual_y]
             .sum()
             .sort_values(ascending=False)
             .head(limit)
         )
-        ylabel = y
-        title = f"按 {x_col} 汇总 {y}"
+        ylabel = actual_y
+        title = f"按 {x_col} 汇总 {actual_y}"
     else:
         grouped = df[x_col].dropna().astype(str).value_counts().head(limit)
         ylabel = "记录数"
@@ -326,7 +345,7 @@ def _draw_bar(
     return {
         "title": title,
         "x": x_col,
-        "y": y if y else None,
+        "y": actual_y,
         "data": [{"category": c, "value": v} for c, v in zip(cats, vals)],
     }
 
@@ -338,8 +357,13 @@ def _draw_line(
     y: str | None,
     limit: int,
 ) -> dict[str, Any]:
-    y_col = _column(df, y, _numeric_columns(df))
     x_col = _column(df, x, _temporal_columns(df) or [str(df.columns[0])])
+    if y and y == x_col:
+        raise VisualizationError("X 轴和 Y 轴不能使用同一列")
+    numeric = [col for col in _numeric_columns(df) if col != x_col]
+    y_col = _column(df, y, numeric)
+    if not pd.api.types.is_numeric_dtype(df[y_col]):
+        raise VisualizationError(f"Y 轴必须选择数值列：{y_col}")
     data = df[[x_col, y_col]].dropna().copy()
     if data.empty:
         raise VisualizationError("所选列没有可绘制的数据")
@@ -368,8 +392,14 @@ def _draw_scatter(
 ) -> dict[str, Any]:
     numeric = _numeric_columns(df)
     x_col = _column(df, x, numeric)
+    if not pd.api.types.is_numeric_dtype(df[x_col]):
+        raise VisualizationError(f"X 轴必须选择数值列：{x_col}")
+    if y and y == x_col:
+        raise VisualizationError("散点图的 X 轴和 Y 轴不能使用同一列")
     remaining = [c for c in numeric if c != x_col]
     y_col = _column(df, y, remaining)
+    if not pd.api.types.is_numeric_dtype(df[y_col]):
+        raise VisualizationError(f"Y 轴必须选择数值列：{y_col}")
     data = df[[x_col, y_col]].dropna().head(max(limit, 100))
     if data.empty:
         raise VisualizationError("所选列没有可绘制的数据")

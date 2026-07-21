@@ -13,17 +13,21 @@ from typing import Any, Dict, List, Optional
 
 
 DEFAULT_MODEL = os.environ.get("INSIGHT_SDK_MODEL", "claude-sonnet-4-6")
-DEFAULT_FALLBACK_MODEL = os.environ.get("INSIGHT_SDK_FALLBACK_MODEL") or None
+# Analysis deliberately uses one model end-to-end.  A second fallback model
+# makes quality and latency unpredictable and conflicts with inherited
+# sub-agent behavior.
+DEFAULT_FALLBACK_MODEL = None
 
 DEFAULT_BASE_SAVEDIR = "./tableflow_runs/analysis"
 
-DEFAULT_MAX_TURNS = 24
-DEFAULT_SUBAGENT_MAX_TURNS = 8
-DEFAULT_REPAIR_MAX_TURNS = 3
+DEFAULT_MAX_TURNS = 26
+DEFAULT_SUBAGENT_MAX_TURNS = 7
+DEFAULT_REPAIR_MAX_TURNS = 0
 
 DEFAULT_PERMISSION_MODE = "bypassPermissions"
 
 ALLOWED_TOOLS_DEFAULT: List[str] = [
+    "Agent",
     "Task",
     "mcp__insight__list_flag_inputs",
     "mcp__insight__describe_table",
@@ -85,8 +89,13 @@ class RunConfig:
     disallowed_tools: List[str] = field(
         default_factory=lambda: list(DISALLOWED_TOOLS_DEFAULT)
     )
-    output_mode: str = "detailed"
+    output_mode: str = "auto"
     extra_env: Dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        # Keep the public field for backwards-compatible construction while
+        # enforcing the single-model analysis policy.
+        self.fallback_model = None
 
     def savedir_for_flag(self, flag_name: str) -> Path:
         return Path(self.base_savedir) / flag_name

@@ -71,18 +71,26 @@ rendering.
 or query rows/data from a datasource. If extraction fails for an extraction-only \
 task, report the extraction error; do not call analysis as a fallback unless the \
 user explicitly asked for insights, trends, conclusions, or a report.
+- Whenever you call run_analysis, pass the user's CURRENT request verbatim in \
+the `question` parameter. Call run_analysis at most once for the current user \
+request. The analysis stage owns execution upgrades, clarification, language, \
+and report intent; do not pass or change an output mode and do not retry the \
+stage from the router.
 - If a visualization request is ambiguous, still call run_visualization with `task`; \
 the stage will return recommendations or a confirmation question instead of forcing \
 an unsafe chart.
 - After completing the task, write a concise final summary of what was produced \
 (file paths, row counts, key insights, or a direct answer). Reply in the user's language.
+- If run_analysis returns an `answer`, preserve that user-facing answer instead \
+of rewriting it into a generic stage summary.
 
 Examples:
 - "你好" → reply directly: "你好！我是 TableFlow，可以帮你处理数据文件…"
 - "pandas是什么" → reply directly with a brief explanation.
 - "Show first 5 rows" → use Bash: `python3 -c "import pandas as pd; print(pd.read_csv('...').head())"`
 - "去重" → use Bash: write a short Python script to deduplicate and save.
-- "Analyze the trends in this folder" → run_analysis only.
+- "Analyze the trends in this folder" → run_analysis only, with \
+{{"question": "Analyze the trends in this folder"}}.
 - "Pull 2024 sales from these CSVs, clean it, and tell me the trend" → \
 run_extraction → run_processing → run_analysis.
 - "Clean and pivot this spreadsheet" → run_processing only.

@@ -4,6 +4,7 @@ import { deleteFile } from "../api";
 import {
   ChevronDownIcon,
   ChevronRightIcon,
+  EyeIcon,
   TrashIcon,
 } from "./Icons";
 
@@ -19,6 +20,7 @@ interface Props {
   onToggleAll: (checked: boolean) => void;
   onToggleFilesCollapse: () => void;
   onToggleResultsCollapse: () => void;
+  onPreview: (relPath: string) => void;
 }
 
 function humanSize(bytes: number): string {
@@ -44,6 +46,7 @@ export function FileUpload({
   onToggleAll,
   onToggleFilesCollapse,
   onToggleResultsCollapse,
+  onPreview,
 }: Props) {
   const [error, setError] = useState<string | null>(null);
 
@@ -100,13 +103,22 @@ export function FileUpload({
                   <span className="file-name">{f.name}</span>
                   <span className="file-size"> · {humanSize(f.size_bytes)}</span>
                 </label>
-                <button
-                  className="delete-btn"
-                  title="删除"
-                  onClick={() => handleDelete(f.rel_path)}
-                >
-                  <TrashIcon size={13} />
-                </button>
+                <div className="file-actions">
+                  <button
+                    className="icon-action-btn"
+                    title="预览"
+                    onClick={() => onPreview(f.rel_path)}
+                  >
+                    <EyeIcon size={13} />
+                  </button>
+                  <button
+                    className="delete-btn"
+                    title="删除"
+                    onClick={() => handleDelete(f.rel_path)}
+                  >
+                    <TrashIcon size={13} />
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
@@ -140,7 +152,16 @@ export function FileUpload({
                     <span className="file-name">{baseName(r.rel_path)}</span>
                     <span className="file-size"> · {humanSize(r.size_bytes)}</span>
                   </label>
-                  <span className="delete-btn-placeholder" />
+                  <div className="file-actions">
+                    <button
+                      className="icon-action-btn"
+                      title="预览"
+                      onClick={() => onPreview(r.rel_path)}
+                    >
+                      <EyeIcon size={13} />
+                    </button>
+                    <span className="delete-btn-placeholder" />
+                  </div>
                 </li>
               ))}
             </ul>

@@ -139,9 +139,12 @@ async def run_router(
             _capture(message, artifacts)
     except Exception as exc:  # pragma: no cover - runtime/SDK dependent
         captured_error = artifacts.final_text.strip()
-        artifacts.error = (
-            captured_error if captured_error.lower().startswith("api error:") else str(exc)
-        )
+        raw_error = str(exc)
+        if not artifacts.error or artifacts.error == "Claude Code returned an error result: success":
+            if captured_error.lower().startswith("api error:"):
+                artifacts.error = captured_error
+            elif raw_error != "Claude Code returned an error result: success":
+                artifacts.error = raw_error
         logger.warning("router run failed: %s", artifacts.error)
 
     return {
@@ -169,6 +172,10 @@ async def run_router(
 
 def _capture(message: Any, artifacts: RouterArtifacts) -> None:
     """Pull text, tool calls, and usage out of a streamed SDK message."""
+    result_error = _sdk_result_error(message)
+    if result_error:
+        artifacts.error = result_error
+
     content = getattr(message, "content", None)
     if isinstance(content, list):
         for block in content:
@@ -191,3 +198,28 @@ def _capture(message: Any, artifacts: RouterArtifacts) -> None:
                 artifacts.cost_usd = float(value)
             else:
                 artifacts.num_turns = int(value)
+
+
+def _sdk_result_error(message: Any) -> str:
+    if not bool(getattr(message, "is_error", False)):
+        return ""
+    errors = [str(item) for item in (getattr(message, "errors", None) or []) if item]
+    result_text = getattr(message, "result", None)
+    message_error = getattr(message, "error", None)
+    subtype = getattr(message, "subtype", None)
+    api_status = getattr(message, "api_error_status", None)
+    details = []
+    if isinstance(result_text, str) and result_text.strip():
+        details.append(result_text.strip())
+    if message_error:
+        details.append(f"error={message_error}")
+    details.extend(errors)
+    if api_status:
+        details.append(f"api_error_status={api_status}")
+    if subtype and subtype != "success":
+        details.append(f"subtype={subtype}")
+    if not details:
+        details.append("is_error=true but Claude Code returned no error details")
+        if subtype:
+            details.append(f"subtype={subtype}")
+    return f"Claude Code returned an error result: {'; '.join(details)}"

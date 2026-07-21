@@ -1,13 +1,15 @@
-"""In-memory session store for the web UI (single-user, local tool).
+"""Session store for the web UI (single-user, local tool).
 
 A session owns a work directory under ``tableflow_runs/webapp/<sid>/`` with an
-``uploads/`` subfolder for user files. Sessions live in process memory only;
-they are lost on restart. For multi-user deployment this would move to SQLite
-plus per-user isolation (see plan's "future" section).
+``uploads/`` subfolder for user files. Active runs live in process memory, but
+session file workspaces are recovered from disk after a backend restart. For
+multi-user deployment the metadata would move to SQLite plus per-user
+isolation (see plan's "future" section).
 """
 
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,6 +17,7 @@ from typing import Any
 
 WEBAPP_ROOT = Path("tableflow_runs/webapp")
 MAX_HISTORY_ROUNDS = 10  # Keep last 10 rounds (20 messages: 10 user + 10 assistant)
+_SESSION_ID_RE = re.compile(r"^[0-9a-f]{12}$")
 
 
 @dataclass
@@ -40,6 +43,8 @@ class RunState:
     # run's result card can show only the products THIS run produced (not the
     # leftovers from earlier runs in the same session work dir).
     artifacts_baseline: set[str] = field(default_factory=set)
+    resume_token: str | None = None
+    resume_context: dict[str, Any] = field(default_factory=dict)
 
     def emit(self, event: dict[str, Any]) -> None:
         """Append a progress event and wake any listeners."""
@@ -85,7 +90,7 @@ class SessionStore:
 
     def create(self) -> Session:
         sid = uuid.uuid4().hex[:12]
-        work_dir = (self._root / sid).resolve()
+        work_dir = self._work_dir(sid)
         (work_dir / "uploads").mkdir(parents=True, exist_ok=True)
         session = Session(session_id=sid, work_dir=work_dir)
         self._sessions[sid] = session
@@ -93,8 +98,21 @@ class SessionStore:
 
     def get(self, sid: str) -> Session:
         if sid not in self._sessions:
-            raise KeyError(sid)
+            work_dir = self._work_dir(sid)
+            if not work_dir.is_dir():
+                raise KeyError(sid)
+            # Uvicorn reloads and backend restarts clear the in-memory index,
+            # while uploaded files and artifacts remain on disk. Rehydrate the
+            # lightweight session metadata so a browser's stored session ID
+            # remains usable. In-flight runs intentionally cannot be restored.
+            (work_dir / "uploads").mkdir(parents=True, exist_ok=True)
+            self._sessions[sid] = Session(session_id=sid, work_dir=work_dir)
         return self._sessions[sid]
+
+    def _work_dir(self, sid: str) -> Path:
+        if not _SESSION_ID_RE.fullmatch(sid):
+            raise KeyError(sid)
+        return (self._root / sid).resolve()
 
     def new_run(self, session: Session, task: str) -> RunState:
         rid = uuid.uuid4().hex[:12]

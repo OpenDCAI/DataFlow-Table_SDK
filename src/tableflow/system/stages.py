@@ -415,13 +415,39 @@ async def run_analysis_stage(
     work_dir = Path(context.get("work_dir", "./dataflow_runs"))
     model = inputs.get("model_name", context.get("model_name", "claude-sonnet-4-6"))
 
-    data_folder = inputs.get("data_folder") or context.get("processed_folder")
+    global_inputs = context.get("global_inputs", {})
+    data_folder = (
+        inputs.get("data_folder")
+        or context.get("processed_folder")
+        or global_inputs.get("data_folder")
+    )
     if not data_folder:
         raise ValueError("analysis stage needs data_folder or an upstream processed_folder")
 
+    question = (
+        inputs.get("question")
+        or inputs.get("task")
+        or inputs.get("objective")
+        or global_inputs.get("current_request")
+        or context.get("task")
+        or ""
+    )
+    progress_callback = context.get("progress_callback")
+
     def _call() -> dict[str, Any]:
-        entry = InsightEntry(model_name=model, base_savedir=str(work_dir / "analysis"))
-        return entry.analyze_folder(str(data_folder))
+        entry = InsightEntry(
+            model_name=model,
+            base_savedir=str(work_dir / "analysis"),
+            # Delivery is inferred from the current user request inside the
+            # analysis stage. The outer router must not silently turn a chat
+            # answer into a report while retrying or summarizing.
+            output_mode="auto",
+        )
+        return entry.analyze_folder(
+            str(data_folder),
+            question=str(question),
+            progress_callback=progress_callback,
+        )
 
     return await asyncio.to_thread(_call)
 
@@ -609,15 +635,21 @@ ANALYSIS_STAGE = StageSpec(
     name="analysis",
     description=(
         "Analyze a folder of heterogeneous data (CSV/Excel/JSON/SQLite/text/image) "
-        "and synthesize cross-source INSIGHTS with a Chinese summary report. Use "
+        "and answer the user's analytical question. It independently chooses the "
+        "execution depth (quick/standard/expanded) and delivery format (chat/report). Always pass "
+        "the current user request in `question`. Use "
         "ONLY when the task asks for trends, comparisons, conclusions, or insights "
         "ABOUT the data. Do NOT use this merely to read or extract a table from an "
         "image — that is extraction. Consumes the processed output folder if "
-        "processing ran first. Produces an insight report."
+        "processing ran first. Produces an analytical answer and only creates a report "
+        "when the current request explicitly asks for one."
     ),
     runner=run_analysis_stage,
     input_schema={
         "data_folder": str,
+        "question": str,
+        "task": str,
+        "objective": str,
     },
     produces="insights",
     consumes="files",

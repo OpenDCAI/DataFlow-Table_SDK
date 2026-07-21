@@ -11,6 +11,7 @@ from typing import Dict
 from claude_agent_sdk import AgentDefinition
 
 from ..config import RunConfig
+from ..routing import AnalysisRoute
 from ..prompts.system_prompts import (
     CROSSOVER_AGENT_SYSTEM,
     DATASOURCE_AGENT_SYSTEM,
@@ -34,26 +35,34 @@ _DATASOURCE_TOOLS = [
 _CROSSOVER_TOOLS = list(_DATASOURCE_TOOLS)
 
 
-def build_subagents(cfg: RunConfig) -> Dict[str, AgentDefinition]:
+def build_subagents(
+    cfg: RunConfig, route: AnalysisRoute | None = None
+) -> Dict[str, AgentDefinition]:
+    language_rule = ""
+    if route is not None:
+        language_rule = (
+            "\nAll user-facing findings and explanations must be in Simplified Chinese. "
+            "Keep filenames and column names unchanged."
+            if route.response_language == "zh-CN"
+            else "\nAll user-facing findings and explanations must be in English."
+        )
     return {
-        "datasource": AgentDefinition(
+        "source_analyst": AgentDefinition(
             description=(
-                "Single-data-source analysis specialist. Inspects ONE tabular / "
-                "sqlite / extracted-table file and returns 3-5 evidence-backed "
-                "insights via the insight MCP tools."
+                "Answers one bounded analytical question against one source. "
+                "Use for independent source work that can run in parallel."
             ),
-            prompt=DATASOURCE_AGENT_SYSTEM,
+            prompt=DATASOURCE_AGENT_SYSTEM + language_rule,
             tools=_DATASOURCE_TOOLS,
             model="inherit",
             maxTurns=cfg.subagent_max_turns,
         ),
-        "crossover": AgentDefinition(
+        "cross_validator": AgentDefinition(
             description=(
-                "Cross-source numeric analysis specialist. Answers ratio / share "
-                "/ join / before-after questions across two or more sources, "
-                "validating every number with a follow-up tool call."
+                "Validates one material cross-source claim or calculation and "
+                "reports disagreements, confidence, and caveats."
             ),
-            prompt=CROSSOVER_AGENT_SYSTEM,
+            prompt=CROSSOVER_AGENT_SYSTEM + language_rule,
             tools=_CROSSOVER_TOOLS,
             model="inherit",
             maxTurns=cfg.subagent_max_turns,

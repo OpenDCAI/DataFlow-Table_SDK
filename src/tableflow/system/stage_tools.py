@@ -43,8 +43,22 @@ def _summarize(stage_name: str, result: dict[str, Any]) -> dict[str, Any]:
         summary["processed_folder"] = result.get("processed_folder")
         summary["selected_attempt"] = result.get("selected_attempt")
     elif stage_name == "analysis":
+        summary["status"] = result.get("status", "completed")
+        summary["response_type"] = result.get("response_type")
+        summary["answer"] = result.get("answer")
         summary["summary"] = result.get("summary")
-        summary["synthesized_insights"] = result.get("synthesized_insights")
+        summary["key_findings"] = [
+            {
+                "title": item.get("title"),
+                "finding": item.get("finding"),
+                "confidence": item.get("confidence"),
+            }
+            for item in (result.get("key_findings") or [])
+            if isinstance(item, dict)
+        ]
+        summary["report_generated"] = (result.get("_meta") or {}).get("report_generated")
+        if result.get("needs_input"):
+            summary["needs_input"] = result.get("needs_input")
     elif stage_name == "visualization":
         preview = result.get("preview") or {}
         chart = result.get("chart") or {}
@@ -74,18 +88,38 @@ def build_stage_server(registry: StageRegistry, context: dict[str, Any]):
     from claude_agent_sdk import create_sdk_mcp_server, tool
 
     context.setdefault("results", {})
+    context.setdefault("stage_attempts", {})
     tools = []
 
     for spec in registry.all():
         # Bind spec via default arg to avoid late-binding in the closure.
         @tool(f"run_{spec.name}", spec.description, {"inputs_json": str})
         async def _stage_tool(args: dict[str, Any], _spec=spec) -> dict[str, Any]:
+            attempts = context["stage_attempts"]
+            if _spec.name == "analysis" and int(attempts.get("analysis", 0)) >= 1:
+                cached = context["results"].get("analysis")
+                if isinstance(cached, dict):
+                    summary = _summarize("analysis", cached)
+                    summary["reused"] = True
+                    summary["message"] = (
+                        "本次请求的分析阶段已经执行；请直接使用现有结果，不要再次调用。"
+                    )
+                    return _ok(summary)
+                return _ok(
+                    {
+                        "stage": "analysis",
+                        "success": False,
+                        "status": "needs_input",
+                        "message": "本次请求的分析阶段已经执行，正在等待用户补充信息。",
+                    }
+                )
             raw = args.get("inputs_json") or "{}"
             try:
                 inputs = json.loads(raw) if isinstance(raw, str) else dict(raw)
             except json.JSONDecodeError as exc:
                 return _err(f"inputs_json is not valid JSON: {exc}")
             try:
+                attempts[_spec.name] = int(attempts.get(_spec.name, 0)) + 1
                 result = await _spec.runner(inputs, context)
             except Exception as exc:
                 logger.info("stage %s failed: %s", _spec.name, exc)

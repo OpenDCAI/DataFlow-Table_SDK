@@ -1,17 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { downloadUrl } from "../api";
 import type {
-  ArtifactInfo,
-  ChartRecommendation,
   ChartRequest,
   ChartResponse,
   DataPreview,
-  FileInfo,
 } from "../types";
 import {
   BarChartIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
   ChevronUpIcon,
   EyeIcon,
   EyeOffIcon,
@@ -19,16 +14,12 @@ import {
 
 interface Props {
   sessionId: string;
-  files: FileInfo[];
-  results: ArtifactInfo[];
   preview: DataPreview | null;
   previewPath: string | null;
-  recommendations: ChartRecommendation[];
   charts: ChartResponse[];
   loading: boolean;
   error: string | null;
-  onPreview: (relPath: string, sheet?: string) => void;
-  onRecommend: (relPath: string) => void;
+  onPreview: (relPath: string, options?: { sheet?: string; table?: string }) => void;
   onCreateChart: (request: ChartRequest) => void;
   onCollapse: () => void;
 }
@@ -46,28 +37,17 @@ function valueText(value: unknown): string {
   return String(value);
 }
 
-function fileLabel(file: FileInfo | ArtifactInfo): string {
-  const name = "name" in file ? file.name : (file.rel_path.split("/").pop() || file.rel_path);
-  return `${name} · ${file.kind}`;
-}
-
 export function VisualizationPanel({
   sessionId,
-  files,
-  results,
   preview,
   previewPath,
-  recommendations,
   charts,
   loading,
   error,
   onPreview,
-  onRecommend,
   onCreateChart,
   onCollapse,
 }: Props) {
-  const [activePath, setActivePath] = useState<string>("");
-  const [activeSheet, setActiveSheet] = useState<string>("");
   const [chartType, setChartType] = useState("bar");
   const [x, setX] = useState("");
   const [y, setY] = useState("");
@@ -76,11 +56,6 @@ export function VisualizationPanel({
   const [collapsed, setCollapsed] = useState(true);
   const [chartCollapsed, setChartCollapsed] = useState(false);
 
-  // Merge uploaded files and result artifacts into a single tabular file list
-  const tabularFiles = useMemo(() => {
-    const allFiles: (FileInfo | ArtifactInfo)[] = [...files, ...results];
-    return allFiles.filter((f) => ["csv", "excel", "json"].includes(f.kind));
-  }, [files, results]);
   const columns = useMemo(
     () => preview?.columns.map((c) => c.name) ?? [],
     [preview]
@@ -92,46 +67,60 @@ export function VisualizationPanel({
         .map((c) => c.name) ?? [],
     [preview]
   );
+  const categoricalColumns = useMemo(
+    () => columns.filter((col) => !numericColumns.includes(col)),
+    [columns, numericColumns]
+  );
+  const xOptions = chartType === "scatter" ? numericColumns : columns;
+  const yOptions = numericColumns.filter(
+    (col) => chartType === "histogram" || col !== x
+  );
   const tableColumns = preview?.head[0] ? Object.keys(preview.head[0]) : columns;
-  const sheets = preview?.sheets ?? [];
+  const previewType = preview?.preview_type ?? "table";
+  const canQuickChart = Boolean(
+    preview &&
+      previewPath &&
+      preview.is_tabular &&
+      tableColumns.length > 0 &&
+      !["image", "json", "text", "unsupported"].includes(previewType)
+  );
 
   useEffect(() => {
-    if (!activePath && tabularFiles[0]) {
-      setActivePath(tabularFiles[0].rel_path);
-    }
-  }, [activePath, tabularFiles]);
-
-  useEffect(() => {
-    if (activePath) {
-      onPreview(activePath, activeSheet || undefined);
-    }
-  }, [activePath, activeSheet, onPreview]);
+    if (!preview) return;
+    setCollapsed(false);
+  }, [preview?.rel_path, preview?.active_sheet, preview?.active_table]);
 
   useEffect(() => {
     if (!preview || columns.length === 0) return;
     // Only update x/y when preview changes, don't force collapse state
-    setX((prev) => (prev && columns.includes(prev) ? prev : columns[0]));
+    const defaultX = categoricalColumns[0] ?? columns[0];
+    const nextX = x && columns.includes(x) ? x : defaultX;
+    setX(nextX);
     setY((prev) =>
-      prev && columns.includes(prev) ? prev : numericColumns[0] ?? ""
+      prev && numericColumns.includes(prev) && prev !== nextX
+        ? prev
+        : numericColumns.find((col) => col !== nextX) ?? ""
     );
-  }, [columns, numericColumns, preview]);
+  }, [columns, numericColumns, categoricalColumns, preview]);
 
-  if (tabularFiles.length === 0) return null;
-
-  function applyRecommendation(rec: ChartRecommendation) {
-    setChartType(rec.chart_type);
-    setX(rec.x ?? "");
-    setY(rec.y ?? "");
-    setTitle(rec.title);
-  }
+  useEffect(() => {
+    if (chartType === "scatter" && x && !numericColumns.includes(x)) {
+      setX(numericColumns[0] ?? "");
+    }
+    if (chartType !== "histogram" && x && y === x) {
+      setY(numericColumns.find((col) => col !== x) ?? "");
+    }
+  }, [chartType, numericColumns, x, y]);
 
   function generateChart() {
-    if (!activePath) return;
+    if (!previewPath) return;
     onCreateChart({
-      path: activePath,
+      path: previewPath,
       chart_type: chartType,
       x: x || null,
       y: y || null,
+      sheet: preview?.active_sheet ?? null,
+      table: preview?.active_table ?? null,
       title: title || null,
       limit,
     });
@@ -151,45 +140,23 @@ export function VisualizationPanel({
         <div className="visual-header-text">
           <h2>数据预览</h2>
         </div>
-        <div className="visual-file-picker">
-          <select
-            value={activePath}
-            onChange={(e) => {
-              setActivePath(e.target.value);
-              setActiveSheet("");
-            }}
-          >
-            {tabularFiles.map((f) => (
-              <option key={f.rel_path} value={f.rel_path}>
-                {fileLabel(f)}
-              </option>
-            ))}
-          </select>
-          {sheets.length > 1 && (
-            <select
-              value={activeSheet}
-              onChange={(e) => setActiveSheet(e.target.value)}
-              title="选择工作表"
-            >
-              <option value="">默认工作表</option>
-              {sheets.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
       </div>
 
       {error && <div className="error">{error}</div>}
+
+      {!preview && !error && (
+        <div className="preview-empty">
+          点击左侧文件或结果文件旁边的预览按钮查看内容。
+        </div>
+      )}
 
       {collapsed && preview && (
         <div className="preview-collapsed preview-toolbar">
           <div className="preview-meta">
             <strong>{preview.name}</strong>
-            <span>{preview.rows} 行</span>
-            <span>{preview.column_count} 列</span>
+            <span>{preview.kind ?? preview.preview_type ?? "file"}</span>
+            {preview.is_tabular && <span>{preview.rows} 行</span>}
+            {preview.is_tabular && <span>{preview.column_count} 列</span>}
           </div>
           <button
             type="button"
@@ -207,8 +174,9 @@ export function VisualizationPanel({
           <div className="preview-toolbar">
             <div className="preview-meta">
               <strong>{preview.name}</strong>
-              <span>{preview.rows} 行</span>
-              <span>{preview.column_count} 列</span>
+              <span>{preview.kind ?? preview.preview_type ?? "file"}</span>
+              {preview.is_tabular && <span>{preview.rows} 行</span>}
+              {preview.is_tabular && <span>{preview.column_count} 列</span>}
               {preview.truncated && <span>仅显示前 {preview.head.length} 行</span>}
             </div>
             <button
@@ -220,31 +188,135 @@ export function VisualizationPanel({
               <EyeOffIcon size={16} />
             </button>
           </div>
-          <div className="preview-table-wrap">
-            <table className="preview-table">
-              <thead>
-                <tr>
-                  {tableColumns.map((col) => (
-                    <th key={col}>{col}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {preview.head.map((row, idx) => (
-                  <tr key={idx}>
-                    {tableColumns.map((col) => (
-                      <td key={col}>{valueText(row[col])}</td>
+          {preview.sheets && preview.sheets.length > 1 && previewPath && (
+            <div className="preview-tabs">
+              {preview.sheets.map((sheet) => (
+                <button
+                  type="button"
+                  key={sheet.name}
+                  className={sheet.active ? "active" : ""}
+                  onClick={() => onPreview(previewPath, { sheet: sheet.name })}
+                >
+                  {sheet.name}
+                </button>
+              ))}
+            </div>
+          )}
+          {preview.database_tables && preview.database_tables.length > 0 && previewPath && (
+            <div className="preview-tabs">
+              {preview.database_tables.map((table) => (
+                <button
+                  type="button"
+                  key={table.name}
+                  className={table.active ? "active" : ""}
+                  onClick={() => onPreview(previewPath, { table: table.name })}
+                >
+                  {table.name}
+                  {typeof table.rows === "number" ? ` · ${table.rows}` : ""}
+                </button>
+              ))}
+            </div>
+          )}
+          {preview.message && <div className="preview-empty">{preview.message}</div>}
+          {previewType === "image" && previewPath && (
+            <div className="preview-image-wrap">
+              <img
+                src={downloadUrl(sessionId, preview.rel_path ?? previewPath)}
+                alt={preview.name}
+              />
+            </div>
+          )}
+          {previewType === "json" && (
+            <div className="json-preview-grid">
+              <div className="json-structure">
+                <h3>JSON 结构</h3>
+                <div className="preview-table-wrap">
+                  <table className="preview-table">
+                    <thead>
+                      <tr>
+                        <th>路径</th>
+                        <th>类型</th>
+                        <th>大小/示例</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(preview.json_structure ?? []).map((row) => (
+                        <tr key={`${row.path}-${row.type}`}>
+                          <td>{row.path}</td>
+                          <td>{row.type}</td>
+                          <td>{row.size ?? valueText(row.sample)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <div className="json-sample">
+                <h3>样例</h3>
+                <pre>{JSON.stringify(preview.json_sample, null, 2)}</pre>
+              </div>
+              {preview.head.length > 0 && tableColumns.length > 0 && (
+                <div className="json-sample-rows">
+                  <h3>样例行</h3>
+                  <div className="preview-table-wrap">
+                    <table className="preview-table">
+                      <thead>
+                        <tr>
+                          {tableColumns.map((col) => (
+                            <th key={col}>{col}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {preview.head.slice(0, 2).map((row, idx) => (
+                          <tr key={idx}>
+                            {tableColumns.map((col) => (
+                              <td key={col}>{valueText(row[col])}</td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {previewType === "text" && (
+            <pre className="preview-text-sample">{preview.text_sample}</pre>
+          )}
+          {previewType !== "image" && previewType !== "json" && previewType !== "text" && (
+            <div className="preview-table-wrap">
+              {tableColumns.length > 0 ? (
+                <table className="preview-table">
+                  <thead>
+                    <tr>
+                      {tableColumns.map((col) => (
+                        <th key={col}>{col}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {preview.head.map((row, idx) => (
+                      <tr key={idx}>
+                        {tableColumns.map((col) => (
+                          <td key={col}>{valueText(row[col])}</td>
+                        ))}
+                      </tr>
                     ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                  </tbody>
+                </table>
+              ) : (
+                <div className="preview-empty">没有可展示的表格样例。</div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
-      {!collapsed && preview && (
+      {!collapsed && preview && canQuickChart && (
         <div className="viz-controls">
+          <div className="viz-section-title">初步可视化</div>
           <div className="viz-control-row">
             <label>
               图表类型
@@ -260,7 +332,7 @@ export function VisualizationPanel({
               X 轴 / 分类
               <select value={x} onChange={(e) => setX(e.target.value)}>
                 <option value="">自动</option>
-                {columns.map((col) => (
+                {xOptions.map((col) => (
                   <option key={col} value={col}>
                     {col}
                   </option>
@@ -271,7 +343,7 @@ export function VisualizationPanel({
               Y 轴 / 数值
               <select value={y} onChange={(e) => setY(e.target.value)}>
                 <option value="">自动</option>
-                {columns.map((col) => (
+                {yOptions.map((col) => (
                   <option key={col} value={col}>
                     {col}
                   </option>

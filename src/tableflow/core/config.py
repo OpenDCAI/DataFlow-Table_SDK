@@ -14,11 +14,23 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from urllib.parse import urlparse
+
+
+DEFAULT_LOCAL_CLAUDE_PROXY_URL = "http://127.0.0.1:18080"
 
 
 def get_api_key() -> str:
-    """Resolve API key: DF_API_KEY > ANTHROPIC_API_KEY > ANTHROPIC_AUTH_TOKEN"""
-    for var in ("DF_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
+    """Resolve API key from DataFlow, Anthropic, or local Ikun aliases."""
+    for var in (
+        "DF_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "TABLEFLOW_CLAUDE_AUTH_TOKEN",
+        "IKUN_CLAUDE_KEY",
+        "ikun",
+        "IKUN",
+    ):
         value = os.getenv(var)
         if value:
             return value
@@ -26,11 +38,18 @@ def get_api_key() -> str:
 
 
 def get_base_url() -> str:
-    """Resolve base URL: DF_API_URL > ANTHROPIC_BASE_URL"""
-    for var in ("DF_API_URL", "ANTHROPIC_BASE_URL"):
+    """Resolve base URL from DataFlow, Anthropic, or local Ikun aliases."""
+    for var in (
+        "DF_API_URL",
+        "ANTHROPIC_BASE_URL",
+        "TABLEFLOW_CLAUDE_ANTHROPIC_BASE_URL",
+        "IKUN_BASE_URL",
+    ):
         value = os.getenv(var)
         if value:
             return value
+    if os.getenv("IKUN_CLAUDE_KEY") or os.getenv("ikun") or os.getenv("IKUN"):
+        return "https://api.ikuncode.cc"
     return ""
 
 
@@ -57,12 +76,42 @@ def _looks_anthropic_compatible(url: str) -> bool:
         return True
     if mode in {"openai", "openai-compatible"}:
         return False
+    hostname = (urlparse(lowered).hostname or "").lower()
     return (
         "anthropic" in lowered
         or "/api/anthropic" in lowered
+        or hostname == "ikuncode.cc"
+        or hostname.endswith(".ikuncode.cc")
         or "127.0.0.1" in lowered
         or "localhost" in lowered
     )
+
+
+def _looks_openai_compatible(url: str) -> bool:
+    """Return whether a configured DF URL looks like a raw OpenAI endpoint."""
+    lowered = (url or "").strip().lower()
+    if not lowered:
+        return False
+    mode = (
+        os.getenv("DF_API_PROTOCOL")
+        or os.getenv("DF_API_COMPAT")
+        or os.getenv("DF_API_URL_MODE")
+        or ""
+    ).strip().lower()
+    if mode in {"openai", "openai-compatible"}:
+        return True
+    if mode in {"anthropic", "anthropic-compatible", "claude"}:
+        return False
+    if _looks_anthropic_compatible(lowered):
+        return False
+    path = (urlparse(lowered).path or "").rstrip("/")
+    return path.endswith("/v1") or "/api/paas/v4" in path
+
+
+def get_openai_proxy_target_url() -> str:
+    """Return a raw OpenAI-compatible DF endpoint that needs translation."""
+    df_url = (os.getenv("DF_API_URL") or "").strip()
+    return df_url if _looks_openai_compatible(df_url) else ""
 
 
 def get_claude_base_url() -> str:
@@ -70,9 +119,16 @@ def get_claude_base_url() -> str:
     explicit = os.getenv("ANTHROPIC_BASE_URL")
     if explicit:
         return explicit
-    df_url = os.getenv("DF_API_URL", "")
-    if df_url and _looks_anthropic_compatible(df_url):
-        return df_url
+    configured_url = get_base_url()
+    if configured_url and _looks_anthropic_compatible(configured_url):
+        return configured_url
+    if get_openai_proxy_target_url():
+        # Claude Code only speaks Anthropic Messages. Route raw OpenAI-style
+        # DF endpoints through the bundled local protocol bridge.
+        return (
+            os.getenv("TABLEFLOW_LOCAL_CLAUDE_PROXY_URL")
+            or DEFAULT_LOCAL_CLAUDE_PROXY_URL
+        )
     return ""
 
 
@@ -165,10 +221,10 @@ def claude_sdk_env(extra_env: dict[str, str] | None = None) -> dict[str, str]:
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
         **anthropic_credential_env(),
     }
+    # Credential precedence is resolved once by get_api_key/get_claude_base_url.
+    # Do not overwrite the resulting DF_API_* aliases with stale ANTHROPIC_*
+    # values that may still exist in the parent shell.
     for key in (
-        "ANTHROPIC_BASE_URL",
-        "ANTHROPIC_AUTH_TOKEN",
-        "ANTHROPIC_API_KEY",
         "ANTHROPIC_CUSTOM_HEADERS",
         "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
         "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY",

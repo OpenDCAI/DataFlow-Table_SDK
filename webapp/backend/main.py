@@ -35,6 +35,7 @@ from .schemas import (
     ArtifactInfo,
     ArtifactListResponse,
     ArtifactPreview,
+    AnalysisResumeRequest,
     ChartRecommendation,
     ChartRequest,
     ChartResponse,
@@ -206,17 +207,323 @@ def _artifact_from_path(session: Session, path: str | Path) -> ArtifactInfo:
     )
 
 
-@app.get("/api/sessions/{sid}/preview", response_model=DataPreview)
-async def preview_file(sid: str, path: str = Query(...), sheet: str | None = Query(None)) -> DataPreview:
-    """Return a lightweight data preview. This never generates charts."""
+def _json_safe(value: Any) -> Any:
+    try:
+        return json.loads(json.dumps(value, ensure_ascii=False, default=str))
+    except Exception:
+        return str(value)
+
+
+def _df_preview(
+    df: Any,
+    *,
+    name: str,
+    rel_path: str,
+    kind: str,
+    preview_type: str,
+    sample_rows: int,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    from tableflow.core.dataframe_profiler import profile_dataframe
+
+    df = df.copy()
+    df.columns = [str(c) for c in df.columns]
+    profile = _json_safe(profile_dataframe(df, sample_rows=5, include_head=False))
+    head = [_json_safe(row) for row in df.head(sample_rows).to_dict(orient="records")]
+    payload = {
+        "name": name,
+        "rel_path": rel_path,
+        "kind": kind,
+        "preview_type": preview_type,
+        "is_tabular": True,
+        "rows": int(len(df)),
+        "column_count": int(len(df.columns)),
+        "columns": profile.get("columns", []),
+        "head": head,
+        "truncated": len(df) > sample_rows,
+    }
+    if extra:
+        payload.update(extra)
+    return payload
+
+
+def _json_type(value: Any) -> str:
+    if isinstance(value, dict):
+        return "object"
+    if isinstance(value, list):
+        return "array"
+    if value is None:
+        return "null"
+    return type(value).__name__
+
+
+def _json_structure(value: Any, path: str = "$", depth: int = 0) -> list[dict[str, Any]]:
+    if depth > 3:
+        return []
+    rows: list[dict[str, Any]] = []
+    if isinstance(value, dict):
+        rows.append({"path": path, "type": "object", "size": len(value)})
+        for key, child in list(value.items())[:10]:
+            rows.extend(_json_structure(child, f"{path}.{key}", depth + 1))
+    elif isinstance(value, list):
+        rows.append({"path": path, "type": "array", "size": len(value)})
+        if value:
+            rows.extend(_json_structure(value[0], f"{path}[0]", depth + 1))
+    else:
+        rows.append({"path": path, "type": _json_type(value), "sample": _json_safe(value)})
+    return rows[:80]
+
+
+def _json_sample(value: Any, depth: int = 0) -> Any:
+    if depth > 3:
+        return "..."
+    if isinstance(value, dict):
+        return {str(k): _json_sample(v, depth + 1) for k, v in list(value.items())[:8]}
+    if isinstance(value, list):
+        return [_json_sample(v, depth + 1) for v in value[:2]]
+    return _json_safe(value)
+
+
+def _rows_from_json(value: Any, sample_rows: int) -> list[dict[str, Any]]:
+    if isinstance(value, list):
+        items = value[:sample_rows]
+        if all(isinstance(item, dict) for item in items):
+            return [_json_safe(item) for item in items]
+    if isinstance(value, dict):
+        for child in value.values():
+            rows = _rows_from_json(child, sample_rows)
+            if rows:
+                return rows
+    return []
+
+
+def _json_file_preview(target: Path, rel_path: str, sample_rows: int) -> dict[str, Any]:
+    with target.open("r", encoding="utf-8", errors="replace") as fh:
+        value = json.load(fh)
+    rows = _rows_from_json(value, sample_rows)
+    columns = [{"name": key, "dtype": "json", "non_null": 0, "nulls": 0, "unique": 0}
+               for key in (rows[0].keys() if rows else [])]
+    top_size = len(value) if isinstance(value, (dict, list)) else 1
+    return {
+        "name": target.name,
+        "rel_path": rel_path,
+        "kind": "json",
+        "preview_type": "json",
+        "is_tabular": False,
+        "rows": int(top_size),
+        "column_count": len(columns),
+        "columns": columns,
+        "head": rows,
+        "truncated": bool(rows and top_size > sample_rows),
+        "json_structure": _json_structure(value),
+        "json_sample": _json_sample(value),
+    }
+
+
+def _excel_preview(target: Path, rel_path: str, sheet: str | None, sample_rows: int) -> dict[str, Any]:
+    import pandas as pd
+
+    book = pd.ExcelFile(target)
+    if not book.sheet_names:
+        raise HTTPException(status_code=400, detail="Excel 文件没有可预览的 sheet")
+    active = sheet if sheet in book.sheet_names else book.sheet_names[0]
+    df = pd.read_excel(target, sheet_name=active)
+    return _df_preview(
+        df,
+        name=target.name,
+        rel_path=rel_path,
+        kind="excel",
+        preview_type="workbook",
+        sample_rows=sample_rows,
+        extra={
+            "sheets": [{"name": name, "active": name == active} for name in book.sheet_names],
+            "active_sheet": active,
+        },
+    )
+
+
+def _sqlite_quote(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _sqlite_preview(target: Path, rel_path: str, table: str | None, sample_rows: int) -> dict[str, Any]:
+    import sqlite3
+    import pandas as pd
+
+    with sqlite3.connect(target) as conn:
+        table_rows = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+        ).fetchall()
+        names = [row[0] for row in table_rows]
+        if not names:
+            return {
+                "name": target.name,
+                "rel_path": rel_path,
+                "kind": "sqlite",
+                "preview_type": "sqlite",
+                "is_tabular": False,
+                "rows": 0,
+                "column_count": 0,
+                "columns": [],
+                "head": [],
+                "truncated": False,
+                "database_tables": [],
+                "message": "SQLite 文件中没有表",
+            }
+        active = table if table in names else names[0]
+        table_meta = []
+        active_count = None
+        for name in names:
+            try:
+                count = conn.execute(f"SELECT COUNT(*) FROM {_sqlite_quote(name)}").fetchone()[0]
+            except Exception:
+                count = None
+            if name == active:
+                active_count = count
+            table_meta.append({"name": name, "rows": count, "active": name == active})
+        df = pd.read_sql_query(
+            f"SELECT * FROM {_sqlite_quote(active)} LIMIT {max(sample_rows, 1)}",
+            conn,
+        )
+    return _df_preview(
+        df,
+        name=target.name,
+        rel_path=rel_path,
+        kind="sqlite",
+        preview_type="sqlite",
+        sample_rows=sample_rows,
+        extra={
+            "rows": active_count if active_count is not None else int(len(df)),
+            "truncated": bool(active_count is not None and active_count > sample_rows),
+            "database_tables": table_meta,
+            "active_table": active,
+        },
+    )
+
+
+def _text_preview(target: Path, rel_path: str, sample_rows: int) -> dict[str, Any]:
+    max_chars = 6000
+    text = target.read_text(encoding="utf-8", errors="replace")
+    sample = text[:max_chars]
+    return {
+        "name": target.name,
+        "rel_path": rel_path,
+        "kind": file_utils.classify(target),
+        "preview_type": "text",
+        "is_tabular": False,
+        "rows": len(text.splitlines()),
+        "column_count": 0,
+        "columns": [],
+        "head": [],
+        "truncated": len(text) > max_chars,
+        "text_sample": sample,
+    }
+
+
+def _chart_source_for_request(
+    session: Session,
+    target: Path,
+    rel_path: str,
+    *,
+    sheet: str | None,
+    table: str | None,
+) -> tuple[Path, Path | None]:
+    """Return a renderable tabular path, exporting sheet/table selections when needed."""
+    kind = file_utils.classify(target)
+    if kind == "excel" and sheet:
+        import pandas as pd
+
+        book = pd.ExcelFile(target)
+        if sheet not in book.sheet_names:
+            raise HTTPException(status_code=400, detail=f"Excel 文件没有 sheet：{sheet}")
+        df = pd.read_excel(target, sheet_name=sheet)
+        tmp_dir = session.work_dir / "visualization" / "_chart_sources"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        tmp_path = tmp_dir / f"{target.stem}_{uuid.uuid4().hex[:8]}.csv"
+        df.to_csv(tmp_path, index=False)
+        return tmp_path, tmp_path
+    if kind == "sqlite":
+        import sqlite3
+        import pandas as pd
+
+        active = table
+        with sqlite3.connect(target) as conn:
+            names = [
+                row[0]
+                for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+                ).fetchall()
+            ]
+            if not names:
+                raise HTTPException(status_code=400, detail="SQLite 文件中没有表")
+            if active not in names:
+                active = names[0]
+            df = pd.read_sql_query(f"SELECT * FROM {_sqlite_quote(active)}", conn)
+        tmp_dir = session.work_dir / "visualization" / "_chart_sources"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        tmp_path = tmp_dir / f"{target.stem}_{uuid.uuid4().hex[:8]}.csv"
+        df.to_csv(tmp_path, index=False)
+        return tmp_path, tmp_path
+    return target, None
+
+
+def _build_file_preview(
+    session: Session,
+    target: Path,
+    rel_path: str,
+    *,
+    sheet: str | None,
+    table: str | None,
+    sample_rows: int = 12,
+) -> dict[str, Any]:
     from tableflow.visualization import VisualizationError, build_preview
 
-    session = _get_session(sid)
-    target = _resolve_session_file(session, path)
+    kind = file_utils.classify(target)
+    if kind == "excel":
+        return _excel_preview(target, rel_path, sheet, sample_rows)
+    if kind == "json":
+        return _json_file_preview(target, rel_path, sample_rows)
+    if kind == "sqlite":
+        return _sqlite_preview(target, rel_path, table, sample_rows)
+    if kind == "image":
+        return {
+            "name": target.name,
+            "rel_path": rel_path,
+            "kind": kind,
+            "preview_type": "image",
+            "is_tabular": False,
+            "rows": 0,
+            "column_count": 0,
+            "columns": [],
+            "head": [],
+            "truncated": False,
+        }
+    if kind == "text":
+        return _text_preview(target, rel_path, sample_rows)
     try:
-        return DataPreview(**build_preview(target, workspace_root=session.work_dir, sheet=sheet))
+        payload = build_preview(target, workspace_root=session.work_dir, sample_rows=sample_rows)
     except VisualizationError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    payload.update({
+        "rel_path": rel_path,
+        "kind": kind,
+        "preview_type": "table",
+        "is_tabular": True,
+    })
+    return payload
+
+
+@app.get("/api/sessions/{sid}/preview", response_model=DataPreview)
+async def preview_file(
+    sid: str,
+    path: str = Query(...),
+    sheet: str | None = Query(default=None),
+    table: str | None = Query(default=None),
+) -> DataPreview:
+    """Return a lightweight data preview. This never generates charts."""
+    session = _get_session(sid)
+    target = _resolve_session_file(session, path)
+    return DataPreview(**_build_file_preview(session, target, path, sheet=sheet, table=table))
 
 
 @app.get(
@@ -248,9 +555,16 @@ async def create_chart(sid: str, req: ChartRequest) -> ChartResponse:
 
     session = _get_session(sid)
     target = _resolve_session_file(session, req.path)
+    render_source, tmp_source = _chart_source_for_request(
+        session,
+        target,
+        req.path,
+        sheet=req.sheet,
+        table=req.table,
+    )
     try:
         result = render_chart(
-            target,
+            render_source,
             output_dir=session.work_dir / "visualization",
             workspace_root=session.work_dir,
             chart_type=req.chart_type,
@@ -261,6 +575,9 @@ async def create_chart(sid: str, req: ChartRequest) -> ChartResponse:
         )
     except VisualizationError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    finally:
+        if tmp_source is not None:
+            tmp_source.unlink(missing_ok=True)
 
     return ChartResponse(
         chart_id=result["chart_id"],
@@ -676,6 +993,9 @@ def _build_inputs(session: Session, req: ChatRequest) -> tuple[str, dict[str, An
         "input_paths": paths,
         "data_folder": data_folder,
         "output_dir": str(output_dir),
+        # Preserve the clean current request separately from the router prompt,
+        # which may also contain history and path scaffolding.
+        "current_request": req.task,
     }
     if req.file_paths:
         inputs["selected_input_paths"] = paths
@@ -756,14 +1076,28 @@ async def _run_router(
 
     loop = asyncio.get_running_loop()
     handler = streaming.attach(run.emit, loop)
+    def emit_structured(event: dict[str, Any]) -> None:
+        # Analysis runs in a worker thread. Marshal its structured lifecycle
+        # events back to the session loop before touching RunState.
+        loop.call_soon_threadsafe(run.emit, event)
+
     logger.info("router start: task=%r, deep_thinking=%s", (original_task or task or "")[:120], deep_thinking)
     try:
         system = DataFlowSystem(work_dir=str(session.work_dir))
         result = await asyncio.wait_for(
-            system.run_async(task, inputs, deep_thinking=deep_thinking),
+            system.run_async(
+                task,
+                inputs,
+                deep_thinking=deep_thinking,
+                progress_callback=emit_structured,
+            ),
             timeout=600,  # 10 minutes overall cap
         )
         run.result = result
+        analysis_result = (result.get("stage_results") or {}).get("analysis") or {}
+        needs_input = analysis_result.get("needs_input") or {}
+        if analysis_result.get("status") == "needs_input" and needs_input.get("resume_token"):
+            run.resume_token = str(needs_input["resume_token"])
         if result.get("error"):
             run.error = result["error"]
         # Save assistant response to conversation history
@@ -826,6 +1160,11 @@ async def chat(sid: str, req: ChatRequest) -> ChatResponse:
         sid, (req.task or "")[:120], len(req.file_paths), req.deep_thinking,
     )
     run = store.new_run(session, req.task)
+    run.resume_context = {
+        "file_paths": list(req.file_paths),
+        "conversation_history": list(req.conversation_history),
+        "deep_thinking": bool(req.deep_thinking),
+    }
     run.updated = asyncio.Event()
     # Snapshot the products that already exist so this run's result card shows
     # only what THIS run produces, not leftovers from earlier runs.
@@ -891,6 +1230,52 @@ async def chat(sid: str, req: ChatRequest) -> ChatResponse:
     return ChatResponse(run_id=run.run_id)
 
 
+@app.post("/api/sessions/{sid}/runs/{rid}/resume", response_model=ChatResponse)
+async def resume_analysis(
+    sid: str, rid: str, req: AnalysisResumeRequest
+) -> ChatResponse:
+    """Resume a needs-input analysis as a new run using the user's choice."""
+
+    session = _get_session(sid)
+    previous = session.runs.get(rid)
+    if previous is None:
+        raise HTTPException(status_code=404, detail=f"unknown run: {rid}")
+    if not previous.done or not previous.resume_token:
+        raise HTTPException(status_code=409, detail="analysis is not waiting for input")
+    if req.resume_token != previous.resume_token:
+        raise HTTPException(status_code=403, detail="invalid resume token")
+
+    choice = (req.free_text or req.option_label or req.option_id or "").strip()
+    if not choice:
+        raise HTTPException(status_code=422, detail="a choice or clarification is required")
+    context = previous.resume_context or {}
+    if re.search(r"[\u3400-\u9fff]", previous.task or ""):
+        resumed_task = (
+            f"{previous.task}\n\n用户补充的分析口径：{choice}。"
+            "请沿用这个口径继续分析；若使用代理指标，必须在结论中明确标注。"
+        )
+    else:
+        resumed_task = (
+            f"{previous.task}\n\nUser clarification: {choice}. "
+            "Continue with this definition and explicitly label any proxy metric in the answer."
+        )
+    resumed_request = ChatRequest(
+        task=resumed_task,
+        file_paths=list(context.get("file_paths") or []),
+        conversation_history=list(context.get("conversation_history") or []),
+        deep_thinking=bool(context.get("deep_thinking")),
+        extra_inputs={
+            "analysis_resume": {
+                "previous_run_id": rid,
+                "option_id": req.option_id,
+                "clarification": choice,
+            }
+        },
+    )
+    previous.resume_token = None
+    return await chat(sid, resumed_request)
+
+
 @app.post("/api/sessions/{sid}/runs/{rid}/cancel")
 async def cancel_run(sid: str, rid: str) -> dict[str, Any]:
     """Interrupt an in-flight run. The main coroutine stops immediately; any
@@ -954,21 +1339,26 @@ def _artifact_previews(
     *,
     max_items: int = 3,
 ) -> list[ArtifactPreview]:
-    """Build lightweight table previews for newly produced tabular artifacts."""
-    from tableflow.visualization import VisualizationError, build_preview
-
+    """Build lightweight previews for newly produced files."""
     previews: list[ArtifactPreview] = []
     for artifact in artifacts:
         if len(previews) >= max_items:
             break
-        if artifact.kind not in {"csv", "excel", "json"}:
+        if artifact.kind not in {"csv", "excel", "json", "sqlite"}:
             continue
         if artifact.rel_path.startswith("visualization/"):
             continue
         try:
             target = file_utils.safe_resolve(session.work_dir, artifact.rel_path)
-            preview = build_preview(target, workspace_root=session.work_dir, sample_rows=6)
-        except (ValueError, VisualizationError, OSError) as exc:
+            preview = _build_file_preview(
+                session,
+                target,
+                artifact.rel_path,
+                sheet=None,
+                table=None,
+                sample_rows=6,
+            )
+        except (ValueError, HTTPException, OSError) as exc:
             logger.debug("artifact preview skipped for %s: %s", artifact.rel_path, exc)
             continue
         previews.append(
@@ -978,6 +1368,22 @@ def _artifact_previews(
             )
         )
     return previews
+
+
+def _analysis_details_payload(analysis_result: dict[str, Any]) -> dict[str, Any] | None:
+    if not analysis_result:
+        return None
+    return {
+        "status": analysis_result.get("status", "completed"),
+        "needs_input": analysis_result.get("needs_input"),
+        "response_type": analysis_result.get("response_type"),
+        "question_answers": analysis_result.get("question_answers") or [],
+        "key_findings": analysis_result.get("key_findings") or [],
+        "limitations": analysis_result.get("limitations") or [],
+        "evidence_traces": analysis_result.get("evidence_traces") or [],
+        "follow_up_suggestions": analysis_result.get("follow_up_suggestions") or [],
+        "analysis_logic": analysis_result.get("analysis_logic"),
+    }
 
 
 @app.get("/api/sessions/{sid}/runs/{rid}/stream")
@@ -995,6 +1401,10 @@ async def stream(sid: str, rid: str):
             yield {"event": "error", "data": json.dumps({"error": run.error}, ensure_ascii=False)}
         else:
             artifacts = _artifacts(session, exclude=run.artifacts_baseline)
+            analysis_result = (
+                ((run.result or {}).get("stage_results") or {}).get("analysis")
+                or {}
+            )
             payload = {
                 "final_text": (run.result or {}).get("final_text", ""),
                 "tool_calls": (run.result or {}).get("tool_calls", []),
@@ -1003,6 +1413,7 @@ async def stream(sid: str, rid: str):
                     p.model_dump()
                     for p in _artifact_previews(session, artifacts)
                 ],
+                "analysis_details": _analysis_details_payload(analysis_result),
             }
             yield {"event": "result", "data": json.dumps(payload, ensure_ascii=False)}
         yield {"event": "done", "data": "{}"}

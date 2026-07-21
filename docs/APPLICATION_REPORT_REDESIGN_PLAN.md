@@ -1,5 +1,7 @@
 # 应用型分析报告逻辑重设计计划
 
+> 状态：已由 `docs/ANALYSIS_COMMERCIAL_REDESIGN.md` 的三档动态路由与问题型报告方案实现。本文件保留为历史设计记录，当前代码不再使用这里描述的过渡结构。
+
 ## 背景
 
 当前 analysis 链路的 `summary / synthesized_insights / report.md` 设计主要服务 benchmark：要求产出 4-6 条洞察，并覆盖 `Trend / Comparison / Extreme / Attribution` 四类。这种结构有利于打分和覆盖率评估，但在真实应用里会显得模板化：

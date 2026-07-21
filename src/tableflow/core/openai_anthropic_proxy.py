@@ -37,30 +37,73 @@ def _load_tableflow_config() -> None:
 
 
 def _target_base_url() -> str:
-    return (
+    explicit = (
         os.getenv("TABLEFLOW_PROXY_OPENAI_API_BASE")
         or os.getenv("OPENAI_API_BASE")
         or os.getenv("EVAL_API_BASE")
         or ""
     ).rstrip("/")
+    if explicit:
+        return explicit
+    from tableflow.core.config import get_openai_proxy_target_url
+
+    return get_openai_proxy_target_url().rstrip("/")
 
 
 def _target_api_key() -> str:
-    return (
+    explicit = (
         os.getenv("TABLEFLOW_PROXY_OPENAI_API_KEY")
         or os.getenv("OPENAI_API_KEY")
         or os.getenv("EVAL_API_KEY")
         or ""
     )
+    if explicit:
+        return explicit
+    from tableflow.core.config import get_api_key
+
+    return get_api_key()
 
 
 def _target_model(default: str = "gpt-4.1") -> str:
-    return (
+    explicit = (
         os.getenv("TABLEFLOW_PROXY_OPENAI_MODEL")
         or os.getenv("OPENAI_TARGET_MODEL")
         or os.getenv("EXTRACTION_OPENAI_TARGET_MODEL")
         or default
     )
+    if explicit != default or any(
+        os.getenv(name)
+        for name in (
+            "TABLEFLOW_PROXY_OPENAI_MODEL",
+            "OPENAI_TARGET_MODEL",
+            "EXTRACTION_OPENAI_TARGET_MODEL",
+        )
+    ):
+        return explicit
+    for name in ("INSIGHT_SDK_MODEL", "DF_ROUTER_MODEL", "EXTRACTION_SDK_MODEL"):
+        candidate = (os.getenv(name) or "").strip()
+        if candidate and not candidate.lower().startswith("claude"):
+            return candidate
+    return default
+
+
+def _target_max_tokens(requested: Any, default_cap: int = 4096) -> int:
+    """Clamp Claude Code's large output budget for OpenAI-compatible gateways.
+
+    Claude Code commonly requests 32k output tokens. Some OpenAI-compatible
+    gateways reject that during channel selection even when the target model
+    otherwise works. Keep a conservative default and allow deployments with a
+    larger supported limit to override it explicitly.
+    """
+    try:
+        cap = int(os.getenv("TABLEFLOW_PROXY_MAX_OUTPUT_TOKENS", str(default_cap)))
+    except (TypeError, ValueError):
+        cap = default_cap
+    try:
+        value = int(requested or cap)
+    except (TypeError, ValueError):
+        value = cap
+    return max(1, min(value, max(1, cap)))
 
 
 def _json_dumps(payload: Any) -> str:
@@ -351,7 +394,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
             "messages": _system_to_openai(payload.get("system"))
             + _anthropic_messages_to_openai(payload.get("messages") or []),
             "temperature": payload.get("temperature", 0),
-            "max_tokens": payload.get("max_tokens", 4096),
+            "max_tokens": _target_max_tokens(payload.get("max_tokens")),
         }
         tools = _tools_to_openai(payload.get("tools"))
         if tools:

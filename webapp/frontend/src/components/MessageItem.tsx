@@ -1,13 +1,18 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { ChatMessage } from "../types";
+import type { AnalysisEvent, ChatMessage, ClarificationOption } from "../types";
 import { Artifacts } from "./Artifacts";
 import { FileIcon } from "./Icons";
 import { ProgressTrace } from "./ProgressTrace";
+import { AnalysisProcess } from "./AnalysisProcess";
+import { AnalysisEvidence, FollowUpSuggestions } from "./AnalysisEvidence";
 
 interface Props {
   message: ChatMessage;
   sessionId: string;
+  resumeDisabled?: boolean;
+  onAnalysisResume?: (runId: string, resumeToken: string, option: ClarificationOption) => void;
+  onSuggestedQuestion?: (question: string) => void;
 }
 
 function baseName(path: string): string {
@@ -84,7 +89,13 @@ function formatElapsed(ms: number): string {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
-export function MessageItem({ message, sessionId }: Props) {
+export function MessageItem({
+  message,
+  sessionId,
+  resumeDisabled,
+  onAnalysisResume,
+  onSuggestedQuestion,
+}: Props) {
   const isUser = message.role === "user";
   const artifacts = message.artifacts ?? [];
   const artifactPreviews = message.artifactPreviews ?? [];
@@ -94,10 +105,40 @@ export function MessageItem({ message, sessionId }: Props) {
   const hasVisualizationSpec = artifacts.some(
     (a) => a.kind === "json" && a.rel_path.startsWith("visualization/")
   );
-  const showText =
-    !!message.text && (hasReport || hasImage || hasVisualizationSpec || !hasArtifacts);
   const filePaths = message.filePaths ?? [];
   const trace = message.trace ?? [];
+  const analysisEvents = message.analysisEvents ?? [];
+  const analysisDetails = message.analysisDetails;
+  const hasNeedsInputEvent = analysisEvents.some(
+    (event) => event.status === "needs_input" && event.needs_input
+  );
+  const fallbackNeedsInputEvent: AnalysisEvent | null =
+    !hasNeedsInputEvent && analysisDetails?.needs_input
+      ? {
+          type: "analysis_event",
+          analysis_id: `result-${message.runId ?? message.id}`,
+          seq: 1,
+          phase: "needs_input",
+          status: "needs_input",
+          title: analysisDetails.needs_input.question,
+          detail: analysisDetails.needs_input.reason,
+          elapsed_ms: 0,
+          visibility: "user",
+          needs_input: analysisDetails.needs_input,
+          options: analysisDetails.needs_input.options,
+          resume_token: analysisDetails.needs_input.resume_token,
+        }
+      : null;
+  const displayAnalysisEvents = fallbackNeedsInputEvent
+    ? [...analysisEvents, fallbackNeedsInputEvent]
+    : analysisEvents;
+  const waitingForAnalysisInput = displayAnalysisEvents.some(
+    (event) => event.status === "needs_input" && event.needs_input
+  );
+  const showText =
+    !waitingForAnalysisInput &&
+    !!message.text &&
+    (hasReport || hasImage || hasVisualizationSpec || !hasArtifacts);
   const status = latestStatus(trace);
   const startTime = message.timestamp ?? Date.now();
   const elapsed = Date.now() - startTime;
@@ -120,6 +161,18 @@ export function MessageItem({ message, sessionId }: Props) {
           )}
         </div>
       )}
+      {!isUser && displayAnalysisEvents.length > 0 && (
+        <AnalysisProcess
+          events={displayAnalysisEvents}
+          running={Boolean(message.running)}
+          resumeDisabled={resumeDisabled}
+          onResume={
+            message.runId && onAnalysisResume
+              ? (token, option) => onAnalysisResume(message.runId!, token, option)
+              : undefined
+          }
+        />
+      )}
       {message.error ? (
         <div className="error">出错了：{message.error}</div>
       ) : message.cancelled ? (
@@ -130,14 +183,24 @@ export function MessageItem({ message, sessionId }: Props) {
         </div>
       ) : hasArtifacts ? (
         <div className="done-line">已完成，结果文件如下：</div>
-      ) : message.running ? (
+      ) : message.running && analysisEvents.length === 0 ? (
         <div className="processing-indicator" title={`状态：${status}　耗时：${formatElapsed(elapsed)}　点击下方查看详细日志`}>
           <span className="processing-dot" />
           <span className="processing-text" key={status}>{status}</span>
           <span className="processing-elapsed">{formatElapsed(elapsed)}</span>
         </div>
       ) : null}
-      {!isUser && message.running && trace.length > 0 && (
+      {!isUser && analysisDetails && analysisDetails.status !== "needs_input" && (
+        <>
+          <AnalysisEvidence details={analysisDetails} />
+          <FollowUpSuggestions
+            suggestions={analysisDetails.follow_up_suggestions}
+            disabled={resumeDisabled}
+            onSelect={onSuggestedQuestion}
+          />
+        </>
+      )}
+      {!isUser && message.running && trace.length > 0 && analysisEvents.length === 0 && (
         <ProgressTrace trace={trace} running={true} />
       )}
       {!isUser && hasArtifacts && (

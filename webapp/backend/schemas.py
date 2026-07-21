@@ -45,6 +45,13 @@ class ChatResponse(BaseModel):
     run_id: str
 
 
+class AnalysisResumeRequest(BaseModel):
+    resume_token: str
+    option_id: str | None = None
+    option_label: str | None = None
+    free_text: str | None = None
+
+
 class ConversationMessageResponse(BaseModel):
     role: str
     content: str
@@ -73,7 +80,18 @@ class DataPreview(BaseModel):
     columns: list[dict[str, Any]]
     head: list[dict[str, Any]]
     truncated: bool = False
-    sheets: list[str] = Field(default_factory=list)
+    rel_path: str | None = None
+    kind: str = "table"
+    preview_type: str = "table"  # table | workbook | json | image | sqlite | text | unsupported
+    is_tabular: bool = True
+    sheets: list[dict[str, Any]] = Field(default_factory=list)
+    active_sheet: str | None = None
+    database_tables: list[dict[str, Any]] = Field(default_factory=list)
+    active_table: str | None = None
+    json_structure: list[dict[str, Any]] = Field(default_factory=list)
+    json_sample: Any = None
+    text_sample: str | None = None
+    message: str | None = None
 
 
 class ArtifactPreview(BaseModel):
@@ -94,6 +112,8 @@ class ChartRequest(BaseModel):
     chart_type: str
     x: str | None = None
     y: str | None = None
+    sheet: str | None = None
+    table: str | None = None
     title: str | None = None
     limit: int = Field(default=20, ge=1, le=100)
 

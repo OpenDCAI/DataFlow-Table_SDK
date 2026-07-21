@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   ArtifactInfo,
-  ChartRecommendation,
   ChartRequest,
   ChartResponse,
   ChatMessage,
+  ClarificationOption,
   ConversationHistoryItem,
   DataPreview,
   FileInfo,
@@ -62,7 +62,6 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<DataPreview | null>(null);
   const [previewPath, setPreviewPath] = useState<string | null>(null);
-  const [recommendations, setRecommendations] = useState<ChartRecommendation[]>([]);
   const [charts, setCharts] = useState<ChartResponse[]>([]);
   const [vizLoading, setVizLoading] = useState(false);
   const [vizError, setVizError] = useState<string | null>(null);
@@ -152,11 +151,30 @@ export default function App() {
             m.id === assistantId ? { ...m, trace: [...(m.trace ?? []), e.line] } : m
           )
         ),
+      onAnalysisEvent: (event) =>
+        setMessages((prev) =>
+          prev.map((message) =>
+            message.id !== assistantId
+                  ? message
+              : (message.analysisEvents ?? []).some(
+                    (existing) =>
+                      existing.analysis_id === event.analysis_id &&
+                      (existing.attempt_id ?? 1) === (event.attempt_id ?? 1) &&
+                      existing.seq === event.seq
+                  )
+                ? message
+                : {
+                    ...message,
+                    analysisEvents: [...(message.analysisEvents ?? []), event],
+                  }
+          )
+        ),
       onResult: (e) =>
         patchMessage(assistantId, {
           text: e.final_text,
           artifacts: e.artifacts,
           artifactPreviews: e.artifact_previews ?? [],
+          analysisDetails: e.analysis_details ?? null,
         }),
       onError: (msg) => patchMessage(assistantId, { error: msg }),
       onCancelled: () => patchMessage(assistantId, { cancelled: true }),
@@ -193,7 +211,7 @@ export default function App() {
               // replays progress so far, then streams to completion).
               setMessages((prev) =>
                 prev.map((m) =>
-                  m.id === messageId ? { ...m, running: !status.done } : m
+                  m.id === messageId ? { ...m, runId, running: !status.done } : m
                 )
               );
               subscribe(stored, runId, messageId);
@@ -246,29 +264,19 @@ export default function App() {
     setSelected(checked ? new Set(files.map((f) => f.rel_path)) : new Set());
   }
 
-  const loadPreview = useCallback(async (relPath: string, sheet?: string) => {
+  const loadPreview = useCallback(async (
+    relPath: string,
+    options: { sheet?: string; table?: string } = {}
+  ) => {
     if (!sessionId) return;
     setVizLoading(true);
     setVizError(null);
+    setVizCollapsed(false);
     try {
-      const data = await api.previewFile(sessionId, relPath, sheet);
+      const data = await api.previewFile(sessionId, relPath, options);
       setPreview(data);
       setPreviewPath(relPath);
-      setRecommendations([]);
-    } catch (e) {
-      setVizError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setVizLoading(false);
-    }
-  }, [sessionId]);
-
-  const loadRecommendations = useCallback(async (relPath: string) => {
-    if (!sessionId) return;
-    setVizLoading(true);
-    setVizError(null);
-    try {
-      const data = await api.recommendCharts(sessionId, relPath);
-      setRecommendations(data);
+      setCharts([]);
     } catch (e) {
       setVizError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -376,6 +384,7 @@ export default function App() {
         conversationHistory,
         deepThinking
       );
+      patchMessage(assistantId, { runId });
       // Remember the in-flight run so a refresh can reconnect.
       localStorage.setItem(
         LS_ACTIVE,
@@ -389,6 +398,52 @@ export default function App() {
       });
       setBusy(false);
       localStorage.removeItem(LS_ACTIVE);
+    }
+  }
+
+  async function handleAnalysisResume(
+    sourceRunId: string,
+    resumeToken: string,
+    option: ClarificationOption
+  ) {
+    if (!sessionId || busy) return;
+    const now = Date.now();
+    const userMsg: ChatMessage = {
+      id: nextId(),
+      role: "user",
+      text: option.label,
+      timestamp: now,
+    };
+    const assistantId = nextId();
+    const assistantMsg: ChatMessage = {
+      id: assistantId,
+      role: "assistant",
+      text: "",
+      trace: [],
+      running: true,
+      timestamp: now,
+    };
+    setMessages((prev) => [...prev, userMsg, assistantMsg]);
+    setBusy(true);
+    try {
+      const runId = await api.resumeAnalysis(
+        sessionId,
+        sourceRunId,
+        resumeToken,
+        option
+      );
+      patchMessage(assistantId, { runId });
+      localStorage.setItem(
+        LS_ACTIVE,
+        JSON.stringify({ runId, messageId: assistantId })
+      );
+      subscribe(sessionId, runId, assistantId);
+    } catch (e) {
+      patchMessage(assistantId, {
+        running: false,
+        error: e instanceof Error ? e.message : String(e),
+      });
+      setBusy(false);
     }
   }
 
@@ -445,13 +500,13 @@ export default function App() {
                 onToggleAll={toggleAll}
                 onToggleFilesCollapse={toggleFilesCollapsed}
                 onToggleResultsCollapse={toggleResultsCollapsed}
+                onPreview={loadPreview}
                 onDeleted={(relPath) => {
                   setFiles((prev) => prev.filter((f) => f.rel_path !== relPath));
                   setSelected((prev) => { const n = new Set(prev); n.delete(relPath); return n; });
                   if (previewPath === relPath) {
                     setPreview(null);
                     setPreviewPath(null);
-                    setRecommendations([]);
                   }
                 }}
               />
@@ -486,16 +541,12 @@ export default function App() {
           ) : (
             <VisualizationPanel
               sessionId={sessionId}
-              files={files}
-              results={results}
               preview={preview}
               previewPath={previewPath}
-              recommendations={recommendations}
               charts={charts}
               loading={vizLoading}
               error={vizError}
               onPreview={loadPreview}
-              onRecommend={loadRecommendations}
               onCreateChart={createChart}
               onCollapse={() => setVizCollapsed(true)}
             />
@@ -506,6 +557,7 @@ export default function App() {
             busy={busy}
             onSend={handleSend}
             onCancel={handleCancel}
+            onAnalysisResume={handleAnalysisResume}
           />
         </main>
       </div>

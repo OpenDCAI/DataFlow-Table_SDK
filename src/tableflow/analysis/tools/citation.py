@@ -24,7 +24,7 @@ DEFAULT_CITATION_PATH = "./_charts/citations.json"
 @dataclass
 class Citation:
     insight: str
-    insight_type: str = ""  # Trend | Comparison | Extreme | Attribution
+    insight_type: str = ""  # Optional question-specific topic/section.
     chart_ids: List[str] = field(default_factory=list)
     sources: List[str] = field(default_factory=list)
     tool_calls: List[str] = field(default_factory=list)
@@ -137,8 +137,8 @@ def _split(value: Optional[str]) -> List[str]:
 
 @tool(
     "cite_evidence",
-    "Register an insight->evidence mapping. Pass insight, type "
-    "(Trend|Comparison|Extreme|Attribution), comma-separated chart_ids, "
+    "Register a finding->evidence mapping. Pass the finding text, an optional "
+    "question-specific topic in type, comma-separated chart_ids, "
     "sources (filenames), tool_calls (ids), method, plus the raw stats used "
     "to derive the confidence score: n_sample (int), direct_aggregation "
     "(bool), cross_checked (bool), correlation (float, optional), delta_pp "

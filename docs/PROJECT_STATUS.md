@@ -29,7 +29,7 @@ DataFlow-Table_SDK/
 | **system** | 自然语言路由编排 | router agent 决定调用哪个/哪些 stage，支持多阶段串联 |
 | **extraction** | 从 CSV/SQLite/Parquet 取数 | NL→SQL，单 agent；含 native_engine（纯 SQL 启发式） |
 | **processing** | 表格清洗/转换/重塑 | 生成 Python → 沙箱执行 → hygiene 净化 → finalizer 定稿 |
-| **analysis** | 多源异构数据洞察 | 6 阶段流水线 + 子 agent，产出结构化洞察 + Markdown 报告 |
+| **analysis** | 问题驱动的数据分析 | direct / focused / deep 三档路由；结构化答案；深度路径按需并行子 agent |
 | **core** | 共享基础设施 | 统一日志、凭证解析、Claude 原生多模态视觉 |
 
 ### 1.3 路由编排架构（system 层）
@@ -64,7 +64,7 @@ FastAPI（webapp/backend, :8000）
 tableflow SDK
 ```
 
-- **进度流**：复用 SDK 现有 `tableflow` 日志，挂自定义 handler 转 SSE，不改 SDK
+- **进度流**：通用 stage 继续转发日志；analysis 额外发送结构化 `analysis_event`，包含真实耗时、工具与子 agent 生命周期，支持刷新重放
 - **会话**：内存态，每会话独立 work_dir；刷新可重连进行中的 run
 - **文件**：上传可勾选/删除，选中文件隔离到专属目录精确传给 stage
 - **产物**：仅展示真正的输出（output/ 数据文件、分析 report.md），过滤内部记账文件
@@ -84,7 +84,7 @@ tableflow SDK
 | 单次 LLM query 固定开销 | ~6 秒 | API 往返 ~2s + 子进程冷启动握手 ~4s |
 | extraction（纯执行） | 12–16s | 不含 router 层 |
 | processing（纯执行） | 12–18s | 不含 router 层 |
-| analysis | 49–132s | 6 阶段流水线 + 子 agent，深度任务 |
+| analysis（历史基线） | P50 298.3s | 旧固定长链路；新版本已按 direct / focused / deep 分流，待真实流量重建分层基线 |
 | router 决策层（已优化前） | 9–37s | 仅「选路 + 汇总」开销 |
 
 **根因（实测拆解，非模型推理慢）**：
@@ -95,13 +95,14 @@ tableflow SDK
 
 **已做的优化**：
 - router 改用 haiku 轻量模型做决策（stage 仍用 sonnet 干活），决策开销从 9–37s 降到 ~7s
-- analysis 单数据源跳过跨源阶段（fast-path），从最高 640s 降到 49–132s
+- analysis 已升级为零模型复杂度路由、按类型裁剪工具、direct/focused 单 Agent、deep 按需并行，并取消正常链路 JSON repair
 - 砍掉 proxy retry，恢复快速失败
 
 **仍可优化的方向（待定）**：
 - 简单任务跳过 router，后端直接调对应 stage（省 ~10s/任务）
 - 纯取数走 extraction 的 native_engine（纯 SQL 启发式，毫秒级，不调 LLM）
 - 更换更低延迟的 Anthropic 协议端点（所有环节同比加速）
+- 基于新 `usage.json.phase_timings/tool_metrics` 建立线上慢工具熔断与 P90/P99 看板
 
 ### 2.2 Visualization：缺少该部分内容
 
