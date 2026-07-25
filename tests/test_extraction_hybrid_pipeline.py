@@ -103,6 +103,75 @@ def test_repair_specialist_does_not_repeat_broad_discovery_tools():
     assert "mcp__table_sql__rank_datasources" not in tools
 
 
+def test_image_only_policy_exposes_only_image_tools():
+    agent = ClaudeSQLAgent(ExtractionConfig())
+    ctx = CoreToolContext(
+        question="Extract the table from this screenshot.",
+        datasource_specs=[
+            {
+                "name": "screenshot",
+                "type": "image",
+                "connection_config": {
+                    "file_path": "screenshot.png",
+                },
+            }
+        ],
+        required_columns=[],
+    )
+
+    policy = agent._resolve_tool_policy(ctx)
+    tools = agent._allowed_tools(policy=policy)
+
+    assert policy == "image_extraction"
+    assert tools == [
+        "mcp__table_sql__describe_image",
+        "mcp__table_sql__extract_image_table",
+        "mcp__table_sql__image_metadata",
+    ]
+    assert "execute_sql" not in " ".join(tools)
+
+
+def test_mixed_modality_policy_keeps_image_and_sql_execution(tmp_path):
+    csv_path = tmp_path / "scores.csv"
+    pd.DataFrame({"name": ["alice"], "score": [7]}).to_csv(
+        csv_path,
+        index=False,
+    )
+    agent = ClaudeSQLAgent(ExtractionConfig())
+    ctx = CoreToolContext(
+        question="Compare the screenshot with the CSV.",
+        datasource_specs=[
+            {"name": "screenshot", "type": "image"},
+            {
+                "name": "scores",
+                "type": "csv",
+                "connection_config": {
+                    "file_path": str(csv_path),
+                    "table_name": "scores",
+                },
+            },
+        ],
+        required_columns=[],
+    )
+
+    policy = agent._resolve_tool_policy(ctx)
+    tools = agent._allowed_tools(policy=policy)
+
+    assert policy == "multimodal_extraction"
+    assert "mcp__table_sql__execute_sql" in tools
+    assert "mcp__table_sql__extract_image_table" in tools
+    assert "mcp__table_sql__rank_datasources" not in tools
+
+
+def test_mixed_modality_policy_respects_disabled_image_tools():
+    agent = ClaudeSQLAgent(ExtractionConfig(enable_image_tools=False))
+
+    tools = agent._allowed_tools(policy="multimodal_extraction")
+
+    assert "mcp__table_sql__execute_sql" in tools
+    assert not any("image" in tool for tool in tools)
+
+
 def test_entry_enables_hybrid_and_keeps_explicit_claude_mode():
     hybrid_entry = ExtractionEntry(
         pipeline_mode="hybrid",
@@ -132,3 +201,19 @@ def test_hybrid_requires_explicit_fast_path_credentials():
         assert "EXTRACTION_FAST_API_BASE" in str(exc)
     else:
         raise AssertionError("hybrid mode should reject missing fast-path credentials")
+
+
+def test_image_hybrid_entry_does_not_require_fast_path_credentials():
+    entry = ExtractionEntry(
+        pipeline_mode="hybrid",
+        fast_api_base="",
+        fast_api_key="",
+    )
+    entry.config.fast_api_base = None
+    entry.config.fast_api_key = None
+
+    agent = entry._build_agent(
+        [{"name": "screenshot", "type": "image"}]
+    )
+
+    assert isinstance(agent, HybridSQLAgent)

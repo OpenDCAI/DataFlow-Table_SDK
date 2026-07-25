@@ -1,0 +1,7 @@
+order_id,customer_id,order_date,amount,status
+O-001,C001,2025-01-15,600,Completed
+O-002,C001,2025-03-02,500,Completed
+O-003,C002,2025-02-11,1500,Completed
+O-004,C002,2025-04-08,300,Pending
+O-005,C003,2025-05-19,800,Completed
+O-006,C003,2024-12-20,500,Completed

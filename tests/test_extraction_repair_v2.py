@@ -10,6 +10,7 @@ from tableflow.extraction.tools.repair_tools import (
     RepairToolContext,
     ast_diagnostics,
     canonical_sql,
+    classify_failure,
     normalize_qualified_identifiers,
     sql_fingerprint,
 )
@@ -975,3 +976,20 @@ def test_repair_agent_auto_submits_validated_candidate_without_sdk(
     assert [
         row["tool"] for row in result["tool_call_history"]
     ] == ["repair_bindings", "submit_candidate"]
+
+
+def test_high_semantic_risk_routes_to_distinct_repair_failure_class():
+    failure_class = classify_failure(
+        {
+            "success": True,
+            "last_sql": "SELECT SUM(amount) AS total FROM sales",
+            "error": "",
+        },
+        [
+            "high_semantic_risk",
+            "semantic_risk:all_result_values_null",
+        ],
+        ["total"],
+    )
+
+    assert failure_class == "high_semantic_risk"

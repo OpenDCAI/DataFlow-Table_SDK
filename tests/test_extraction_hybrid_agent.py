@@ -20,6 +20,7 @@ def _result(
     input_tokens=10,
     output_tokens=2,
     cost=0.001,
+    generation_plan=None,
 ):
     columns = ["name"] if columns is None else columns
     rows = [{"name": "alice"}] if rows is None else rows
@@ -53,6 +54,7 @@ def _result(
         "cost": cost,
         "sdk_num_turns": 1,
         "resolved_tool_policy": "baseline",
+        "generation_plan": generation_plan or {},
     }
 
 
@@ -68,6 +70,17 @@ class _FastAgent:
 
 
 class _RepairAgent:
+    def __init__(self, result):
+        self.result = result
+        self.calls = 0
+
+    async def run(self, **kwargs):
+        self.calls += 1
+        self.kwargs = kwargs
+        return self.result
+
+
+class _ImageAgent:
     def __init__(self, result):
         self.result = result
         self.calls = 0
@@ -190,6 +203,177 @@ def test_hybrid_does_not_report_success_when_repair_contract_is_rejected():
         "missing_required_columns:name"
     ]
     assert "hybrid repair rejected" in result["error"].lower()
+
+
+def test_hybrid_routes_image_without_fast_or_repair_calls():
+    fast = _FastAgent(_result())
+    repair = _RepairAgent(_result())
+    image = _ImageAgent(
+        _result(
+            sql="-- extracted from image: report.png",
+            columns=["name"],
+            rows=[{"name": "alice"}],
+        )
+    )
+    image.result["resolved_tool_policy"] = "image_extraction"
+    agent = HybridSQLAgent(
+        ExtractionConfig(),
+        fast_agent=fast,
+        repair_agent=repair,
+        image_agent=image,
+    )
+
+    result = asyncio.run(
+        agent.run(
+            question="Extract the table.",
+            datasource_specs=[
+                {
+                    "name": "report",
+                    "type": "image",
+                    "connection_config": {
+                        "file_path": "report.png",
+                    },
+                }
+            ],
+            required_columns=["name"],
+        )
+    )
+
+    assert result["success"] is True
+    assert result["hybrid_metrics"]["selected_phase"] == "image"
+    assert result["resolved_tool_policy"] == (
+        "hybrid_image:image_extraction"
+    )
+    assert image.calls == 1
+    assert fast.calls == 0
+    assert repair.calls == 0
+
+
+def test_hybrid_rejects_image_immediately_when_tools_disabled():
+    fast = _FastAgent(_result())
+    repair = _RepairAgent(_result())
+    image = _ImageAgent(_result())
+    agent = HybridSQLAgent(
+        ExtractionConfig(enable_image_tools=False),
+        fast_agent=fast,
+        repair_agent=repair,
+        image_agent=image,
+    )
+
+    result = asyncio.run(
+        agent.run(
+            question="Extract the table.",
+            datasource_specs=[{"name": "report", "type": "image"}],
+        )
+    )
+
+    assert result["success"] is False
+    assert result["error"] == "Image extraction tools are disabled."
+    assert result["hybrid_metrics"]["selected_phase"] == "image"
+    assert image.calls == 0
+    assert fast.calls == 0
+    assert repair.calls == 0
+
+
+def test_semantic_risk_is_observed_without_triggering_repair_by_default():
+    fast_result = _result(
+        sql="SELECT SUM(amount) AS total FROM sales",
+        columns=["total"],
+        rows=[{"total": None}],
+    )
+    agent, fast, repair = _agent(fast_result)
+
+    result = asyncio.run(
+        agent.run(
+            question="What is the total sales amount?",
+            datasource_specs=[{"name": "sales", "type": "csv"}],
+            required_columns=["total"],
+        )
+    )
+
+    assert result["success"] is True
+    assert result["semantic_risk_level"] == "high"
+    assert "all_result_values_null" in result["semantic_risk_signals"]
+    assert result["semantic_risk_gate_triggered"] is False
+    assert result["hybrid_metrics"]["selected_phase"] == "fast"
+    assert fast.calls == 1
+    assert repair.calls == 0
+
+
+def test_high_risk_gate_triggers_repair_but_preserves_valid_fast_result():
+    fast_result = _result(
+        sql="SELECT SUM(amount) AS total FROM sales",
+        columns=["total"],
+        rows=[{"total": None}],
+    )
+    repair_result = _result(
+        success=False,
+        sql="SELECT SUM(amount) AS total FROM sales",
+        error="repair could not establish stronger evidence",
+    )
+    fast = _FastAgent(fast_result)
+    repair = _RepairAgent(repair_result)
+    agent = HybridSQLAgent(
+        ExtractionConfig(repair_high_risk_gate=True),
+        fast_agent=fast,
+        repair_agent=repair,
+    )
+
+    result = asyncio.run(
+        agent.run(
+            question="What is the total sales amount?",
+            datasource_specs=[{"name": "sales", "type": "csv"}],
+            required_columns=["total"],
+        )
+    )
+
+    assert result["success"] is True
+    assert result["hybrid_metrics"]["escalated"] is True
+    assert result["hybrid_metrics"]["selected_phase"] == "fast"
+    assert result["hybrid_metrics"]["semantic_risk_gate_triggered"] is True
+    assert "high_semantic_risk" in repair.kwargs["repair_context"]["reasons"]
+    assert repair.calls == 1
+
+
+def test_high_risk_gate_selects_repair_only_when_risk_is_lower():
+    fast_result = _result(
+        sql="SELECT SUM(amount) AS total FROM sales",
+        columns=["total"],
+        rows=[{"total": None}],
+    )
+    repair_result = _result(
+        sql="SELECT SUM(amount) AS total FROM sales",
+        columns=["total"],
+        rows=[{"total": 125.0}],
+        generation_plan={
+            "confidence": "high",
+            "selected_tables": ["sales"],
+        },
+    )
+    fast = _FastAgent(fast_result)
+    repair = _RepairAgent(repair_result)
+    agent = HybridSQLAgent(
+        ExtractionConfig(repair_high_risk_gate=True),
+        fast_agent=fast,
+        repair_agent=repair,
+    )
+
+    result = asyncio.run(
+        agent.run(
+            question="What is the total sales amount?",
+            datasource_specs=[{"name": "sales", "type": "csv"}],
+            required_columns=["total"],
+        )
+    )
+
+    assert result["success"] is True
+    assert result["query_result_data"]["data"] == [{"total": 125.0}]
+    assert result["hybrid_metrics"]["selected_phase"] == "repair"
+    assert result["semantic_risk_level"] == "low"
+    assert result["semantic_risk_gate_triggered"] is True
+    assert result["hybrid_metrics"]["fast_semantic_risk_score"] >= 3
+    assert result["hybrid_metrics"]["repair_semantic_risk_score"] == 0
+    assert repair.calls == 1
 
 
 def test_claude_repair_prompt_includes_fast_failure_context():

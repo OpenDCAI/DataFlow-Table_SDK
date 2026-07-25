@@ -555,6 +555,18 @@ async def run_one(
         "repair_evidence_history": list(
             result.get("repair_evidence_history") or []
         ),
+        "semantic_risk_level": str(
+            result.get("semantic_risk_level") or ""
+        ),
+        "semantic_risk_score": int(
+            result.get("semantic_risk_score") or 0
+        ),
+        "semantic_risk_signals": list(
+            result.get("semantic_risk_signals") or []
+        ),
+        "semantic_risk_gate_triggered": bool(
+            result.get("semantic_risk_gate_triggered")
+        ),
         "result_match": comparison["match"],
         "match_detail": "case_timeout" if str(result.get("error", "")).startswith("case_timeout") else comparison["detail"],
         "generated_csv_preview": str((query_data.get("data") or [])[:3])[:500],

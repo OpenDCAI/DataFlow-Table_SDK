@@ -134,7 +134,7 @@ class ExtractionEntry:
             [s.get("type", "?") for s in datasource_specs],
             (question or "")[:120],
         )
-        agent = self._build_agent()
+        agent = self._build_agent(datasource_specs)
         try:
             result = asyncio.run(
                 agent.run(
@@ -169,7 +169,10 @@ class ExtractionEntry:
         )
         return result
 
-    def _build_agent(self) -> Any:
+    def _build_agent(
+        self,
+        datasource_specs: Optional[Sequence[Dict[str, Any]]] = None,
+    ) -> Any:
         mode = str(self.config.pipeline_mode or "hybrid").strip().lower()
         if mode == "claude":
             return ClaudeSQLAgent(self.config)
@@ -178,7 +181,17 @@ class ExtractionEntry:
                 "Unsupported extraction pipeline mode "
                 f"{self.config.pipeline_mode!r}; expected 'hybrid' or 'claude'."
             )
-        if not self.config.fast_api_base or not self.config.fast_api_key:
+        has_image = any(
+            str(spec.get("type") or "").strip().lower() == "image"
+            for spec in (datasource_specs or [])
+        )
+        if (
+            not has_image
+            and (
+                not self.config.fast_api_base
+                or not self.config.fast_api_key
+            )
+        ):
             raise RuntimeError(
                 "Hybrid extraction requires an OpenAI-compatible fast path. "
                 "Set EXTRACTION_FAST_API_BASE and EXTRACTION_FAST_API_KEY "

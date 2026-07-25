@@ -303,6 +303,19 @@ class ClaudeSQLAgent:
         return opts
 
     def _resolve_tool_policy(self, ctx: CoreToolContext, *, level: str = "") -> str:
+        datasource_specs = (
+            getattr(ctx, "datasource_specs", None) or []
+        )
+        image_count = sum(
+            str(spec.get("type") or "").strip().lower() == "image"
+            for spec in datasource_specs
+        )
+        if image_count:
+            return (
+                "image_extraction"
+                if image_count == len(datasource_specs)
+                else "multimodal_extraction"
+            )
         policy = (self.config.tool_policy or "latency_adaptive").strip().lower()
         if policy != "latency_adaptive":
             return policy
@@ -364,7 +377,24 @@ class ClaudeSQLAgent:
             "diagnosis": "mcp__table_sql__diagnose_sql_result",
             "analysis": "mcp__table_sql__analyze_question",
         }
-        if policy == "latency_fast":
+        image_tools = [
+            "mcp__table_sql__describe_image",
+            "mcp__table_sql__extract_image_table",
+            "mcp__table_sql__image_metadata",
+        ]
+        if policy == "image_extraction":
+            tools = list(image_tools) if self.config.enable_image_tools else []
+        elif policy == "multimodal_extraction":
+            tools = [
+                optional["schema"],
+                "mcp__table_sql__execute_sql",
+                *(
+                    image_tools
+                    if self.config.enable_image_tools
+                    else []
+                ),
+            ]
+        elif policy == "latency_fast":
             tools = ["mcp__table_sql__execute_sql"]
         elif policy == "repair_specialist":
             tools = [
@@ -440,14 +470,12 @@ class ClaudeSQLAgent:
                     optional["join"],
                     optional["diagnosis"],
                 ]
-        if "mcp__table_sql__execute_sql" not in tools:
+        if (
+            policy != "image_extraction"
+            and "mcp__table_sql__execute_sql" not in tools
+        ):
             tools.append("mcp__table_sql__execute_sql")
         if self.config.enable_image_tools:
-            image_tools = [
-                "mcp__table_sql__describe_image",
-                "mcp__table_sql__extract_image_table",
-                "mcp__table_sql__image_metadata",
-            ]
             for image_tool in image_tools:
                 if image_tool not in tools:
                     tools.append(image_tool)
@@ -579,9 +607,29 @@ class ClaudeSQLAgent:
         *,
         repair_context: Optional[Dict[str, Any]] = None,
     ) -> str:
+        image_count = sum(
+            str(spec.get("type") or "").strip().lower() == "image"
+            for spec in (ctx.datasource_specs if ctx else [])
+        )
+        if image_count and ctx and image_count == len(ctx.datasource_specs):
+            task_instruction = (
+                "Use only the image tools. For a table or form image, call "
+                "extract_image_table. For a chart or figure, call describe_image. "
+                "Do not generate SQL for image datasources."
+            )
+        elif image_count:
+            task_instruction = (
+                "Use image tools for image datasources and execute_sql only for "
+                "tabular datasources. Do not reference image paths as SQL tables."
+            )
+        else:
+            task_instruction = (
+                "Return the requested table/data by executing SQL with the "
+                "available tools."
+            )
         parts = [
             f"Question:\n{question}",
-            "Return the requested table/data by executing SQL with the available tools.",
+            task_instruction,
         ]
         if repair_context:
             parts.append(

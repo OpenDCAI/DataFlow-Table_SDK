@@ -398,6 +398,8 @@ def classify_failure(
     reasons = " ".join(map(str, escalation_reasons)).lower()
     error = str(fast_result.get("error") or "").lower()
     sql = str(fast_result.get("last_sql") or "")
+    if "high_semantic_risk" in reasons:
+        return "high_semantic_risk"
     if "empty_result" in reasons:
         return "empty_result"
     if "missing_required" in reasons or "missing required" in error:

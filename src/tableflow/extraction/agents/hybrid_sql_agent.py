@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from dataclasses import dataclass, field, replace
 from typing import Any, Dict, List, Optional, Sequence
@@ -24,6 +25,7 @@ class HybridSQLAgent:
     repair_tool_policy: str = "repair_specialist"
     fast_agent: Optional[Any] = field(default=None, repr=False)
     repair_agent: Optional[Any] = field(default=None, repr=False)
+    image_agent: Optional[Any] = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         target_model = (
@@ -63,6 +65,12 @@ class HybridSQLAgent:
                     f"{repair_config.repair_mode!r}; expected "
                     "'legacy' or 'evidence_v2'."
                 )
+        if self.image_agent is None:
+            image_config = replace(
+                self.config,
+                tool_policy="image_extraction",
+            )
+            self.image_agent = ClaudeSQLAgent(image_config)
 
     async def run(
         self,
@@ -73,6 +81,13 @@ class HybridSQLAgent:
         level: str = "",
     ) -> Dict[str, Any]:
         required = [str(column) for column in (required_columns or [])]
+        if self._has_image_datasource(datasource_specs):
+            return await self._run_image_path(
+                question=question,
+                datasource_specs=datasource_specs,
+                required_columns=required,
+                level=level,
+            )
 
         fast_started = time.perf_counter()
         fast_result = await asyncio.to_thread(
@@ -82,7 +97,28 @@ class HybridSQLAgent:
             required_columns=required,
         )
         fast_duration_ms = int((time.perf_counter() - fast_started) * 1000)
+        fast_result.update(
+            self._semantic_risk(
+                fast_result,
+                question=question,
+                required_columns=required,
+                datasource_count=len(datasource_specs),
+            )
+        )
         escalation_reasons = self._rejection_reasons(fast_result, required)
+        if (
+            not escalation_reasons
+            and self.config.repair_high_risk_gate
+            and fast_result["semantic_risk_level"] == "high"
+        ):
+            escalation_reasons = [
+                "high_semantic_risk",
+                *[
+                    "semantic_risk:" + signal
+                    for signal in fast_result["semantic_risk_signals"]
+                ],
+            ]
+            fast_result["semantic_risk_gate_triggered"] = True
 
         if not escalation_reasons:
             return self._combine_result(
@@ -113,9 +149,29 @@ class HybridSQLAgent:
             )
         repair_result = await self.repair_agent.run(**repair_kwargs)
         repair_duration_ms = int((time.perf_counter() - repair_started) * 1000)
+        repair_result.update(
+            self._semantic_risk(
+                repair_result,
+                question=question,
+                required_columns=required,
+                datasource_count=len(datasource_specs),
+            )
+        )
         repair_rejection_reasons = self._rejection_reasons(repair_result, required)
+        high_risk_audit = "high_semantic_risk" in escalation_reasons
 
-        if repair_rejection_reasons:
+        if high_risk_audit and (
+            repair_rejection_reasons
+            or int(repair_result.get("semantic_risk_score") or 0)
+            >= int(fast_result.get("semantic_risk_score") or 0)
+        ):
+            selected = fast_result
+            selected_phase = "fast"
+            if not repair_rejection_reasons:
+                repair_rejection_reasons = [
+                    "repair_did_not_lower_semantic_risk"
+                ]
+        elif repair_rejection_reasons:
             selected = dict(repair_result)
             selected["success"] = False
             selected["error"] = self._combined_failure_message(
@@ -137,6 +193,216 @@ class HybridSQLAgent:
             selected_phase=selected_phase,
             repair_rejection_reasons=repair_rejection_reasons,
         )
+
+    @staticmethod
+    def _semantic_risk(
+        result: Dict[str, Any],
+        *,
+        question: str,
+        required_columns: Sequence[str],
+        datasource_count: int,
+    ) -> Dict[str, Any]:
+        signals: List[str] = []
+        score = 0
+
+        def add(signal: str, weight: int) -> None:
+            nonlocal score
+            if signal not in signals:
+                signals.append(signal)
+                score += weight
+
+        plan = dict(result.get("generation_plan") or {})
+        confidence = plan.get("confidence")
+        normalized_confidence = str(confidence or "").strip().lower()
+        try:
+            numeric_confidence = float(confidence)
+        except (TypeError, ValueError):
+            numeric_confidence = None
+        if normalized_confidence in {"low", "uncertain"} or (
+            numeric_confidence is not None and numeric_confidence < 0.5
+        ):
+            add("low_model_confidence", 2)
+        elif normalized_confidence in {"medium", "moderate"} or (
+            numeric_confidence is not None and numeric_confidence < 0.75
+        ):
+            add("medium_model_confidence", 1)
+
+        sql = str(result.get("last_sql") or "")
+        sql_lower = sql.lower()
+        question_lower = str(question or "").lower()
+        selected_tables = list(plan.get("selected_tables") or [])
+        join_keys = list(plan.get("join_keys") or [])
+        if " join " in f" {sql_lower} " and not join_keys:
+            add("join_without_reported_evidence", 2)
+        if datasource_count > 3 and not selected_tables:
+            add("crowded_schema_without_selected_tables", 2)
+
+        query_data = result.get("query_result_data") or {}
+        rows = [
+            row
+            for row in (query_data.get("data") or [])
+            if isinstance(row, dict)
+        ]
+        if rows:
+            values = [value for row in rows for value in row.values()]
+            if values and all(_is_nullish(value) for value in values):
+                add("all_result_values_null", 3)
+            for column in required_columns:
+                present_values = [
+                    row.get(column)
+                    for row in rows
+                    if column in row
+                ]
+                if present_values and all(
+                    _is_nullish(value) for value in present_values
+                ):
+                    add(
+                        "required_column_all_null:" + str(column),
+                        3,
+                    )
+
+        aggregation_intent = any(
+            marker in question_lower
+            for marker in (
+                "total",
+                "count",
+                "average",
+                "maximum",
+                "minimum",
+                "highest",
+                "lowest",
+                "most",
+                "least",
+                "总额",
+                "总数",
+                "平均",
+                "最高",
+                "最低",
+                "最多",
+                "最少",
+            )
+        )
+        query_has_aggregate_shape = bool(
+            re.search(r"\b(sum|count|avg|max|min)\s*\(", sql_lower)
+            or (
+                " order by " in f" {sql_lower} "
+                and re.search(r"\blimit\s+\d+", sql_lower)
+            )
+        )
+        if aggregation_intent and not query_has_aggregate_shape:
+            add("question_intent_not_reflected_in_sql", 2)
+
+        distinct_intent = any(
+            marker in question_lower
+            for marker in ("distinct", "unique", "不重复", "唯一", "去重")
+        )
+        if distinct_intent and rows:
+            fingerprints = [
+                tuple(sorted((str(key), repr(value)) for key, value in row.items()))
+                for row in rows
+            ]
+            if len(fingerprints) != len(set(fingerprints)):
+                add("duplicate_rows_for_distinct_intent", 2)
+
+        level = "high" if score >= 3 else "medium" if score else "low"
+        return {
+            "semantic_risk_level": level,
+            "semantic_risk_score": score,
+            "semantic_risk_signals": signals,
+            "semantic_risk_gate_triggered": bool(
+                result.get("semantic_risk_gate_triggered")
+            ),
+        }
+
+    @staticmethod
+    def _has_image_datasource(
+        datasource_specs: Sequence[Dict[str, Any]],
+    ) -> bool:
+        return any(
+            str(spec.get("type") or "").strip().lower() == "image"
+            for spec in datasource_specs
+        )
+
+    async def _run_image_path(
+        self,
+        *,
+        question: str,
+        datasource_specs: Sequence[Dict[str, Any]],
+        required_columns: Sequence[str],
+        level: str,
+    ) -> Dict[str, Any]:
+        if not self.config.enable_image_tools:
+            return {
+                "success": False,
+                "final_answer": "",
+                "last_sql": "",
+                "query_result_data": None,
+                "error": "Image extraction tools are disabled.",
+                "sql_history": [],
+                "tool_call_history": [],
+                "semantic_judge_history": [],
+                "llm_usage_history": [],
+                "llm_input_tokens": 0,
+                "llm_output_tokens": 0,
+                "llm_total_tokens": 0,
+                "cost": 0.0,
+                "sdk_num_turns": 0,
+                "sdk_duration_ms": 0,
+                "resolved_tool_policy": "hybrid_image_disabled",
+                "hybrid_metrics": {
+                    "escalated": False,
+                    "escalation_reasons": [],
+                    "repair_rejection_reasons": [],
+                    "selected_phase": "image",
+                    "image_duration_ms": 0,
+                    "fast_duration_ms": 0,
+                    "repair_duration_ms": 0,
+                    "fast_success": None,
+                    "repair_success": None,
+                },
+            }
+
+        started = time.perf_counter()
+        image_result = await self.image_agent.run(
+            question=question,
+            datasource_specs=datasource_specs,
+            required_columns=list(required_columns),
+            level=level,
+        )
+        duration_ms = int((time.perf_counter() - started) * 1000)
+        combined = dict(image_result)
+        combined["resolved_tool_policy"] = (
+            "hybrid_image:"
+            + str(
+                image_result.get("resolved_tool_policy")
+                or "image_extraction"
+            )
+        )
+        combined["repair_trigger_reason"] = []
+        combined["repair_selected_source"] = "none"
+        combined["repair_recovery_status"] = "not_triggered"
+        combined["hybrid_metrics"] = {
+            "escalated": False,
+            "escalation_reasons": [],
+            "repair_rejection_reasons": [],
+            "selected_phase": "image",
+            "image_duration_ms": duration_ms,
+            "fast_duration_ms": 0,
+            "repair_duration_ms": 0,
+            "fast_success": None,
+            "repair_success": None,
+            "image_success": bool(image_result.get("success")),
+            "fast_input_tokens": 0,
+            "repair_input_tokens": 0,
+            "fast_output_tokens": 0,
+            "repair_output_tokens": 0,
+            "fast_cost": 0.0,
+            "repair_cost": 0.0,
+            "repair_mode": str(
+                self.config.repair_mode or "legacy"
+            ).strip().lower(),
+        }
+        return combined
 
     @staticmethod
     def _rejection_reasons(
@@ -299,6 +565,9 @@ class HybridSQLAgent:
                 field_name,
                 defaults[field_name],
             )
+        combined["semantic_risk_gate_triggered"] = bool(
+            fast_result.get("semantic_risk_gate_triggered")
+        )
         combined["hybrid_metrics"] = {
             "escalated": bool(escalation_reasons),
             "escalation_reasons": list(escalation_reasons),
@@ -329,6 +598,36 @@ class HybridSQLAgent:
             "repair_mode": str(
                 self.config.repair_mode or "legacy"
             ).strip().lower(),
+            "semantic_risk_level": str(
+                combined.get("semantic_risk_level") or "low"
+            ),
+            "semantic_risk_score": int(
+                combined.get("semantic_risk_score") or 0
+            ),
+            "semantic_risk_signals": list(
+                combined.get("semantic_risk_signals") or []
+            ),
+            "semantic_risk_gate_triggered": bool(
+                fast_result.get("semantic_risk_gate_triggered")
+            ),
+            "fast_semantic_risk_level": str(
+                fast_result.get("semantic_risk_level") or "low"
+            ),
+            "fast_semantic_risk_score": int(
+                fast_result.get("semantic_risk_score") or 0
+            ),
+            "fast_semantic_risk_signals": list(
+                fast_result.get("semantic_risk_signals") or []
+            ),
+            "repair_semantic_risk_level": str(
+                repair_result.get("semantic_risk_level") or ""
+            ),
+            "repair_semantic_risk_score": int(
+                repair_result.get("semantic_risk_score") or 0
+            ),
+            "repair_semantic_risk_signals": list(
+                repair_result.get("semantic_risk_signals") or []
+            ),
             **{
                 field_name: combined[field_name]
                 for field_name in repair_fields
@@ -355,3 +654,11 @@ class HybridSQLAgent:
             item["hybrid_phase"] = phase
             result.append(item)
         return result
+
+
+def _is_nullish(value: Any) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, float):
+        return value != value
+    return str(value).strip().lower() in {"", "none", "null", "nan"}

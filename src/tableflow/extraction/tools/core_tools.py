@@ -2340,7 +2340,38 @@ def build_core_mcp_server(ctx: CoreToolContext, tool_names: Optional[set[str]] =
             response = _err({"path": path, "error": "image not found"})
         else:
             desc = _describe_image(str(resolved), model=ctx.vision_model)
-            response = _ok({"path": str(resolved), "description": desc})
+            normalized = str(desc or "").strip()
+            is_table_marker = normalized.upper() == "TABLE_IMAGE"
+            is_backend_placeholder = normalized.startswith("[")
+            if normalized and not is_table_marker and not is_backend_placeholder:
+                output_column = (
+                    str(ctx.required_columns[0])
+                    if len(ctx.required_columns) == 1
+                    else "description"
+                )
+                ctx.last_success = {
+                    "sql": f"-- described image: {resolved.name}",
+                    "data": [{output_column: normalized}],
+                    "columns": [output_column],
+                    "row_count": 1,
+                }
+                ctx.last_error = ""
+            response = _ok(
+                {
+                    "path": str(resolved),
+                    "description": desc,
+                    "result_registered": bool(
+                        normalized
+                        and not is_table_marker
+                        and not is_backend_placeholder
+                    ),
+                    "next_action": (
+                        "call extract_image_table"
+                        if is_table_marker
+                        else "return the registered description result"
+                    ),
+                }
+            )
         return ctx.record_tool_call("describe_image", args, response)
 
     @tool(
