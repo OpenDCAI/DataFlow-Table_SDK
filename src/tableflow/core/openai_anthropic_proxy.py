@@ -87,9 +87,9 @@ def _target_api_key() -> str:
 
 def _target_model(default: str = "gpt-4.1") -> str:
     explicit = (
-        os.getenv("TABLEFLOW_PROXY_OPENAI_MODEL")
-        or os.getenv("OPENAI_TARGET_MODEL")
+        os.getenv("OPENAI_TARGET_MODEL")
         or os.getenv("EXTRACTION_OPENAI_TARGET_MODEL")
+        or os.getenv("TABLEFLOW_PROXY_OPENAI_MODEL")
         or default
     )
     if explicit != default or any(
