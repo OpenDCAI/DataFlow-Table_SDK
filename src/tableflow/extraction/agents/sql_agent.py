@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
@@ -89,6 +90,24 @@ def _result_payload(message: Any) -> Dict[str, Any]:
 
 
 def _sum_usage(rows: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    # The SDK ResultMessage reports cumulative usage for the whole query.
+    # Summing it with per-turn AssistantMessage usage double-counts tokens.
+    cumulative_rows = [row for row in rows if "num_turns" in row]
+    if cumulative_rows:
+        row = cumulative_rows[-1]
+        input_tokens = int(row.get("input_tokens") or 0)
+        output_tokens = int(row.get("output_tokens") or 0)
+        return {
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "total_tokens": int(
+                row.get("total_tokens") or input_tokens + output_tokens
+            ),
+            "cost": round(float(row.get("total_cost_usd") or 0.0), 8),
+            "duration_ms": int(row.get("duration_ms") or 0),
+            "num_turns": int(row.get("num_turns") or 0),
+        }
+
     total = {
         "input_tokens": 0,
         "output_tokens": 0,
@@ -114,6 +133,20 @@ def _gpt41_cost(input_tokens: int, output_tokens: int) -> float:
     return round(input_tokens * 2.0 / 1_000_000 + output_tokens * 8.0 / 1_000_000, 8)
 
 
+def _cost_for_model(
+    model_name: Optional[str],
+    input_tokens: int,
+    output_tokens: int,
+    reported_cost: float,
+) -> float:
+    normalized = str(model_name or "").strip().lower()
+    if normalized.startswith("glm-4-flash"):
+        return 0.0
+    if normalized.startswith("gpt-4.1"):
+        return _gpt41_cost(input_tokens, output_tokens)
+    return round(float(reported_cost or 0.0), 8)
+
+
 @dataclass
 class ClaudeSQLAgent:
     config: ExtractionConfig
@@ -125,6 +158,7 @@ class ClaudeSQLAgent:
         datasource_specs: Sequence[Dict[str, Any]],
         required_columns: Optional[Sequence[str]] = None,
         level: str = "",
+        repair_context: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         ctx = CoreToolContext(
             question=question,
@@ -139,13 +173,22 @@ class ClaudeSQLAgent:
             vision_model=self.config.vision_model,
         )
         sdk = _load_sdk_symbols()
-        options = sdk["ClaudeAgentOptions"](**self._options(ctx, level=level))
+        options = sdk["ClaudeAgentOptions"](
+            **self._options(
+                ctx,
+                level=level,
+                repair_mode=repair_context is not None,
+            )
+        )
         final_payload: Dict[str, Any] = {}
         usage_history: List[Dict[str, Any]] = []
         error = ""
 
         try:
-            async for message in sdk["query"](prompt=self._prompt(question, ctx), options=options):
+            async for message in sdk["query"](
+                prompt=self._prompt(question, ctx, repair_context=repair_context),
+                options=options,
+            ):
                 usage = _message_usage(message)
                 if usage:
                     usage_history.append(usage)
@@ -156,11 +199,12 @@ class ClaudeSQLAgent:
             error = str(exc)
 
         usage_total = _sum_usage(usage_history)
-        if (self.config.cost_model_name or "").startswith("gpt-4.1"):
-            usage_total["cost"] = _gpt41_cost(
-                int(usage_total.get("input_tokens") or 0),
-                int(usage_total.get("output_tokens") or 0),
-            )
+        usage_total["cost"] = _cost_for_model(
+            self.config.cost_model_name,
+            int(usage_total.get("input_tokens") or 0),
+            int(usage_total.get("output_tokens") or 0),
+            float(usage_total.get("cost") or 0.0),
+        )
         if ctx.last_success:
             return {
                 "success": True,
@@ -179,6 +223,7 @@ class ClaudeSQLAgent:
                 "sql_history": list(ctx.sql_history),
                 "tool_call_history": list(ctx.tool_call_history),
                 "semantic_judge_history": list(ctx.semantic_judge_history),
+                "resolved_tool_policy": ctx.resolved_tool_policy,
                 "llm_usage_history": usage_history,
                 **self._usage_fields(usage_total),
             }
@@ -192,23 +237,63 @@ class ClaudeSQLAgent:
             "sql_history": list(ctx.sql_history),
             "tool_call_history": list(ctx.tool_call_history),
             "semantic_judge_history": list(ctx.semantic_judge_history),
+            "resolved_tool_policy": ctx.resolved_tool_policy,
             "llm_usage_history": usage_history,
             **self._usage_fields(usage_total),
         }
 
-    def _options(self, ctx: CoreToolContext, *, level: str = "") -> Dict[str, Any]:
-        allowed_tools = self._allowed_tools(level)
+    def _options(
+        self,
+        ctx: CoreToolContext,
+        *,
+        level: str = "",
+        repair_mode: bool = False,
+    ) -> Dict[str, Any]:
+        resolved_policy = (
+            "repair_specialist"
+            if repair_mode
+            else self._resolve_tool_policy(ctx, level=level)
+        )
+        ctx.resolved_tool_policy = resolved_policy
+        allowed_tools = self._allowed_tools(
+            policy=resolved_policy,
+            schema_complexity=self._schema_complexity(ctx),
+        )
+        has_image = any(
+            str(spec.get("type") or "").lower() == "image"
+            for spec in ctx.datasource_specs
+        )
+        if not has_image:
+            allowed_tools = [
+                name for name in allowed_tools
+                if name not in {
+                    "mcp__table_sql__describe_image",
+                    "mcp__table_sql__extract_image_table",
+                    "mcp__table_sql__image_metadata",
+                }
+            ]
+        max_turns = self.config.max_turns
+        if resolved_policy == "latency_fast" and not has_image:
+            max_turns = 1
+        elif resolved_policy == "capability_aggregated":
+            max_turns = min(max_turns, 4)
+        elif resolved_policy == "repair_specialist":
+            max_turns = min(max_turns, 3)
         opts: Dict[str, Any] = {
             "system_prompt": self._system_prompt(),
             "model": self._resolve_sdk_model(),
             "mcp_servers": {"table_sql": build_core_mcp_server(ctx, set(allowed_tools))},
             "allowed_tools": allowed_tools,
             "permission_mode": self.config.permission_mode,
-            "max_turns": self.config.max_turns,
+            # The runtime captures execute_sql output directly. A clean-schema
+            # fast path does not need a second model turn just to summarize it.
+            "max_turns": max_turns,
             "env": self._env(),
             "setting_sources": [],
             "skills": [],
         }
+        if resolved_policy == "capability_aggregated":
+            opts["tools"] = allowed_tools
         if self.config.structured_output:
             opts["output_format"] = {"type": "json_schema", "schema": SQL_RESULT_SCHEMA}
         if self.config.settings_path:
@@ -217,8 +302,51 @@ class ClaudeSQLAgent:
                 opts["settings"] = str(path)
         return opts
 
-    def _allowed_tools(self, level: str = "") -> List[str]:
-        policy = (self.config.tool_policy or "combined").strip().lower()
+    def _resolve_tool_policy(self, ctx: CoreToolContext, *, level: str = "") -> str:
+        policy = (self.config.tool_policy or "latency_adaptive").strip().lower()
+        if policy != "latency_adaptive":
+            return policy
+
+        return (
+            "latency_fast"
+            if self._schema_complexity(ctx) == "simple"
+            else "baseline"
+        )
+
+    @staticmethod
+    def _schema_complexity(ctx: CoreToolContext) -> str:
+        tables = list(ctx.schema_context.get("tables", []) or [])
+        if any(table.get("error") for table in tables if isinstance(table, dict)):
+            return "crowded"
+        if len(tables) > 3:
+            return "crowded"
+        if any(table.get("semantic_column_hints") for table in tables if isinstance(table, dict)):
+            return "ambiguous"
+
+        physical_columns = [
+            str(column.get("name") or "")
+            for table in tables
+            if isinstance(table, dict)
+            for column in (table.get("columns") or [])
+            if isinstance(column, dict)
+        ]
+        dirty_columns = [
+            name
+            for name in physical_columns
+            if re.fullmatch(r"(?:k\d+|c\d+|col(?:umn)?[_-]?\d+|field[_-]?\d+)", name, re.I)
+        ]
+        if len(dirty_columns) >= 2 and len(dirty_columns) * 4 >= max(1, len(physical_columns)):
+            return "ambiguous"
+
+        return "simple"
+
+    def _allowed_tools(
+        self,
+        *,
+        policy: Optional[str] = None,
+        schema_complexity: str = "ambiguous",
+    ) -> List[str]:
+        policy = (policy or self.config.tool_policy or "combined").strip().lower()
         base = [
             "mcp__table_sql__validate_sql",
             "mcp__table_sql__execute_sql",
@@ -228,6 +356,7 @@ class ClaudeSQLAgent:
             "semantic": "mcp__table_sql__infer_column_semantics",
             "query_semantics": "mcp__table_sql__infer_query_semantics",
             "query_plan_hints": "mcp__table_sql__infer_query_plan_hints",
+            "query_context": "mcp__table_sql__prepare_query_context",
             "ranker": "mcp__table_sql__rank_datasources",
             "datasource_set": "mcp__table_sql__plan_datasource_set",
             "join": "mcp__table_sql__suggest_join_hints",
@@ -235,7 +364,16 @@ class ClaudeSQLAgent:
             "diagnosis": "mcp__table_sql__diagnose_sql_result",
             "analysis": "mcp__table_sql__analyze_question",
         }
-        if policy == "baseline":
+        if policy == "latency_fast":
+            tools = ["mcp__table_sql__execute_sql"]
+        elif policy == "repair_specialist":
+            tools = [
+                optional["plancheck"],
+                "mcp__table_sql__execute_sql",
+            ]
+        elif policy == "capability_aggregated":
+            tools = [optional["query_context"], "mcp__table_sql__execute_sql"]
+        elif policy == "baseline":
             tools = [
                 optional["analysis"],
                 optional["schema"],
@@ -264,24 +402,21 @@ class ClaudeSQLAgent:
                 optional["diagnosis"],
             ]
         elif policy == "plancheck_l3_setplanner":
-            if level == "l3":
-                tools = [
-                    optional["query_plan_hints"],
-                    optional["datasource_set"],
-                    optional["plancheck"],
-                    "mcp__table_sql__execute_sql",
-                    optional["diagnosis"],
-                ]
-            else:
-                tools = [optional["query_plan_hints"], optional["plancheck"], "mcp__table_sql__execute_sql"]
+            tools = [
+                optional["query_plan_hints"],
+                optional["datasource_set"],
+                optional["plancheck"],
+                "mcp__table_sql__execute_sql",
+                optional["diagnosis"],
+            ]
         elif policy in {"plancheck", "plancheck_fastpath"}:
-            if policy == "plancheck_fastpath" and level in {"l0", "l1"}:
+            if policy == "plancheck_fastpath" and schema_complexity == "simple":
                 tools = ["mcp__table_sql__execute_sql"]
-            elif level in {"l0", "l1"}:
+            elif schema_complexity == "simple":
                 tools = [optional["plancheck"], "mcp__table_sql__execute_sql"]
-            elif level == "l2":
+            elif schema_complexity == "ambiguous":
                 tools = [optional["query_plan_hints"], optional["plancheck"], "mcp__table_sql__execute_sql", optional["diagnosis"]]
-            elif level == "l3":
+            else:
                 tools = [
                     optional["query_plan_hints"],
                     optional["datasource_set"],
@@ -289,24 +424,13 @@ class ClaudeSQLAgent:
                     "mcp__table_sql__execute_sql",
                     optional["diagnosis"],
                 ]
-            else:
-                tools = [optional["query_plan_hints"], optional["plancheck"], "mcp__table_sql__execute_sql"]
         elif policy == "all":
             tools = list(self.config.allowed_tools)
         else:
-            if level in {"l0", "l1"}:
+            if schema_complexity == "simple":
                 tools = list(base)
-            elif level == "l2":
+            elif schema_complexity == "ambiguous":
                 tools = [*base, optional["semantic"], optional["query_semantics"], optional["diagnosis"]]
-            elif level == "l3":
-                tools = [
-                    *base,
-                    optional["semantic"],
-                    optional["query_semantics"],
-                    optional["ranker"],
-                    optional["join"],
-                    optional["diagnosis"],
-                ]
             else:
                 tools = [
                     *base,
@@ -424,6 +548,13 @@ class ClaudeSQLAgent:
             "using blocking_issues and suggested_fix. "
             "If infer_query_plan_hints is available, use it as the compact source of output, predicate, "
             "and datasource-set evidence. "
+            "If prepare_query_context is available, call it only when the inline schema is insufficient. "
+            "It returns compact intent, semantic, datasource-ranking, set-coverage, and join evidence in one call. "
+            "For clear schemas, execute SQL directly without calling it. "
+            "The context tool returns evidence, not a final SQL plan; you remain responsible for the SQL. "
+            "For multi-datasource queries, treat datasource_set_evidence.selected_datasource_set as the recommended "
+            "minimal connected set. Prefer join candidates supported by value_overlap or normalized_key_overlap; "
+            "a natural-looking column name alone is weak evidence when its sample values do not join. "
             "You may call validate_sql, execute_sql, and diagnose_sql_result when useful. "
             "In dirty schemas, do not replace k*/col_*/field_* physical columns or key-pattern joins "
             "with natural-looking names unless validate_query_plan reports low or medium risk. "
@@ -441,11 +572,36 @@ class ClaudeSQLAgent:
             "when you need a content summary. Do not attempt to write SQL against image datasources."
         )
 
-    def _prompt(self, question: str, ctx: Optional[CoreToolContext] = None) -> str:
+    def _prompt(
+        self,
+        question: str,
+        ctx: Optional[CoreToolContext] = None,
+        *,
+        repair_context: Optional[Dict[str, Any]] = None,
+    ) -> str:
         parts = [
             f"Question:\n{question}",
             "Return the requested table/data by executing SQL with the available tools.",
         ]
+        if repair_context:
+            parts.append(
+                "Repair context from a rejected fast attempt:\n"
+                + json.dumps(
+                    repair_context,
+                    ensure_ascii=False,
+                    default=str,
+                    separators=(",", ":"),
+                )
+            )
+            parts.append(
+                "This is a targeted repair. You are the repair critic, not the original query "
+                "generator. Identify the failed "
+                "assumption in the rejected attempt (physical column binding, datasource choice, "
+                "join path, predicate grounding, aggregation grain, or output contract). Change "
+                "that assumption explicitly instead of repeating broad schema discovery. Validate "
+                "the revised plan once, then execute the repaired SQL. Do not repeat the rejected "
+                "SQL unless the only issue is an output alias."
+            )
         if self.config.inline_schema and ctx is not None:
             parts.append(f"Compact schema JSON:\n{ctx.inline_schema_text()}")
         return "\n\n".join(parts)

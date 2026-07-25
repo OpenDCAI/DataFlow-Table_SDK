@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from typing import Any, Dict, Optional, Sequence
 
+from .agents.hybrid_sql_agent import HybridSQLAgent
 from .agents.sql_agent import ClaudeSQLAgent
 from .config import ExtractionConfig
 from tableflow.core.config import get_model
@@ -23,15 +25,99 @@ class ExtractionEntry:
         base_savedir: str = "./HDRBench-Exp-Results/extraction_sdk",
         settings_path: Optional[str] = "_claude_settings.local.json",
         max_turns: int = 7,
+        tool_policy: Optional[str] = None,
+        pipeline_mode: Optional[str] = None,
+        fast_model_name: Optional[str] = None,
+        fast_api_base: Optional[str] = None,
+        fast_api_key: Optional[str] = None,
+        repair_mode: Optional[str] = None,
+        repair_high_risk_gate: Optional[bool] = None,
+        repair_max_evidence_calls: Optional[int] = None,
+        repair_max_submissions: Optional[int] = None,
+        repair_compact_context: Optional[bool] = None,
     ) -> None:
         setup_logging()
         if not model_name:
             model_name = get_model()
+        resolved_pipeline_mode = (
+            pipeline_mode
+            or os.environ.get("EXTRACTION_PIPELINE_MODE")
+            or "hybrid"
+        ).strip().lower()
+        resolved_fast_model = (
+            fast_model_name
+            or os.environ.get("EXTRACTION_FAST_MODEL")
+            or os.environ.get("EVAL_MODEL")
+            or os.environ.get("TABLEFLOW_PROXY_OPENAI_MODEL")
+            or "gpt-4.1"
+        )
+        resolved_fast_api_base = (
+            fast_api_base
+            or os.environ.get("EXTRACTION_FAST_API_BASE")
+            or os.environ.get("OPENAI_API_BASE")
+            or os.environ.get("EVAL_API_BASE")
+        )
+        resolved_fast_api_key = (
+            fast_api_key
+            or os.environ.get("EXTRACTION_FAST_API_KEY")
+            or os.environ.get("OPENAI_API_KEY")
+            or os.environ.get("EVAL_API_KEY")
+        )
+        resolved_repair_mode = (
+            repair_mode
+            or os.environ.get("EXTRACTION_REPAIR_MODE")
+            or "evidence_v2"
+        ).strip().lower()
+
+        def env_bool(name: str, default: bool) -> bool:
+            value = os.environ.get(name)
+            if value is None:
+                return default
+            return value.strip().lower() in {"1", "true", "yes", "on"}
+
         self.config = ExtractionConfig(
             model_name=model_name,
             base_savedir=base_savedir,
             settings_path=settings_path,
             max_turns=max_turns,
+            tool_policy=tool_policy or os.environ.get(
+                "EXTRACTION_SDK_TOOL_POLICY", "baseline"
+            ),
+            pipeline_mode=resolved_pipeline_mode,
+            fast_model_name=resolved_fast_model,
+            fast_api_base=resolved_fast_api_base,
+            fast_api_key=resolved_fast_api_key,
+            repair_mode=resolved_repair_mode,
+            repair_high_risk_gate=(
+                repair_high_risk_gate
+                if repair_high_risk_gate is not None
+                else env_bool("EXTRACTION_REPAIR_HIGH_RISK_GATE", False)
+            ),
+            repair_max_evidence_calls=(
+                repair_max_evidence_calls
+                if repair_max_evidence_calls is not None
+                else int(
+                    os.environ.get(
+                        "EXTRACTION_REPAIR_MAX_EVIDENCE_CALLS",
+                        "1",
+                    )
+                )
+            ),
+            repair_max_submissions=(
+                repair_max_submissions
+                if repair_max_submissions is not None
+                else int(
+                    os.environ.get(
+                        "EXTRACTION_REPAIR_MAX_SUBMISSIONS",
+                        "2",
+                    )
+                )
+            ),
+            repair_compact_context=(
+                repair_compact_context
+                if repair_compact_context is not None
+                else env_bool("EXTRACTION_REPAIR_COMPACT_CONTEXT", True)
+            ),
         )
 
     def extract(
@@ -48,7 +134,7 @@ class ExtractionEntry:
             [s.get("type", "?") for s in datasource_specs],
             (question or "")[:120],
         )
-        agent = ClaudeSQLAgent(self.config)
+        agent = self._build_agent()
         try:
             result = asyncio.run(
                 agent.run(
@@ -74,10 +160,34 @@ class ExtractionEntry:
 
         qrd = result.get("query_result_data") or {}
         logger.info(
-            "extraction done: success=%s, rows=%s, sql=%r%s",
+            "extraction done: success=%s, rows=%s, policy=%s, sql=%r%s",
             result.get("success"),
             qrd.get("row_count"),
+            result.get("resolved_tool_policy") or self.config.tool_policy,
             (result.get("last_sql") or "")[:160],
             "" if result.get("success") else f", error={(result.get('error') or '')[:160]!r}",
         )
         return result
+
+    def _build_agent(self) -> Any:
+        mode = str(self.config.pipeline_mode or "hybrid").strip().lower()
+        if mode == "claude":
+            return ClaudeSQLAgent(self.config)
+        if mode != "hybrid":
+            raise ValueError(
+                "Unsupported extraction pipeline mode "
+                f"{self.config.pipeline_mode!r}; expected 'hybrid' or 'claude'."
+            )
+        if not self.config.fast_api_base or not self.config.fast_api_key:
+            raise RuntimeError(
+                "Hybrid extraction requires an OpenAI-compatible fast path. "
+                "Set EXTRACTION_FAST_API_BASE and EXTRACTION_FAST_API_KEY "
+                "(or OPENAI/EVAL equivalents)."
+            )
+        return HybridSQLAgent(
+            self.config,
+            api_base=self.config.fast_api_base,
+            api_key=self.config.fast_api_key,
+            fast_model_name=self.config.fast_model_name,
+            repair_tool_policy="repair_specialist",
+        )

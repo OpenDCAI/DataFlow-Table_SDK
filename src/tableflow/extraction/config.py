@@ -15,6 +15,12 @@ DEFAULT_MODEL = get_model()
 DEFAULT_BASE_SAVEDIR = "./tableflow_runs/extraction"
 DEFAULT_MAX_TURNS = int(os.environ.get("EXTRACTION_SDK_MAX_TURNS", "7"))
 DEFAULT_PERMISSION_MODE = os.environ.get("EXTRACTION_SDK_PERMISSION_MODE", "dontAsk")
+DEFAULT_TOOL_POLICY = os.environ.get("EXTRACTION_SDK_TOOL_POLICY", "baseline")
+DEFAULT_PIPELINE_MODE = os.environ.get("EXTRACTION_PIPELINE_MODE", "hybrid")
+DEFAULT_REPAIR_MODE = os.environ.get(
+    "EXTRACTION_REPAIR_MODE",
+    "evidence_v2",
+)
 DEFAULT_SETTINGS_PATH = os.environ.get(
     "EXTRACTION_SDK_SETTINGS", "_claude_settings.local.json"
 )
@@ -25,6 +31,7 @@ ALLOWED_TOOLS_DEFAULT: List[str] = [
     "mcp__table_sql__infer_column_semantics",
     "mcp__table_sql__infer_query_semantics",
     "mcp__table_sql__infer_query_plan_hints",
+    "mcp__table_sql__prepare_query_context",
     "mcp__table_sql__rank_datasources",
     "mcp__table_sql__plan_datasource_set",
     "mcp__table_sql__suggest_join_hints",
@@ -57,13 +64,24 @@ class ExtractionConfig:
     preview_rows: int = 3
     sample_values: int = 2
     structured_output: bool = False
-    tool_policy: str = "baseline"
+    tool_policy: str = DEFAULT_TOOL_POLICY
     semantic_judge_mode: str = "off"
     semantic_judge_api_base: Optional[str] = None
     semantic_judge_api_key: Optional[str] = None
     semantic_judge_model: str = DEFAULT_MODEL
     vision_model: str = VISION_MODEL
     enable_image_tools: bool = True
+    pipeline_mode: str = DEFAULT_PIPELINE_MODE
+    fast_model_name: Optional[str] = None
+    fast_api_base: Optional[str] = None
+    fast_api_key: Optional[str] = None
+    fast_context_mode: str = "adaptive"
+    repair_mode: str = DEFAULT_REPAIR_MODE
+    repair_high_risk_gate: bool = False
+    repair_max_evidence_calls: int = 1
+    repair_max_submissions: int = 2
+    repair_compact_context: bool = True
+    repair_auto_submit_candidates: bool = True
 
     def savedir_for_case(self, run_name: str, level: str, case_id: str) -> Path:
         return Path(self.base_savedir) / run_name / level / case_id

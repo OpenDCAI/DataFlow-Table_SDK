@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import itertools
 import re
 import time
 from dataclasses import dataclass, field
@@ -76,6 +77,7 @@ def _summarize_tool_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         "warnings",
         "repair_reason",
         "fairness_note",
+        "requested_aspects",
     ):
         if key in payload:
             value = payload[key]
@@ -148,7 +150,10 @@ def _summarize_tool_args(args: Dict[str, Any]) -> Dict[str, Any]:
         if isinstance(value, (str, int, float, bool)) or value is None:
             summary[key] = value
         elif isinstance(value, list):
-            summary[key] = {"type": "list", "len": len(value)}
+            if key == "aspects" and all(isinstance(item, str) for item in value):
+                summary[key] = value[:12]
+            else:
+                summary[key] = {"type": "list", "len": len(value)}
         elif isinstance(value, dict):
             summary[key] = {"type": "dict", "keys": list(value.keys())[:10]}
         else:
@@ -360,6 +365,39 @@ def _sql_aliases(sql: str) -> set[str]:
         if re.fullmatch(r"[A-Za-z_][\w]*", tail) and "." not in tail and "(" not in tail:
             aliases.add(tail.lower())
     return aliases
+
+
+def _required_alias_renames(columns: Sequence[str], required_columns: Sequence[str]) -> Dict[str, str]:
+    if len(columns) != len(required_columns):
+        return {}
+    required_by_lower = {str(column).strip().lower(): str(column) for column in required_columns}
+    present = {str(column).strip().lower() for column in columns}
+    missing = {
+        lower: canonical
+        for lower, canonical in required_by_lower.items()
+        if lower not in present
+    }
+    renames: Dict[str, str] = {}
+    used_required: set[str] = set()
+    for column in columns:
+        column_text = str(column)
+        column_lower = column_text.strip().lower()
+        if column_lower in required_by_lower:
+            continue
+        candidates = [
+            (lower, canonical)
+            for lower, canonical in missing.items()
+            if lower not in used_required
+            and (
+                _meaning_tokens(column_text) & _meaning_tokens(canonical)
+                or _norm(canonical) in _norm(column_text)
+            )
+        ]
+        if len(candidates) == 1:
+            lower, canonical = candidates[0]
+            renames[column_text] = canonical
+            used_required.add(lower)
+    return renames
 
 
 def _select_alias_columns(sql: str) -> Dict[str, str]:
@@ -696,7 +734,10 @@ def _column_semantic_candidates(
                         score += 0.15
                         evidence.append("numeric_dtype")
                     if req_tokens & {"location", "address", "place", "site", "airport", "city", "country", "nation"}:
-                        location_like = any("," in sample or sample.istitle() for sample in samples[:3])
+                        location_like = any(
+                            re.search(r"[A-Za-z][^,]{0,40},\s*[A-Za-z]", sample)
+                            for sample in samples[:3]
+                        )
                         if location_like:
                             score += 0.12
                             evidence.append("location_like_samples")
@@ -711,6 +752,19 @@ def _column_semantic_candidates(
                         if any(re.search(r"[A-Za-z].*\d|\d.*[A-Za-z]", sample) for sample in samples[:5]):
                             score += 0.12
                             evidence.append("model_like_samples")
+                            if _dirty_name_score(str(column)) >= 2:
+                                score += 0.65
+                                evidence.append("dirty_model_like_samples")
+                    if _is_key_like(str(column)) and not (req_tokens & {"id", "identifier", "key", "code"}):
+                        score -= 0.45
+                        evidence.append("identifier_column_for_non_identifier_output")
+                    if (
+                        dtype_kind == "numeric"
+                        and req_tokens & {"aircraft", "plane", "airplane", "model", "fleet"}
+                        and "name" in query_tokens
+                    ):
+                        score -= 0.55
+                        evidence.append("numeric_candidate_for_named_entity")
                     if score > best_req_score:
                         best_required = req
                         best_req_score = score
@@ -720,6 +774,10 @@ def _column_semantic_candidates(
                     best_req_score += min(0.2, 0.04 * len(question_overlap))
                     best_req_evidence.append("question_overlap=" + ",".join(sorted(question_overlap)[:6]))
                 if any("generic_location_penalized_narrow_geo_column" in item for item in best_req_evidence):
+                    best_req_score = min(best_req_score, 0.55)
+                if any("identifier_column_for_non_identifier_output" in item for item in best_req_evidence):
+                    best_req_score = min(best_req_score, 0.55)
+                if any("numeric_candidate_for_named_entity" in item for item in best_req_evidence):
                     best_req_score = min(best_req_score, 0.55)
                 confidence = round(max(0.0, min(1.0, best_req_score)), 3)
                 if confidence >= 0.75:
@@ -824,6 +882,20 @@ def _sample_set(series: pd.Series, limit: int) -> set[str]:
     }
 
 
+def _key_sample_set(series: pd.Series, limit: int) -> set[str]:
+    """Return comparable signatures for key-like values without assuming a prefix."""
+    signatures: set[str] = set()
+    for value in series.dropna().astype(str).head(max(1, limit)).tolist():
+        compact = re.sub(r"[^a-z0-9]+", "", str(value).strip().lower())
+        if not compact:
+            continue
+        trailing_digits = re.search(r"(\d+)$", compact)
+        if trailing_digits:
+            digits = trailing_digits.group(1)
+            signatures.add(f"numeric:{int(digits)}")
+    return signatures
+
+
 def _cross_datasource_join_candidates(
     loaded_frames: Dict[int, tuple[str, pd.DataFrame]],
     *,
@@ -835,19 +907,32 @@ def _cross_datasource_join_candidates(
     for pos, (left_idx, (left_name, left_df)) in enumerate(items):
         for right_idx, (right_name, right_df) in items[pos + 1 :]:
             for left_col in left_df.columns:
-                left_tokens = _meaning_tokens(str(left_col))
+                left_tokens = _tokens(str(left_col).replace("_", " ")) - {"id", "key", "code"}
                 left_values = _sample_set(left_df[left_col], sample_limit)
+                left_key_values = (
+                    _key_sample_set(left_df[left_col], sample_limit) if _is_key_like(str(left_col)) else set()
+                )
                 if not left_values:
                     continue
                 for right_col in right_df.columns:
-                    right_tokens = _meaning_tokens(str(right_col))
+                    right_tokens = _tokens(str(right_col).replace("_", " ")) - {"id", "key", "code"}
                     right_values = _sample_set(right_df[right_col], sample_limit)
                     if not right_values:
                         continue
                     name_overlap = left_tokens & right_tokens
                     value_overlap = left_values & right_values
+                    normalized_key_overlap: set[str] = set()
+                    if left_key_values and _is_key_like(str(right_col)):
+                        normalized_key_overlap = left_key_values & _key_sample_set(
+                            right_df[right_col], sample_limit
+                        )
                     exact_name = str(left_col).lower() == str(right_col).lower()
-                    if not exact_name and not name_overlap and len(value_overlap) < 2:
+                    if (
+                        not exact_name
+                        and not name_overlap
+                        and len(value_overlap) < 2
+                        and not normalized_key_overlap
+                    ):
                         continue
                     evidence: List[str] = []
                     if exact_name:
@@ -856,13 +941,26 @@ def _cross_datasource_join_candidates(
                         evidence.append("column_token_overlap=" + ",".join(sorted(name_overlap)[:5]))
                     if value_overlap:
                         evidence.append(f"value_overlap={len(value_overlap)}")
-                    confidence = 0.35
+                    if normalized_key_overlap:
+                        evidence.append(f"normalized_key_overlap={len(normalized_key_overlap)}")
+                    confidence = 0.15
                     if exact_name:
-                        confidence += 0.25
+                        confidence += 0.3
                     if name_overlap:
-                        confidence += min(0.2, 0.05 * len(name_overlap))
+                        confidence += min(0.15, 0.05 * len(name_overlap))
                     if value_overlap:
-                        confidence += min(0.3, len(value_overlap) / max(5, min(len(left_values), len(right_values))))
+                        confidence += min(
+                            0.4,
+                            len(value_overlap) / max(3, min(len(left_values), len(right_values))),
+                        )
+                    if normalized_key_overlap and not value_overlap:
+                        confidence += min(
+                            0.5,
+                            len(normalized_key_overlap)
+                            / max(2, min(len(left_key_values), len(right_values))),
+                        )
+                    if not value_overlap and not normalized_key_overlap:
+                        confidence = min(confidence, 0.45)
                     row = {
                         "left_index": left_idx,
                         "left": left_name,
@@ -873,6 +971,12 @@ def _cross_datasource_join_candidates(
                         "confidence": round(min(1.0, confidence), 3),
                         "evidence": evidence,
                     }
+                    if normalized_key_overlap and not value_overlap:
+                        row["requires_normalization"] = True
+                        row["normalization_hint"] = (
+                            "Raw values do not overlap. Join comparable trailing numeric key components "
+                            "after removing prefixes and leading zeros; do not use raw equality."
+                        )
                     by_index[left_idx].append(row)
                     by_index[right_idx].append(row)
     for idx, candidates in by_index.items():
@@ -889,6 +993,17 @@ def rank_datasources(
     sample_values: int,
 ) -> List[Dict[str, Any]]:
     query_tokens = _tokens(question + " " + " ".join(map(str, required_columns)))
+    semantic_candidates = infer_column_semantics(
+        datasource_specs,
+        question=question,
+        required_columns=required_columns,
+        sample_values=sample_values,
+    )
+    semantic_by_source: Dict[str, List[Dict[str, Any]]] = {}
+    for candidate in semantic_candidates:
+        if float(candidate.get("confidence") or 0) < 0.7:
+            continue
+        semantic_by_source.setdefault(str(candidate.get("source") or ""), []).append(candidate)
     predicate_requirements = [
         req for req in _extract_predicate_requirements(question) if req.get("kind") in {"comparison", "keyword"}
     ]
@@ -944,15 +1059,39 @@ def rank_datasources(
                 score += predicate_hits * 4.0
                 reasons.append(f"predicate_hits={predicate_hits}")
             if required_columns:
-                lower_cols = {_norm(str(c)) for c in df.columns}
-                req_hits = 0
+                required_hits: List[str] = []
                 for col in required_columns:
                     req_norm = _norm(str(col))
-                    if req_norm in lower_cols or any(req_norm and req_norm in c for c in lower_cols):
-                        req_hits += 1
-                if req_hits:
-                    score += req_hits * 5.0
-                    reasons.append(f"required_hits={req_hits}")
+                    req_tokens = _meaning_tokens(str(col))
+                    for physical_column in df.columns:
+                        physical_norm = _norm(str(physical_column))
+                        if not (req_norm == physical_norm or (req_norm and req_norm in physical_norm)):
+                            continue
+                        samples = df[physical_column].dropna().astype(str).head(sample_values).tolist()
+                        if (
+                            "name" in _tokens(question)
+                            and req_tokens & {"aircraft", "plane", "airplane", "model", "fleet"}
+                            and _dtype_kind(str(df[physical_column].dtype), samples) == "numeric"
+                        ):
+                            continue
+                        required_hits.append(str(col))
+                        break
+                semantic_hits = {
+                    str(candidate.get("matched_required_column") or "")
+                    for candidate in semantic_by_source.get(name, [])
+                    if candidate.get("matched_required_column")
+                }
+                semantic_hits &= {str(col) for col in required_columns}
+                all_required_hits = sorted(set(required_hits) | semantic_hits)
+                if required_hits:
+                    score += len(required_hits) * 5.0
+                    reasons.append(f"required_hits={len(required_hits)}")
+                semantic_only_hits = semantic_hits - set(required_hits)
+                if semantic_only_hits:
+                    score += len(semantic_only_hits) * 4.0
+                    reasons.append(f"semantic_required_hits={len(semantic_only_hits)}")
+            else:
+                all_required_hits = []
             row_count = int(len(df))
             if row_count == 0:
                 risks.append("empty_table")
@@ -980,6 +1119,7 @@ def rank_datasources(
                 "selected_reason": reasons[:8],
                 "excluded_reason": risks[:6],
                 "join_candidates": join_candidates,
+                "covered_required_columns": all_required_hits,
                 "risk": "high" if risks else ("medium" if score <= 0 else "low"),
                 "reasons": reasons,
             }
@@ -1025,34 +1165,137 @@ def datasource_set_plan(
         required_columns=required_columns,
         sample_values=sample_values,
     )
-    selected = ranked[: max(1, top_k)]
-    covered_requirements: List[str] = []
-    missing_requirements: List[str] = []
-    required_tokens = [_meaning_tokens(str(col)) for col in required_columns or []]
-    selected_text = " ".join(
-        [
-            str(item.get("name") or "")
-            + " "
-            + " ".join(str(reason) for reason in item.get("selected_reason") or [])
-            for item in selected
-        ]
-    )
-    selected_tokens = _meaning_tokens(selected_text)
-    for req, tokens in zip(required_columns or [], required_tokens):
-        if tokens & selected_tokens:
-            covered_requirements.append(str(req))
-        else:
-            missing_requirements.append(str(req))
-    join_candidates = [cand for item in selected for cand in (item.get("join_candidates") or [])]
-    predicate_covered = any(
-        "predicate_hits=" in str(reason)
-        for item in selected
-        for reason in (item.get("selected_reason") or [])
-    )
+    pool = ranked[: min(8, len(ranked))]
+    requested = {str(col) for col in required_columns or []}
+
+    def evaluate_set(items: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+        indices = {int(item.get("index") or 0) for item in items}
+        covered = {
+            str(column)
+            for item in items
+            for column in (item.get("covered_required_columns") or [])
+        } & requested
+        join_candidates: List[Dict[str, Any]] = []
+        seen_joins: set[tuple[int, str, int, str]] = set()
+        for item in items:
+            for candidate in item.get("join_candidates") or []:
+                left_idx = int(candidate.get("left_index") or 0)
+                right_idx = int(candidate.get("right_index") or 0)
+                if left_idx not in indices or right_idx not in indices:
+                    continue
+                key = (
+                    left_idx,
+                    str(candidate.get("left_column") or ""),
+                    right_idx,
+                    str(candidate.get("right_column") or ""),
+                )
+                if key not in seen_joins:
+                    join_candidates.append(candidate)
+                    seen_joins.add(key)
+
+        strong_joins = [row for row in join_candidates if float(row.get("confidence") or 0) >= 0.65]
+        connected = len(items) <= 1
+        if len(items) > 1 and strong_joins:
+            graph = {idx: set() for idx in indices}
+            for row in strong_joins:
+                left_idx = int(row.get("left_index") or 0)
+                right_idx = int(row.get("right_index") or 0)
+                graph[left_idx].add(right_idx)
+                graph[right_idx].add(left_idx)
+            seen = set()
+            pending = [next(iter(indices))]
+            while pending:
+                current = pending.pop()
+                if current in seen:
+                    continue
+                seen.add(current)
+                pending.extend(graph[current] - seen)
+            connected = seen == indices
+
+        missing = sorted(requested - covered)
+        minimum_cover_size = len(items)
+        if requested and not missing:
+            for size in range(1, len(items) + 1):
+                if any(
+                    requested
+                    <= {
+                        str(column)
+                        for item in subset
+                        for column in (item.get("covered_required_columns") or [])
+                    }
+                    for subset in itertools.combinations(items, size)
+                ):
+                    minimum_cover_size = size
+                    break
+        redundant_sources = max(0, len(items) - minimum_cover_size)
+        bridge_sources: set[int] = set()
+        for item in items:
+            item_index = int(item.get("index") or 0)
+            if item.get("covered_required_columns"):
+                continue
+            connected_peers = {
+                int(row.get("right_index") or 0)
+                if int(row.get("left_index") or 0) == item_index
+                else int(row.get("left_index") or 0)
+                for row in strong_joins
+                if item_index
+                in {int(row.get("left_index") or 0), int(row.get("right_index") or 0)}
+            }
+            if len(connected_peers) >= 2:
+                bridge_sources.add(item_index)
+        penalized_redundant_sources = max(0, redundant_sources - len(bridge_sources))
+        predicate_covered = any(
+            "predicate_hits=" in str(reason)
+            for item in items
+            for reason in (item.get("selected_reason") or [])
+        )
+        mean_relevance = sum(min(12.0, float(item.get("score") or 0)) for item in items) / len(items)
+        strongest_join = max((float(row.get("confidence") or 0) for row in strong_joins), default=0.0)
+        set_score = (
+            len(covered) * 20.0
+            - len(missing) * 15.0
+            + mean_relevance
+            + strongest_join * 15.0
+            + (5.0 if connected and len(items) > 1 else 0.0)
+            + (4.0 if predicate_covered else 0.0)
+            - max(0, len(items) - 1) * 2.0
+            - penalized_redundant_sources * 8.0
+            + len(bridge_sources) * 8.0
+        )
+        if len(items) > 1 and not connected:
+            set_score -= 25.0
+        return {
+            "items": list(items),
+            "score": round(set_score, 3),
+            "covered": sorted(covered),
+            "missing": missing,
+            "predicate_covered": predicate_covered,
+            "join_candidates": sorted(
+                join_candidates,
+                key=lambda row: float(row.get("confidence") or 0),
+                reverse=True,
+            ),
+            "connected": connected,
+            "redundant_sources": redundant_sources,
+            "bridge_sources": sorted(bridge_sources),
+        }
+
+    candidates = [
+        evaluate_set(combo)
+        for size in range(1, min(max(1, top_k), len(pool)) + 1)
+        for combo in itertools.combinations(pool, size)
+    ]
+    candidates.sort(key=lambda item: float(item.get("score") or 0), reverse=True)
+    best = candidates[0] if candidates else evaluate_set(ranked[:1])
+    selected = best["items"]
+    covered_requirements = best["covered"]
+    missing_requirements = best["missing"]
+    join_candidates = best["join_candidates"]
+    predicate_covered = bool(best["predicate_covered"])
     risk = "low"
     if missing_requirements:
         risk = "medium"
-    if len(selected) > 1 and not join_candidates:
+    if len(selected) > 1 and not best["connected"]:
         risk = "high"
     return {
         "selected_datasource_set": [
@@ -1070,7 +1313,73 @@ def datasource_set_plan(
         "predicate_covered": predicate_covered,
         "join_candidates": join_candidates[:8],
         "join_path_risk": risk,
+        "set_score": best["score"],
+        "candidate_sets": [
+            {
+                "names": [str(item.get("name") or "") for item in candidate["items"]],
+                "score": candidate["score"],
+                "covered_requirements": candidate["covered"],
+                "missing_requirements": candidate["missing"],
+                "join_path_connected": candidate["connected"],
+                "redundant_sources": candidate["redundant_sources"],
+                "bridge_sources": [
+                    str(item.get("name") or "")
+                    for item in candidate["items"]
+                    if int(item.get("index") or 0) in candidate["bridge_sources"]
+                ],
+            }
+            for candidate in candidates[:5]
+        ],
         "fairness_note": "Datasource set planning uses only question/schema/sample evidence.",
+    }
+
+
+def _recommended_plan_evidence(
+    *,
+    column_candidates: Sequence[Dict[str, Any]],
+    datasource_plan: Dict[str, Any],
+) -> Dict[str, Any]:
+    selected_sources = {
+        str(item.get("name") or "")
+        for item in (datasource_plan.get("selected_datasource_set") or [])
+    }
+    output_candidates = [
+        candidate
+        for candidate in column_candidates
+        if str(candidate.get("source") or "") in selected_sources
+        and float(candidate.get("confidence") or 0) >= 0.7
+    ]
+    output_mappings: List[Dict[str, Any]] = []
+    for required in datasource_plan.get("covered_requirements") or []:
+        matching = [
+            candidate
+            for candidate in output_candidates
+            if str(candidate.get("matched_required_column") or "") == str(required)
+        ]
+        if matching:
+            best = max(matching, key=lambda item: float(item.get("confidence") or 0))
+            output_mappings.append(
+                {
+                    "source": best.get("source"),
+                    "table": best.get("table"),
+                    "physical_column": best.get("physical_column"),
+                    "required_output_alias": str(required),
+                    "confidence": best.get("confidence"),
+                }
+            )
+    return {
+        "selected_datasources": sorted(selected_sources),
+        "required_output_aliases": list(datasource_plan.get("covered_requirements") or []),
+        "output_mappings": output_mappings,
+        "output_column_candidates": output_candidates[:12],
+        "join_candidates": list(datasource_plan.get("join_candidates") or [])[:8],
+        "covered_requirements": list(datasource_plan.get("covered_requirements") or []),
+        "missing_requirements": list(datasource_plan.get("missing_requirements") or []),
+        "join_path_risk": str(datasource_plan.get("join_path_risk") or "medium"),
+        "instruction": (
+            "This is the strongest coherent fair-evidence plan, not SQL. Prefer this minimal connected "
+            "datasource set and its value-backed joins over isolated single-table name relevance."
+        ),
     }
 
 
@@ -1227,6 +1536,8 @@ class CoreToolContext:
     sql_history: List[Dict[str, Any]] = field(default_factory=list, init=False)
     tool_call_history: List[Dict[str, Any]] = field(default_factory=list, init=False)
     semantic_judge_history: List[Dict[str, Any]] = field(default_factory=list, init=False)
+    resolved_tool_policy: str = field(default="", init=False)
+    query_context_cache: Dict[str, Any] = field(default_factory=dict, init=False)
     last_success: Optional[Dict[str, Any]] = field(default=None, init=False)
     # Neutral grid representation of the most recent image-table extraction,
     # kept so the result can be rendered to Excel with real merged cells (CSV
@@ -1430,6 +1741,143 @@ class CoreToolContext:
             ),
         }
 
+    def prepare_query_context(self, aspects: Sequence[str]) -> Dict[str, Any]:
+        supported = {
+            "intent",
+            "semantics",
+            "datasources",
+            "column_semantics",
+            "predicate_semantics",
+            "datasource_ranking",
+            "datasource_set",
+            "join_hints",
+        }
+        requested: List[str] = []
+        for value in aspects:
+            aspect = str(value or "").strip().lower()
+            if aspect in supported and aspect not in requested:
+                requested.append(aspect)
+        if not requested:
+            requested = ["intent", "semantics"]
+
+        evidence: Dict[str, Any] = {}
+        for aspect in requested:
+            if aspect in self.query_context_cache:
+                evidence[aspect] = self.query_context_cache[aspect]
+                continue
+            if aspect == "intent":
+                value = analyze_question(
+                    {
+                        "question": self.question,
+                        "datasource_specs": list(self.datasource_specs),
+                        "schema_context": self.schema_context,
+                    }
+                )
+            elif aspect == "semantics":
+                value = {
+                    "column_candidates": infer_column_semantics(
+                        self.datasource_specs,
+                        question=self.question,
+                        required_columns=self.required_columns,
+                        sample_values=self.sample_values,
+                    )[:16],
+                    "predicate_requirements": _extract_predicate_requirements(self.question)[:12],
+                    "predicate_candidates": _predicate_candidates(
+                        self.datasource_specs,
+                        question=self.question,
+                        sample_values=self.sample_values,
+                    )[:16],
+                }
+            elif aspect == "datasources":
+                datasource_plan = datasource_set_plan(
+                    self.datasource_specs,
+                    question=self.question,
+                    required_columns=self.required_columns,
+                    sample_values=self.sample_values,
+                    top_k=3,
+                )
+                value = {
+                    "datasource_set_evidence": datasource_plan,
+                    "join_hints": list(self.schema_context.get("join_hints", []) or [])[:16],
+                    "ranked_datasources": rank_datasources(
+                        self.datasource_specs,
+                        question=self.question,
+                        required_columns=self.required_columns,
+                        sample_values=self.sample_values,
+                    )[:8],
+                    "ranking_note": (
+                        "Single-source ranking is secondary evidence. For multi-source SQL, use the "
+                        "connected datasource_set_evidence instead of blindly taking the top ranked tables."
+                    ),
+                }
+            elif aspect == "column_semantics":
+                value = {
+                    "candidates": infer_column_semantics(
+                        self.datasource_specs,
+                        question=self.question,
+                        required_columns=self.required_columns,
+                        sample_values=self.sample_values,
+                    )[:16]
+                }
+            elif aspect == "predicate_semantics":
+                value = {
+                    "requirements": _extract_predicate_requirements(self.question)[:12],
+                    "candidates": _predicate_candidates(
+                        self.datasource_specs,
+                        question=self.question,
+                        sample_values=self.sample_values,
+                    )[:16],
+                }
+            elif aspect == "datasource_ranking":
+                value = {
+                    "ranked_datasources": rank_datasources(
+                        self.datasource_specs,
+                        question=self.question,
+                        required_columns=self.required_columns,
+                        sample_values=self.sample_values,
+                    )[:8]
+                }
+            elif aspect == "datasource_set":
+                value = datasource_set_plan(
+                    self.datasource_specs,
+                    question=self.question,
+                    required_columns=self.required_columns,
+                    sample_values=self.sample_values,
+                    top_k=3,
+                )
+            else:
+                value = {"join_hints": list(self.schema_context.get("join_hints", []) or [])[:16]}
+            self.query_context_cache[aspect] = value
+            evidence[aspect] = value
+
+        semantics = evidence.get("semantics") if isinstance(evidence.get("semantics"), dict) else {}
+        datasources = evidence.get("datasources") if isinstance(evidence.get("datasources"), dict) else {}
+        datasource_plan = (
+            datasources.get("datasource_set_evidence")
+            if isinstance(datasources.get("datasource_set_evidence"), dict)
+            else {}
+        )
+        recommended_plan = _recommended_plan_evidence(
+            column_candidates=list(semantics.get("column_candidates") or []),
+            datasource_plan=datasource_plan,
+        )
+        return {
+            "recommended_plan_evidence": recommended_plan,
+            "requested_aspects": requested,
+            "evidence": evidence,
+            "available_aspects": sorted(supported),
+            "usage_instruction": (
+                "Treat this as evidence, not a final query plan. Select physical columns, "
+                "datasources, joins, predicates, and aliases yourself, then call execute_sql. "
+                "For multi-source queries, start from datasource_set_evidence.selected_datasource_set "
+                "and prefer join evidence backed by value_overlap or normalized_key_overlap."
+            ),
+            "fairness_note": (
+                "Evidence uses only the question, required output columns, exposed physical schema, "
+                "dtypes, row counts, sample values, and deterministic name/value overlap."
+            ),
+        }
+
     def datasource_set_plan_payload(self) -> Dict[str, Any]:
         return datasource_set_plan(
             self.datasource_specs,
@@ -1560,14 +2008,50 @@ class CoreToolContext:
             )
 
         rows = payload.get("data") or []
+        columns = [str(col) for col in payload.get("columns") or []]
+        contract_policies = {
+            "capability_aggregated",
+            "direct_fast",
+            "repair_specialist",
+        }
+        alias_renames: Dict[str, str] = {}
+        if self.resolved_tool_policy in contract_policies:
+            alias_renames = _required_alias_renames(columns, self.required_columns)
+            if alias_renames:
+                columns = [alias_renames.get(column, column) for column in columns]
+                rows = [
+                    {alias_renames.get(str(key), str(key)): value for key, value in row.items()}
+                    if isinstance(row, dict)
+                    else row
+                    for row in rows
+                ]
+        normalized_columns = {column.strip().lower() for column in columns}
+        missing_required = [
+            str(column)
+            for column in self.required_columns
+            if str(column).strip().lower() not in normalized_columns
+        ]
+        if self.resolved_tool_policy in contract_policies and missing_required:
+            return self._record_failure(
+                sql,
+                "missing_required_columns",
+                f"Final SELECT is missing required aliases: {missing_required}",
+                recoverable=True,
+            )
         result = {
             "success": True,
             "sql": sql,
             "row_count": int(payload.get("row_count") or 0),
-            "columns": [str(col) for col in payload.get("columns") or []],
+            "columns": columns,
             "preview": _preview_rows(rows, self.preview_rows),
             "warnings": validation.get("warnings") or [],
         }
+        if alias_renames:
+            result["warnings"] = [
+                *result["warnings"],
+                "Normalized semantically equivalent output aliases to the required output contract: "
+                + json.dumps(alias_renames, ensure_ascii=False),
+            ]
         self.last_sql = sql
         self.last_error = ""
         self.sql_history.append({**result, "source": "core_execute_sql"})
@@ -1577,6 +2061,23 @@ class CoreToolContext:
             "columns": result["columns"],
             "row_count": result["row_count"],
         }
+        if self.resolved_tool_policy in {
+            "capability_aggregated",
+            "repair_specialist",
+        } and result["row_count"] == 0:
+            result["diagnosis"] = self.diagnose()
+            return _ok(
+                {
+                    **result,
+                    "success": False,
+                    "error_type": "empty_result",
+                    "repair_required": True,
+                    "repair_instruction": (
+                        "Make one evidence-based repair. If the recommended join requires normalization, "
+                        "change the join expression; do not merely add DISTINCT or IS NOT NULL."
+                    ),
+                }
+            )
         return _ok(result)
 
     def diagnose(self) -> Dict[str, Any]:
@@ -1618,6 +2119,39 @@ class CoreToolContext:
                 ]
                 hints.append("Predicate-aware candidates to verify: " + "; ".join(top_predicates))
             repair_reason = repair_reason or "empty_result"
+            datasource_plan = datasource_set_plan(
+                self.datasource_specs,
+                question=self.question,
+                required_columns=self.required_columns,
+                sample_values=self.sample_values,
+                top_k=3,
+            )
+            recommended_plan = _recommended_plan_evidence(
+                column_candidates=infer_column_semantics(
+                    self.datasource_specs,
+                    question=self.question,
+                    required_columns=self.required_columns,
+                    sample_values=self.sample_values,
+                ),
+                datasource_plan=datasource_plan,
+            )
+            recommended_pairs = {
+                (
+                    str(candidate.get("left_column") or "").lower(),
+                    str(candidate.get("right_column") or "").lower(),
+                )
+                for candidate in recommended_plan.get("join_candidates") or []
+            }
+            actual_pairs = {(left.lower(), right.lower()) for left, right in _sql_join_pairs(sql)}
+            if actual_pairs and recommended_pairs and not (
+                actual_pairs & recommended_pairs
+                or {(right, left) for left, right in actual_pairs} & recommended_pairs
+            ):
+                hints.insert(
+                    0,
+                    "The executed JOIN is not supported by the recommended value-backed join evidence; "
+                    "replace the join path rather than adding DISTINCT or another filter.",
+                )
         if " join " in sql_lower and "distinct" not in sql_lower:
             hints.append("Join query may duplicate rows; consider DISTINCT or grouping if the question asks unique entities.")
         if any(word in self.question.lower() for word in ("distinct", "unique")) and "distinct" not in sql_lower:
@@ -1637,12 +2171,21 @@ class CoreToolContext:
             "repair_reason": repair_reason or "verify_result",
             "predicate_candidates": predicate_candidates,
         }
+        if row_count == 0:
+            payload["recommended_plan_evidence"] = recommended_plan
         if self.sql_history:
             self.sql_history[-1]["diagnosis"] = hints
             self.sql_history[-1]["repair_reason"] = payload["repair_reason"]
         return payload
 
-    def _record_failure(self, sql: str, error_type: str, error: str) -> Dict[str, Any]:
+    def _record_failure(
+        self,
+        sql: str,
+        error_type: str,
+        error: str,
+        *,
+        recoverable: bool = False,
+    ) -> Dict[str, Any]:
         self.last_sql = sql or self.last_sql
         self.last_error = error
         item = {
@@ -1652,8 +2195,41 @@ class CoreToolContext:
             "error": error,
             "source": "core_execute_sql",
         }
+        if self.resolved_tool_policy in {
+            "capability_aggregated",
+            "direct_fast",
+            "repair_specialist",
+        }:
+            item["repair_context"] = self._failure_context(error_type)
         self.sql_history.append(item)
-        return _err(item)
+        return _ok(item) if recoverable else _err(item)
+
+    def _failure_context(self, error_type: str) -> Dict[str, Any]:
+        available_schema = [
+            {
+                "table": str(table.get("name") or ""),
+                "columns": [
+                    str(column.get("name") or "")
+                    for column in (table.get("columns") or [])
+                    if isinstance(column, dict)
+                ][:30],
+            }
+            for table in (self.schema_context.get("tables") or [])
+            if isinstance(table, dict)
+        ][:8]
+        guidance = {
+            "missing_column": "Use only a physical column listed in available_schema.",
+            "ambiguous_column": "Qualify the column with its real table name or alias.",
+            "type_mismatch": "Check dtype and sample values before casting or comparing.",
+            "syntax_error": "Repair only the reported SQL syntax issue.",
+            "validation_error": "Use a single read-only SELECT or WITH statement.",
+            "missing_required_columns": "Add exact required output aliases to the final SELECT.",
+        }.get(error_type, "Repair only from the reported error and available schema evidence.")
+        return {
+            "available_schema": available_schema,
+            "required_output_aliases": list(self.required_columns),
+            "suggested_action": guidance,
+        }
 
 
 def build_core_mcp_server(ctx: CoreToolContext, tool_names: Optional[set[str]] = None) -> Any:
@@ -1689,6 +2265,17 @@ def build_core_mcp_server(ctx: CoreToolContext, tool_names: Optional[set[str]] =
         _ = args
         response = _ok(ctx.query_plan_hints_payload())
         return ctx.record_tool_call("infer_query_plan_hints", args, response)
+
+    @tool(
+        "prepare_query_context",
+        "Optionally gather compact deterministic intent, semantic, datasource-ranking, set-coverage, and join "
+        "evidence when the inline schema is insufficient. This tool returns evidence only; it never generates, "
+        "executes, validates, or repairs SQL.",
+        {},
+    )
+    async def prepare_query_context_tool(args: Dict[str, Any]) -> Dict[str, Any]:
+        response = _ok(ctx.prepare_query_context(["intent", "semantics", "datasources"]))
+        return ctx.record_tool_call("prepare_query_context", args, response)
 
     @tool("rank_datasources", "Rank datasources using only fair schema/sample information.", {})
     async def rank_datasources_tool(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -1818,6 +2405,7 @@ def build_core_mcp_server(ctx: CoreToolContext, tool_names: Optional[set[str]] =
         ("infer_column_semantics", infer_column_semantics_tool),
         ("infer_query_semantics", infer_query_semantics_tool),
         ("infer_query_plan_hints", infer_query_plan_hints),
+        ("prepare_query_context", prepare_query_context_tool),
         ("rank_datasources", rank_datasources_tool),
         ("plan_datasource_set", plan_datasource_set),
         ("suggest_join_hints", suggest_join_hints),
@@ -1830,6 +2418,29 @@ def build_core_mcp_server(ctx: CoreToolContext, tool_names: Optional[set[str]] =
         ("image_metadata", image_metadata_tool),
     ]
     selected_tools = [tool_obj for name, tool_obj in all_tools if enabled(name)]
+    for tool_obj in selected_tools:
+        original_handler = tool_obj.handler
+        tool_name = tool_obj.name
+
+        async def timed_handler(
+            args: Dict[str, Any],
+            *,
+            _handler=original_handler,
+            _name=tool_name,
+        ) -> Dict[str, Any]:
+            started_at = time.time()
+            started_perf = time.perf_counter()
+            try:
+                return await _handler(args)
+            finally:
+                duration_ms = round((time.perf_counter() - started_perf) * 1000, 3)
+                for item in reversed(ctx.tool_call_history):
+                    if item.get("tool") == _name and "handler_duration_ms" not in item:
+                        item["handler_started_at"] = round(started_at, 3)
+                        item["handler_duration_ms"] = duration_ms
+                        break
+
+        tool_obj.handler = timed_handler
     return create_sdk_mcp_server(
         name="table_sql",
         version="2.1.0",

@@ -45,7 +45,21 @@ def load_table(
         if suffix in {".jsonl", ".ndjson"}:
             return pd.read_json(resolved, lines=True)
         if suffix == ".parquet":
-            return pd.read_parquet(resolved)
+            try:
+                return pd.read_parquet(resolved)
+            except Exception as pandas_exc:
+                # Some valid Parquet encodings are rejected by the installed
+                # PyArrow version but remain readable by DuckDB.
+                try:
+                    import duckdb
+
+                    with duckdb.connect() as conn:
+                        return conn.execute(
+                            "SELECT * FROM read_parquet(?)",
+                            [str(resolved)],
+                        ).fetchdf()
+                except Exception:
+                    raise pandas_exc
     except Exception as exc:
         logger.warning("load_table failed for %s: %s", path, exc)
         return None

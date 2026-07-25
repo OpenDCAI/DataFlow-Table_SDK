@@ -7,6 +7,7 @@ import asyncio
 import csv
 import io
 import json
+import math
 import os
 import re
 import sys
@@ -15,6 +16,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from tableflow.extraction.agents.hybrid_sql_agent import HybridSQLAgent
 from tableflow.extraction.agents.sql_agent import ClaudeSQLAgent
 from tableflow.extraction.agents.openai_sql_agent import OpenAISQLAgent
 from tableflow.extraction.config import ExtractionConfig
@@ -292,10 +294,17 @@ def _parse_csv(text: str) -> List[Dict[str, str]]:
 
 
 def _rows_to_multiset(rows: List[Dict[str, Any]], columns: List[str]) -> Counter:
+    def normalize_cell(value: Any) -> str:
+        if value is None:
+            return ""
+        if isinstance(value, float) and math.isnan(value):
+            return ""
+        return str(value).strip().lower()
+
     norm = []
     for row in rows:
         keys = columns or list(row.keys())
-        norm.append(tuple(str(row.get(k, "")).strip().lower() for k in keys))
+        norm.append(tuple(normalize_cell(row.get(k, "")) for k in keys))
     return Counter(norm)
 
 
@@ -348,6 +357,13 @@ async def run_one(
     eval_mode: str = "fair",
     semantic_judge_mode: str = "off",
 ) -> Dict[str, Any]:
+    if backend in {"claude", "hybrid"}:
+        try:
+            from tableflow.core.openai_anthropic_proxy import reset_request_trace
+
+            reset_request_trace()
+        except Exception:
+            pass
     specs = build_datasource_specs(
         case,
         l3_top_k=l3_top_k,
@@ -391,16 +407,49 @@ async def run_one(
         }
     elapsed = time.time() - start
     request_trace: List[Dict[str, Any]] = []
+    if backend in {"claude", "hybrid"}:
+        try:
+            from tableflow.core.openai_anthropic_proxy import drain_request_trace
+
+            request_trace = drain_request_trace()
+            for index, trace in enumerate(request_trace, start=1):
+                trace["request_index"] = index
+        except Exception:
+            request_trace = []
+    trace_input_tokens = sum(
+        int(trace.get("input_tokens") or 0) for trace in request_trace
+    )
+    trace_output_tokens = sum(
+        int(trace.get("output_tokens") or 0) for trace in request_trace
+    )
     query_data = result.get("query_result_data") or {}
     comparison = compare_result(
         query_data.get("data") or [],
         case["gold_csv"],
         case.get("deliverable_spec", {}),
     )
+    hybrid_metrics = result.get("hybrid_metrics") or {}
+    if backend == "hybrid":
+        accounting_input_tokens = trace_input_tokens + int(
+            hybrid_metrics.get("fast_input_tokens") or 0
+        )
+        accounting_output_tokens = trace_output_tokens + int(
+            hybrid_metrics.get("fast_output_tokens") or 0
+        )
+        model_request_count = len(request_trace) + 1
+    elif backend == "claude" and request_trace:
+        accounting_input_tokens = trace_input_tokens
+        accounting_output_tokens = trace_output_tokens
+        model_request_count = len(request_trace)
+    else:
+        accounting_input_tokens = int(result.get("llm_input_tokens") or 0)
+        accounting_output_tokens = int(result.get("llm_output_tokens") or 0)
+        model_request_count = 1
     return {
         "backend": backend,
         "evaluation_mode": eval_mode,
         "semantic_judge_mode": semantic_judge_mode,
+        "resolved_tool_policy": result.get("resolved_tool_policy", ""),
         "level": case["level"],
         "case_id": case["case_id"],
         "question": case["question"],
@@ -422,16 +471,108 @@ async def run_one(
         "llm_input_tokens": int(result.get("llm_input_tokens") or 0),
         "llm_output_tokens": int(result.get("llm_output_tokens") or 0),
         "llm_total_tokens": int(result.get("llm_total_tokens") or 0),
+        "accounting_input_tokens": accounting_input_tokens,
+        "accounting_output_tokens": accounting_output_tokens,
+        "accounting_total_tokens": (
+            accounting_input_tokens + accounting_output_tokens
+        ),
+        "sdk_duration_ms": int(result.get("sdk_duration_ms") or 0),
+        "sdk_num_turns": int(result.get("sdk_num_turns") or 0),
+        "model_request_count": model_request_count,
+        "http_error_count": sum(
+            1
+            for trace in request_trace
+            if int(trace.get("status") or 0) != 200
+        ),
         "cost": float(result.get("cost") or 0.0),
+        "hybrid_escalated": (
+            bool(hybrid_metrics.get("escalated")) if backend == "hybrid" else None
+        ),
+        "hybrid_selected_phase": (
+            str(hybrid_metrics.get("selected_phase") or "")
+            if backend == "hybrid"
+            else ""
+        ),
+        "hybrid_escalation_reasons": (
+            list(hybrid_metrics.get("escalation_reasons") or [])
+            if backend == "hybrid"
+            else []
+        ),
+        "hybrid_repair_rejection_reasons": (
+            list(hybrid_metrics.get("repair_rejection_reasons") or [])
+            if backend == "hybrid"
+            else []
+        ),
+        "hybrid_fast_duration_ms": int(
+            hybrid_metrics.get("fast_duration_ms") or 0
+        ),
+        "hybrid_repair_duration_ms": int(
+            hybrid_metrics.get("repair_duration_ms") or 0
+        ),
+        "hybrid_fast_input_tokens": int(
+            hybrid_metrics.get("fast_input_tokens") or 0
+        ),
+        "hybrid_repair_input_tokens": int(
+            hybrid_metrics.get("repair_input_tokens") or 0
+        ),
+        "hybrid_fast_output_tokens": int(
+            hybrid_metrics.get("fast_output_tokens") or 0
+        ),
+        "hybrid_repair_output_tokens": int(
+            hybrid_metrics.get("repair_output_tokens") or 0
+        ),
+        "hybrid_fast_cost": float(hybrid_metrics.get("fast_cost") or 0.0),
+        "hybrid_repair_cost": float(
+            hybrid_metrics.get("repair_cost") or 0.0
+        ),
+        "repair_failure_class": str(
+            result.get("repair_failure_class") or ""
+        ),
+        "repair_evidence_calls": int(
+            result.get("repair_evidence_calls") or 0
+        ),
+        "repair_submission_count": int(
+            result.get("repair_submission_count") or 0
+        ),
+        "repair_proposal_count": int(
+            result.get("repair_proposal_count") or 0
+        ),
+        "repair_static_rejection_count": int(
+            result.get("repair_static_rejection_count") or 0
+        ),
+        "repair_candidate_count": int(
+            result.get("repair_candidate_count") or 0
+        ),
+        "repair_candidate_ids": list(
+            result.get("repair_candidate_ids") or []
+        ),
+        "repair_selected_source": str(
+            result.get("repair_selected_source") or "none"
+        ),
+        "repair_recovery_status": str(
+            result.get("repair_recovery_status") or ""
+        ),
+        "repair_evidence_history": list(
+            result.get("repair_evidence_history") or []
+        ),
         "result_match": comparison["match"],
         "match_detail": "case_timeout" if str(result.get("error", "")).startswith("case_timeout") else comparison["detail"],
         "generated_csv_preview": str((query_data.get("data") or [])[:3])[:500],
     }
 
 
+def _percentile(values: Sequence[float], percentile: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(float(value) for value in values)
+    rank = max(0, math.ceil(percentile * len(ordered)) - 1)
+    return ordered[min(rank, len(ordered) - 1)]
+
+
 def _report(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     total = len(rows)
     by_detail = Counter(str(r.get("match_detail")) for r in rows)
+    task_times = [float(row.get("execution_time") or 0) for row in rows]
     by_level: Dict[str, Dict[str, Any]] = {}
     for level in LEVEL_DIRS:
         subset = [r for r in rows if r.get("level") == level]
@@ -443,26 +584,146 @@ def _report(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
             "exact_match": sum(1 for r in subset if r.get("result_match")),
             "avg_attempts": sum(float(r.get("attempts") or 0) for r in subset) / len(subset),
             "avg_time": sum(float(r.get("execution_time") or 0) for r in subset) / len(subset),
-            "tokens": sum(int(r.get("llm_total_tokens") or 0) for r in subset),
+            "p50_time": _percentile(
+                [float(r.get("execution_time") or 0) for r in subset],
+                0.5,
+            ),
+            "p90_time": _percentile(
+                [float(r.get("execution_time") or 0) for r in subset],
+                0.9,
+            ),
+            "tokens": sum(
+                int(
+                    r.get("accounting_total_tokens")
+                    if r.get("accounting_total_tokens") is not None
+                    else r.get("llm_total_tokens")
+                    or 0
+                )
+                for r in subset
+            ),
             "cost": round(sum(float(r.get("cost") or 0) for r in subset), 8),
             "request_count": sum(len(r.get("llm_request_trace") or []) for r in subset),
+            "model_request_count": sum(
+                int(r.get("model_request_count") or 0) for r in subset
+            ),
+            "sdk_num_turns": sum(
+                int(r.get("sdk_num_turns") or 0) for r in subset
+            ),
+            "http_error_count": sum(
+                int(r.get("http_error_count") or 0) for r in subset
+            ),
         }
     request_count = sum(len(r.get("llm_request_trace") or []) for r in rows)
-    return {
+    report = {
         "tasks": total,
         "success": sum(1 for r in rows if r.get("success")),
         "exact_match": sum(1 for r in rows if r.get("result_match")),
+        "avg_time": sum(task_times) / total if total else 0.0,
+        "p50_time": _percentile(task_times, 0.5),
+        "p90_time": _percentile(task_times, 0.9),
         "match_details": dict(by_detail),
-        "input_tokens": sum(int(r.get("llm_input_tokens") or 0) for r in rows),
-        "output_tokens": sum(int(r.get("llm_output_tokens") or 0) for r in rows),
-        "total_tokens": sum(int(r.get("llm_total_tokens") or 0) for r in rows),
+        "input_tokens": sum(
+            int(
+                r.get("accounting_input_tokens")
+                if r.get("accounting_input_tokens") is not None
+                else r.get("llm_input_tokens")
+                or 0
+            )
+            for r in rows
+        ),
+        "output_tokens": sum(
+            int(
+                r.get("accounting_output_tokens")
+                if r.get("accounting_output_tokens") is not None
+                else r.get("llm_output_tokens")
+                or 0
+            )
+            for r in rows
+        ),
+        "total_tokens": sum(
+            int(
+                r.get("accounting_total_tokens")
+                if r.get("accounting_total_tokens") is not None
+                else r.get("llm_total_tokens")
+                or 0
+            )
+            for r in rows
+        ),
         "cost": round(sum(float(r.get("cost") or 0.0) for r in rows), 8),
         "request_count": request_count,
+        "model_request_count": sum(
+            int(r.get("model_request_count") or 0) for r in rows
+        ),
+        "sdk_num_turns": sum(int(r.get("sdk_num_turns") or 0) for r in rows),
+        "http_error_count": sum(
+            int(r.get("http_error_count") or 0) for r in rows
+        ),
         "by_level": by_level,
         "request_breakdown": _request_breakdown(rows),
         "tool_call_breakdown": _tool_call_breakdown(rows),
         "semantic_judge_breakdown": _semantic_judge_breakdown(rows),
     }
+    hybrid_rows = [row for row in rows if row.get("backend") == "hybrid"]
+    if hybrid_rows:
+        escalated = [row for row in hybrid_rows if row.get("hybrid_escalated")]
+        report["hybrid"] = {
+            "escalated": len(escalated),
+            "escalation_rate": len(escalated) / len(hybrid_rows),
+            "selected_fast": sum(
+                1
+                for row in hybrid_rows
+                if row.get("hybrid_selected_phase") == "fast"
+            ),
+            "selected_repair": sum(
+                1
+                for row in hybrid_rows
+                if row.get("hybrid_selected_phase") == "repair"
+            ),
+            "selected_none": sum(
+                1
+                for row in hybrid_rows
+                if row.get("hybrid_selected_phase") == "none"
+            ),
+            "avg_fast_time": sum(
+                float(row.get("hybrid_fast_duration_ms") or 0)
+                for row in hybrid_rows
+            )
+            / len(hybrid_rows)
+            / 1000,
+            "avg_repair_time_escalated": (
+                sum(
+                    float(row.get("hybrid_repair_duration_ms") or 0)
+                    for row in escalated
+                )
+                / len(escalated)
+                / 1000
+                if escalated
+                else 0.0
+            ),
+            "fast_input_tokens": sum(
+                int(row.get("hybrid_fast_input_tokens") or 0)
+                for row in hybrid_rows
+            ),
+            "repair_input_tokens": sum(
+                int(row.get("hybrid_repair_input_tokens") or 0)
+                for row in hybrid_rows
+            ),
+            "fast_cost": round(
+                sum(
+                    float(row.get("hybrid_fast_cost") or 0.0)
+                    for row in hybrid_rows
+                ),
+                8,
+            ),
+            "repair_cost": round(
+                sum(
+                    float(row.get("hybrid_repair_cost") or 0.0)
+                    for row in hybrid_rows
+                ),
+                8,
+            ),
+        }
+    return report
 
 
 def _tool_call_breakdown(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -533,10 +794,17 @@ async def _run_agent(agent: Any, case: Dict[str, Any], specs: List[Dict[str, Any
 
 async def main_async(args: argparse.Namespace) -> None:
     settings = _load_settings(args.settings)
-    if args.backend == "claude" and not _has_auth(settings):
+    if args.backend in {"claude", "hybrid"} and not _has_auth(settings):
         raise AuthError(
             "No Claude/Anthropic auth found. Provide ANTHROPIC_AUTH_TOKEN, "
             "ANTHROPIC_API_KEY, TABLEFLOW_CLAUDE_AUTH_TOKEN, or --settings with auth."
+        )
+    if args.backend in {"openai", "hybrid"} and (
+        not args.openai_api_base or not args.openai_api_key
+    ):
+        raise AuthError(
+            "OpenAI-compatible fast path requires --openai-api-base and "
+            "--openai-api-key (or OPENAI/EVAL environment variables)."
         )
     extra_env: Dict[str, str] = {}
     settings_path = args.settings
@@ -566,6 +834,16 @@ async def main_async(args: argparse.Namespace) -> None:
             api_key=args.openai_api_key,
             validate_result_repair=args.validate_result_repair,
         )
+    elif args.backend == "hybrid":
+        agent = HybridSQLAgent(
+            cfg,
+            api_base=args.openai_api_base,
+            api_key=args.openai_api_key,
+            fast_model_name=(
+                args.hybrid_fast_model or args.openai_target_model
+            ),
+            repair_tool_policy=args.hybrid_repair_policy,
+        )
     else:
         agent = ClaudeSQLAgent(cfg)
     await _run_all(args, agent, settings)
@@ -578,6 +856,8 @@ async def _run_all(
 ) -> None:
     bench_root = Path(args.bench_root)
     cases = sorted(p for p in bench_root.iterdir() if p.is_dir() and not p.name.startswith("_"))
+    if args.case_offset:
+        cases = cases[args.case_offset :]
     if args.limit:
         cases = cases[: args.limit]
     levels = [x.strip() for x in args.levels.split(",") if x.strip()]
@@ -619,6 +899,8 @@ async def _run_all(
                 f"match={row['match_detail']} tokens={row['llm_total_tokens']} "
                 f"cost={row['cost']}"
             )
+            if args.case_delay > 0:
+                await asyncio.sleep(args.case_delay)
         path.write_text(json.dumps(level_rows, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
 
     summary = {"summary": _report(all_rows), "results": all_rows}
@@ -627,7 +909,19 @@ async def _run_all(
         "sdk_model": _sdk_model_for_report(args.model, settings),
         "backend": args.backend,
         "claude_openai_proxy": False,
-        "openai_target_model": args.openai_target_model if args.backend == "openai" else "",
+        "openai_target_model": (
+            args.openai_target_model
+            if args.backend in {"openai", "hybrid"}
+            else ""
+        ),
+        "hybrid_fast_model": (
+            (args.hybrid_fast_model or args.openai_target_model)
+            if args.backend == "hybrid"
+            else ""
+        ),
+        "hybrid_repair_policy": (
+            args.hybrid_repair_policy if args.backend == "hybrid" else ""
+        ),
         "validate_result_repair": bool(args.validate_result_repair),
         "l3_top_k": int(args.l3_top_k),
         "l3_use_registry": bool(args.l3_use_registry),
@@ -639,6 +933,8 @@ async def _run_all(
         "structured_output": bool(getattr(agent.config, "structured_output", False)),
         "tool_policy": str(getattr(agent.config, "tool_policy", "")),
         "semantic_judge_mode": str(getattr(agent.config, "semantic_judge_mode", "off")),
+        "case_delay": float(args.case_delay),
+        "case_offset": int(args.case_offset),
     }
     (out_dir / "summary.json").write_text(
         json.dumps(summary, ensure_ascii=False, indent=2, default=str),
@@ -657,12 +953,38 @@ def main() -> None:
     parser.add_argument("--levels", default="l0,l1,l2,l3")
     parser.add_argument("--variant", default="A")
     parser.add_argument("--limit", type=int, default=25)
+    parser.add_argument("--case-offset", type=int, default=0)
     parser.add_argument("--max-turns", type=int, default=7)
     parser.add_argument("--case-timeout", type=int, default=120)
-    parser.add_argument("--backend", choices=["claude", "openai"], default="claude")
+    parser.add_argument("--case-delay", type=float, default=0.0)
+    parser.add_argument(
+        "--backend",
+        choices=["claude", "openai", "hybrid"],
+        default="claude",
+    )
     parser.add_argument("--openai-api-base", default=os.environ.get("OPENAI_API_BASE") or os.environ.get("EVAL_API_BASE"))
     parser.add_argument("--openai-api-key", default=os.environ.get("OPENAI_API_KEY") or os.environ.get("EVAL_API_KEY"))
     parser.add_argument("--openai-target-model", default=os.environ.get("EXTRACTION_OPENAI_TARGET_MODEL", "gpt-4.1"))
+    parser.add_argument(
+        "--hybrid-fast-model",
+        default=os.environ.get("EXTRACTION_HYBRID_FAST_MODEL"),
+        help="Direct OpenAI-compatible model for the one-attempt hybrid fast path.",
+    )
+    parser.add_argument(
+        "--hybrid-repair-policy",
+        choices=[
+            "baseline",
+            "capability_aggregated",
+            "plancheck_only",
+            "plancheck_semantic",
+            "plancheck",
+        ],
+        default=os.environ.get(
+            "EXTRACTION_HYBRID_REPAIR_POLICY",
+            "capability_aggregated",
+        ),
+        help="Claude SDK tool policy used only after the fast result is rejected.",
+    )
     parser.add_argument("--validate-result-repair", action="store_true")
     parser.add_argument("--l3-top-k", type=int, default=0)
     parser.add_argument("--l3-use-registry", action="store_true")
@@ -677,6 +999,9 @@ def main() -> None:
         "--tool-policy",
         choices=[
             "baseline",
+            "latency_fast",
+            "latency_adaptive",
+            "capability_aggregated",
             "semantic",
             "predicate",
             "ranker",

@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Sequence
 import requests
 
 from ..config import ExtractionConfig
-from ..tools.sql_tools import SQLToolContext
+from ..tools.core_tools import CoreToolContext
 
 
 GPT41_INPUT_PER_1M = 2.0
@@ -75,11 +75,16 @@ class OpenAISQLAgent:
         datasource_specs: Sequence[Dict[str, Any]],
         required_columns: Optional[Sequence[str]] = None,
     ) -> Dict[str, Any]:
-        ctx = SQLToolContext(
+        ctx = CoreToolContext(
             question=question,
             datasource_specs=datasource_specs,
             required_columns=list(required_columns or []),
+            preview_rows=self.config.preview_rows,
+            sample_values=self.config.sample_values,
         )
+        ctx.resolved_tool_policy = "direct_fast"
+        schema_context = self._schema_context(ctx)
+        planning_evidence = self._planning_evidence(ctx)
         usage_history: List[Dict[str, Any]] = []
         messages = [
             {"role": "system", "content": self._system_prompt()},
@@ -89,7 +94,9 @@ class OpenAISQLAgent:
                     "Question:\n"
                     f"{question}\n\n"
                     "Schema context JSON:\n"
-                    f"{json.dumps(ctx.schema, ensure_ascii=False, default=str)}\n\n"
+                    f"{json.dumps(schema_context, ensure_ascii=False, default=str)}\n\n"
+                    "Deterministic planning evidence JSON:\n"
+                    f"{json.dumps(planning_evidence, ensure_ascii=False, default=str)}\n\n"
                     "Return JSON only."
                 ),
             },
@@ -101,7 +108,10 @@ class OpenAISQLAgent:
             usage_history.append(response["usage"])
             text = response["content"]
             final_payload = _json_from_text(text)
-            sql = str(final_payload.get("sql") or "").strip()
+            sql = self._normalize_sql_aliases(
+                str(final_payload.get("sql") or "").strip(),
+                ctx.required_columns,
+            )
             if not sql:
                 messages.append({"role": "assistant", "content": text})
                 messages.append(
@@ -112,7 +122,7 @@ class OpenAISQLAgent:
                 )
                 continue
 
-            result = ctx.execute_tool_result({"sql": sql})
+            result = ctx.execute_sql(sql)
             result_text = _tool_text(result)
             validation_error = self._validation_error(ctx) if self.validate_result_repair else ""
             if ctx.last_success and not validation_error:
@@ -145,8 +155,12 @@ class OpenAISQLAgent:
                     "row_count": ctx.last_success["row_count"],
                 },
                 "error": "",
+                "generation_plan": self._generation_plan(final_payload),
                 "sql_history": list(ctx.sql_history),
+                "tool_call_history": list(ctx.tool_call_history),
+                "semantic_judge_history": list(ctx.semantic_judge_history),
                 "llm_usage_history": usage_history,
+                "resolved_tool_policy": ctx.resolved_tool_policy,
                 **usage_total,
             }
         return {
@@ -155,10 +169,133 @@ class OpenAISQLAgent:
             "last_sql": ctx.last_sql,
             "query_result_data": None,
             "error": ctx.last_error or "No successful SQL execution.",
+            "generation_plan": self._generation_plan(final_payload),
             "sql_history": list(ctx.sql_history),
+            "tool_call_history": list(ctx.tool_call_history),
+            "semantic_judge_history": list(ctx.semantic_judge_history),
             "llm_usage_history": usage_history,
+            "resolved_tool_policy": ctx.resolved_tool_policy,
             **usage_total,
         }
+
+    @staticmethod
+    def _generation_plan(payload: Dict[str, Any]) -> Dict[str, Any]:
+        return {
+            "selected_tables": list(payload.get("selected_tables") or []),
+            "column_bindings": dict(payload.get("column_bindings") or {}),
+            "join_keys": list(payload.get("join_keys") or []),
+            "confidence": payload.get("confidence"),
+        }
+
+    def _schema_context(self, ctx: CoreToolContext) -> Dict[str, Any]:
+        schema = ctx.schema_payload()
+        return {
+            "required_columns": list(ctx.required_columns),
+            "tables": list(schema.get("tables") or []),
+            "join_hints": list(schema.get("join_hints") or [])[:16],
+            "instructions": [
+                "Required columns are output aliases, not necessarily physical columns.",
+                "Use only physical table and column names listed in tables.",
+                "Infer dirty physical columns from dtype, sample values, and planning evidence.",
+                "Prefer joins supported by value overlap; do not join merely similar-looking names.",
+            ],
+        }
+
+    def _planning_evidence(self, ctx: CoreToolContext) -> Dict[str, Any]:
+        mode = str(self.config.fast_context_mode or "adaptive").strip().lower()
+        if mode == "off":
+            return {}
+
+        tables = [
+            table
+            for table in (ctx.schema_context.get("tables") or [])
+            if isinstance(table, dict)
+        ]
+        physical_columns = [
+            str(column.get("name") or "")
+            for table in tables
+            for column in (table.get("columns") or [])
+            if isinstance(column, dict)
+        ]
+        dirty_columns = [
+            name
+            for name in physical_columns
+            if re.fullmatch(
+                r"(?:k\d+|c\d+|col(?:umn)?[_-]?\d+|field[_-]?\d+|extra[_-]?\d+)",
+                name,
+                re.I,
+            )
+        ]
+        ambiguous_schema = bool(dirty_columns) or len(tables) > 3
+        aspects = ["intent"]
+        if mode == "full" or ambiguous_schema:
+            aspects.extend(["semantics", "datasources"])
+
+        payload = ctx.prepare_query_context(aspects)
+        evidence = payload.get("evidence") or {}
+        semantics = evidence.get("semantics") or {}
+        datasources = evidence.get("datasources") or {}
+        datasource_set = datasources.get("datasource_set_evidence") or {}
+        return {
+            "recommended_plan": payload.get("recommended_plan_evidence") or {},
+            "intent": evidence.get("intent") or {},
+            "column_candidates": [
+                {
+                    key: row.get(key)
+                    for key in (
+                        "table",
+                        "physical_column",
+                        "matched_required_column",
+                        "confidence",
+                        "sample_values",
+                        "risk",
+                    )
+                }
+                for row in (semantics.get("column_candidates") or [])[:10]
+                if isinstance(row, dict)
+            ],
+            "predicate_candidates": [
+                {
+                    key: row.get(key)
+                    for key in (
+                        "table",
+                        "physical_column",
+                        "operator",
+                        "value",
+                        "confidence",
+                        "sample_values",
+                    )
+                }
+                for row in (semantics.get("predicate_candidates") or [])[:8]
+                if isinstance(row, dict)
+            ],
+            "selected_datasource_set": list(
+                datasource_set.get("selected_datasource_set") or []
+            )[:5],
+            "join_candidates": list(
+                datasource_set.get("join_candidates") or []
+            )[:8],
+            "join_hints": list(datasources.get("join_hints") or [])[:12],
+            "evidence_is_advisory": True,
+        }
+
+    @staticmethod
+    def _normalize_sql_aliases(
+        sql: str,
+        required_columns: Sequence[str],
+    ) -> str:
+        normalized = str(sql or "")
+        for column in required_columns:
+            alias = str(column or "").strip()
+            if not alias or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", alias):
+                continue
+            quoted = '"' + alias.replace('"', '""') + '"'
+            normalized = re.sub(
+                rf"(?i)\bAS\s+{re.escape(alias)}(?=\s+FROM\b)",
+                f"AS {quoted}",
+                normalized,
+            )
+        return normalized
 
     def _chat(self, messages: List[Dict[str, str]]) -> Dict[str, Any]:
         api_key = self.api_key or os.getenv("OPENAI_API_KEY") or os.getenv("EVAL_API_KEY")
@@ -210,7 +347,7 @@ class OpenAISQLAgent:
             "sdk_num_turns": len(rows),
         }
 
-    def _validation_error(self, ctx: SQLToolContext) -> str:
+    def _validation_error(self, ctx: CoreToolContext) -> str:
         if not ctx.last_success:
             return ""
         row_count = int(ctx.last_success.get("row_count") or 0)
@@ -234,8 +371,15 @@ class OpenAISQLAgent:
     @staticmethod
     def _system_prompt() -> str:
         return (
-            "You are a SQL extraction agent. Use only the provided schema JSON. "
-            "Never invent table or column names. Generate read-only SELECT or WITH SQL. "
-            "If required_columns are provided, final result must include those columns. "
-            "Return JSON only with keys success, sql, final_answer."
+            "You are the fast SQL generation stage of a data extraction system. "
+            "Use only physical table and column names in the provided schema JSON. "
+            "Never treat a required output alias as a physical column unless it is listed. "
+            "For dirty names such as k0, col_12, field_7, or extra_9, infer bindings from "
+            "dtype, sample values, and deterministic planning evidence. "
+            "Prefer value-backed join evidence over natural-looking names. "
+            "Generate one read-only DuckDB-compatible SELECT or WITH query. "
+            "The final SELECT must expose every required column using AS; quote aliases "
+            "that are not simple SQL identifiers. "
+            "Return JSON only with keys success, selected_tables, column_bindings, "
+            "join_keys, sql, confidence, final_answer."
         )

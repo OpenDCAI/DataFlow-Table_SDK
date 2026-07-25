@@ -132,6 +132,7 @@ datasource 识别规则：扩展名属于 `.png / .jpg / .jpeg / .bmp / .webp` �
 | `infer_column_semantics` | 用列名、dtype、sample values 推断 required column 对应的 physical column | 对部分 dirty schema 有帮助，但 agent 不稳定采纳 |
 | `infer_query_semantics` | 进一步推断 predicate、filter、order、distinct、aggregation 需求 | 成本增加，25x4 未超过 baseline |
 | `infer_query_plan_hints` | 合并 output/predicate/datasource hints，减少多工具调用 | 作为 plancheck 实验输入保留 |
+| `prepare_query_context` | Agent 按需调用；一次返回 compact intent、semantics、datasource/join 证据，只返回候选和风险，不生成 SQL | capability aggregation 主实验工具 |
 | `plan_datasource_set` | l3 下按 datasource set 做 coverage planning | 5x4 未带来净提升 |
 | `validate_query_plan` | 执行前检查 SELECT alias、physical columns、predicate columns、join keys | 能发现部分坏 SQL，但 agent 修复后未提升 exact |
 | `--semantic-judge llm` | 用额外 LLM rerank semantic candidates，只作 ablation | 不进入默认 fair 主线 |
@@ -149,6 +150,9 @@ datasource 识别规则：扩展名属于 `.png / .jpg / .jpeg / .bmp / .webp` �
 | Policy | 含义 |
 | --- | --- |
 | `baseline` | 当前正式推荐主线 |
+| `latency_fast` | 时延消融：复用 inline compact schema，只保留 `execute_sql`；非图片任务执行 SQL 后直接使用 runtime 结果，不再发起最终总结请求 |
+| `latency_adaptive` | 时延诊断消融：外部 heuristic 在 fast 与 baseline 间选择；保留但不作为默认 |
+| `capability_aggregated` | Agent 自主决定是否请求聚合 evidence，然后自行生成/修复 SQL；只暴露 `prepare_query_context` 与 `execute_sql` |
 | `semantic` | 只测试 column semantic inference |
 | `predicate` / `coverage` | 测 predicate/query coverage 类工具 |
 | `diagnosis` | 只测试增强诊断 |
@@ -212,7 +216,21 @@ python -m extraction.bench.cost_report `
   --out docs\experiment_results\hdrbench_gpt41_claude_proxy_coretools_fair_25x4_report.json
 ```
 
-### 7.3 旧 Core 对比命令
+### 7.3 导出逐任务、模型请求和工具调用时延
+
+```powershell
+python -m tableflow.extraction.bench.latency_report `
+  --run-dir HDRBench-Exp-Results\extraction_sdk\YOUR_RUN_NAME
+```
+
+命令会在 run 目录生成：
+
+- `task_timing.csv`：每个任务的总耗时、准确性、请求数、工具数和最终 policy。
+- `request_timeline.csv`：每次模型请求的开始时间、真实网关耗时、token 和结束原因。
+- `tool_timeline.csv`：每次本地 MCP 工具 handler 的开始时间和执行耗时。
+- `latency_summary.json`：任务数、模型请求数、工具调用数和平均任务耗时。
+
+### 7.4 旧 Core 对比命令
 
 旧 Core/LangGraph 对比实验在旧仓库中运行，正式 SDK 仓库只保存对比结论，不依赖旧仓库代码。
 
