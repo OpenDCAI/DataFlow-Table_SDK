@@ -9,10 +9,13 @@ import pandas as pd
 
 from processing_sdk_cc.internal.runtime.incremental_execution import (
     IncrementalStepSpec,
+    _build_step_worker_payload,
     _validate_execution,
     build_incremental_plan,
     compose_final_script,
     decide_incremental_route,
+    deterministic_step_code,
+    optimize_incremental_steps,
     requires_original_value_access,
     validate_step_code,
 )
@@ -76,7 +79,27 @@ def test_incremental_route_targets_complex_csv_and_leaves_small_direct() -> None
     small_ir = {"modality": "csv", "nodes": _ir()["nodes"][:1]}
     direct = decide_incremental_route(tabular_ir=small_ir, model="openai/gpt-oss-120b", mode="auto")
     assert direct.enabled is False
-    assert direct.reason == "simple_task_direct_route"
+    assert direct.reason == "single_node_direct_route"
+    single_join = decide_incremental_route(
+        tabular_ir={
+            "modality": "csv",
+            "nodes": [_plan_node("rule_1", "Join input1 and input2.", ["input1", "input2"], "join")],
+        },
+        model="openai/gpt-oss-120b",
+        mode="auto",
+    )
+    assert single_join.enabled is False
+    assert single_join.reason == "single_node_direct_route"
+    single_projection = decide_incremental_route(
+        tabular_ir={
+            "modality": "csv",
+            "nodes": [_plan_node("rule_1", "Select id and amount.", ["input1"], "project")],
+        },
+        model="openai/gpt-oss-120b",
+        mode="auto",
+    )
+    assert single_projection.enabled is True
+    assert single_projection.reason == "deterministic_structural_candidate"
     workbook = decide_incremental_route(
         tabular_ir={"modality": "xlsx", "nodes": _ir()["nodes"]},
         model="openai/gpt-oss-120b",
@@ -99,6 +122,139 @@ def test_incremental_plan_routes_simple_nodes_to_fast_model_and_keeps_barriers()
     assert steps[1].barrier is True
     assert steps[2].model == "openai/gpt-oss-20b"
     assert steps[3].barrier is True
+
+
+def test_incremental_physical_optimizer_fuses_only_linear_compatible_nodes() -> None:
+    logical = build_incremental_plan(
+        tabular_ir=_ir(),
+        optimizer_plan={"logical_plan": []},
+        primary_model="openai/gpt-oss-120b",
+        fast_model="openai/gpt-oss-120b",
+    )
+
+    physical = optimize_incremental_steps(logical, max_fused_nodes=3)
+
+    assert len(logical) == 4
+    assert len(physical) == 2
+    assert physical[0].logical_node_ids == ["rule_1", "rule_2", "rule_3"]
+    assert physical[0].node_id == "rule_3"
+    assert physical[0].state_id == "input1"
+    assert physical[0].model == "openai/gpt-oss-120b"
+    assert physical[1].logical_node_ids == ["rule_4"]
+
+
+def test_incremental_physical_optimizer_caps_small_models_at_two_rules() -> None:
+    logical = build_incremental_plan(
+        tabular_ir=_ir(),
+        optimizer_plan={"logical_plan": []},
+        primary_model="openai/gpt-oss-20b",
+        fast_model="openai/gpt-oss-20b",
+    )
+
+    physical = optimize_incremental_steps(logical, max_fused_nodes=3)
+
+    assert [step.logical_node_ids for step in physical] == [
+        ["rule_1", "rule_2"],
+        ["rule_3", "rule_4"],
+    ]
+
+
+def test_incremental_physical_optimizer_does_not_combine_multiple_side_tables() -> None:
+    logical = _build_steps(
+        [
+            _plan_node("rule_1", "Map input2 onto input1.", ["input1", "input2"], "map_values"),
+            _plan_node("rule_2", "Map input3 onto rule 1.", ["rule_1", "input3"], "map_values"),
+        ]
+    )
+    for step in logical:
+        step.model = "openai/gpt-oss-120b"
+
+    physical = optimize_incremental_steps(logical, max_fused_nodes=3)
+
+    assert [step.logical_node_ids for step in physical] == [["rule_1"], ["rule_2"]]
+
+
+def test_incremental_physical_optimizer_preserves_branch_checkpoints() -> None:
+    logical = _build_steps(
+        [
+            _plan_node("rule_1", "Standardize input1.", ["input1"], "map_values"),
+            _plan_node("rule_2", "Derive score from rule 1.", ["rule_1"], "derive"),
+            _plan_node("rule_3", "Format label from rule 1.", ["rule_1"], "format"),
+        ]
+    )
+
+    physical = optimize_incremental_steps(logical, max_fused_nodes=3)
+
+    assert [step.logical_node_ids for step in physical] == [["rule_1"], ["rule_2"], ["rule_3"]]
+
+
+def test_step_worker_payload_loads_only_declared_inputs_and_dependencies(tmp_path: Path) -> None:
+    step = IncrementalStepSpec(
+        index=2,
+        node_id="rule_2",
+        source_rule="rule_2",
+        source_text="Use input2 to enrich rule 1.",
+        dependencies=["rule_1", "input2"],
+        state_id="rule_1",
+        input_ids=["input2"],
+        operations=["map_values"],
+        primary_operation="map_values",
+        barrier=False,
+        model="model",
+        ir_node={},
+        optimizer_node={},
+    )
+    manifest = [
+        {"input_index": 1, "workspace_path": str(tmp_path / "input1.csv")},
+        {"input_index": 2, "workspace_path": str(tmp_path / "input2.csv")},
+        {"input_index": 3, "workspace_path": str(tmp_path / "input3.csv")},
+    ]
+    payload = _build_step_worker_payload(
+        step=step,
+        code_path=tmp_path / "step.py",
+        checkpoint_path=tmp_path / "out.pkl",
+        report_path=tmp_path / "report.json",
+        workspace_manifest=manifest,
+        dependency_checkpoints={
+            "rule_1": tmp_path / "rule1.pkl",
+            "unrelated": tmp_path / "unrelated.pkl",
+        },
+    )
+
+    assert payload["inputs"] == {"input2": str(tmp_path / "input2.csv")}
+    assert payload["deps"] == {"rule_1": str(tmp_path / "rule1.pkl")}
+
+
+def test_resolved_projection_is_lowered_without_a_model_call() -> None:
+    step = IncrementalStepSpec(
+        index=1,
+        node_id="rule_1",
+        source_rule="rule_1",
+        source_text="Select id and amount in that order.",
+        dependencies=["input1"],
+        state_id="input1",
+        input_ids=["input1"],
+        operations=["project"],
+        primary_operation="project",
+        barrier=True,
+        model="openai/gpt-oss-120b",
+        ir_node={"rowset_semantics": "row_preserving", "cardinality_expectation": "equal"},
+        optimizer_node={
+            "schema_contract": {
+                "schema_status": "resolved",
+                "ordered_schema_after": ["id", "amount"],
+            }
+        },
+        logical_node_ids=["rule_1"],
+    )
+
+    lowered = deterministic_step_code(step)
+
+    assert lowered is not None
+    code, reason = lowered
+    assert reason == "resolved_schema_projection"
+    assert "state.loc[:, ordered_columns]" in code
+    assert validate_step_code(code, allowed_input_ids=["input1"]) == []
 
 
 def _plan_node(node_id: str, text: str, dependencies: list[str], operation: str = "transform") -> dict:
@@ -406,6 +562,36 @@ def test_tabular_ir_preserves_explicit_output_projection() -> None:
     )
     assert ir["outputs"][0]["artifact"] == "gt.csv"
     assert ir["outputs"][0]["ordered_columns"] == ["name_company", "year", "age", "category"]
+
+
+def test_tabular_ir_recognizes_select_only_named_columns_as_projection() -> None:
+    ir = build_tabular_ir(
+        task_objective=(
+            "Rule 1: Select only the customer_id and region columns from input1, in that exact order. "
+            "Output file: gt.csv (with header)."
+        ),
+        workspace_manifest=[
+            {"input_index": 1, "local_name": "input1.csv", "suffix": ".csv", "sha256": "x"}
+        ],
+        data_profiling={
+            "inputs": [
+                {
+                    "path": "input1.csv",
+                    "columns": ["customer_id", "region", "internal_score"],
+                }
+            ]
+        },
+    )
+
+    node = ir["nodes"][0]
+    assert node["primary_operation"] == "project"
+    assert node["parameters"]["projection"]["ordered_columns"] == ["customer_id", "region"]
+    assert node["parameters"]["projection"]["requested_labels"] == ["customer_id", "region"]
+    schema = build_schema_plan(data_profiling={
+        "inputs": [{"path": "input1.csv", "columns": ["customer_id", "region", "internal_score"]}]
+    }, tabular_ir=ir)
+    assert schema["final_expected_schema"] == ["customer_id", "region"]
+    assert schema["final_schema_status"] == "resolved"
 
 
 def test_ir_recognizes_rowwise_concatenation_and_field_projection_wording() -> None:
@@ -868,6 +1054,19 @@ def apply_step(state, inputs, deps):
         wrong_side_dict,
         required_input_ids=["input2"],
     )
+    undeclared_access = """def apply_step(state, inputs, deps):
+    result = state.copy()
+    result['value'] = inputs['input1']['value']
+    result['other'] = deps.get('rule_9')['other']
+    return result
+"""
+    undeclared_issues = validate_step_code(
+        undeclared_access,
+        allowed_input_ids=["input4"],
+        allowed_dependency_ids=["rule_5"],
+    )
+    assert "undeclared_raw_input_access:input1" in undeclared_issues
+    assert "undeclared_dependency_access:rule_9" in undeclared_issues
     assert "original_value_rule_must_access_raw_inputs" in validate_step_code(
         "def apply_step(state, inputs, deps):\n    return state.copy()\n",
         original_value_required=True,

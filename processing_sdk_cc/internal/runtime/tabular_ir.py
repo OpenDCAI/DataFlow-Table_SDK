@@ -33,7 +33,8 @@ OPERATOR_PATTERNS: tuple[tuple[str, str], ...] = (
     ("derive", r"\b(?:calculate|compute|create|generate|add\s+(?:a\s+)?(?:new\s+)?column|concatenate|combine\s+.+columns?)\b"),
     (
         "project",
-        r"\b(?:retain\s+only|select\s+the\s+following\s+columns?|output\s+in\s+this\s+order|"
+        r"\b(?:retain\s+only|select\s+only\b(?=[^.\n]{0,180}\bcolumns?\b)|"
+        r"keep\s+only\b(?=[^.\n]{0,180}\bcolumns?\b)|select\s+the\s+following\s+columns?|output\s+in\s+this\s+order|"
         r"(?:final\s+)?output\s+should\s+contain|delete\s+the\s+original|drop\s+columns?)\b",
     ),
     ("format", r"\b(?:format|decimal\s+places?|round|style|number\s+format)\b"),
@@ -691,7 +692,8 @@ def _positional_parameters(text: str) -> dict[str, Any]:
 
 def _projection_parameters(text: str, mentioned: list[str]) -> dict[str, Any]:
     explicit = re.search(
-        r"\b(?:select\s+the\s+following\s+columns|"
+        r"\b(?:select\s+only\b(?=[^.\n]{0,180}\bcolumns?\b)|"
+        r"keep\s+only\b(?=[^.\n]{0,180}\bcolumns?\b)|select\s+the\s+following\s+columns|"
         r"(?:final\s+)?output\s+should\s+contain\s+the\s+following\s+columns|"
         r"output\s+(?:all\s+columns\s+)?(?:in\s+)?(?:this|the)\s+order)\b",
         text,
@@ -730,6 +732,13 @@ def _projection_parameters(text: str, mentioned: list[str]) -> dict[str, Any]:
             if match:
                 positions.append((match.start(), column))
         ordered = [column for _, column in sorted(positions)]
+        direct_named_projection = re.search(
+            r"\b(?:select|keep)\s+only\b(?=[^.\n]{0,180}\bcolumns?\b)",
+            text,
+            re.IGNORECASE,
+        )
+        if direct_named_projection and ordered:
+            requested_labels = list(ordered)
         return {
             "mode": "explicit_order",
             "ordered_columns": ordered or mentioned,

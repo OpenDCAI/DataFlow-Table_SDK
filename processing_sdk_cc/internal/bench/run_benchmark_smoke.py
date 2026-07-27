@@ -446,6 +446,7 @@ def run_one(
         "offline_attempt_reports": offline_attempt_reports,
         "benchmark_report": benchmark_report,
         "sdk_usage": result.sdk_usage,
+        "latency_breakdown": result.latency_breakdown,
         "experience_replay_summary": result.experience_replay_summary,
         "memory_attribution": result.memory_attribution,
         "runtime_result": result.to_dict(),
@@ -629,6 +630,19 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Use the primary model instead of the fast model for simple incremental nodes.",
     )
+    # LATENCY OPTIMIZATION: these flags expose a reproducible fusion A/B at
+    # the benchmark boundary without changing task prompts or scorer behavior.
+    parser.add_argument(
+        "--no-incremental-fusion",
+        action="store_true",
+        help="Keep one physical checkpoint stage per logical IR node for latency ablations.",
+    )
+    parser.add_argument(
+        "--incremental-max-fused-nodes",
+        type=int,
+        default=int(os.getenv("DF_PROCESSING_SDK_INCREMENTAL_MAX_FUSED_NODES", "3")),
+        help="Maximum compatible logical operations compiled into one physical stage.",
+    )
     parser.add_argument("--provider-timeout-sec", type=int, default=int(os.getenv("DF_PROCESSING_SDK_PROVIDER_TIMEOUT_SEC", "300")))
     parser.add_argument(
         "--provider-task-timeout-sec",
@@ -765,6 +779,10 @@ def main() -> None:
         max(0, int(args.incremental_provider_retries))
     )
     os.environ["DF_PROCESSING_SDK_INCREMENTAL_FAST_STEPS"] = "0" if args.no_incremental_fast_steps else "1"
+    os.environ["DF_PROCESSING_SDK_INCREMENTAL_FUSION"] = "0" if args.no_incremental_fusion else "1"
+    os.environ["DF_PROCESSING_SDK_INCREMENTAL_MAX_FUSED_NODES"] = str(
+        max(1, int(args.incremental_max_fused_nodes))
+    )
     os.environ["DF_PROCESSING_SDK_SEMANTIC_GATE"] = "1" if args.semantic_gate else "0"
     if args.fresh_online and (args.script_replay or args.script_replay_only or args.script_replay_library):
         raise SystemExit("--fresh-online cannot be combined with script replay flags")
@@ -791,6 +809,8 @@ def main() -> None:
         incremental_execution=str(args.incremental_execution),
         incremental_step_repairs=max(0, int(args.incremental_step_repairs)),
         incremental_fast_steps=not bool(args.no_incremental_fast_steps),
+        incremental_fusion=not bool(args.no_incremental_fusion),
+        incremental_max_fused_nodes=max(1, int(args.incremental_max_fused_nodes)),
     )
     memory_snapshot = build_memory_snapshot()
     provider_preflight: dict[str, Any] | None = None
@@ -1015,6 +1035,8 @@ def main() -> None:
         "incremental_step_repairs": int(config.incremental_step_repairs),
         "incremental_provider_retries": int(args.incremental_provider_retries),
         "incremental_fast_steps": bool(config.incremental_fast_steps),
+        "incremental_fusion": bool(config.incremental_fusion),
+        "incremental_max_fused_nodes": int(config.incremental_max_fused_nodes),
         "output_root": str(out_root),
         "provider_preflight": provider_preflight,
         "provider_blocked": False,

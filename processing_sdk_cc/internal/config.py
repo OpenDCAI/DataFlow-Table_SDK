@@ -264,6 +264,15 @@ class ProcessingClaudeSDKConfig:
         default_factory=lambda: os.getenv("DF_PROCESSING_SDK_INCREMENTAL_FAST_STEPS", "1")
         not in {"0", "false", "False", "no", "off"}
     )
+    # LATENCY OPTIMIZATION: physical-stage fusion is independently switchable
+    # for clean A/B tests while the public logical plan remains unchanged.
+    incremental_fusion: bool = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_INCREMENTAL_FUSION", "1")
+        not in {"0", "false", "False", "no", "off"}
+    )
+    incremental_max_fused_nodes: int = field(
+        default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_INCREMENTAL_MAX_FUSED_NODES", "3"))
+    )
 
     def __post_init__(self) -> None:
         self.public_finalizer_mode = normalize_public_finalizer_mode(self.public_finalizer_mode)

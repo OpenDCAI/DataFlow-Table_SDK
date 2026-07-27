@@ -7,6 +7,7 @@ import logging
 import os
 import shutil
 import sys
+import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -97,6 +98,7 @@ class StandaloneRunResult:
     incremental_execution_path: str = ""
     incremental_execution_used: bool = False
     dual_candidate_selection: dict[str, Any] = field(default_factory=dict)
+    latency_breakdown: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -119,6 +121,7 @@ class StandaloneRunResult:
             "incremental_execution_path": self.incremental_execution_path,
             "incremental_execution_used": self.incremental_execution_used,
             "dual_candidate_selection": self.dual_candidate_selection,
+            "latency_breakdown": self.latency_breakdown,
         }
 
 
@@ -1439,8 +1442,38 @@ def _build_public_finalizer_reports(
     return reports
 
 
+def _incremental_latency_metrics(report: dict[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(report, dict):
+        return {
+            "attempt_count": 0,
+            "provider_ms": 0,
+            "worker_and_validation_ms": 0,
+        }
+    attempt_count = 0
+    provider_ms = 0
+    attempt_ms = 0
+    for step in report.get("steps") or []:
+        if not isinstance(step, dict):
+            continue
+        for attempt in step.get("attempts") or []:
+            if not isinstance(attempt, dict):
+                continue
+            attempt_count += 1
+            attempt_ms += int(attempt.get("duration_ms") or 0)
+            provider = attempt.get("provider") if isinstance(attempt.get("provider"), dict) else {}
+            provider_ms += int(provider.get("duration_ms") or 0)
+    return {
+        "attempt_count": attempt_count,
+        "provider_ms": provider_ms,
+        "worker_and_validation_ms": max(0, attempt_ms - provider_ms),
+        "physical_optimization": report.get("physical_optimization") or {},
+    }
+
+
 async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -> StandaloneRunResult:
+    run_started = time.perf_counter()
     _public_finalizer_mode(config)
+    preparation_started = time.perf_counter()
     run_dir = Path(task.output_dir).resolve()
     workspace_dir = run_dir / "workspace"
     attempts_dir = run_dir / "attempts"
@@ -1456,6 +1489,8 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         task_objective=task.task_objective,
         provided_profile=task.data_profiling,
     )
+    preparation_ms = int((time.perf_counter() - preparation_started) * 1000)
+    planning_started = time.perf_counter()
     tabular_ir = build_tabular_ir(
         task_objective=task.task_objective,
         workspace_manifest=manifest,
@@ -1475,6 +1510,8 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
     _write_json(tabular_ir_path, tabular_ir)
     _write_json(optimizer_plan_path, optimizer_plan)
     _write_json(schema_plan_path, optimizer_plan.get("schema_plan") or {})
+    planning_ms = int((time.perf_counter() - planning_started) * 1000)
+    memory_started = time.perf_counter()
     memory_snapshot = build_memory_snapshot()
     experience_replay_summary = summarize_experience_replay(
         build_experience_replay(
@@ -1488,6 +1525,7 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         memory_snapshot=memory_snapshot,
         experience_replay_summary=experience_replay_summary,
     )
+    memory_ms = int((time.perf_counter() - memory_started) * 1000)
     sdk_cfg = _sdk_config(config)
     sdk_env = config.sdk_env()
     attempts: list[AttemptResult] = []
@@ -1503,6 +1541,7 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
     replay_consumed = False
     incremental_result = None
     incremental_consumed = False
+    incremental_started = time.perf_counter()
     if not config.script_replay_enabled and not config.script_replay_only:
         incremental_result = await run_incremental_pipeline(
             run_dir=run_dir,
@@ -1516,7 +1555,10 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
             base_url=config.base_url,
             api_key=config.api_key,
             mode=config.incremental_execution,
+            enable_fusion=config.incremental_fusion,
+            max_fused_nodes=config.incremental_max_fused_nodes,
         )
+    incremental_wall_ms = int((time.perf_counter() - incremental_started) * 1000)
 
     dual_task_evidence = _public_task_evidence(
         manifest=manifest,
@@ -1562,6 +1604,7 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         max_consecutive_timeouts = 2
     consecutive_provider_timeouts = 0
     attempt_index = 0
+    attempt_loop_started = time.perf_counter()
     while attempt_index < effective_max_attempts:
         dual_initial_origin = ""
         if dual_candidate_enabled and attempt_index == 0:
@@ -2007,6 +2050,8 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
             break
         attempt_index += 1
 
+    attempt_loop_ms = int((time.perf_counter() - attempt_loop_started) * 1000)
+
     transcript_path = run_dir / "transcript.json"
     _write_json(
         transcript_path,
@@ -2024,6 +2069,29 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         if dual_candidate_enabled
         else next((attempt.attempt_index for attempt in attempts if attempt.accepted_for_runtime), None)
     )
+    # LATENCY OPTIMIZATION: keep provider, worker/validation, and wall-clock
+    # timing separate so routing changes can be evaluated despite API jitter.
+    incremental_latency = _incremental_latency_metrics(
+        incremental_result.report if incremental_result is not None else None
+    )
+    fallback_provider_ms = (
+        int(combined_artifacts.duration_ms)
+        if incremental_result is None or not incremental_result.success
+        else 0
+    )
+    latency_breakdown = {
+        "schema_version": "dataflow.sdk_latency_breakdown.v1",
+        "preparation_ms": preparation_ms,
+        "planning_ms": planning_ms,
+        "memory_context_ms": memory_ms,
+        "incremental_wall_ms": incremental_wall_ms,
+        "incremental": incremental_latency,
+        "attempt_loop_ms": attempt_loop_ms,
+        "artifact_reported_ms": int(combined_artifacts.duration_ms),
+        "provider_reported_ms": int(incremental_latency["provider_ms"])
+        + fallback_provider_ms,
+        "total_wall_ms": int((time.perf_counter() - run_started) * 1000),
+    }
     result = StandaloneRunResult(
         task_id=task.task_id,
         run_dir=str(run_dir),
@@ -2044,6 +2112,7 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         incremental_execution_path=str(run_dir / "incremental_execution" / "report.json"),
         incremental_execution_used=bool(incremental_result is not None and incremental_result.success),
         dual_candidate_selection=dual_candidate_selection,
+        latency_breakdown=latency_breakdown,
     )
     _write_json(run_dir / "run_summary.json", result.to_dict())
     return result

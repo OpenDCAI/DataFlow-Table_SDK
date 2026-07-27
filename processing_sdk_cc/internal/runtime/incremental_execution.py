@@ -38,6 +38,13 @@ _FAST_OPERATORS = {
     "split",
     "bucketize",
 }
+_FUSIBLE_OPERATORS = _FAST_OPERATORS | {
+    "filter",
+    "project",
+    "reorder_columns",
+    "reorder_rows",
+    "sort",
+}
 _LINEAGE_REBINDING_OPERATORS = {
     "append",
     "concat_columns",
@@ -109,6 +116,7 @@ class IncrementalStepSpec:
     ir_node: dict[str, Any]
     optimizer_node: dict[str, Any]
     binding_metadata: dict[str, Any] = field(default_factory=dict)
+    logical_node_ids: list[str] = field(default_factory=list)
 
     def operation_plan_item(self) -> dict[str, Any]:
         return {
@@ -121,6 +129,7 @@ class IncrementalStepSpec:
             "barrier": self.barrier,
             "model": self.model,
             "binding": self.binding_metadata,
+            "logical_node_ids": self.logical_node_ids or [self.node_id],
             "why": self.source_text,
         }
 
@@ -181,6 +190,27 @@ def decide_incremental_route(
     if not is_openai_compatible_model(model):
         return IncrementalRouteDecision(False, resolved_mode, modality, len(nodes), high_risk, "model_transport_not_supported")
     min_nodes = max(2, _env_int("DF_PROCESSING_SDK_INCREMENTAL_MIN_NODES", 4))
+    # LATENCY OPTIMIZATION: resolved structural tasks can bypass the model;
+    # other single-node tasks avoid incremental process/checkpoint overhead.
+    single_operations = set(str(item) for item in (nodes[0].get("operations") or [])) if len(nodes) == 1 else set()
+    if (
+        resolved_mode == "auto"
+        and single_operations
+        and single_operations.issubset({"project", "reorder_columns"})
+    ):
+        return IncrementalRouteDecision(
+            True,
+            resolved_mode,
+            modality,
+            len(nodes),
+            high_risk,
+            "deterministic_structural_candidate",
+        )
+    # Incremental compilation only pays for itself when there is a pipeline to
+    # decompose. A single join/filter/pivot still benefits from the optimizer
+    # contract, but an extra model call and checkpoint process add no isolation.
+    if resolved_mode == "auto" and len(nodes) == 1:
+        return IncrementalRouteDecision(False, resolved_mode, modality, len(nodes), high_risk, "single_node_direct_route")
     if resolved_mode == "auto" and len(nodes) < min_nodes and not high_risk:
         return IncrementalRouteDecision(False, resolved_mode, modality, len(nodes), high_risk, "simple_task_direct_route")
     return IncrementalRouteDecision(True, resolved_mode, modality, len(nodes), high_risk, "complex_or_risky_csv")
@@ -495,6 +525,7 @@ def build_incremental_plan(
                     "canonical_root": canonical_root,
                     "schema_tainted": schema_tainted,
                 },
+                logical_node_ids=[node_id],
             )
         )
         lineage_roots_by_ref[node_id] = output_lineage_roots
@@ -505,6 +536,243 @@ def build_incremental_plan(
             schema_tainted_nodes.add(node_id)
         completed.add(node_id)
     return steps
+
+
+def _combined_row_contract(steps: list[IncrementalStepSpec]) -> tuple[str, str]:
+    rowsets = {str(step.ir_node.get("rowset_semantics") or "") for step in steps}
+    cardinalities = {str(step.ir_node.get("cardinality_expectation") or "") for step in steps}
+    if rowsets & {"row_expanding", "append"} or cardinalities & {"greater_or_equal", "expanding"}:
+        return "row_expanding", "greater_or_equal"
+    if rowsets & {"row_reducing", "filtering"} or cardinalities & {"less_or_equal", "reducing"}:
+        return "row_reducing", "less_or_equal"
+    if rowsets and rowsets <= {"", "row_preserving"} and cardinalities <= {"", "equal"}:
+        return "row_preserving", "equal"
+    return "", ""
+
+
+def _combined_column_contract(steps: list[IncrementalStepSpec]) -> tuple[list[str], list[str], list[str]]:
+    columns_read: list[str] = []
+    created: list[str] = []
+    removed: list[str] = []
+    for step in steps:
+        columns_read.extend(str(item) for item in step.ir_node.get("columns_read") or [])
+        for column in (str(item) for item in step.ir_node.get("columns_removed") or []):
+            if column in created:
+                created.remove(column)
+            elif column not in removed:
+                removed.append(column)
+        for column in (str(item) for item in step.ir_node.get("columns_created") or []):
+            if column in removed:
+                removed.remove(column)
+            if column not in created:
+                created.append(column)
+    return _dedupe_refs(columns_read), created, removed
+
+
+def _fuse_step_group(group: list[IncrementalStepSpec], *, physical_index: int) -> IncrementalStepSpec:
+    if len(group) == 1:
+        step = copy.deepcopy(group[0])
+        step.index = physical_index
+        if not step.logical_node_ids:
+            step.logical_node_ids = [step.node_id]
+        return step
+
+    internal_ids = {step.node_id for step in group}
+    dependencies = _dedupe_refs(
+        [
+            dependency
+            for step in group
+            for dependency in step.dependencies
+            if dependency not in internal_ids
+        ]
+    )
+    state_id = group[0].state_id
+    if state_id and state_id not in dependencies:
+        dependencies.insert(0, state_id)
+    input_ids = _dedupe_refs(
+        [item for step in group for item in step.input_ids if item not in internal_ids]
+    )
+    operations = _dedupe_refs([item for step in group for item in step.operations])
+    logical_node_ids = [item for step in group for item in (step.logical_node_ids or [step.node_id])]
+    rowset, cardinality = _combined_row_contract(group)
+    columns_read, columns_created, columns_removed = _combined_column_contract(group)
+    final = group[-1]
+    ir_node = copy.deepcopy(final.ir_node)
+    ir_node.update(
+        {
+            "node_id": final.node_id,
+            "source_rule": "+".join(step.source_rule for step in group),
+            "source_text": "\n".join(
+                f"[{step.source_rule}] {step.source_text}" for step in group
+            ),
+            "dependencies": dependencies,
+            "operations": operations,
+            "primary_operation": "fused_transform",
+            "parameters": {
+                "fused_rules": [
+                    {
+                        "node_id": step.node_id,
+                        "source_rule": step.source_rule,
+                        "source_text": step.source_text,
+                        "operations": step.operations,
+                    }
+                    for step in group
+                ]
+            },
+            "columns_read": columns_read,
+            "columns_created": columns_created,
+            "columns_removed": columns_removed,
+            "rowset_semantics": rowset,
+            "cardinality_expectation": cardinality,
+        }
+    )
+    optimizer_node = copy.deepcopy(final.optimizer_node)
+    schema_contract = optimizer_node.get("schema_contract")
+    if not isinstance(schema_contract, dict):
+        schema_contract = {}
+        optimizer_node["schema_contract"] = schema_contract
+    first_schema = group[0].optimizer_node.get("schema_contract")
+    first_schema = first_schema if isinstance(first_schema, dict) else {}
+    schema_contract["current_input"] = state_id
+    schema_contract["side_inputs"] = [item for item in dependencies if item != state_id]
+    if first_schema.get("ordered_schema_before"):
+        schema_contract["ordered_schema_before"] = first_schema["ordered_schema_before"]
+    barrier_model = next((step.model for step in group if step.barrier), group[0].model)
+    return IncrementalStepSpec(
+        index=physical_index,
+        node_id=final.node_id,
+        source_rule="+".join(step.source_rule for step in group),
+        source_text=str(ir_node["source_text"]),
+        dependencies=dependencies,
+        state_id=state_id,
+        input_ids=input_ids,
+        operations=operations,
+        primary_operation="fused_transform",
+        barrier=any(step.barrier for step in group),
+        model=barrier_model,
+        ir_node=ir_node,
+        optimizer_node=optimizer_node,
+        binding_metadata={
+            "physical_optimization": "linear_operator_fusion",
+            "logical_node_ids": logical_node_ids,
+            "state_id": state_id,
+            "resolved_dependencies": dependencies,
+            "logical_bindings": [step.binding_metadata for step in group],
+        },
+        logical_node_ids=logical_node_ids,
+    )
+
+
+def _small_parameter_model(model: str) -> bool:
+    sizes = [
+        float(item)
+        for item in re.findall(
+            r"(?<![\d.])(\d+(?:\.\d+)?)b(?![a-z])",
+            model or "",
+            re.IGNORECASE,
+        )
+    ]
+    return bool(sizes) and max(sizes) <= 30.0
+
+
+def _external_raw_inputs(group: list[IncrementalStepSpec]) -> set[str]:
+    internal_ids = {step.node_id for step in group}
+    return {
+        dependency
+        for step in group
+        for dependency in step.dependencies
+        if dependency.startswith("input") and dependency not in internal_ids
+    }
+
+
+def optimize_incremental_steps(
+    steps: list[IncrementalStepSpec],
+    *,
+    enabled: bool = True,
+    max_fused_nodes: int = 3,
+) -> list[IncrementalStepSpec]:
+    """Fuse safe linear operators while preserving the public logical DAG.
+
+    LATENCY OPTIMIZATION: fewer physical stages mean fewer provider calls and
+    worker launches. Fusion stops at branches, barriers, or ambiguous inputs.
+    """
+
+    if not steps:
+        return []
+    if not enabled or max_fused_nodes < 2:
+        return [
+            _fuse_step_group([step], physical_index=index)
+            for index, step in enumerate(steps, start=1)
+        ]
+    consumer_counts: dict[str, int] = {step.node_id: 0 for step in steps}
+    for step in steps:
+        for dependency in step.dependencies:
+            if dependency in consumer_counts:
+                consumer_counts[dependency] += 1
+    groups: list[list[IncrementalStepSpec]] = []
+    index = 0
+    while index < len(steps):
+        group = [steps[index]]
+        group_limit = min(max_fused_nodes, 2) if _small_parameter_model(group[0].model) else max_fused_nodes
+        while index + len(group) < len(steps) and len(group) < group_limit:
+            current = group[-1]
+            candidate = steps[index + len(group)]
+            if candidate.state_id != current.node_id or consumer_counts.get(current.node_id, 0) != 1:
+                break
+            combined_operations = {
+                operation
+                for step in [*group, candidate]
+                for operation in step.operations
+            }
+            if not combined_operations or not combined_operations.issubset(_FUSIBLE_OPERATORS):
+                break
+            prospective = [*group, candidate]
+            initial_state = prospective[0].state_id
+            side_inputs = _external_raw_inputs(prospective)
+            if initial_state.startswith("input"):
+                side_inputs.discard(initial_state)
+            # Multiple independent lookup tables in one generated function
+            # materially increase binding omissions on smaller models. Keep
+            # those joins/enrichments as separately validated physical stages.
+            if len(side_inputs) > 1:
+                break
+            group.append(candidate)
+        groups.append(group)
+        index += len(group)
+    return [
+        _fuse_step_group(group, physical_index=physical_index)
+        for physical_index, group in enumerate(groups, start=1)
+    ]
+
+
+def deterministic_step_code(step: IncrementalStepSpec) -> tuple[str, str] | None:
+    """Lower fully resolved structural operators without a model call.
+
+    LATENCY OPTIMIZATION: this path is public-schema gated and fails closed if
+    an expected column is absent, so it cannot silently guess a projection.
+    """
+
+    if len(step.logical_node_ids or [step.node_id]) != 1:
+        return None
+    operations = set(step.operations)
+    if not operations or not operations.issubset({"project", "reorder_columns"}):
+        return None
+    schema_contract = step.optimizer_node.get("schema_contract")
+    schema_contract = schema_contract if isinstance(schema_contract, dict) else {}
+    ordered_columns = [str(item) for item in schema_contract.get("ordered_schema_after") or []]
+    if str(schema_contract.get("schema_status") or "") != "resolved" or not ordered_columns:
+        return None
+    code = (
+        "def apply_step(state, inputs, deps):\n"
+        "    if state is None:\n"
+        "        raise ValueError('resolved projection requires a state DataFrame')\n"
+        f"    ordered_columns = {ordered_columns!r}\n"
+        "    missing = [column for column in ordered_columns if column not in state.columns]\n"
+        "    if missing:\n"
+        "        raise KeyError(f'resolved projection missing upstream columns: {missing}')\n"
+        "    return state.loc[:, ordered_columns].copy()\n"
+    )
+    return code, "resolved_schema_projection"
 
 
 def _extract_code(text: str) -> str:
@@ -523,16 +791,16 @@ def _extract_code(text: str) -> str:
     return stripped
 
 
-def _input_accesses(tree: ast.AST) -> set[str]:
+def _mapping_accesses(tree: ast.AST, mapping_name: str) -> set[str]:
     accesses: set[str] = set()
     for item in ast.walk(tree):
-        if isinstance(item, ast.Subscript) and isinstance(item.value, ast.Name) and item.value.id == "inputs":
+        if isinstance(item, ast.Subscript) and isinstance(item.value, ast.Name) and item.value.id == mapping_name:
             slice_value = item.slice
             if isinstance(slice_value, ast.Constant) and isinstance(slice_value.value, str):
                 accesses.add(slice_value.value)
         if not isinstance(item, ast.Call) or not isinstance(item.func, ast.Attribute):
             continue
-        if not (isinstance(item.func.value, ast.Name) and item.func.value.id == "inputs"):
+        if not (isinstance(item.func.value, ast.Name) and item.func.value.id == mapping_name):
             continue
         if item.func.attr != "get" or not item.args:
             continue
@@ -541,10 +809,16 @@ def _input_accesses(tree: ast.AST) -> set[str]:
     return accesses
 
 
+def _input_accesses(tree: ast.AST) -> set[str]:
+    return _mapping_accesses(tree, "inputs")
+
+
 def validate_step_code(
     code: str,
     *,
     required_input_ids: list[str] | None = None,
+    allowed_input_ids: list[str] | None = None,
+    allowed_dependency_ids: list[str] | None = None,
     original_value_required: bool = False,
     source_text: str = "",
 ) -> list[str]:
@@ -591,6 +865,15 @@ def validate_step_code(
                 if root not in _ALLOWED_IMPORT_ROOTS:
                     issues.append(f"forbidden_import:{root}")
     accesses = _input_accesses(tree)
+    if allowed_input_ids is not None:
+        allowed_inputs = set(allowed_input_ids)
+        for input_id in sorted(accesses - allowed_inputs):
+            issues.append(f"undeclared_raw_input_access:{input_id}")
+    dependency_accesses = _mapping_accesses(tree, "deps")
+    if allowed_dependency_ids is not None:
+        allowed_dependencies = set(allowed_dependency_ids)
+        for dependency_id in sorted(dependency_accesses - allowed_dependencies):
+            issues.append(f"undeclared_dependency_access:{dependency_id}")
     for input_id in required_input_ids or []:
         if input_id not in accesses:
             issues.append(f"declared_side_input_not_consumed:{input_id}")
@@ -689,11 +972,11 @@ def _step_prompt(
     previous_code: str,
 ) -> tuple[str, str]:
     system = (
-        "You are a compiler backend for one public tabular operation. Return only Python source code. "
+        "You are a compiler backend for one public tabular physical stage. Return only Python source code. "
         "Define exactly `def apply_step(state, inputs, deps):` and return one pandas DataFrame. "
         "The module may contain imports and that one function only. Do not read or write files, use network, "
         "spawn processes, inspect environment variables, or infer evaluator/gold values. Copy state before mutation. "
-        "Implement exactly the supplied source rule. Preserve row order, row grain, nulls, and unrelated columns "
+        "Implement every supplied source rule exactly once and in the listed order. Preserve row order, row grain, nulls, and unrelated columns "
         "unless the rule explicitly changes them. Resolve column names and join keys only from supplied public profiles. "
         "For mappings and joins, assert key uniqueness or use a map/validated merge when row preservation is required. "
         "A mapping side table is lookup-only: do not retain its key, value, description, or helper columns unless the "
@@ -807,6 +1090,7 @@ def _step_prompt(
                 "dtypes": value.get("dtypes"),
             }
             for key, value in dependency_profiles.items()
+            if key in step.dependencies
         },
         "input_profiles": {
             key: input_profiles[key]
@@ -820,10 +1104,13 @@ def _step_prompt(
                 "dtypes": value.get("dtypes"),
             }
             for key, value in input_profiles.items()
+            if key in step.input_ids
         },
     }
     if requires_original_value_access(step.source_text):
-        payload["raw_lineage_profiles"] = input_profiles
+        payload["raw_lineage_profiles"] = {
+            key: value for key, value in input_profiles.items() if key in step.input_ids
+        }
     if feedback:
         payload["repair_feedback"] = feedback
         payload["previous_code"] = previous_code
@@ -990,7 +1277,7 @@ def _validate_execution(
             issues.append(f"column_not_removed:{column}")
     preservation_operations = {"filter", "sort", "format", "map_values", "fill_missing", "derive", "transform", "reorder_rows"}
     if (
-        step.primary_operation in preservation_operations
+        set(step.operations).issubset(preservation_operations)
         and "project" not in set(step.operations)
         and "split" not in set(step.operations)
     ):
@@ -1002,7 +1289,7 @@ def _validate_execution(
         ]
         if unexpectedly_missing:
             issues.append(f"row_level_operation_dropped_columns:{unexpectedly_missing}")
-    if step.primary_operation == "map_values":
+    if "map_values" in set(step.operations):
         before_columns = [str(item) for item in before.get("columns") or []]
         explicitly_created = {str(item).casefold() for item in step.ir_node.get("columns_created") or []}
         unexpectedly_added = [
@@ -1018,7 +1305,7 @@ def _validate_execution(
         missing = [item for item in expected if item not in after_columns]
         if missing:
             issues.append(f"optimizer_expected_columns_missing:{missing}")
-        if step.primary_operation == "project" and after_columns != expected:
+        if "project" in set(step.operations) and after_columns != expected:
             issues.append(f"projection_order_mismatch:expected={expected}:actual={after_columns}")
     if before_rows > 0 and after_rows == 0 and rowset == "row_preserving":
         issues.append("row_preserving_step_returned_empty_table")
@@ -1056,6 +1343,45 @@ def _validate_execution(
     return issues
 
 
+def _build_step_worker_payload(
+    *,
+    step: IncrementalStepSpec,
+    code_path: Path,
+    checkpoint_path: Path,
+    report_path: Path,
+    workspace_manifest: list[dict[str, Any]],
+    dependency_checkpoints: dict[str, Path],
+) -> dict[str, Any]:
+    # LATENCY OPTIMIZATION: load only direct DAG dependencies. This also makes
+    # undeclared input access visible instead of masking it with global state.
+    required_inputs = set(step.input_ids)
+    if step.state_id.startswith("input"):
+        required_inputs.add(step.state_id)
+    inputs: dict[str, str] = {}
+    for index, item in enumerate(workspace_manifest, start=1):
+        input_id = f"input{int(item.get('input_index') or index)}"
+        if input_id in required_inputs:
+            inputs[input_id] = str(item.get("workspace_path") or "")
+    required_dependencies = {
+        item for item in step.dependencies if not item.startswith("input")
+    }
+    if step.state_id and not step.state_id.startswith("input"):
+        required_dependencies.add(step.state_id)
+    return {
+        "node_id": step.node_id,
+        "state_id": step.state_id,
+        "code_path": str(code_path),
+        "output_path": str(checkpoint_path),
+        "report_path": str(report_path),
+        "inputs": inputs,
+        "deps": {
+            key: str(dependency_checkpoints[key])
+            for key in sorted(required_dependencies)
+            if key in dependency_checkpoints
+        },
+    }
+
+
 def _run_step_worker(
     *,
     step: IncrementalStepSpec,
@@ -1067,19 +1393,14 @@ def _run_step_worker(
     dependency_checkpoints: dict[str, Path],
     timeout_sec: int,
 ) -> dict[str, Any]:
-    inputs = {
-        f"input{int(item.get('input_index') or index)}": str(item.get("workspace_path") or "")
-        for index, item in enumerate(workspace_manifest, start=1)
-    }
-    payload = {
-        "node_id": step.node_id,
-        "state_id": step.state_id,
-        "code_path": str(code_path),
-        "output_path": str(checkpoint_path),
-        "report_path": str(report_path),
-        "inputs": inputs,
-        "deps": {key: str(value) for key, value in dependency_checkpoints.items()},
-    }
+    payload = _build_step_worker_payload(
+        step=step,
+        code_path=code_path,
+        checkpoint_path=checkpoint_path,
+        report_path=report_path,
+        workspace_manifest=workspace_manifest,
+        dependency_checkpoints=dependency_checkpoints,
+    )
     spec_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     command = [
         sys.executable,
@@ -1217,13 +1538,15 @@ def compose_final_script(
     )
     for step in steps:
         state_expr = f"deps.get({step.state_id!r}, inputs.get({step.state_id!r}))" if step.state_id else "None"
+        step_input_ids = [item for item in step.input_ids if item.startswith("input")]
+        step_dependency_ids = [item for item in step.dependencies if not item.startswith("input")]
         driver.extend(
             [
                 f"    state = {state_expr}",
                 f"    deps[{step.node_id!r}] = {function_names[step.node_id]}(",
                 "        state.copy(deep=True) if isinstance(state, pd.DataFrame) else None,",
-                "        {key: value.copy(deep=True) for key, value in inputs.items()},",
-                "        {key: value.copy(deep=True) for key, value in deps.items()},",
+                f"        {{key: inputs[key].copy(deep=True) for key in {step_input_ids!r}}},",
+                f"        {{key: deps[key].copy(deep=True) for key in {step_dependency_ids!r}}},",
                 "    )",
                 f"    if not isinstance(deps[{step.node_id!r}], pd.DataFrame):",
                 f"        raise TypeError({step.node_id!r} + ' did not return a DataFrame')",
@@ -1281,6 +1604,8 @@ async def run_incremental_pipeline(
     base_url: str,
     api_key: str,
     mode: str | None = None,
+    enable_fusion: bool | None = None,
+    max_fused_nodes: int | None = None,
 ) -> IncrementalPipelineResult:
     started = time.perf_counter()
     route = decide_incremental_route(tabular_ir=tabular_ir, model=primary_model, mode=mode)
@@ -1297,11 +1622,27 @@ async def run_incremental_pipeline(
         (root / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
         return IncrementalPipelineResult(False, None, report)
     try:
-        steps = build_incremental_plan(
+        logical_steps = build_incremental_plan(
             tabular_ir=tabular_ir,
             optimizer_plan=optimizer_plan,
             primary_model=primary_model,
             fast_model=fast_model,
+        )
+        fusion_enabled = (
+            _env_flag("DF_PROCESSING_SDK_INCREMENTAL_FUSION", True)
+            if enable_fusion is None
+            else bool(enable_fusion)
+        )
+        resolved_max_fused_nodes = max(
+            1,
+            max_fused_nodes
+            if max_fused_nodes is not None
+            else _env_int("DF_PROCESSING_SDK_INCREMENTAL_MAX_FUSED_NODES", 3),
+        )
+        steps = optimize_incremental_steps(
+            logical_steps,
+            enabled=fusion_enabled,
+            max_fused_nodes=resolved_max_fused_nodes,
         )
     except Exception as exc:
         report = {
@@ -1315,9 +1656,35 @@ async def run_incremental_pipeline(
         (root / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
         return IncrementalPipelineResult(False, None, report)
     (root / "plan.json").write_text(
-        json.dumps([asdict(step) for step in steps], ensure_ascii=False, indent=2, default=str),
+        json.dumps(
+            {
+                "schema_version": "dataflow.sdk_incremental_physical_plan.v1",
+                "fusion_enabled": fusion_enabled,
+                "max_fused_nodes": resolved_max_fused_nodes,
+                "logical_node_count": len(logical_steps),
+                "physical_stage_count": len(steps),
+                "logical_steps": [asdict(step) for step in logical_steps],
+                "physical_stages": [asdict(step) for step in steps],
+            },
+            ensure_ascii=False,
+            indent=2,
+            default=str,
+        ),
         encoding="utf-8",
     )
+    optimization_summary = {
+        "fusion_enabled": fusion_enabled,
+        "configured_max_fused_nodes": resolved_max_fused_nodes,
+        "max_physical_width": max((len(step.logical_node_ids) for step in steps), default=0),
+        "logical_node_count": len(logical_steps),
+        "physical_stage_count": len(steps),
+        "fused_stage_count": sum(1 for step in steps if len(step.logical_node_ids) > 1),
+        "fused_logical_node_count": sum(
+            len(step.logical_node_ids)
+            for step in steps
+            if len(step.logical_node_ids) > 1
+        ),
+    }
     public_input_profiles = _input_profiles(
         workspace_manifest=workspace_manifest,
         data_profiling=data_profiling,
@@ -1340,13 +1707,24 @@ async def run_incremental_pipeline(
         step_succeeded = False
         for attempt_index in range(1, max_repairs + 2):
             attempt_model = step.model if attempt_index == 1 else primary_model
-            system_prompt, user_prompt = _step_prompt(
-                step=step,
-                input_profiles=public_input_profiles,
-                dependency_profiles=dependency_profiles,
-                feedback=feedback,
-                previous_code=previous_code,
-            )
+            deterministic_lowering = deterministic_step_code(step) if attempt_index == 1 else None
+            if deterministic_lowering is not None:
+                deterministic_code, lowering_reason = deterministic_lowering
+                system_prompt = "deterministic physical lowering; no provider prompt"
+                user_prompt = json.dumps(
+                    {"node_id": step.node_id, "lowering_reason": lowering_reason},
+                    ensure_ascii=False,
+                )
+            else:
+                deterministic_code = ""
+                lowering_reason = ""
+                system_prompt, user_prompt = _step_prompt(
+                    step=step,
+                    input_profiles=public_input_profiles,
+                    dependency_profiles=dependency_profiles,
+                    feedback=feedback,
+                    previous_code=previous_code,
+                )
             prompt_path = step_dir / f"attempt_{attempt_index}_prompt.json"
             prompt_path.write_text(
                 json.dumps({"system": system_prompt, "user": user_prompt}, ensure_ascii=False, indent=2),
@@ -1354,28 +1732,38 @@ async def run_incremental_pipeline(
             )
             attempt_started = time.perf_counter()
             try:
-                response = await asyncio.to_thread(
-                    call_openai_compatible_response,
-                    base_url=base_url,
-                    api_key=api_key,
-                    model=attempt_model,
-                    system_prompt=system_prompt,
-                    user_prompt=user_prompt,
-                    timeout_sec=provider_timeout,
-                    max_tokens=max(800, _env_int("DF_PROCESSING_SDK_INCREMENTAL_MAX_TOKENS", 2600)),
-                    retries=max(0, _env_int("DF_PROCESSING_SDK_INCREMENTAL_PROVIDER_RETRIES", 3)),
-                    retry_delay_sec=1.0,
-                    temperature=0.0,
-                )
-                _merge_usage(usage, response.usage)
-                response_text = response.text
-                provider_report = {
-                    "model": response.model,
-                    "transport": response.transport,
-                    "duration_ms": response.duration_ms,
-                    "usage": response.usage,
-                    "reasoning_chars": response.reasoning_chars,
-                }
+                if deterministic_lowering is not None:
+                    response_text = deterministic_code
+                    provider_report = {
+                        "model": "deterministic",
+                        "transport": "deterministic_physical_lowering",
+                        "duration_ms": 0,
+                        "usage": {},
+                        "reason": lowering_reason,
+                    }
+                else:
+                    response = await asyncio.to_thread(
+                        call_openai_compatible_response,
+                        base_url=base_url,
+                        api_key=api_key,
+                        model=attempt_model,
+                        system_prompt=system_prompt,
+                        user_prompt=user_prompt,
+                        timeout_sec=provider_timeout,
+                        max_tokens=max(800, _env_int("DF_PROCESSING_SDK_INCREMENTAL_MAX_TOKENS", 2600)),
+                        retries=max(0, _env_int("DF_PROCESSING_SDK_INCREMENTAL_PROVIDER_RETRIES", 3)),
+                        retry_delay_sec=1.0,
+                        temperature=0.0,
+                    )
+                    _merge_usage(usage, response.usage)
+                    response_text = response.text
+                    provider_report = {
+                        "model": response.model,
+                        "transport": response.transport,
+                        "duration_ms": response.duration_ms,
+                        "usage": response.usage,
+                        "reasoning_chars": response.reasoning_chars,
+                    }
             except Exception as exc:
                 response_text = ""
                 provider_report = {
@@ -1392,6 +1780,8 @@ async def run_incremental_pipeline(
             static_issues = validate_step_code(
                 code,
                 required_input_ids=required_side_inputs,
+                allowed_input_ids=step.input_ids,
+                allowed_dependency_ids=[item for item in step.dependencies if not item.startswith("input")],
                 original_value_required=original_value_required,
                 source_text=step.source_text,
             )
@@ -1424,6 +1814,11 @@ async def run_incremental_pipeline(
                 "static_issues": static_issues,
                 "execution": execution_report,
                 "validation_issues": validation_issues,
+                "generation_source": (
+                    "deterministic_physical_lowering"
+                    if deterministic_lowering is not None
+                    else "provider"
+                ),
                 "duration_ms": int((time.perf_counter() - attempt_started) * 1000),
                 "response_path": str(response_path),
                 "code_path": str(code_path),
@@ -1445,6 +1840,8 @@ async def run_incremental_pipeline(
                 dependency_profiles[step.node_id] = execution_report.get("output_profile") or {}
                 step_succeeded = True
                 break
+            if deterministic_lowering is not None:
+                break
             feedback = {
                 "validation_issues": validation_issues,
                 "execution_error": execution_report.get("error") if execution_report else "",
@@ -1455,7 +1852,8 @@ async def run_incremental_pipeline(
         step_report = {
             "node_id": step.node_id,
             "index": step.index,
-                    "model": attempt_model,
+            "logical_node_ids": step.logical_node_ids or [step.node_id],
+            "model": attempt_model,
             "success": step_succeeded,
             "checkpoint_path": str(dependency_checkpoints.get(step.node_id) or ""),
             "attempts": attempts,
@@ -1469,6 +1867,7 @@ async def run_incremental_pipeline(
                 "task_objective_sha256": __import__("hashlib").sha256(task_objective.encode("utf-8")).hexdigest(),
                 "failed_node": step.node_id,
                 "fallback_recommended": True,
+                "physical_optimization": optimization_summary,
                 "steps": step_reports,
                 "duration_ms": int((time.perf_counter() - started) * 1000),
             }
@@ -1498,7 +1897,8 @@ async def run_incremental_pipeline(
         summary="Compiled and checkpoint-validated a public Typed IR operation pipeline.",
         task_contract={
             "execution_strategy": "incremental_typed_ir",
-            "node_count": len(steps),
+            "node_count": len(logical_steps),
+            "physical_stage_count": len(steps),
             "final_artifact": "gt.csv",
         },
         operation_plan=[step.operation_plan_item() for step in steps]
@@ -1544,6 +1944,7 @@ async def run_incremental_pipeline(
         "success": True,
         "route": asdict(route),
         "fallback_recommended": False,
+        "physical_optimization": optimization_summary,
         "steps": step_reports,
         "composed_script_path": str(final_script_path),
         "duration_ms": int((time.perf_counter() - started) * 1000),

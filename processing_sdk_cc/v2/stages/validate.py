@@ -37,7 +37,12 @@ def _artifact_paths(attempt: AttemptResult | None) -> tuple[str, ...]:
     if attempt is None:
         return ()
     execution = attempt.execution_result if isinstance(attempt.execution_result, dict) else {}
-    candidates = execution.get("processed_files") or execution.get("artifacts") or []
+    candidates = (
+        execution.get("processed_files")
+        or execution.get("output_files")
+        or execution.get("artifacts")
+        or []
+    )
     if isinstance(candidates, str):
         candidates = [candidates]
     return tuple(dict.fromkeys(str(item) for item in candidates if str(item).strip()))

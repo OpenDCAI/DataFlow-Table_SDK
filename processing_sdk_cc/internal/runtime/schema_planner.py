@@ -516,7 +516,10 @@ def _forward_schema(
     if operation == "reorder_columns":
         after = _apply_position_swap(after, node)
     details["ordered_schema_after"] = after
-    details["schema_status"] = "dynamic" if any(item.startswith("<dynamic:") for item in after) else "resolved"
+    if details.get("unresolved_projection_labels"):
+        details["schema_status"] = "unresolved"
+    else:
+        details["schema_status"] = "dynamic" if any(item.startswith("<dynamic:") for item in after) else "resolved"
     return after, details
 
 
