@@ -238,7 +238,7 @@ def test_semantic_risk_allows_patched_high_confidence_public_hygiene_failure(tmp
     assert "public_semantic_outlier_replacement_stat_includes_anomalies" not in codes
 
 
-def test_semantic_risk_blocks_unrequested_acquired_spelling_public_hygiene_warning(tmp_path: Path) -> None:
+def test_semantic_risk_ignores_retired_task_shaped_spelling_warning(tmp_path: Path) -> None:
     _workspace(tmp_path)
     attempt = tmp_path / "run" / "T001" / "attempts" / "attempt_1"
     output = attempt / "output"
@@ -270,7 +270,7 @@ def test_semantic_risk_blocks_unrequested_acquired_spelling_public_hygiene_warni
     ).to_dict()
 
     codes = [issue["code"] for issue in report["blocking_issues"]]
-    assert "public_semantic_unrequested_acquired_spelling_normalization" in codes
+    assert "public_semantic_unrequested_acquired_spelling_normalization" not in codes
 
 
 def test_semantic_risk_allows_patched_unrequested_acquired_warning(tmp_path: Path) -> None:

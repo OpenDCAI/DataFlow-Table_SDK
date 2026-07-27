@@ -1,5 +1,5 @@
 """
-Correctness Refiner — targeted offline correctness improvement.
+Correctness Refiner: targeted offline correctness improvement.
 
 When a script runs successfully (returncode=0) but produces semantically wrong output,
 this module analyzes what went wrong and generates a targeted refinement prompt.
@@ -8,7 +8,7 @@ Cleanly separated from the runtime repair loop:
   - Repair loop:    runtime failures (stderr, missing output, crash)
   - Correctness refiner: semantic failures (wrong values, wrong structure, wrong grain)
 
-Uses only public information — no gold data, no expected values, no evaluator diffs.
+Uses only public information: no gold data, expected values, or evaluator diffs.
 """
 from __future__ import annotations
 
@@ -59,7 +59,7 @@ class RefinementPlan:
         }
 
 
-# ─── Rule Decomposition ────────────────────────────────────────────────────
+# Rule decomposition
 
 def decompose_rules(task_objective: str) -> list[RuleCheck]:
     """Extract individual processing rules from task text."""
@@ -90,7 +90,7 @@ def decompose_rules(task_objective: str) -> list[RuleCheck]:
     return rules
 
 
-# ─── Output Structure Analysis ──────────────────────────────────────────────
+# Output structure analysis
 
 def _classify_rule_type(rule_text: str) -> str:
     """Classify what kind of operation a rule performs."""
@@ -149,7 +149,7 @@ def _check_rule_against_output(
             rule.repair_scope = "groupby_pivot_grain"
         elif len(output_df) == 1 and 'count' in rule.rule_text.lower():
             rule.status = "cannot_verify"
-            rule.evidence = "single-row groupby result — may be correct or may have over-aggregated"
+            rule.evidence = "single-row groupby result; may be correct or may have over-aggregated"
         else:
             rule.status = "ok"
 
@@ -187,7 +187,7 @@ def _check_rule_against_output(
     elif rt == 'conditional':
         # Check: output has more columns than inputs (new column was added)
         # Can't verify values, but can check structure
-        rule.status = "ok"  # Structural check insufficient — value-level test needed
+        rule.status = "ok"  # Structural evidence alone cannot verify values.
 
     elif rt == 'numeric':
         # Check: output numeric columns have reasonable ranges
@@ -208,7 +208,7 @@ def _check_rule_against_output(
     return rule
 
 
-# ─── Refinement Plan Builder ────────────────────────────────────────────────
+# Refinement plan builder
 
 def build_refinement_plan(
     *,
@@ -321,7 +321,7 @@ def _build_refinement_prompt(
     return "\n".join(parts)
 
 
-# ─── Output Loading ─────────────────────────────────────────────────────────
+# Output loading
 
 def load_output_df(processed_files: list[str]) -> pd.DataFrame | None:
     """Load output CSV for structural analysis."""

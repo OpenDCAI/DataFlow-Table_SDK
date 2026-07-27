@@ -42,11 +42,10 @@ HIGH_CONFIDENCE_SEMANTIC_FAILURE_CODES = {
 }
 
 HIGH_CONFIDENCE_WARNING_SEMANTIC_FAILURE_CODES = {
-    "unrequested_acquired_spelling_normalization",
     "inner_merge_loses_left_rows_under_left_retention_language",  # Phase 1: warn on left retention violations
-    "nonpositive_anomaly_mean_includes_anomalies",  # Phase 2: warn on anomaly mean calculation (blocks T046)
-    "unrequested_stable_sort_kind",  # Phase 2: warn on unnecessary stable sort (blocks T011, T030)
-    "unrequested_groupby_sort_false_for_public_pivot_summary",  # Phase 2: warn on groupby sort=False for pivot (blocks T030)
+    "nonpositive_anomaly_mean_includes_anomalies",  # Phase 2: warn on anomaly mean calculation
+    "unrequested_stable_sort_kind",  # Phase 2: warn on unnecessary stable sort
+    "unrequested_groupby_sort_false_for_public_pivot_summary",  # Phase 2: warn on groupby sort=False for pivot
     "generated_workbook_self_assertion",  # Phase 3: block Spreadsheet workbook assertions
     "openpyxl_merged_cell_value_write",  # Phase 3: block Spreadsheet merged cell writes
 }
@@ -790,47 +789,6 @@ def _excel_column_index(column_letters: str) -> int:
             return 0
         result = result * 26 + (ord(char) - ord("A") + 1)
     return result
-
-
-def _check_unrequested_acquired_spelling_normalization(
-    task_objective: str,
-    script_text: str,
-    report: SemanticRiskReport,
-) -> None:
-    if not script_text:
-        return
-    task_lower = (task_objective or "").lower()
-    if "aquired" not in task_lower or _task_mentions_acquired_as_source(task_lower):
-        return
-    code_lower = script_text.lower()
-    source_patterns = [
-        r"(?:==|!=)\s*['\"]acquired['\"]",
-        r"\.str\.contains\(\s*['\"]acquired['\"]",
-        r"\bin\s*\[[^\]]*['\"]acquired['\"][^\]]*\]",
-        r"\.isin\(\s*\[[^\]]*['\"]acquired['\"][^\]]*\]",
-    ]
-    if not any(re.search(pattern, code_lower, flags=re.DOTALL) for pattern in source_patterns):
-        return
-    _add_block(
-        report,
-        "unrequested_acquired_spelling_normalization",
-        "Script treats the unrequested source spelling 'acquired' as equivalent to public source value 'aquired'.",
-        "Detected source-side acquired condition while task only requests source value aquired.",
-        "Remove the extra acquired source branch. Exact value-rewrite tasks should not introduce unmentioned spelling corrections.",
-    )
-
-
-def _task_mentions_acquired_as_source(task_lower: str) -> bool:
-    for match in re.finditer(r"acquired", task_lower):
-        before = task_lower[max(0, match.start() - 16) : match.start()]
-        after = task_lower[match.end() : match.end() + 24]
-        if re.search(r"(?:to|->)\s*$", before):
-            continue
-        if re.match(r"\s*(?:to|->)", after):
-            return True
-        if re.search(r"(?:or|and|/|,|&)\s*$", before) or re.match(r"\s*(?:or|and|/|,|&)", after):
-            return True
-    return False
 
 
 def _check_single_token_split(
@@ -2443,18 +2401,10 @@ def _check_split_created_columns_after_prior_columns(
             if any(column.casefold() not in positions for column in derived):
                 continue
             source = match.group("source")
-            # An explicit delete turns the split into a source-column
-            # replacement.  Its position is checked by the stronger
-            # replacement-order rule when the source profile is available;
-            # this append-only check must not reject that valid lifecycle.
-            if re.search(
-                r"\b(?:delete|drop|remove)\b[^.\n]{0,120}?(?:\boriginal\b|\bsource\b|\b"
-                + re.escape(source)
-                + r"\b)",
-                body,
-                re.IGNORECASE,
-            ):
-                continue
+            # Split-created columns belong to the split step even when the
+            # source column is deleted. The input-specific replacement check
+            # handles direct input references; this cumulative check also
+            # covers splits applied to a prior rule result.
             prior_columns: list[str] = []
             seen: set[str] = set()
             for input_name in cumulative_inputs:

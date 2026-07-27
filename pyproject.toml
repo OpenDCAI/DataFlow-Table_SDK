@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "processing-sdk-cc"
-version = "0.1.0"
+version = "0.2.0"
 description = "Standalone DataFlow Table processing route based on Claude Agent SDK"
 requires-python = ">=3.10"
 dependencies = [

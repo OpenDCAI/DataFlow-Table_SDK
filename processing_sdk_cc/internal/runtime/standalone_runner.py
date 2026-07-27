@@ -1151,7 +1151,6 @@ def _repair_target_from_attempt(attempt: AttemptResult, public_feedback: dict[st
             "occurrence_pairing_merge_without_evidence": "join_key_binding",
             "semijoin_or_deduped_merge_without_evidence": "join_cardinality",
             "unreferenced_input_payload_leak": "final_projection",
-            "unrequested_acquired_spelling_normalization": "schema_alignment",
             "identifier_sort_cast_to_numeric": "sort_order",
             "null_separator_concat": "null_handling",
             "source_column_retention": "schema_alignment",
