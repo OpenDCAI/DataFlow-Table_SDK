@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .hygiene_memory import HYGIENE_MEMORY_RULES
-from .lesson_registry import LessonMatch, lesson_registry_manifest, match_lessons
+from ..memory.lesson_registry import LessonMatch, lesson_registry_manifest, match_lessons
 from .lesson_bank import lesson_bank_manifest, match_bank_lessons
 
 
@@ -58,7 +58,7 @@ def build_guardrail_catalog() -> dict[str, Any]:
 
 
 def workbook_finalizer_guardrail_specs() -> list[GuardrailSpec]:
-    from . import workbook_public_finalizer
+    from ..finalizers.workbook import api as workbook_public_finalizer
 
     specs: list[GuardrailSpec] = []
     for name, value in inspect.getmembers(workbook_public_finalizer, inspect.isfunction):

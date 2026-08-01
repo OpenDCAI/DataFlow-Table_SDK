@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pandas as pd
 
-from processing_sdk_cc.internal.hygiene.code import review_generated_script
-from processing_sdk_cc.internal.runtime.models import SDKProcessingPayload
-from processing_sdk_cc.internal.runtime.semantic_risk import review_semantic_risk
+from tableflow.processing.hygiene.code import review_generated_script
+from tableflow.processing.runtime.models import SDKProcessingPayload
+from tableflow.processing.runtime.semantic_risk import review_semantic_risk
 
 
 def _workspace(tmp_path: Path) -> tuple[Path, Path, Path]:

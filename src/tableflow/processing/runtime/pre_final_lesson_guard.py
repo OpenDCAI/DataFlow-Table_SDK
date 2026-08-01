@@ -7,9 +7,9 @@ import ast
 from pathlib import Path
 from typing import Any
 
-from processing_sdk_cc.internal.hygiene.code.loader import namespace
-from processing_sdk_cc.internal.runtime.semantic_merge_checks import check_public_single_key_merge_uses_extra_keys
-from processing_sdk_cc.internal.runtime.semantic_risk import SemanticRiskReport, _add_block
+from ..hygiene.code.loader import namespace
+from .semantic_merge_checks import check_public_single_key_merge_uses_extra_keys
+from .semantic_risk import SemanticRiskReport, _add_block
 
 
 def review_pre_final_lesson_guard(

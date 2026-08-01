@@ -46,6 +46,14 @@ def normalize_public_finalizer_mode(value: str | None) -> str:
     return mode
 
 
+def _env_first(*names: str) -> str:
+    for name in names:
+        value = os.getenv(name)
+        if value:
+            return value
+    return ""
+
+
 def resolve_public_finalizer_mode() -> str:
     return normalize_public_finalizer_mode(
         os.getenv("DF_PROCESSING_SDK_PUBLIC_FINALIZER_MODE", "contract_only")

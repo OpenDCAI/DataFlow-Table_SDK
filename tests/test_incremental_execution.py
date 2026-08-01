@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from processing_sdk_cc.internal.runtime.incremental_execution import (
+from tableflow.processing.runtime.incremental_execution import (
     IncrementalStepSpec,
     _build_step_worker_payload,
     _validate_execution,
@@ -19,10 +19,10 @@ from processing_sdk_cc.internal.runtime.incremental_execution import (
     requires_original_value_access,
     validate_step_code,
 )
-from processing_sdk_cc.internal.runtime.incremental_step_worker import _profile
-from processing_sdk_cc.internal.runtime.incremental_step_worker import run as run_step_worker
-from processing_sdk_cc.internal.runtime.schema_planner import build_schema_plan
-from processing_sdk_cc.internal.runtime.tabular_ir import build_tabular_ir
+from tableflow.processing.runtime.incremental_step_worker import _profile
+from tableflow.processing.runtime.incremental_step_worker import run as run_step_worker
+from tableflow.processing.runtime.schema_planner import build_schema_plan
+from tableflow.processing.runtime.tabular_ir import build_tabular_ir
 
 
 def _ir() -> dict:
@@ -656,7 +656,7 @@ def test_schema_planner_binds_keep_all_rule_result_as_join_current_branch() -> N
     profile = {"inputs": []}
     # Seed rule states through profile-like input names so this unit stays
     # focused on public branch selection rather than prior node lowering.
-    from processing_sdk_cc.internal.runtime.schema_planner import _forward_schema
+    from tableflow.processing.runtime.schema_planner import _forward_schema
 
     _, contract = _forward_schema(
         tabular_ir["nodes"][0],

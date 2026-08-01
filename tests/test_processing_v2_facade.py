@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pandas as pd
 
-from processing_sdk_cc import ProcessingClaudeSDKConfig, ProcessingTask, ProcessingWorkflowV2
-from processing_sdk_cc.internal.runtime.standalone_runner import AttemptResult, StandaloneRunResult
-from processing_sdk_cc.v2 import DEFAULT_GENERAL_CAPABILITY_POLICY
-from processing_sdk_cc.v2.stages import summarize_validation
+from tableflow.processing import ProcessingClaudeSDKConfig, ProcessingTask
+from tableflow.processing.runtime.standalone_runner import AttemptResult, StandaloneRunResult
+from tableflow.processing.v2 import DEFAULT_GENERAL_CAPABILITY_POLICY, ProcessingWorkflowV2
+from tableflow.processing.v2.stages import summarize_validation
 
 
 def _write_csv(path: Path, rows: list[dict[str, object]]) -> None:

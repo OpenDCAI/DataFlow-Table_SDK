@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import asyncio
 
-from processing_sdk_cc.internal.config import ProcessingClaudeSDKConfig
-from processing_sdk_cc.internal.entry import ProcessingTask
-from processing_sdk_cc.internal.runtime.standalone_runner import run_processing_task
+from tableflow.processing.config import ProcessingClaudeSDKConfig
+from tableflow.processing.entry import ProcessingTask
+from tableflow.processing.runtime.standalone_runner import run_processing_task
 from processing_sdk_cc.v2.contracts import WorkflowPreview, WorkflowRunResult
 from processing_sdk_cc.v2.policy import DEFAULT_GENERAL_CAPABILITY_POLICY
 from processing_sdk_cc.v2.stages import build_planning_stage, build_profile_stage, summarize_validation

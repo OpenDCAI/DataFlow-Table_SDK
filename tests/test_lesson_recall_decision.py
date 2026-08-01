@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from processing_sdk_cc.internal.runtime.lesson_recall import (
+from tableflow.processing.runtime.lesson_recall import (
     build_lesson_recall_decision,
     lesson_recall_manifest,
     observed_problem_from_failure_families,

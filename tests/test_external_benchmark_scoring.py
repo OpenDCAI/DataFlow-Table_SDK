@@ -3,7 +3,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.styles import PatternFill
 
-from processing_sdk_cc.internal.bench.external_offline_scorer import (
+from tableflow.processing.bench.external_offline_scorer import (
     _stream_value_mismatch,
     score_external_task,
     score_finch_workbook,

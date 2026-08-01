@@ -8,7 +8,7 @@ from typing import Any
 
 from openpyxl import Workbook
 
-from processing_sdk_cc.internal.bench.external_offline_scorer import (
+from tableflow.processing.bench.external_offline_scorer import (
     score_external_task,
     score_finch_workbook,
 )
@@ -16,8 +16,9 @@ from processing_sdk_cc.internal.bench.external_offline_scorer import (
 
 RUNNER_SOURCE = (
     Path(__file__).parents[1]
-    / "processing_sdk_cc"
-    / "internal"
+    / "src"
+    / "tableflow"
+    / "processing"
     / "bench"
     / "run_benchmark_smoke.py"
 )

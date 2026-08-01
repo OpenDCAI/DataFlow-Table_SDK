@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from dataclasses import asdict
 
-from processing_sdk_cc.internal.config import ProcessingClaudeSDKConfig
-from processing_sdk_cc.internal.entry import ProcessingTask
-from processing_sdk_cc.internal.runtime.incremental_execution import decide_incremental_route
-from processing_sdk_cc.internal.runtime.tabular_ir import build_tabular_ir
-from processing_sdk_cc.internal.runtime.tabular_optimizer import build_tabular_optimizer_plan
+from tableflow.processing.config import ProcessingClaudeSDKConfig
+from tableflow.processing.entry import ProcessingTask
+from tableflow.processing.runtime.incremental_execution import decide_incremental_route
+from tableflow.processing.runtime.tabular_ir import build_tabular_ir
+from tableflow.processing.runtime.tabular_optimizer import build_tabular_optimizer_plan
 from processing_sdk_cc.v2.contracts import PlanningStageResult, ProfileStageResult
 
 

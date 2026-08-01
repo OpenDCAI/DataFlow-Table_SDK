@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from processing_sdk_cc.internal.runtime.models import SDKProcessingPayload
-from processing_sdk_cc.internal.runtime.semantic_risk import review_semantic_risk
+from tableflow.processing.runtime.models import SDKProcessingPayload
+from tableflow.processing.runtime.semantic_risk import review_semantic_risk
 
 
 def _codes(tmp_path: Path, columns: list[str]) -> set[str]:

@@ -1405,7 +1405,7 @@ def _run_step_worker(
     command = [
         sys.executable,
         "-m",
-        "processing_sdk_cc.internal.runtime.incremental_step_worker",
+        "tableflow.processing.runtime.incremental_step_worker",
         "--spec",
         str(spec_path),
     ]

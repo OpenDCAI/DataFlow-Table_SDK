@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
-SCHEMA_VERSION = "processing_sdk_cc.internal.improvement_cycle_comparison.v1"
+SCHEMA_VERSION = "tableflow.processing.improvement_cycle_comparison.v1"
 
 INFRASTRUCTURE_STATUSES = {"provider_or_scheduler_error", "unresolved_provider", "unresolved_timeout"}
 VALID_SUMMARY_ROWS_KEY = "rows"

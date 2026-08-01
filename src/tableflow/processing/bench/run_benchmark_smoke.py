@@ -14,14 +14,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from processing_sdk_cc.internal.config import ProcessingClaudeSDKConfig
-from processing_sdk_cc.internal.entry import ProcessingClaudeSDKEntry, ProcessingTask
-from processing_sdk_cc.internal.runtime.memory_snapshot import build_memory_snapshot
+from tableflow.processing.config import ProcessingClaudeSDKConfig
+from tableflow.processing.entry import ProcessingClaudeSDKEntry, ProcessingTask
+from tableflow.processing.runtime.memory_snapshot import build_memory_snapshot
 
 try:
-    from processing_sdk_cc.internal.bench.observe_run_diagnostics import observe_runs
+    from tableflow.processing.bench.observe_run_diagnostics import observe_runs
 except ModuleNotFoundError as exc:
-    if exc.name != "processing_sdk_cc.internal.bench.observe_run_diagnostics":
+    if exc.name != "tableflow.processing.bench.observe_run_diagnostics":
         raise
 
     def observe_runs(*, root: Path, output_dir: Path) -> dict[str, Any]:
@@ -36,7 +36,7 @@ except ModuleNotFoundError as exc:
 
 
 ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_OUT_ROOT = ROOT / "artifacts" / "processing_sdk_cc.internal_smoke"
+DEFAULT_OUT_ROOT = ROOT / "artifacts" / "tableflow_smoke"
 DEFAULT_SB_BENCH_ROOT = ROOT.parent / "benchmarks"
 
 
@@ -83,7 +83,7 @@ def write_json(path: Path, payload: Any) -> None:
 
 
 def probe_provider_ready(*, base_url: str, api_key: str, model: str, timeout_sec: int = 60) -> dict[str, Any]:
-    from processing_sdk_cc.internal.bench.run_online_lesson_ablation import (
+    from tableflow.processing.bench.run_online_lesson_ablation import (
         probe_provider_ready as _probe_provider_ready,
     )
 
@@ -289,13 +289,13 @@ def score_spreadsheet(
     recalc_report: dict[str, Any] = {"status": "skipped", "reason": "no workbook"}
     if output_workbook and excel_recalc:
         try:
-            from processing_sdk_cc.internal.bench.excel_recalc import recalculate_with_excel_com
+            from tableflow.processing.bench.excel_recalc import recalculate_with_excel_com
 
             recalc_report = recalculate_with_excel_com(output_workbook, enabled=True)
         except Exception as exc:
             recalc_report = {"status": "error", "error": repr(exc), "workbook": output_workbook}
     try:
-        from processing_sdk_cc.internal.bench.spreadsheet_offline_scorer import SpreadsheetBenchOfflineScorer
+        from tableflow.processing.bench.spreadsheet_offline_scorer import SpreadsheetBenchOfflineScorer
 
         report = SpreadsheetBenchOfflineScorer(
             data_root=spreadsheetbench_data_root,
@@ -318,7 +318,7 @@ def score_spreadsheet(
 
 
 def score_spreadsheet_v2(task_id: str, output_files: list[str], *, source_root: Path) -> dict[str, Any]:
-    from processing_sdk_cc.internal.bench.spreadsheetbench_v2_offline_scorer import SpreadsheetBenchV2OfflineScorer
+    from tableflow.processing.bench.spreadsheetbench_v2_offline_scorer import SpreadsheetBenchV2OfflineScorer
 
     return SpreadsheetBenchV2OfflineScorer(source_root=source_root, enabled=True).score(
         task_id,
@@ -375,7 +375,7 @@ def run_one(
             if spreadsheetbench_v2_source_root is None:
                 raise ValueError("SpreadsheetBench v2 source root is required for post-run offline scoring")
             return score_spreadsheet_v2(task_id, files, source_root=spreadsheetbench_v2_source_root)
-        from processing_sdk_cc.internal.bench.external_offline_scorer import score_external_task
+        from tableflow.processing.bench.external_offline_scorer import score_external_task
 
         return score_external_task(dataset, task_dir, files)
 
@@ -416,7 +416,7 @@ def run_one(
         "used_for_repair": False,
     }
     row = {
-        "schema_version": "processing_sdk_cc.internal.benchmark_smoke.row.v1",
+        "schema_version": "tableflow.processing.benchmark_smoke.row.v1",
         "created_at": utc_now(),
         "dataset": dataset,
         "task_id": task_id,
@@ -526,7 +526,7 @@ def write_provider_blocked_summary(
     memory_snapshot: dict[str, Any],
 ) -> dict[str, Any]:
     summary = {
-        "schema_version": "processing_sdk_cc.internal.benchmark_smoke.summary.v1",
+        "schema_version": "tableflow.processing.benchmark_smoke.summary.v1",
         "created_at": utc_now(),
         "dataset": dataset,
         "task_count": len(task_ids),
@@ -575,7 +575,7 @@ def build_parser() -> argparse.ArgumentParser:
         "no",
         "off",
     }
-    parser = argparse.ArgumentParser(description="Run a small benchmark smoke through the cleaned processing_sdk_cc.internal route.")
+    parser = argparse.ArgumentParser(description="Run a small benchmark smoke through the cleaned tableflow.processing route.")
     parser.add_argument("--dataset", choices=["ritbench", "spreadsheetbench", "spreadsheetbench_v2", "sheetrm", "finch", "dacomp", "mmtu_codegen"], required=True)
     parser.add_argument("--dataset-root", default="")
     parser.add_argument("--tasks", nargs="*", default=[])
@@ -859,7 +859,7 @@ def main() -> None:
         error = f"{type(exc).__name__}: {exc}"
         write_json(run_dir / "scheduler_exception.json", {"task_id": task_id, "attempt": attempt_index, "error": error})
         return {
-            "schema_version": "processing_sdk_cc.internal.benchmark_smoke.row.v1",
+            "schema_version": "tableflow.processing.benchmark_smoke.row.v1",
             "created_at": utc_now(),
             "dataset": args.dataset,
             "task_id": task_id,
@@ -992,7 +992,7 @@ def main() -> None:
         if not row.get("scored_task", True) and row not in unresolved_rows
     ]
     summary = {
-        "schema_version": "processing_sdk_cc.internal.benchmark_smoke.summary.v1",
+        "schema_version": "tableflow.processing.benchmark_smoke.summary.v1",
         "created_at": utc_now(),
         "dataset": args.dataset,
         "task_count": len(rows),

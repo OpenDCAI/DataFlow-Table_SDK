@@ -10,10 +10,10 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.comments import Comment
 from openpyxl.styles import PatternFill
 
-from processing_sdk_cc.internal.runtime.standalone_runner import _copy_inputs, _select_runtime_public_profile
-from processing_sdk_cc.internal.runtime.tools import _load_sheet_role_overrides, safe_workbook_sheet_preview
-from processing_sdk_cc.internal.runtime.public_profile import build_public_profile
-from processing_sdk_cc.internal.runtime.workbook_sheet_roles import (
+from tableflow.processing.runtime.standalone_runner import _copy_inputs, _select_runtime_public_profile
+from tableflow.processing.tools.processing_tools import _load_sheet_role_overrides, safe_workbook_sheet_preview
+from tableflow.processing.runtime.public_profile import build_public_profile
+from tableflow.processing.runtime.workbook_sheet_roles import (
     classify_sheet_role,
     formula_shape,
     isolate_workbook_sheet_values,
@@ -231,9 +231,9 @@ def test_runtime_prompts_and_lessons_do_not_encourage_value_transfer() -> None:
     runtime_text = "\n".join(
         path.read_text(encoding="utf-8", errors="ignore")
         for path in (
-            root / "processing_sdk_cc/internal/runtime/experience_replay.py",
-            root / "processing_sdk_cc/internal/runtime/prompts.py",
-            root / "processing_sdk_cc/memory/lessons/core_table_lessons.yaml",
+            root / "src/tableflow/processing/memory/experience_replay.py",
+            root / "src/tableflow/processing/prompts/system_prompts.py",
+            root / "src/tableflow/processing/memory/lessons/core_table_lessons.yaml",
         )
     )
     lowered = runtime_text.casefold()
@@ -245,10 +245,10 @@ def test_runtime_prompts_and_lessons_do_not_encourage_value_transfer() -> None:
 
 
 def test_policy_has_no_benchmark_or_task_specific_runtime_dependency() -> None:
-    import processing_sdk_cc.internal.runtime.workbook_sheet_roles as policy
+    import tableflow.processing.runtime.workbook_sheet_roles as policy
 
     source = inspect.getsource(policy)
-    assert "processing_sdk_cc.internal.bench" not in source
+    assert "tableflow.processing.bench" not in source
     assert "task_id" not in source
     assert "score_rule" not in source
     assert "answer_position" not in source
@@ -256,7 +256,7 @@ def test_policy_has_no_benchmark_or_task_specific_runtime_dependency() -> None:
 
 
 def test_no_sensitive_sheet_value_copy_remains_in_runtime_finalizer() -> None:
-    root = Path(__file__).resolve().parents[1] / "processing_sdk_cc/internal/finalizers/workbook/parts"
+    root = Path(__file__).resolve().parents[1] / "src" / "tableflow" / "processing" / "finalizers" / "workbook" / "parts"
     text = "\n".join(path.read_text(encoding="utf-8", errors="ignore") for path in root.glob("*.py"))
     assert "_copy_public_expected_template" not in text
     assert "_copy_public_same_sheet_expected_template" not in text

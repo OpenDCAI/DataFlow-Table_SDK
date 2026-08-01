@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Iterable
 
-from processing_sdk_cc.internal.runtime.standalone_runner import AttemptResult, StandaloneRunResult
+from tableflow.processing.runtime.standalone_runner import AttemptResult, StandaloneRunResult
 from processing_sdk_cc.v2.contracts import ValidationSummary
 
 

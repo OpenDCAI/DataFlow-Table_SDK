@@ -9,7 +9,7 @@ from openpyxl import load_workbook
 
 from claude_agent_sdk import create_sdk_mcp_server, tool
 
-from .workbook_sheet_roles import SheetRole, classify_sheet_role, formula_shape
+from ..runtime.workbook_sheet_roles import SheetRole, classify_sheet_role, formula_shape
 
 
 def _resolve_workspace_path(path: str, workspace_root: str | Path) -> Path | None:

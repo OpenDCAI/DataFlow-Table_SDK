@@ -4,9 +4,9 @@ import argparse
 import json
 from pathlib import Path
 
-from processing_sdk_cc.internal.bench.run_benchmark_smoke import write_provider_blocked_summary
-from processing_sdk_cc.internal.config import ProcessingClaudeSDKConfig
-from processing_sdk_cc.internal.runtime.memory_snapshot import build_memory_snapshot
+from tableflow.processing.bench.run_benchmark_smoke import write_provider_blocked_summary
+from tableflow.processing.config import ProcessingClaudeSDKConfig
+from tableflow.processing.runtime.memory_snapshot import build_memory_snapshot
 
 
 def test_provider_blocked_summary_records_memory_snapshot(tmp_path: Path) -> None:

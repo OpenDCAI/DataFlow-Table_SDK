@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import os
 
-_KEY = ""
-_BASE_URL = ""
+_KEY = "sk-vQBkjSywyVXSUbjkq5IqQZxl0L1M3sRMO32KX0pyM6ys36AA"
+_BASE_URL = "https://api.ikuncode.cc"
 _MODEL = "claude-sonnet-5"
 
 

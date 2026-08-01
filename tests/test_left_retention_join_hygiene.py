@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from processing_sdk_cc.internal.hygiene.code import review_generated_script
-from processing_sdk_cc.internal.hygiene.code.loader import namespace
+from tableflow.processing.hygiene.code import review_generated_script
+from tableflow.processing.hygiene.code.loader import namespace
 
 _detect_public_entity_match_left_join = namespace()["_detect_public_entity_match_left_join"]
 

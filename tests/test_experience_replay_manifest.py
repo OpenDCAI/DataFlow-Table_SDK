@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from processing_sdk_cc.internal.runtime.experience_replay import (
+from tableflow.processing.memory.experience_replay import (
     DEFAULT_INITIAL_LESSON_MATCHES,
     DEFAULT_INITIAL_SKILL_MATCHES,
     DEFAULT_REPLAY_CHECKLIST_BUDGET,
@@ -10,7 +10,7 @@ from processing_sdk_cc.internal.runtime.experience_replay import (
     build_experience_replay,
     experience_replay_manifest,
 )
-from processing_sdk_cc.internal.runtime.memory_snapshot import build_memory_snapshot
+from tableflow.processing.runtime.memory_snapshot import build_memory_snapshot
 
 
 def test_experience_replay_manifest_versions_legacy_compact_rules() -> None:

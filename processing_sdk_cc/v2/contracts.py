@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from processing_sdk_cc.internal.runtime.standalone_runner import StandaloneRunResult
+from tableflow.processing.runtime.standalone_runner import StandaloneRunResult
 
 
 @dataclass(frozen=True)

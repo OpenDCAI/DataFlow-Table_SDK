@@ -5,7 +5,7 @@ from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
 
-from processing_sdk_cc.internal.runtime.workbook_evidence import review_workbook_output_evidence
+from tableflow.processing.runtime.workbook_evidence import review_workbook_output_evidence
 
 
 def _input_workbook(path: Path) -> None:

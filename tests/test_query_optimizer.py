@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from processing_sdk_cc.internal.runtime.query_optimizer import build_join_optimizer_plan
+from tableflow.processing.runtime.query_optimizer import build_join_optimizer_plan
 
 
 def _profile(name: str, rows: int, columns: list[str], unique_counts: dict[str, int]) -> dict:

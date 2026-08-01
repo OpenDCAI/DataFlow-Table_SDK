@@ -13,13 +13,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from processing_sdk_cc.internal.config import (
+from tableflow.processing.config import (
     ProcessingClaudeSDKConfig,
     normalize_public_finalizer_mode,
 )
-from processing_sdk_cc.internal.runtime.code_hygiene import review_generated_script
-from processing_sdk_cc.internal.runtime.standalone_runner import _build_public_profile, _copy_inputs
-from processing_sdk_cc.internal.sandbox.python_runner import run_solution_script
+from tableflow.processing.hygiene import review_generated_script
+from tableflow.processing.runtime.standalone_runner import _build_public_profile, _copy_inputs
+from tableflow.processing.sandbox.python_runner import run_solution_script
 
 from .run_benchmark_smoke import (
     DEFAULT_RIT_ROOT,
@@ -397,7 +397,7 @@ def run_one(
     else:
         benchmark = score_rit(task_dir, output_files)
     row = {
-        "schema_version": "processing_sdk_cc.internal.autogen_baseline.row.v1",
+        "schema_version": "tableflow.processing.autogen_baseline.row.v1",
         "created_at": utc_now(),
         "framework": "autogen",
         "dataset": dataset,
@@ -533,7 +533,7 @@ def main() -> None:
     rows.sort(key=lambda item: str(item.get("task_id")))
     success = sum(1 for row in rows if row.get("offline_success"))
     summary = {
-        "schema_version": "processing_sdk_cc.internal.autogen_baseline.summary.v1",
+        "schema_version": "tableflow.processing.autogen_baseline.summary.v1",
         "created_at": utc_now(),
         "framework": "autogen",
         "dataset": args.dataset,

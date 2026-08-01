@@ -5,8 +5,8 @@ import json
 import sys
 from typing import Any
 
-from processing_sdk_cc.internal.bench.run_online_lesson_ablation import probe_provider_ready
-from processing_sdk_cc.internal.config import ProcessingClaudeSDKConfig
+from tableflow.processing.bench.run_online_lesson_ablation import probe_provider_ready
+from tableflow.processing.config import ProcessingClaudeSDKConfig
 
 
 def _sanitize_probe(probe: dict[str, Any]) -> dict[str, Any]:

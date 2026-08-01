@@ -16,7 +16,7 @@ import pandas as pd
 
 from ..config import ProcessingClaudeSDKConfig, normalize_public_finalizer_mode
 from ..sandbox.python_runner import PythonExecutionResult, run_solution_script
-from .code_hygiene import review_generated_script
+from ..hygiene import review_generated_script
 from .config import SDKProcessingConfig
 from .candidate_selector import select_best_candidate, candidate_diversity_params
 from .public_candidate_selector import (
@@ -33,19 +33,19 @@ from .public_candidate_selector import (
     select_public_candidate,
 )
 from .execution_tracer import locate_failure_block, analyze_script_structure
-from .experience_replay import build_experience_replay, summarize_experience_replay
+from ..memory.experience_replay import build_experience_replay, summarize_experience_replay
 from .models import SDKProcessingPayload
 from .incremental_execution import run_incremental_pipeline
-from .prompts import detect_task_features
+from ..prompts.system_prompts import detect_task_features
 from .memory_attribution import build_runtime_memory_attribution
 from .memory_snapshot import build_memory_snapshot
-from .orchestrator import SDKProcessingArtifacts, _provider_runtime_budget_snapshot, run_processing_orchestrator
+from ..agents.orchestrator import SDKProcessingArtifacts, _provider_runtime_budget_snapshot, run_processing_orchestrator
 from .pre_final_lesson_guard import review_pre_final_lesson_guard
 from .plan_guard import review_plan_conformance
 from .public_profile import build_public_profile, profile_csv
 from .reflection_router import build_reflection_context
 from .script_output_guard import data_only_workbook_save_issues, looks_like_future_intent_output
-from .script_replay import find_script_replay
+from ..memory.script_replay import find_script_replay
 from .correctness_refiner import build_refinement_plan, load_output_df
 from .semantic_risk import build_offline_repair_hints, review_semantic_risk
 from .tabular_ir import build_tabular_ir

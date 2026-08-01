@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from processing_sdk_cc.internal.runtime.standalone_runner import _pre_execution_script_guard
+from tableflow.processing.runtime.standalone_runner import _pre_execution_script_guard
 
 
 def _guard(tmp_path: Path, script: str, **context: object) -> dict:

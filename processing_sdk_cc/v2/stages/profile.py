@@ -7,8 +7,8 @@ import hashlib
 from pathlib import Path
 from typing import Iterable
 
-from processing_sdk_cc.internal.entry import ProcessingTask
-from processing_sdk_cc.internal.runtime.public_profile import build_public_profile
+from tableflow.processing.entry import ProcessingTask
+from tableflow.processing.runtime.public_profile import build_public_profile
 from processing_sdk_cc.v2.contracts import ProfileStageResult
 
 

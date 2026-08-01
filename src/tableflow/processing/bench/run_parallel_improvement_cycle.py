@@ -135,7 +135,7 @@ def build_benchmark_command(
     command = [
         sys.executable,
         "-m",
-        "processing_sdk_cc.internal.bench.run_benchmark_smoke",
+        "tableflow.processing.bench.run_benchmark_smoke",
         "--dataset",
         str(job["dataset"]),
         "--dataset-root",

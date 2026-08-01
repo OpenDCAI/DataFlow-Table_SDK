@@ -5,7 +5,7 @@ from inspect import signature
 
 import pytest
 
-from processing_sdk_cc.internal.runtime.public_candidate_selector import (
+from tableflow.processing.runtime.public_candidate_selector import (
     CandidateOrigin,
     EvidenceClaim,
     EvidenceConfidence,

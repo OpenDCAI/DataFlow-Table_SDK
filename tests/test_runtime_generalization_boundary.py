@@ -7,8 +7,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_runtime_has_no_task_shaped_word_pair_rule() -> None:
     paths = [
-        ROOT / "processing_sdk_cc" / "internal" / "runtime",
-        ROOT / "processing_sdk_cc" / "memory" / "lessons",
+        ROOT / "src" / "tableflow" / "processing" / "runtime",
+        ROOT / "src" / "tableflow" / "processing" / "memory" / "lessons",
     ]
     forbidden = (
         "workbook_word_pair",
@@ -30,9 +30,9 @@ def test_runtime_has_no_task_shaped_word_pair_rule() -> None:
 
 def test_runtime_has_no_benchmark_task_provenance_or_retired_spelling_patch() -> None:
     roots = [
-        ROOT / "processing_sdk_cc" / "internal" / "runtime",
-        ROOT / "processing_sdk_cc" / "internal" / "hygiene",
-        ROOT / "processing_sdk_cc" / "memory",
+        ROOT / "src" / "tableflow" / "processing" / "runtime",
+        ROOT / "src" / "tableflow" / "processing" / "hygiene",
+        ROOT / "src" / "tableflow" / "processing" / "memory",
     ]
     forbidden_patterns = (
         re.compile(r"(?:offline|online)_replay:T\d+", re.IGNORECASE),

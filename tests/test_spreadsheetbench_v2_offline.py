@@ -8,13 +8,13 @@ from pathlib import Path
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font
 
-from processing_sdk_cc.internal.bench.build_spreadsheetbench_v2_tasks import (
+from tableflow.processing.bench.build_spreadsheetbench_v2_tasks import (
     assert_public_task_root_isolated,
     build_public_task_root,
     dry_run_statistics,
 )
-from processing_sdk_cc.internal.bench.spreadsheetbench_v2_adapter import SPREADSHEETBENCH_V2_SUITES
-from processing_sdk_cc.internal.bench.spreadsheetbench_v2_offline_scorer import (
+from tableflow.processing.bench.spreadsheetbench_v2_adapter import SPREADSHEETBENCH_V2_SUITES
+from tableflow.processing.bench.spreadsheetbench_v2_offline_scorer import (
     SpreadsheetBenchV2OfflineScorer,
     public_task_id,
 )
@@ -132,9 +132,9 @@ def test_visualization_is_unscored_without_leaking_criteria(tmp_path: Path) -> N
 
 
 def test_smoke_runner_accepts_v2_public_root_and_keeps_score_rule_empty() -> None:
-    from processing_sdk_cc.internal.bench.run_benchmark_smoke import build_parser
+    from tableflow.processing.bench.run_benchmark_smoke import build_parser
 
-    runner_path = Path(__file__).parents[1] / "processing_sdk_cc" / "internal" / "bench" / "run_benchmark_smoke.py"
+    runner_path = Path(__file__).parents[1] / "src" / "tableflow" / "processing" / "bench" / "run_benchmark_smoke.py"
     source = runner_path.read_text(encoding="utf-8")
     ast.parse(source)
 

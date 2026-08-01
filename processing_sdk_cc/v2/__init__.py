@@ -1,6 +1,6 @@
 """Processing V2: a layered facade over the production Claude Agent SDK route."""
 
-from processing_sdk_cc.internal.entry import ProcessingTask
+from tableflow.processing.entry import ProcessingTask
 
 from .contracts import (
     PlanningStageResult,

@@ -8,10 +8,10 @@ from openpyxl.styles import PatternFill
 from openpyxl.worksheet.table import Table, TableStyleInfo
 from openpyxl.workbook.defined_name import DefinedName
 
-from processing_sdk_cc.internal.runtime.orchestrator import _compact_data_profile
-from processing_sdk_cc.internal.runtime.prompts import WORKBOOK_EDITOR_SYSTEM
-from processing_sdk_cc.internal.runtime.public_profile import build_public_profile
-from processing_sdk_cc.internal.runtime.workbook_public_profile import profile_workbook
+from tableflow.processing.agents.orchestrator import _compact_data_profile
+from tableflow.processing.prompts.system_prompts import WORKBOOK_EDITOR_SYSTEM
+from tableflow.processing.runtime.public_profile import build_public_profile
+from tableflow.processing.runtime.workbook_public_profile import profile_workbook
 
 
 def _build_workbook(path: Path) -> None:

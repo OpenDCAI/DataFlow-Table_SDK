@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-import processing_sdk_cc.internal.bench.run_parallel_improvement_cycle as cycle_runner
-from processing_sdk_cc.internal.bench.run_parallel_improvement_cycle import (
+import tableflow.processing.bench.run_parallel_improvement_cycle as cycle_runner
+from tableflow.processing.bench.run_parallel_improvement_cycle import (
     build_benchmark_command,
     run_cycle,
     select_scoreable_cohort,

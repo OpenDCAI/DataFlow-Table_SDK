@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from processing_sdk_cc.internal.runtime.join_coverage import build_public_join_coverage_report, compact_join_coverage_for_prompt
+from tableflow.processing.runtime.join_coverage import build_public_join_coverage_report, compact_join_coverage_for_prompt
 
 
 def test_join_coverage_reports_safe_left_preserve_noop(tmp_path: Path) -> None:

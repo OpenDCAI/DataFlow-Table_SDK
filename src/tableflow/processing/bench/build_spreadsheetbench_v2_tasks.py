@@ -7,12 +7,12 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from processing_sdk_cc.internal.bench.spreadsheetbench_v2_adapter import (
+from tableflow.processing.bench.spreadsheetbench_v2_adapter import (
     SPREADSHEETBENCH_V2_SUITES,
     SpreadsheetBenchV2LayoutError,
     build_spreadsheetbench_v2_manifest,
 )
-from processing_sdk_cc.internal.bench.spreadsheetbench_v2_offline_scorer import public_task_id
+from tableflow.processing.bench.spreadsheetbench_v2_offline_scorer import public_task_id
 
 
 PUBLIC_TASK_SCHEMA = "spreadsheetbench_v2.public_task.v1"

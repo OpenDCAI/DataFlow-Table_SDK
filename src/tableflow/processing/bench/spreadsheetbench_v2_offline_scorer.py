@@ -10,7 +10,7 @@ from typing import Any, Iterable
 import openpyxl
 from openpyxl.utils.cell import column_index_from_string, range_boundaries
 
-from processing_sdk_cc.internal.bench.spreadsheetbench_v2_adapter import (
+from tableflow.processing.bench.spreadsheetbench_v2_adapter import (
     SpreadsheetBenchV2LayoutError,
     build_spreadsheetbench_v2_manifest,
 )

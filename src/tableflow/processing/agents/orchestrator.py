@@ -13,24 +13,24 @@ from typing import Any
 
 from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 from claude_agent_sdk.types import AssistantMessage, ResultMessage, TextBlock, ToolUseBlock
-from .agent_selection import (
+from ..runtime.agent_selection import (
     select_agent_definitions,
     select_disallowed_tools,
     select_orchestrator_system_prompt,
 )
 
-from .config import SDKProcessingConfig
-from .experience_replay import build_experience_replay
-from .models import SDKProcessingPayload
-from .model_router import (
+from ..runtime.config import SDKProcessingConfig
+from ..memory.experience_replay import build_experience_replay
+from ..runtime.models import SDKProcessingPayload
+from ..runtime.model_router import (
     call_openai_compatible_text,
     is_openai_compatible_model,
     provider_base_url_from_env,
     provider_key_from_env,
 )
-from .tabular_ir import build_tabular_ir
-from .tabular_optimizer import build_tabular_optimizer_plan
-from .prompts import (
+from ..runtime.tabular_ir import build_tabular_ir
+from ..runtime.tabular_optimizer import build_tabular_optimizer_plan
+from ..prompts.system_prompts import (
     CSV_RULE_BINDER_SYSTEM,
     CSV_NUMERIC_ORDER_REVIEWER_SYSTEM,
     CSV_SCHEMA_PROJECTOR_SYSTEM,
@@ -43,7 +43,7 @@ from .prompts import (
     WORKBOOK_EDITOR_SYSTEM,
 )
 from .subagents import build_subagents
-from .tools import build_processing_mcp_server
+from ..tools import build_processing_mcp_server
 
 logger = logging.getLogger(__name__)
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]

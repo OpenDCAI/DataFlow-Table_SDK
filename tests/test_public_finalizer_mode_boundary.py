@@ -5,12 +5,12 @@ import hashlib
 
 import pytest
 
-from processing_sdk_cc.internal.bench import run_autogen_baseline, run_benchmark_smoke, run_task
-from processing_sdk_cc.internal.config import (
+from tableflow.processing.bench import run_autogen_baseline, run_benchmark_smoke, run_task
+from tableflow.processing.config import (
     ProcessingClaudeSDKConfig,
     normalize_public_finalizer_mode,
 )
-from processing_sdk_cc.internal.runtime import standalone_runner
+from tableflow.processing.runtime import standalone_runner
 
 
 def _finalizer_choices(parser) -> tuple[str, ...]:

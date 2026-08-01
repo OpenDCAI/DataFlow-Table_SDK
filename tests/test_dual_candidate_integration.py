@@ -4,13 +4,13 @@ import asyncio
 import json
 from pathlib import Path
 
-from processing_sdk_cc.internal.config import ProcessingClaudeSDKConfig
-from processing_sdk_cc.internal.entry import ProcessingTask
-from processing_sdk_cc.internal.runtime.incremental_execution import IncrementalPipelineResult
-from processing_sdk_cc.internal.runtime.models import SDKProcessingPayload
-from processing_sdk_cc.internal.runtime.orchestrator import SDKProcessingArtifacts
-from processing_sdk_cc.internal.runtime.config import SDKProcessingConfig
-from processing_sdk_cc.internal.runtime import standalone_runner as runner
+from tableflow.processing.config import ProcessingClaudeSDKConfig
+from tableflow.processing.entry import ProcessingTask
+from tableflow.processing.runtime.incremental_execution import IncrementalPipelineResult
+from tableflow.processing.runtime.models import SDKProcessingPayload
+from tableflow.processing.agents.orchestrator import SDKProcessingArtifacts
+from tableflow.processing.runtime.config import SDKProcessingConfig
+from tableflow.processing.runtime import standalone_runner as runner
 
 
 def _script(value: int) -> str:

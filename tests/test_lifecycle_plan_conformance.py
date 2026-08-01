@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from processing_sdk_cc.internal.runtime.code_hygiene import review_generated_script
-from processing_sdk_cc.internal.runtime.orchestrator import _compact_repair_context_for_prompt
-from processing_sdk_cc.internal.runtime.plan_guard import review_plan_conformance
-from processing_sdk_cc.internal.runtime.standalone_runner import _public_feedback_from_reports
+from tableflow.processing.hygiene import review_generated_script
+from tableflow.processing.agents.orchestrator import _compact_repair_context_for_prompt
+from tableflow.processing.runtime.plan_guard import review_plan_conformance
+from tableflow.processing.runtime.standalone_runner import _public_feedback_from_reports
 
 
 def _review(

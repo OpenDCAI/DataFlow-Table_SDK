@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from openpyxl import Workbook, load_workbook
 
-from processing_sdk_cc.internal.bench.spreadsheetbench_v2_adapter import (
+from tableflow.processing.bench.spreadsheetbench_v2_adapter import (
     SPREADSHEETBENCH_V2_SUITES,
     SpreadsheetBenchV2LayoutError,
     assert_runtime_workspace_isolated,

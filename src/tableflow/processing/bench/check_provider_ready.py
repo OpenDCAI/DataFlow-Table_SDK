@@ -9,9 +9,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from processing_sdk_cc.internal.bench.run_online_lesson_ablation import probe_provider_ready
-from processing_sdk_cc.internal.bench.run_reproducible_checkpoint import environment_metadata, git_metadata
-from processing_sdk_cc.internal.config import (
+from tableflow.processing.bench.run_online_lesson_ablation import probe_provider_ready
+from tableflow.processing.bench.run_reproducible_checkpoint import environment_metadata, git_metadata
+from tableflow.processing.config import (
     ProcessingClaudeSDKConfig,
     api_key_source_diagnostics,
     resolve_api_key_source,
@@ -139,7 +139,7 @@ def run_provider_ready_probe_with_hard_timeout(
     command = [
         sys.executable,
         "-m",
-        "processing_sdk_cc.internal.bench.provider_probe_child",
+        "tableflow.processing.bench.provider_probe_child",
         "--model",
         model,
         "--base-url",

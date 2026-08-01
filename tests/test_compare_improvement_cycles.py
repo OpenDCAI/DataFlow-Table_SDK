@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from processing_sdk_cc.internal.bench.compare_improvement_cycles import (
+from tableflow.processing.bench.compare_improvement_cycles import (
     RunSpec,
     build_comparison,
     load_run,
@@ -201,7 +201,7 @@ def test_writes_json_and_markdown_with_regression_and_net_change(tmp_path: Path)
     json_path, markdown_path = write_comparison(report, output_dir=tmp_path / "report")
     markdown = markdown_path.read_text(encoding="utf-8")
 
-    assert json.loads(json_path.read_text(encoding="utf-8"))["schema_version"] == "processing_sdk_cc.internal.improvement_cycle_comparison.v1"
+    assert json.loads(json_path.read_text(encoding="utf-8"))["schema_version"] == "tableflow.processing.improvement_cycle_comparison.v1"
     assert "Net change" in markdown
     assert "Runtime acceptance transitions" in markdown
     assert "Regression tasks (1)" in markdown

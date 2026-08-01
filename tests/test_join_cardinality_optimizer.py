@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from processing_sdk_cc.internal.runtime.tabular_ir import build_tabular_ir
-from processing_sdk_cc.internal.runtime.tabular_optimizer import build_tabular_optimizer_plan
+from tableflow.processing.runtime.tabular_ir import build_tabular_ir
+from tableflow.processing.runtime.tabular_optimizer import build_tabular_optimizer_plan
 
 
 def _manifest(count: int) -> list[dict[str, Any]]:

@@ -8,12 +8,12 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .guardrail_registry import build_compact_guardrail_context
-from .internalized_principles import build_internalized_principles_context
-from .lesson_bank import build_lesson_bank_context
-from .lesson_recall import build_lesson_recall_decision, operation_families_from_failure_families
-from .memory_promotion_policy import apply_runtime_promotion_policy
-from .skill_registry import build_skill_context
+from ..runtime.guardrail_registry import build_compact_guardrail_context
+from ..runtime.internalized_principles import build_internalized_principles_context
+from ..runtime.lesson_bank import build_lesson_bank_context
+from ..runtime.lesson_recall import build_lesson_recall_decision, operation_families_from_failure_families
+from ..runtime.memory_promotion_policy import apply_runtime_promotion_policy
+from ..runtime.skill_registry import build_skill_context
 
 
 DEFAULT_INITIAL_SKILL_MATCHES = 4

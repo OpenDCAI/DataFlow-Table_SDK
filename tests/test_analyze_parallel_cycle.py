@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from processing_sdk_cc.internal.bench.analyze_parallel_cycle import (
+from tableflow.processing.bench.analyze_parallel_cycle import (
     CORRECT,
     INFRA_PROVIDER,
     INFRA_TIMEOUT,

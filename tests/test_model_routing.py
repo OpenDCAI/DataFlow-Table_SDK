@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from processing_sdk_cc.internal.runtime.config import SDKProcessingConfig
-from processing_sdk_cc.internal.runtime.model_router import (
+from tableflow.processing.runtime.config import SDKProcessingConfig
+from tableflow.processing.runtime.model_router import (
     _chat_completions_url,
     _provider_rate_state_path,
     _reserve_shared_provider_slot,
     is_openai_compatible_model,
 )
-from processing_sdk_cc.internal.runtime.subagents import build_subagents
+from tableflow.processing.agents.subagents import build_subagents
 
 
 def test_node_model_routing_assigns_analysis_and_fast_roles() -> None:

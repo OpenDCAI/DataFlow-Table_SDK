@@ -8,14 +8,14 @@ from pathlib import Path
 from typing import Any
 
 from .evidence_normalization import public_evidence_alias_manifest
-from .experience_replay import experience_replay_manifest
+from ..memory.experience_replay import experience_replay_manifest
 from .guardrail_registry import build_guardrail_catalog
 from .hygiene_memory import enabled_hygiene_memory_manifest
 from .internalized_principles import internalized_principles_manifest
 from .knowledge_inventory import build_knowledge_inventory
 from .lesson_bank import lesson_bank_manifest, load_lesson_bank
 from .lesson_recall import lesson_recall_manifest
-from .lesson_registry import lesson_registry_manifest
+from ..memory.lesson_registry import lesson_registry_manifest
 from .reflection_router import reflection_manifest
 from .skill_registry import skill_registry_manifest
 

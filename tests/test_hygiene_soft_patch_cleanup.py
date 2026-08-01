@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from processing_sdk_cc.internal.hygiene.code import review_generated_script
+from tableflow.processing.hygiene.code import review_generated_script
 
 
 _FORBIDDEN_RUNTIME_SYMBOLS = {
@@ -77,10 +77,10 @@ def _review(tmp_path: Path, code: str, task: str):
 
 def test_runtime_hygiene_source_has_no_historical_domain_soft_patches() -> None:
     repo_root = Path(__file__).resolve().parents[1]
-    hygiene_root = repo_root / "processing_sdk_cc" / "internal" / "hygiene"
+    hygiene_root = repo_root / "src" / "tableflow" / "processing" / "hygiene"
     source_paths = sorted(hygiene_root.rglob("*.py"))
     source_paths.append(
-        repo_root / "processing_sdk_cc" / "internal" / "runtime" / "hygiene_memory.py"
+        repo_root / "src" / "tableflow" / "processing" / "runtime" / "hygiene_memory.py"
     )
     corpus = "\n".join(
         f"{path.name}\n{path.read_text(encoding='utf-8')}" for path in source_paths

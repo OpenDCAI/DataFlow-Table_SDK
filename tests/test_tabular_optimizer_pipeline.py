@@ -4,11 +4,11 @@ from pathlib import Path
 
 import pandas as pd
 
-from processing_sdk_cc.internal.runtime.plan_guard import _bind_merges_to_ir_nodes, review_plan_conformance
-from processing_sdk_cc.internal.runtime.public_profile import build_public_profile
-from processing_sdk_cc.internal.runtime.schema_planner import build_schema_plan
-from processing_sdk_cc.internal.runtime.tabular_ir import build_tabular_ir
-from processing_sdk_cc.internal.runtime.tabular_optimizer import build_tabular_optimizer_plan
+from tableflow.processing.runtime.plan_guard import _bind_merges_to_ir_nodes, review_plan_conformance
+from tableflow.processing.runtime.public_profile import build_public_profile
+from tableflow.processing.runtime.schema_planner import build_schema_plan
+from tableflow.processing.runtime.tabular_ir import build_tabular_ir
+from tableflow.processing.runtime.tabular_optimizer import build_tabular_optimizer_plan
 
 
 def _manifest(*paths: Path) -> list[dict[str, object]]:

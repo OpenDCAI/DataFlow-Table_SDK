@@ -8,18 +8,18 @@ from openpyxl.styles import PatternFill
 from openpyxl.worksheet.table import Table
 from openpyxl.workbook.defined_name import DefinedName
 
-from processing_sdk_cc.internal.runtime.public_candidate_selector import (
+from tableflow.processing.runtime.public_candidate_selector import (
     CandidateOrigin,
     PublicTaskEvidence,
     evaluate_public_candidate,
 )
-from processing_sdk_cc.internal.runtime.standalone_runner import (
+from tableflow.processing.runtime.standalone_runner import (
     AttemptResult,
     _attempt_public_candidate,
     _workbook_evidence_valid,
 )
-from processing_sdk_cc.internal.runtime.tabular_ir import build_tabular_ir
-from processing_sdk_cc.internal.runtime.workbook_evidence import review_workbook_output_evidence
+from tableflow.processing.runtime.tabular_ir import build_tabular_ir
+from tableflow.processing.runtime.workbook_evidence import review_workbook_output_evidence
 
 
 def _base_workbook(path: Path) -> None:
