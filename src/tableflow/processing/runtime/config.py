@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, ClassVar
 
 from tableflow.core.config import get_model
 
@@ -34,15 +34,21 @@ DEFAULT_DISALLOWED_TOOLS = [
 class SDKProcessingConfig:
     model_name: str
     fallback_model: str | None = None
-    max_turns: int = 24
-    subagent_max_turns: int = 10
-    repair_rounds: int = 1
+    # Node routing keeps the main orchestrator fast while reserving a stronger
+    # model for semantic planning and optimizer decisions.  The feature is
+    # opt-out so historical single-model runs remain reproducible.
+    analysis_model: str | None = None
+    fast_model: str | None = None
+    node_model_routing: bool = True
+    max_turns: int = 40  # Phase 4: increased from 24 for more reasoning time
+    subagent_max_turns: int = 16  # Phase 4: increased from 10 for better planning
+    repair_rounds: int = 3  # Phase 4: increased from 1 for more repair attempts
     max_budget_usd: float | None = None
     task_budget_tokens: int | None = None
     permission_mode: str = "bypassPermissions"
     effort: str = "medium"
-    thinking_enabled: bool = False
-    max_thinking_tokens: int = 0
+    thinking_enabled: bool = True
+    max_thinking_tokens: int = 0  # 0 = auto from effort (medium→4096, high→8192)
     bare_mode: bool = True
     isolate_claude_config: bool = True
     short_context_mode: bool = False
@@ -54,6 +60,66 @@ class SDKProcessingConfig:
     execution_timeout_sec: int = 600
     max_repeated_semantic_blockers: int = 1
     explicit_subagent_prepass: bool = True
+    # Phase E: Best-of-N candidate generation (generates N scripts, scores, picks best)
+    best_of_n: int = 1  # Default off for clean deterministic runs; set DF_PROCESSING_SDK_BEST_OF_N=2 to enable.
+    candidate_temperature_diversity: float = 0.5  # Higher = more diverse candidates
+    # Run an independent monolithic initial candidate beside a successful
+    # incremental candidate only when the public plan is genuinely risky.
+    dual_candidate_mode: str = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_DUAL_CANDIDATE", "off").strip().lower() or "off"
+    )
+    dual_candidate_abstain_repair_seed: bool = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_DUAL_CANDIDATE_ABSTAIN_REPAIR", "0")
+        .strip()
+        .lower()
+        in {"1", "true", "yes", "on", "enabled"}
+    )
+
+    _ANALYSIS_NODES: ClassVar[frozenset[str]] = frozenset(
+        {
+            "intent_profiler",
+            "plan_decomposer",
+            "tabular_optimizer",
+            "csv_rule_binder",
+            "workbook_editor",
+        }
+    )
+
+    def model_for_node(self, node_name: str) -> str:
+        """Return the concrete provider model assigned to a specialist node."""
+        if not self.node_model_routing:
+            return self.model_name
+        if node_name in self._ANALYSIS_NODES:
+            return self.analysis_model or self.model_name
+        return self.fast_model or self.model_name
+
+    def subagent_model_for_node(self, node_name: str) -> str:
+        """Return an AgentDefinition model, preserving SDK inheritance when off."""
+        if not self.node_model_routing:
+            return "inherit"
+        model = self.model_for_node(node_name)
+        # AgentDefinition is transported by the Claude Agent SDK. Non-Claude
+        # fast models are therefore used by the explicit HTTP prepass router;
+        # the in-agent Task remains on the Claude orchestrator model.
+        return model if model.lower().startswith("claude") else "inherit"
+
+    def node_model_manifest(self) -> dict[str, Any]:
+        """Return secret-free routing metadata for run summaries and trajectories."""
+        return {
+            "enabled": bool(self.node_model_routing),
+            "orchestrator": self.model_name,
+            "analysis_model": self.analysis_model or self.model_name,
+            "fast_model": self.fast_model or self.model_name,
+            "analysis_nodes": sorted(self._ANALYSIS_NODES),
+            "fast_nodes": sorted(
+                {
+                    "csv_schema_projector",
+                    "csv_numeric_order_reviewer",
+                    "code_generator",
+                    "artifact_finalizer",
+                }
+            ),
+        }
 
     @classmethod
     def from_state(cls, state: Any) -> "SDKProcessingConfig":
@@ -77,14 +143,22 @@ class SDKProcessingConfig:
         return cls(
             model_name=model_name,
             fallback_model=fallback_model,
-            max_turns=int(os.getenv("DF_PROCESSING_SDK_MAX_TURNS", "24")),
-            subagent_max_turns=int(os.getenv("DF_PROCESSING_SDK_SUBAGENT_MAX_TURNS", "10")),
-            repair_rounds=int(os.getenv("DF_PROCESSING_SDK_REPAIR_ROUNDS", "1")),
+            analysis_model=(
+                os.getenv("DF_PROCESSING_SDK_ANALYSIS_MODEL", "claude-opus-4-8").strip() or model_name
+            ),
+            fast_model=(
+                os.getenv("DF_PROCESSING_SDK_FAST_MODEL", "claude-sonnet-4-6").strip() or model_name
+            ),
+            node_model_routing=os.getenv("DF_PROCESSING_SDK_NODE_MODEL_ROUTING", "1").strip().lower()
+            not in {"0", "false", "no", "off"},
+            max_turns=int(os.getenv("DF_PROCESSING_SDK_MAX_TURNS", "40")),  # Phase 4: default 40
+            subagent_max_turns=int(os.getenv("DF_PROCESSING_SDK_SUBAGENT_MAX_TURNS", "16")),  # Phase 4: default 16
+            repair_rounds=int(os.getenv("DF_PROCESSING_SDK_REPAIR_ROUNDS", "3")),  # Phase 4: default 3
             max_budget_usd=_optional_float_env("DF_PROCESSING_SDK_MAX_BUDGET_USD"),
             task_budget_tokens=_optional_int_env("DF_PROCESSING_SDK_TASK_BUDGET_TOKENS"),
             permission_mode=os.getenv("DF_PROCESSING_SDK_PERMISSION_MODE", "bypassPermissions"),
             effort=os.getenv("DF_PROCESSING_SDK_EFFORT", "medium"),
-            thinking_enabled=os.getenv("DF_PROCESSING_SDK_THINKING", "0").strip().lower()
+            thinking_enabled=os.getenv("DF_PROCESSING_SDK_THINKING", "1").strip().lower()
             in {"1", "true", "yes", "on", "enabled"},
             max_thinking_tokens=_optional_int_env("DF_PROCESSING_SDK_MAX_THINKING_TOKENS") or 0,
             bare_mode=os.getenv("DF_PROCESSING_SDK_BARE_MODE", "1") not in {"0", "false", "False"},
@@ -97,6 +171,17 @@ class SDKProcessingConfig:
             execution_timeout_sec=int(os.getenv("DF_PROCESSING_SDK_EXEC_TIMEOUT_SEC", "600")),
             max_repeated_semantic_blockers=int(os.getenv("DF_PROCESSING_SDK_MAX_REPEATED_SEMANTIC_BLOCKERS", "1")),
             explicit_subagent_prepass=os.getenv("DF_PROCESSING_SDK_EXPLICIT_SUBAGENT_PREPASS", "1") not in {"0", "false", "False"},
+            best_of_n=int(os.getenv("DF_PROCESSING_SDK_BEST_OF_N", "1")),
+            candidate_temperature_diversity=float(os.getenv("DF_PROCESSING_SDK_CANDIDATE_TEMP_DIVERSITY", "0.5")),
+            dual_candidate_mode=(
+                os.getenv("DF_PROCESSING_SDK_DUAL_CANDIDATE", "off").strip().lower() or "off"
+            ),
+            dual_candidate_abstain_repair_seed=os.getenv(
+                "DF_PROCESSING_SDK_DUAL_CANDIDATE_ABSTAIN_REPAIR", "0"
+            )
+            .strip()
+            .lower()
+            in {"1", "true", "yes", "on", "enabled"},
         )
 
 

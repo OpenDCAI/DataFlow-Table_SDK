@@ -1,51 +1,20 @@
-# Processing SDK-CC Architecture
+# Processing SDK Architecture
 
-## Goal
+The stable product API is `processing_sdk_cc.v2.ProcessingWorkflowV2`.
 
-The package exposes the multi-agent Claude Agent SDK processing route as a clear
-framework, not as a pile of benchmark patches. It keeps the current successful
-execution flow intact while making every stage explicit and replaceable.
-
-## Layers
-
-| Layer | Responsibility | Implementation Delegates To |
+| Layer | Public responsibility | Implementation |
 | --- | --- | --- |
-| Entry | Stable public API for callers | `processing_sdk_cc.internal.entry` |
-| Agents | Main orchestrator and specialist subagents | `runtime.orchestrator`, `runtime.subagents` |
-| Prompts | Route instructions and bounded repair policy | `runtime.prompts` |
-| Tools | Public MCP tools for tables/workbooks | `runtime.tools` |
-| Sandbox | Execute generated Python in a stable environment | `sandbox.python_runner` |
-| Hygiene | Deterministic sanitizer before execution | `runtime.code_hygiene` |
-| Memory | Lessons, replay, and recurring failure patterns | `runtime.experience_replay`, `runtime.lesson_registry` |
-| Finalizers | CSV/workbook artifact normalization | `runtime.csv_public_finalizer`, `runtime.workbook_public_finalizer` |
-| Runtime | End-to-end orchestration and artifact logging | `runtime.standalone_runner` |
-| Bench | Smoke/evaluation wrappers | `processing_sdk_cc.internal.bench` |
+| Contract | Task, preview, run, and validation types | `v2/contracts.py` |
+| Profile | Public manifest and data/workbook profile | `v2/stages/profile.py` |
+| Plan | IR, schema, optimizer, engine, incremental route | `v2/stages/plan.py` |
+| Execute | Claude Agent SDK, step workers, sandbox | `v2/workflow.py` -> `internal/runtime` |
+| Validate | Read-only evidence summary | `v2/stages/validate.py` |
+| Policy | Allowed and forbidden runtime behavior | `v2/policy.py` |
+| Benchmark | Datasets, scorers, manifests, comparisons | `internal/bench` |
 
-## Preserved Control Flow
+The `internal` package contains the tested implementation and may evolve
+without changing the V2 API. Benchmark scorers never feed gold or evaluator
+diffs back into runtime generation or repair.
 
-1. Build a compact public profile from input files.
-2. Search reusable lessons or public-fingerprint script replay.
-3. If replay is not used, call the Claude SDK orchestrator.
-4. Save generated code as `solution.py`.
-5. Run the deterministic hygiene pass into `solution.hygiene.py`.
-6. Execute the script in the stable Python sandbox.
-7. Finalize CSV and workbook artifacts using public rules.
-8. If allowed, perform one bounded repair from public execution evidence.
-9. Write transcript, summary, hashes, and artifact paths.
-
-## Boundaries
-
-- Runtime does not need benchmark evaluator or gold values.
-- Benchmark scoring belongs in bench/reporting code after artifacts exist.
-- Replay and memory are public-pattern mechanisms, not task-id fallbacks.
-- The facade is allowed to reorganize names, but not to silently change route
-  behavior.
-
-## Refactor Path
-
-Future cleanup should replace delegate modules gradually:
-
-1. Move prompts into `processing_sdk_cc/prompts`.
-2. Split memory into small lesson selection, risk tagging, and replay modules.
-3. Split finalizers by semantic rule family.
-4. Keep the same entry API and preservation tests while replacing internals.
+See [processing_v2_architecture.md](processing_v2_architecture.md) for the full
+workflow, absorbed experiments, extension checklist, and Mermaid diagram.

@@ -153,34 +153,6 @@ def _detect_categorical_unknown_missing_values_not_filled(
         )
     ]
 
-def _detect_custom_rank_sort_ascending_for_descending_task(
-    code: str,
-    task_objective: str,
-) -> list[CodeHygieneIssue]:
-    task_lower = (task_objective or "").lower()
-    if "descending" not in task_lower or "_severity_rank" not in code:
-        return []
-    if not re.search(r"violation_severity[^\n.]*descending", task_objective, flags=re.IGNORECASE):
-        return []
-    if not re.search(
-        r"sort_values\(\s*\[[^\]]*['\"]_severity_rank['\"][^\]]*\]\s*,\s*ascending\s*=\s*\[[^\]]*True\s*,\s*True[^\]]*\]",
-        code,
-        flags=re.MULTILINE,
-    ):
-        return []
-    return [
-        CodeHygieneIssue(
-            code="custom_rank_sort_ascending_for_descending_task",
-            severity="warning",
-            message=(
-                "The task requests descending order for the categorical severity field, but the script sorts "
-                "the derived severity rank ascending."
-            ),
-            evidence="sort_values includes _severity_rank with ascending=[..., True] while task says violation_severity descending",
-            recommendation="Sort the derived severity rank with descending direction for that key.",
-        )
-    ]
-
 def _detect_raw_input_merge_without_overlap_projection(
     code: str,
     raw_paths: list[str | Path] | None,
@@ -595,6 +567,11 @@ def _detect_public_entity_match_left_join(
         return []
     if any(term in lowered for term in ("preserve all rows", "keep all rows", "all rows from the left", "left table rows")):
         return []
+    if re.search(r"retain(?:ing)?\s+all\s+columns\s+from\s+input\d+", lowered) and not any(
+        term in lowered
+        for term in ("matched rows only", "only matched", "intersection", "inner join", "keep only matching")
+    ):
+        return []
     public_keys = {key for key_set in _public_entity_match_key_sets(task_objective) for key in key_set}
     payload_preserve_key_sets = _public_entity_match_payload_preserve_key_sets(task_objective)
     try:
@@ -612,6 +589,8 @@ def _detect_public_entity_match_left_join(
         if public_keys and not (keys & public_keys):
             continue
         if any(keys and keys.issubset(preserve_keys) for preserve_keys in payload_preserve_key_sets):
+            continue
+        if _is_left_payload_fill_or_update_merge(node, code):
             continue
         replacements.append(
             {
@@ -632,209 +611,33 @@ def _detect_public_entity_match_left_join(
         )
     ]
 
-def _detect_append_rows_missing_derived_group_key(
-    code: str,
-    task_objective: str,
-) -> list[CodeHygieneIssue]:
-    task = " ".join(str(task_objective or "").split()).lower()
-    if not task or "append" not in task or "price_category" not in task or "group by" not in task:
-        return []
-    if "avg_price" not in task or "new row" not in task:
-        return []
-    loop_align_snippets = [
-        "def cat(",
-        "r8_aligned = pd.DataFrame(columns=r7_cols)",
-        "r8_aligned[c] = pd.NA",
-        "pd.concat([r7, r8_aligned]",
-        "group_keys = [\"type1\", \"price_category\"]",
-        "\"group_count\"",
-    ]
-    reindex_append = (
-        "price_category" in code
-        and "avg_price" in code
-        and ("def cat(" in code or "pd.cut" in code)
-        and "pd.concat([" in code
-        and ".reindex(columns=" in code
-        and ".columns.union(" in code
-        and ".groupby(" in code
-        and "group_count" in code
-    )
-    if not all(snippet in code for snippet in loop_align_snippets) and not reindex_append:
-        return []
-    return [
-        CodeHygieneIssue(
-            code="append_rows_missing_derived_group_key",
-            severity="warning",
-            message=(
-                "The public task derives price_category before appending new rows, then groups by price_category. "
-                "The script aligns appended rows to the old schema with pd.NA, so appended rows can be excluded "
-                "from the later groupby count."
-            ),
-            evidence=json.dumps({"derived_key": "price_category", "source_metric": "avg_price"}, ensure_ascii=False),
-            recommendation=(
-                "Fill price_category for appended rows from avg_price before concat/groupby, and keep group_count "
-                "at the lifecycle tail unless the public task gives a different output order."
-            ),
-        )
-    ]
-
-def _groupby_size_rename_assignment(node: ast.Assign) -> dict[str, Any] | None:
-    target_names = [target.id for target in node.targets if isinstance(target, ast.Name)]
-    if len(target_names) != 1:
-        return None
-    value = node.value
-    if not (
-        isinstance(value, ast.Call)
-        and isinstance(value.func, ast.Attribute)
-        and value.func.attr == "rename"
-        and isinstance(value.func.value, ast.Call)
-    ):
-        return None
-    size_call = value.func.value
-    if not (
-        isinstance(size_call.func, ast.Attribute)
-        and size_call.func.attr == "size"
-        and isinstance(size_call.func.value, ast.Call)
-    ):
-        return None
-    groupby_call = size_call.func.value
-    if not (
-        isinstance(groupby_call.func, ast.Attribute)
-        and groupby_call.func.attr == "groupby"
-        and isinstance(groupby_call.func.value, ast.Name)
-    ):
-        return None
-    keys: list[str] = []
-    if groupby_call.args:
-        keys = _literal_string_list(groupby_call.args[0])
-    if not keys:
-        keys = _literal_string_list(_keyword(groupby_call, "by"))
-    if not keys:
-        return None
-    return {
-        "target": target_names[0],
-        "source": groupby_call.func.value.id,
-        "keys": keys,
-        "lineno": int(getattr(node, "lineno", 0) or 0),
-    }
-
-def _detect_groupby_count_drops_later_sort_columns(
-    code: str,
-    task_objective: str,
-) -> list[CodeHygieneIssue]:
-    task = " ".join(str(task_objective or "").split()).lower()
-    if not task or "group" not in task or "count" not in task or "sort" not in task:
-        return []
-    try:
-        tree = ast.parse(code)
-    except SyntaxError:
-        return []
-    assignments: dict[str, dict[str, Any]] = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Assign):
-            info = _groupby_size_rename_assignment(node)
-            if info:
-                assignments[info["target"]] = info
-    if not assignments:
-        return []
-    issues: list[CodeHygieneIssue] = []
-    for node in ast.walk(tree):
-        if not (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "sort_values"
-            and isinstance(node.func.value, ast.Name)
+def _is_left_payload_fill_or_update_merge(node: ast.Call, code: str) -> bool:
+    suffixes = _literal_string_list(_keyword(node, "suffixes"))
+    if len(suffixes) == 2 and suffixes[0] == "" and suffixes[1].lower() in {"_fill", "_new", "_update"}:
+        return True
+    right_columns: set[str] = set()
+    if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and node.func.value.id == "pd":
+        right_arg = node.args[1] if len(node.args) >= 2 else None
+    else:
+        right_arg = node.args[0] if node.args else None
+    projected = _projected_name_and_columns(right_arg)
+    if projected:
+        right_columns = set(projected[1])
+    payload_markers = ("fill", "new", "update", "replacement", "corrected")
+    if any(any(marker in column.lower() for marker in payload_markers) for column in right_columns):
+        return True
+    if len(suffixes) == 2 and suffixes[0] == "" and suffixes[1]:
+        end_line = int(getattr(node, "end_lineno", 0) or getattr(node, "lineno", 0) or 0)
+        tail = "\n".join(code.splitlines()[end_line : end_line + 30]) if end_line else ""
+        suffix = re.escape(suffixes[1])
+        suffixed_reference = rf"['\"][^'\"]+{suffix}['\"]"
+        if re.search(suffixed_reference, tail) and re.search(
+            r"\b(?:fillna|combine_first|where|mask|update)\s*\(",
+            tail,
+            flags=re.IGNORECASE,
         ):
-            continue
-        target = node.func.value.id
-        info = assignments.get(target)
-        if not info:
-            continue
-        sort_columns = _literal_string_list(_keyword(node, "by"))
-        if not sort_columns and node.args:
-            sort_columns = _literal_string_list(node.args[0])
-        missing_after_count = [
-            column
-            for column in sort_columns
-            if column not in set(info["keys"]) | {"group_count", "size", "count"}
-        ]
-        if not missing_after_count:
-            continue
-        evidence = {
-            "target": target,
-            "source": info["source"],
-            "keys": info["keys"],
-            "sort_columns": missing_after_count,
-            "groupby_lineno": info.get("lineno"),
-            "sort_lineno": int(getattr(node, "lineno", 0) or 0),
-        }
-        issues.append(
-            CodeHygieneIssue(
-                code="groupby_count_drops_later_sort_columns",
-                severity="warning",
-                message=(
-                    "The script computes a groupby count-only table and later sorts it by non-key columns "
-                    "that were dropped by the count aggregation."
-                ),
-                evidence=json.dumps(evidence, ensure_ascii=False),
-                recommendation=(
-                    "Preserve first-value columns during the groupby-count step when later public operations "
-                    "need those columns for sorting or final output."
-                ),
-            )
-        )
-    return issues
-
-def _detect_append_groupby_agg_drops_payload_columns(
-    code: str,
-    task_objective: str,
-) -> list[CodeHygieneIssue]:
-    task = " ".join(str(task_objective or "").split()).lower()
-    if not task or "append" not in task or "group" not in task or "count" not in task:
-        return []
-    if "pd.concat" not in code or ".agg(" not in code or "group_count" not in code:
-        return []
-    try:
-        tree = ast.parse(code)
-    except SyntaxError:
-        return []
-    issues: list[CodeHygieneIssue] = []
-    for statement in ast.walk(tree):
-        if not isinstance(statement, ast.Assign):
-            continue
-        info = _groupby_agg_assignment_info(statement)
-        if not info:
-            continue
-        outputs = [str(output) for output in info.get("outputs", [])]
-        if "group_count" not in outputs:
-            continue
-        payload_outputs = [output for output in outputs if output not in set(info["keys"]) | {"group_count"}]
-        if len(payload_outputs) >= 6:
-            continue
-        evidence = {
-            "target": info["target"],
-            "source": info["source"],
-            "keys": info["keys"],
-            "outputs": outputs,
-            "start_line": info.get("line"),
-            "end_line": info.get("end_line"),
-        }
-        issues.append(
-            CodeHygieneIssue(
-                code="append_groupby_agg_drops_payload_columns",
-                severity="warning",
-                message=(
-                    "The script appends rows into a multi-column table, then performs a groupby/count aggregation "
-                    "that keeps only a small subset of payload columns."
-                ),
-                evidence=json.dumps(evidence, ensure_ascii=False),
-                recommendation=(
-                    "Preserve all non-key source columns with first-value aggregation during append/groupby/count "
-                    "unless the public task explicitly requests a reduced projection."
-                ),
-            )
-        )
-    return issues
+            return True
+    return False
 
 def _public_payload_columns_added_to_result(task_objective: str) -> set[str]:
     if not task_objective:
@@ -901,6 +704,64 @@ def _detect_payload_column_add_inner_join(
             recommendation="When public wording says to add payload columns to the current result, use a left join from the current result unless the task explicitly asks to keep only matched rows.",
         )
     ]
+
+def _detect_inner_merge_loses_left_rows_under_left_retention_language(
+    code: str,
+    task_objective: str,
+) -> list[CodeHygieneIssue]:
+    task_lower = (task_objective or "").lower()
+    if "merge" not in code or "inner" not in code:
+        return []
+    if re.search(r"\b(?:only\s+matched|matched\s+rows\s+only|intersection|inner\s+join|keep\s+only\s+matching)\b", task_lower):
+        return []
+    left_retention = re.search(
+        r"\b(?:retain(?:ing)?|preserve|keep(?:ing)?)\s+all\s+(?:rows|records)\s+from\s+(?P<left>input\d+|left|current\s+result|result)",
+        task_lower,
+    )
+    if not left_retention:
+        return []
+    left_name = left_retention.group("left").replace(" ", "_")
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []
+    spans: list[dict[str, Any]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not _is_merge_call(node):
+            continue
+        if _merge_how_keyword(node) != "inner":
+            continue
+        merge_left = _merge_left_symbol(node)
+        if left_name.startswith("input") and merge_left != left_name:
+            continue
+        start = getattr(node, "lineno", None)
+        end = getattr(node, "end_lineno", None)
+        if not start or not end:
+            continue
+        spans.append({"start_line": int(start), "end_line": int(end), "left": merge_left or ""})
+    if not spans:
+        return []
+    return [
+        CodeHygieneIssue(
+            code="inner_merge_loses_left_rows_under_left_retention_language",
+            severity="warning",
+            message="The public task asks to retain all rows from the left input, but the script uses an inner merge.",
+            evidence=json.dumps({"merge_spans": spans, "left_retention": left_name}, ensure_ascii=False),
+            recommendation="Use a left merge from the retained left input unless the public task explicitly asks for only matched rows.",
+        )
+    ]
+
+def _merge_left_symbol(node: ast.Call) -> str | None:
+    if (
+        isinstance(node.func, ast.Attribute)
+        and node.func.attr == "merge"
+        and isinstance(node.func.value, ast.Name)
+    ):
+        if node.func.value.id != "pd":
+            return node.func.value.id
+        if node.args and isinstance(node.args[0], ast.Name):
+            return node.args[0].id
+    return None
 
 def _detect_strict_mapping_transform_passthrough(
     code: str,

@@ -1,99 +1,162 @@
-# DataFlow Table Processing SDK-CC
+# DataFlow Table Processing SDK
 
-`processing_sdk_cc` is the public framework package for the multi-agent Claude Agent
-SDK processing route. It keeps the full execution flow in a compact structure
-similar to `DataFlow-Table_SDK/analysis`.
+`processing_sdk_cc` is the Claude Agent SDK processing workflow for CSV and
+workbook tasks. The production route turns public task text and public input
+files into a profiled, planned, executed, validated, and repairable run.
 
-## Directory Layout
+Processing V2 adds a stable layered API over the existing production runtime.
+It exposes deterministic planning separately from online model execution, so
+applications can inspect the route before spending provider budget.
+
+## Package Layout
 
 ```text
 processing_sdk_cc/
-  entry.py                 # Public entry: ProcessingTask -> run_task
-  config.py                # Model, endpoint, budget, sandbox settings
-  agents/
-    orchestrator.py        # Main Claude SDK orchestrator
-    subagents.py           # CSV/workbook/code/critic/repair-style specialists
-  prompts/
-    system_prompts.py      # Route prompts and guardrail instructions
-  tools/
-    processing_tools.py    # Public MCP table/workbook tools
-  sandbox/
-    python_runner.py       # Stable generated-code execution
-  hygiene/
-    code_sanitizer.py      # Low-cost code hygiene before execution
-    code/                  # Hygiene rule parts and loader
-  memory/
-    experience_replay.py   # Reusable lessons and failure patterns
-    lesson_registry.py     # Compact lesson registry
-    script_replay.py       # Optional public-fingerprint script replay
-  finalizers/
-    csv_finalizer.py       # CSV normalization/finalization
-    workbook_finalizer.py  # Workbook normalization/finalization
-    csv/                   # CSV finalizer rule parts and loader
-    workbook/              # Workbook finalizer rule parts and loader
-  runtime/
-    runner.py              # Preserved full execution flow
-    standalone_runner.py   # End-to-end execution implementation
-    orchestrator support: agent_selection, config, models, guardrails, etc.
-  bench/
-    run_task.py
-    run_benchmark_smoke.py
-    run_autogen_baseline.py
-    run_claude_code_cli_baseline.py
-  docs/
-    architecture.md
+  __init__.py              Public imports
+  config.py                Provider and runtime configuration
+  processing_entry.py      Backward-compatible task entry
+  v2/                      New layered public API
+    contracts.py           Typed preview and run results
+    policy.py              General-capability boundary
+    workflow.py            Preview and online execution facade
+    stages/
+      profile.py           Public input manifest and data profile
+      plan.py              IR, schema, optimizer, and route decisions
+      validate.py          Read-only validation summary
+  runtime/                 Stable compatibility facade
+  memory/                  Public lesson and skill interfaces
+  bench/                   Reproducible benchmark entry points/manifests
+  docs/                    Architecture and experiment evidence
+  internal/                Production implementation details
 ```
 
-## Execution Flow
+Application code should import from `processing_sdk_cc` or
+`processing_sdk_cc.v2`. Modules under `processing_sdk_cc.internal` are not a
+stable integration surface.
+
+## Workflow
 
 ```text
-ProcessingTask
-  -> compact public profile
-  -> lesson/script replay lookup
-  -> Claude SDK orchestrator + specialist subagents
-  -> solution.py
-  -> code hygiene sanitizer
-  -> stable Python sandbox
-  -> CSV/workbook public finalizers
-  -> bounded repair when allowed
-  -> transcript.json + run_summary.json + artifacts
+public task + files
+  -> profile
+  -> semantic Tabular IR
+  -> ordered schema plan
+  -> cost/cardinality optimizer
+  -> pandas / DuckDB / openpyxl route
+  -> direct or incremental code generation
+  -> sandbox execution
+  -> plan, semantic, workbook, and artifact validation
+  -> bounded model repair
+  -> output artifact + full trajectory
 ```
 
-## Why This Shape
+The optimizer may choose a cheaper physical engine. It cannot change public
+keys, rule order, row grain, filters, null semantics, or output schema.
 
-The older experimental tree grew around benchmark iterations, so the runtime,
-reports, guardrails, replay logic, and benchmark scripts were hard to scan.
-This package separates the route by responsibility:
+## Deterministic Preview
 
-- `agents` decides and writes.
-- `tools` exposes public file inspection.
-- `sandbox` executes generated code.
-- `hygiene` prevents avoidable code failures.
-- `memory` recalls reusable lessons without task-id fallbacks.
-- `finalizers` normalize output artifacts.
-- `runtime` connects the flow end to end.
-- `bench` keeps evaluation entry points out of product runtime.
-
-## Minimal Use
+The preview reads public inputs and builds all deterministic planning artifacts.
+It does not contact a model provider.
 
 ```python
 from pathlib import Path
 
-from tableflow.processing import ProcessingClaudeSDKEntry, ProcessingTask
+from processing_sdk_cc import ProcessingClaudeSDKConfig, ProcessingTask
+from processing_sdk_cc.v2 import ProcessingWorkflowV2
 
 task = ProcessingTask(
-    task_id="example",
-    task_objective="Transform the input table and write gt.csv.",
-    input_paths=[Path("input.csv")],
-    output_dir=Path("runs/example"),
+    task_id="customer-summary",
+    task_objective=(
+        "Left join input1 to input2 using customer_id, aggregate amount by "
+        "region, and write gt.csv."
+    ),
+    input_paths=[Path("customers.csv"), Path("orders.csv")],
+    output_dir=Path("runs/customer-summary"),
 )
 
-result = ProcessingClaudeSDKEntry().run_task(task)
-print(result.runtime_accepted, result.output_path)
+workflow = ProcessingWorkflowV2(
+    ProcessingClaudeSDKConfig(model_name="openai/gpt-oss-120b")
+)
+preview = workflow.preview(task)
+
+print(preview.planning.execution_route["primary_engine"])
+print(preview.planning.schema_plan["final_expected_schema"])
+print(preview.planning.incremental_route)
 ```
 
-## Behavior Guarantee
+## Online Execution
 
-This project preserves the current execution chain and exposes it in a clearer
-structure so future refactors can replace one layer at a time without losing the
-known route.
+```python
+result = workflow.run(task)
+
+print(result.validation.runtime_accepted)
+print(result.validation.artifact_paths)
+print(result.run.transcript_path)
+```
+
+The detailed result preserves every attempt and the public evidence used by
+validators and repairs. Runtime acceptance is an artifact-safety signal;
+benchmark correctness must be measured independently against the benchmark's
+offline scorer.
+
+## Backward Compatibility
+
+Existing callers can keep the original entry:
+
+```python
+from processing_sdk_cc import ProcessingClaudeSDKEntry
+
+result = ProcessingClaudeSDKEntry().run_task(task)
+```
+
+## Production Boundary
+
+Allowed improvements:
+
+- prompt and task-contract clarification
+- public data profiling
+- semantic IR, schema, join-cardinality, and physical planning
+- public-only validation and evidence-gated lessons
+- bounded model repair
+- workbook and artifact preservation
+
+Forbidden runtime behavior:
+
+- task-id branches
+- gold or evaluator-derived repair
+- copying values from Expected/template answer sheets
+- domain-column answer patches
+- semantic finalizer output mutation
+- benchmark-specific replay in the production route
+
+Production finalizers support only `contract_only` and `off`.
+
+## Configuration
+
+Secrets stay in environment variables:
+
+```powershell
+$env:DF_LAB_API_URL="http://127.0.0.1:13000"
+$env:DF_LAB_API_KEY="<key>"
+$env:DF_PROCESSING_SDK_MODEL="openai/gpt-oss-120b"
+```
+
+Common controls:
+
+```text
+DF_PROCESSING_SDK_INCREMENTAL_EXECUTION=off|auto|force
+DF_PROCESSING_SDK_REPAIR_ROUNDS=1
+DF_PROCESSING_SDK_SEMANTIC_GATE=1
+DF_PROCESSING_SDK_PUBLIC_FINALIZER_MODE=contract_only|off
+```
+
+## Verification
+
+```powershell
+python -m pytest tests/test_processing_v2_facade.py
+python -m pytest tests/test_tabular_optimizer_pipeline.py tests/test_incremental_execution.py
+python -m pytest tests/test_runtime_generalization_boundary.py tests/test_public_finalizer_mode_boundary.py
+```
+
+See [processing_v2_architecture.md](docs/processing_v2_architecture.md) for the
+stage contracts, absorbed experiments, and extension rules.

@@ -9,6 +9,7 @@ class SDKProcessingPayload(BaseModel):
     summary: str = ""
     task_contract: dict[str, Any] = Field(default_factory=dict)
     operation_plan: list[dict[str, Any]] = Field(default_factory=list)
+    operation_plan_source: str = "model"
     final_script: str = ""
     output_files: list[str] = Field(default_factory=list)
     self_checks: list[str] = Field(default_factory=list)

@@ -1,0 +1,22 @@
+{
+  "cycle_root": "processing_sdk_cc/runs/parallel_round1_spreadsheetbench_v2_cycle_20260720",
+  "provider_rpm_limit": 180,
+  "max_infrastructure_retries": 10,
+  "jobs": [
+    {
+      "name": "spreadsheetbench-v2-public-321",
+      "dataset": "spreadsheetbench_v2",
+      "dataset_root": "../../Dataflow-Table/data/SpreadsheetBench-v2-public-321",
+      "output_root": "processing_sdk_cc/runs/parallel_round1_spreadsheetbench_v2_321_20260720",
+      "limit": 321,
+      "incremental_execution": "auto",
+      "max_workers": 50,
+      "sdk_concurrency": 50,
+      "task_retries": 0,
+      "extra_args": [
+        "--spreadsheetbench-v2-source-root",
+        "../../Dataflow-Table/data/SpreadsheetBench-v2-official/extracted/spreadsheetbench-v2"
+      ]
+    }
+  ]
+}

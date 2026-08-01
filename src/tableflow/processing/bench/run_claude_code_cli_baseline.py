@@ -13,7 +13,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from tableflow.processing.runtime.standalone_runner import _build_public_profile, _copy_inputs
+from processing_sdk_cc.internal.config import ProcessingClaudeSDKConfig
+from processing_sdk_cc.internal.runtime.standalone_runner import _build_public_profile, _copy_inputs
 
 from .run_benchmark_smoke import (
     DEFAULT_RIT_ROOT,
@@ -37,6 +38,7 @@ SYSTEM_PROMPT = """You are Claude Code running a table-processing benchmark task
 Use only public files copied into this workspace.
 Do not read parent directories, repository files, evaluator, eval.py, gold, answer, hidden, or ground_truth files.
 Do not use the network.
+Obey the staged workbook `sheet_role_policy`: answer/template/example role values are masked and must not be recovered or used as value/formula-copy sources.
 
 You may inspect files, write small helper scripts, run Python, and create the final artifact.
 For CSV/RITBench-style tasks, write output/gt.csv with a header.
@@ -257,9 +259,14 @@ def run_one(
     (workspace_dir / "output").mkdir(parents=True, exist_ok=True)
     (workspace_dir / "work").mkdir(parents=True, exist_ok=True)
     started = time.time()
-    manifest = _copy_inputs(raw_inputs(task_dir), raw_dir)
-    profile = _build_public_profile(manifest)
     task_text = load_task_text(task_dir)
+    manifest = _copy_inputs(
+        raw_inputs(task_dir),
+        raw_dir,
+        task_objective=task_text,
+        isolation_report_path=run_dir / "sheet_role_isolation_report.json",
+    )
+    profile = _build_public_profile(manifest, task_text)
     prompt = build_prompt(task_text, manifest, profile)
     write_json(
         run_dir / "prompt_manifest.json",
@@ -300,7 +307,7 @@ def run_one(
     else:
         benchmark = score_rit(task_dir, output_files)
     row = {
-        "schema_version": "tableflow.processing.internal.claude_code_cli_baseline.row.v1",
+        "schema_version": "processing_sdk_cc.internal.claude_code_cli_baseline.row.v1",
         "created_at": utc_now(),
         "framework": "claude_code_cli",
         "dataset": dataset,
@@ -349,16 +356,17 @@ def write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    default_config = ProcessingClaudeSDKConfig()
     parser = argparse.ArgumentParser(description="Run a Claude Code CLI direct table-processing baseline.")
     parser.add_argument("--dataset", choices=["ritbench", "spreadsheetbench"], required=True)
     parser.add_argument("--dataset-root", default="")
     parser.add_argument("--tasks", nargs="*", default=[])
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--output-root", default=str(DEFAULT_OUT_ROOT / utc_now().replace(":", "").replace("+", "Z")))
-    parser.add_argument("--model", default=os.getenv("DF_PROCESSING_SDK_MODEL") or os.getenv("DF_MODEL") or "claude-sonnet-4-6-thinking")
+    parser.add_argument("--model", default=os.getenv("DF_PROCESSING_SDK_MODEL", "claude-sonnet-4-6-thinking"))
     parser.add_argument("--effort", default=os.getenv("DF_PROCESSING_SDK_EFFORT", "low"))
-    parser.add_argument("--base-url", default=os.getenv("DF_API_URL", os.getenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:18080")))
-    parser.add_argument("--api-key", default=os.getenv("DF_API_KEY", os.getenv("ANTHROPIC_API_KEY", "")))
+    parser.add_argument("--base-url", default=default_config.base_url or "http://127.0.0.1:18080")
+    parser.add_argument("--api-key", default=default_config.api_key)
     parser.add_argument("--claude-executable", default=os.getenv("CLAUDE_CODE_EXE", ""))
     parser.add_argument("--max-workers", type=int, default=1)
     parser.add_argument("--request-timeout", type=int, default=600)
@@ -430,7 +438,7 @@ def main() -> None:
     rows.sort(key=lambda item: str(item.get("task_id")))
     success = sum(1 for row in rows if row.get("offline_success"))
     summary = {
-        "schema_version": "tableflow.processing.internal.claude_code_cli_baseline.summary.v1",
+        "schema_version": "processing_sdk_cc.internal.claude_code_cli_baseline.summary.v1",
         "created_at": utc_now(),
         "framework": "claude_code_cli",
         "dataset": args.dataset,

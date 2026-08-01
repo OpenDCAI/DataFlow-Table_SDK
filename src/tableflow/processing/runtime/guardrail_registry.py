@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import Any
 
 from .hygiene_memory import HYGIENE_MEMORY_RULES
-from ..memory.lesson_registry import LessonMatch, lesson_registry_manifest, match_lessons
+from .lesson_registry import LessonMatch, lesson_registry_manifest, match_lessons
+from .lesson_bank import lesson_bank_manifest, match_bank_lessons
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,7 @@ def build_guardrail_catalog() -> dict[str, Any]:
         *workbook_finalizer_guardrail_specs(),
         *hygiene_memory_guardrail_specs(),
         *lesson_guardrail_specs(),
+        *lesson_bank_guardrail_specs(),
     ]
     return {
         "schema_version": "tableflow.sdk_guardrail_catalog.v1",
@@ -128,6 +130,37 @@ def lesson_guardrail_specs() -> list[GuardrailSpec]:
     return specs
 
 
+def lesson_bank_guardrail_specs() -> list[GuardrailSpec]:
+    manifest = lesson_bank_manifest()
+    specs: list[GuardrailSpec] = []
+    for lesson in manifest.get("lessons", []):
+        if not isinstance(lesson, dict):
+            continue
+        specs.append(
+            GuardrailSpec(
+                id=f"lesson_bank.{lesson.get('id')}",
+                stage="data_driven_lesson_replay",
+                modality=str(lesson.get("modality") or ""),
+                family=",".join(str(item) for item in lesson.get("families", [])),
+                source=str(lesson.get("source") or "lesson_bank"),
+                description=str(lesson.get("title") or lesson.get("id") or ""),
+                mutation_scope=tuple(str(item) for item in lesson.get("allowed_mutation_scope", [])),
+                enabled_by_default=bool(lesson.get("enabled", True)),
+                metadata={
+                    "trigger_terms": lesson.get("trigger_terms", []),
+                    "static_code_signals": lesson.get("static_code_signals", []),
+                    "execution_error_signals": lesson.get("execution_error_signals", []),
+                    "public_report_signals": lesson.get("public_report_signals", []),
+                    "required_public_evidence": lesson.get("required_public_evidence", []),
+                    "deny_terms": lesson.get("deny_terms", []),
+                    "hygiene_rule_codes": lesson.get("hygiene_rule_codes", []),
+                    "required_subagents": lesson.get("required_subagents", []),
+                },
+            )
+        )
+    return specs
+
+
 def build_compact_guardrail_context(
     *,
     task_objective: str,
@@ -141,11 +174,19 @@ def build_compact_guardrail_context(
         public_evidence=public_evidence or set(),
     )
     selected = matches[:max_lessons]
+    bank_matches = match_bank_lessons(
+        task_objective=task_objective,
+        modality=modality,
+        public_evidence=public_evidence or set(),
+        max_matches=max_lessons,
+    )
     return {
         "schema_version": "tableflow.sdk_guardrail_context.v1",
         "modality": modality or "",
         "selected_lessons": [_lesson_match_to_prompt_item(match) for match in selected],
+        "selected_lesson_bank_items": [match.to_prompt_item() for match in bank_matches],
         "prompt_hooks": _prompt_hooks_for_matches(selected),
+        "lesson_bank_prompt_hooks": _prompt_hooks_for_bank_matches(bank_matches),
         "runtime_policy": [
             "use selected lessons only when all public evidence requirements are satisfied",
             "skip a lesson when required evidence is missing",
@@ -182,6 +223,22 @@ def _prompt_hooks_for_matches(matches: list[LessonMatch]) -> list[str]:
             hooks.append(
                 f"Do not apply lesson `{match.lesson_id}` until public evidence is collected: "
                 + ", ".join(match.missing_evidence)
+            )
+    return hooks
+
+
+def _prompt_hooks_for_bank_matches(matches: list[Any]) -> list[str]:
+    hooks: list[str] = []
+    for match in matches:
+        lesson_id = match.lesson.id
+        if match.eligible:
+            scopes = ", ".join(match.lesson.allowed_mutation_scope) or "declared scope"
+            hooks.append(f"Apply data-driven lesson `{lesson_id}` only within: {scopes}.")
+        else:
+            blockers = list(match.missing_evidence) + list(match.denied_by_terms)
+            hooks.append(
+                f"Do not apply data-driven lesson `{lesson_id}` until blockers are resolved: "
+                + ", ".join(blockers)
             )
     return hooks
 

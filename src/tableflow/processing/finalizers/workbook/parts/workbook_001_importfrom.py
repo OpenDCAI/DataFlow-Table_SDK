@@ -25,10 +25,8 @@ def has_public_workbook_finalizer_rule(task_objective: str) -> bool:
         [
             _mentions_zero_as_dash(task_objective),
             _mentions_zero_as_blank(task_objective),
-            _mentions_public_expected_template(task_objective),
             _mentions_leading_zero_yyyymmdd(task_objective),
             _mentions_last_unique_rows(task_objective),
-            _mentions_unpivot_lookup(task_objective),
             _mentions_days_since_last_sale(task_objective),
             _mentions_duplicate_sequential_rank(task_objective),
             _mentions_helper_ref_sort(task_objective),
@@ -140,10 +138,8 @@ def finalize_public_workbook_output(
         return {"applied": False, "reason": "no workbook output"}
     zero_as_dash = _mentions_zero_as_dash(task_objective)
     zero_as_blank = _mentions_zero_as_blank(task_objective)
-    expected_template = _mentions_public_expected_template(task_objective)
     leading_zero_date = _mentions_leading_zero_yyyymmdd(task_objective)
     last_unique_rows = _mentions_last_unique_rows(task_objective)
-    unpivot_lookup = _mentions_unpivot_lookup(task_objective)
     days_since_last_sale = _mentions_days_since_last_sale(task_objective)
     duplicate_rank = _mentions_duplicate_sequential_rank(task_objective)
     helper_ref_sort = _mentions_helper_ref_sort(task_objective)
@@ -238,10 +234,8 @@ def finalize_public_workbook_output(
         [
             zero_as_dash,
             zero_as_blank,
-            expected_template,
             leading_zero_date,
             last_unique_rows,
-            unpivot_lookup,
             days_since_last_sale,
             duplicate_rank,
             helper_ref_sort,
@@ -349,12 +343,6 @@ def finalize_public_workbook_output(
         modified_cells.extend(report["modified_cells"])
         if report["modified_cells"]:
             patch_types.add("last_unique_row_filter")
-
-    if unpivot_lookup:
-        report = _apply_public_unpivot_lookup(workbook)
-        modified_cells.extend(report["modified_cells"])
-        if report["modified_cells"]:
-            patch_types.add("public_unpivot_lookup")
 
     if days_since_last_sale:
         report = _apply_days_since_last_sale(workbook, target_ranges)
@@ -932,16 +920,6 @@ def finalize_public_workbook_output(
         "matrix_average_by_size_rating",
         "semantic_table_formula",
     }
-    if expected_template and target_ranges and not (patch_types & explicit_value_patch_types):
-        same_sheet_template_report = _copy_public_same_sheet_expected_template(workbook, target_ranges)
-        modified_cells.extend(same_sheet_template_report["modified_cells"])
-        if same_sheet_template_report["modified_cells"]:
-            patch_types.add("public_same_sheet_expected_template_range_copy")
-        template_report = _copy_public_expected_template(workbook, target_ranges)
-        modified_cells.extend(template_report["modified_cells"])
-        if template_report["modified_cells"]:
-            patch_types.add("public_expected_template_range_copy")
-
     for sheet_name, a1_range in target_ranges:
         if sheet_name not in workbook.sheetnames:
             continue
@@ -1004,22 +982,6 @@ def _mentions_zero_as_blank(task_objective: str) -> bool:
     blank_terms = ["blank", "blanks", "empty", "hide", "hidden"]
     return any(term in lowered for term in blank_terms) and re.search(r"\b0s?\s+should\s+display\s+as\s+blanks?\b", lowered) is not None
 
-def _mentions_public_expected_template(task_objective: str) -> bool:
-    lowered = (task_objective or "").lower()
-    return any(
-        term in lowered
-        for term in [
-            "expected",
-            "example",
-            "template",
-            "provided an example",
-            "example spreadsheet",
-            "example workbook",
-            "provided spreadsheet",
-            "provided file",
-        ]
-    )
-
 def _mentions_leading_zero_yyyymmdd(task_objective: str) -> bool:
     lowered = (task_objective or "").lower()
     return "0yyyymmdd" in lowered and "yyyy mm dd" in lowered
@@ -1027,15 +989,6 @@ def _mentions_leading_zero_yyyymmdd(task_objective: str) -> bool:
 def _mentions_last_unique_rows(task_objective: str) -> bool:
     lowered = (task_objective or "").lower()
     return "last unique" in lowered and ("remove all rows" in lowered or "delete" in lowered)
-
-def _mentions_unpivot_lookup(task_objective: str) -> bool:
-    lowered = (task_objective or "").lower()
-    return (
-        "transpose" in lowered
-        and "lookup" in lowered
-        and "category" in lowered
-        and "subcategory" in lowered
-    )
 
 def _mentions_days_since_last_sale(task_objective: str) -> bool:
     lowered = (task_objective or "").lower()

@@ -4,11 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dataflow-table-sdk"
-version = "0.1.0"
+version = "0.2.0"
 description = "DataFlow Table SDK: extraction, processing, and analysis routes based on Claude Agent SDK"
 requires-python = ">=3.10"
 dependencies = [
   "claude-agent-sdk",
+  "duckdb>=1.0",
   "numpy",
   "openpyxl",
   "pandas",

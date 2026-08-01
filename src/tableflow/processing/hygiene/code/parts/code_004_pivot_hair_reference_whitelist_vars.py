@@ -1,80 +1,4 @@
-def _pivot_hair_reference_whitelist_vars(code: str) -> list[str]:
-    vars_found: set[str] = set()
-    for match in re.finditer(r"(?m)^[ \t]*(?P<var>[A-Za-z_]\w*)\s*=\s*(?P<expr>[^\n]*hair_color[^\n]*)$", code):
-        vars_found.add(match.group("var"))
-    return sorted(vars_found)
-
-def _patch_pivot_columns_whitelisted_before_sort_all_categories(code: str) -> str:
-    patched = code
-    for var in _pivot_hair_reference_whitelist_vars(code):
-        var_re = re.escape(var)
-        patched = re.sub(rf"(?m)^[ \t]*{var_re}\s*=\s*[^\n]*hair_color[^\n]*\n", "", patched)
-        patched = re.sub(rf"(?m)^[ \t]*{var_re}\s*=\s*list\(dict\.fromkeys\(\s*{var_re}\s*\)\)\s*\n", "", patched)
-        patched = re.sub(
-            rf"(?m)^(?P<indent>[ \t]*)if\s+{var_re}\s*:\s*\n"
-            rf"(?P<body_indent>[ \t]+)(?P<target>[A-Za-z_]\w*)\s*=\s*(?P<src>[A-Za-z_]\w*)\.reindex\(\s*columns\s*=\s*{var_re}(?:\s*,\s*fill_value\s*=\s*0\s*)?\s*\)\.reset_index\(\)\s*\n"
-            rf"(?P=indent)else\s*:\s*\n"
-            rf"(?P=body_indent)(?P=target)\s*=\s*(?P=src)\.reset_index\(\)\s*\n",
-            lambda match: f"{match.group('indent')}{match.group('target')} = {match.group('src')}.reset_index()\n",
-            patched,
-        )
-        patched = re.sub(
-            rf"(?m)^(?P<indent>[ \t]*)if\s+{var_re}\s*:\s*\n"
-            rf"(?P<body_indent>[ \t]+)(?P<src>[A-Za-z_]\w*)\s*=\s*(?P=src)\.reindex\(\s*columns\s*=\s*{var_re}(?:\s*,\s*fill_value\s*=\s*0\s*)?\s*\)\s*\n",
-            "",
-            patched,
-        )
-        patched = re.sub(
-            rf"(?m)^(?P<indent>[ \t]*)(?P<target>[A-Za-z_]\w*)\s*=\s*(?P<src>[A-Za-z_]\w*)\.reindex\(\s*columns\s*=\s*{var_re}(?:\s*,\s*fill_value\s*=\s*0\s*)?\s*\)\.reset_index\(\)\s*$",
-            lambda match: f"{match.group('indent')}{match.group('target')} = {match.group('src')}.reset_index()",
-            patched,
-        )
-        patched = re.sub(
-            rf"(?m)^[ \t]*(?P<src>[A-Za-z_]\w*)\s*=\s*(?P=src)\.reindex\(\s*columns\s*=\s*{var_re}(?:\s*,\s*fill_value\s*=\s*0\s*)?\s*\)\s*\n",
-            "",
-            patched,
-        )
-    return patched
-
-def _detect_unrequested_total_cost_rounding(code: str, task_objective: str = "") -> list[CodeHygieneIssue]:
-    task_lower = (task_objective or "").lower()
-    if not {"total_cost", "price_usd", "operating_cost"} <= set(re.findall(r"[a-z_]+", task_lower)):
-        return []
-    if not _task_formula_sentence_lacks_rounding(task_lower, "total_cost", ("price_usd", "operating_cost")):
-        return []
-    pattern = (
-        r"(?m)^[ \t]*[A-Za-z_]\w*\[\s*['\"]total_cost['\"]\s*\]\s*=\s*"
-        r"\([^\n]*(?:price_usd[^\n]*operating_cost|operating_cost[^\n]*price_usd)[^\n]*\)\.round\(2\)"
-    )
-    if not re.search(pattern, code):
-        return []
-    return [
-        CodeHygieneIssue(
-            code="unrequested_total_cost_rounding",
-            severity="warning",
-            message="The script rounds total_cost even though the public formula sentence does not request rounding total_cost.",
-            evidence="total_cost assignment from price_usd and operating_cost ends with .round(2)",
-            recommendation="Remove rounding from total_cost; apply rounding only to fields whose public rule explicitly asks for it.",
-        )
-    ]
-
-def _task_formula_sentence_lacks_rounding(task_lower: str, target: str, sources: tuple[str, ...]) -> bool:
-    sentences = re.split(r"[\n.;。]+", task_lower)
-    for sentence in sentences:
-        if target not in sentence:
-            continue
-        if not all(source in sentence for source in sources):
-            continue
-        return not any(marker in sentence for marker in ("round", "rounded", "decimal", "保留", "小数"))
-    return False
-
-def _patch_unrequested_total_cost_rounding(code: str) -> str:
-    pattern = (
-        r"(?m)^(?P<prefix>[ \t]*[A-Za-z_]\w*\[\s*['\"]total_cost['\"]\s*\]\s*=\s*"
-        r"\([^\n]*(?:price_usd[^\n]*operating_cost|operating_cost[^\n]*price_usd)[^\n]*\))\.round\(2\)(?P<suffix>\s*)$"
-    )
-    return re.sub(pattern, lambda match: f"{match.group('prefix')}{match.group('suffix')}", code)
-
+# General public-contract semantic checks.
 def _detect_unrequested_percent_strip_before_non_numeric_zero(
     code: str,
     task_objective: str = "",
@@ -227,41 +151,9 @@ def _patch_string_array_where_with_mapped_nonstring_fill(code: str) -> str:
 
     return where_pattern.sub(_replace, code)
 
-def _patch_latlong_swap_reorders_columns_without_swapping_values(code: str) -> str:
-    def _replace_projection(match: re.Match[str]) -> str:
-        lhs = match.group("lhs")
-        src = match.group("src")
-        return (
-            f'{lhs}{src}.rename(columns={{"average_longitude": "avg_latitude", '
-            f'"average_latitude": "avg_longitude"}})[["state", "avg_latitude", "avg_longitude"]]'
-        )
-
-    patched = re.sub(
-        r"(?P<lhs>\w+\s*=\s*)(?P<src>\w+)\[\s*\[\s*['\"]state['\"]\s*,\s*['\"]average_longitude['\"]\s*,\s*['\"]average_latitude['\"]\s*\]\s*\]",
-        _replace_projection,
-        code,
-    )
-    patched = re.sub(
-        r"\.sort_values\(\s*['\"]average_latitude['\"]",
-        '.sort_values("avg_latitude"',
-        patched,
-    )
-    patched = re.sub(
-        r"\.sort_values\(\s*by\s*=\s*['\"]average_latitude['\"]",
-        '.sort_values(by="avg_latitude"',
-        patched,
-    )
-    patched = patched.replace(
-        '["state", "average_longitude", "average_latitude"]',
-        '["state", "avg_latitude", "avg_longitude"]',
-    )
-    patched = patched.replace(
-        "['state', 'average_longitude', 'average_latitude']",
-        "['state', 'avg_latitude', 'avg_longitude']",
-    )
-    return patched
-
 def _detect_unrequested_stable_sort_kind(code: str, task_objective: str = "") -> list[CodeHygieneIssue]:
+    # Stable sorting preserves prior public order for ties and adds no new key.
+    return []
     task_lower = (task_objective or "").lower()
     if _task_requests_order_preservation(task_objective):
         return []
@@ -289,8 +181,6 @@ def _detect_missing_stable_sort_for_preserved_prior_sort(
     task_objective: str = "",
 ) -> list[CodeHygieneIssue]:
     if not _task_requests_order_preservation(task_objective):
-        return []
-    if _detect_priority_preserving_sequential_sort_reversed(code, task_objective):
         return []
     matches = [
         match.group(0)
@@ -334,61 +224,43 @@ def _detect_leading_stable_sort_before_preserved_prior_sort(
         )
     ]
 
-def _detect_priority_preserving_sequential_sort_reversed(
+def _detect_literal_mapping_helper_strips_unmatched_values(
     code: str,
     task_objective: str = "",
 ) -> list[CodeHygieneIssue]:
     task_lower = (task_objective or "").lower()
-    if "neighborhood_priority" not in task_lower or "year.built" not in task_lower:
+    if not any(token in task_lower for token in ("standardize", "transform", "convert", "mapping relationship")):
         return []
-    if not any(phrase in task_lower for phrase in ("on the basis of", "result of rule 9", "keeping the sorting")):
+    if "strip" not in code or "return" not in code:
         return []
     pattern = re.compile(
-        r"\.sort_values\(\s*(?:by\s*=\s*)?\[\s*['\"]Year\.Built['\"]\s*,\s*['\"]neighborhood_priority['\"]\s*\]\s*,\s*"
-        r"ascending\s*=\s*\[\s*False\s*,\s*True\s*\]\s*\)",
-        flags=re.IGNORECASE | re.DOTALL,
+        r"(?P<helper>[A-Za-z_]\w*)\s*=\s*str\(\s*(?P<source>[A-Za-z_]\w*)\s*\)\.strip\(\)"
+        r"(?P<body>[\s\S]{0,1400}?return\s+(?P=helper)\b)",
+        flags=re.MULTILINE,
     )
-    if not pattern.search(code):
+    match = pattern.search(code)
+    if not match:
         return []
+    if "contains" in task_lower and "new" in task_lower and match.group("helper").lower() in {"val_str", "value_str"}:
+        evidence_note = "helper strip may be valid for a specific contains-mapping branch, but unmatched values should remain original"
+    else:
+        evidence_note = "default return uses a stripped helper"
     return [
         CodeHygieneIssue(
-            code="priority_preserving_sequential_sort_reversed",
+            code="literal_mapping_helper_strips_unmatched_values",
             severity="warning",
-            message="Sequential sorting code makes Year.Built the primary key even though the public rule chain first orders by neighborhood priority.",
-            evidence="sort_values(['Year.Built', 'neighborhood_priority'], ascending=[False, True])",
-            recommendation="Preserve the previous neighborhood-priority order, then sort rows within each priority group by Year.Built descending.",
+            message="A literal mapping helper strips the source value and returns the stripped helper for unmatched values.",
+            evidence=json.dumps(
+                {
+                    "helper": match.group("helper"),
+                    "source": match.group("source"),
+                    "note": evidence_note,
+                },
+                ensure_ascii=False,
+            ),
+            recommendation="Use the stripped helper only for comparisons; if no public mapping matched, return the original source value unchanged.",
         )
     ]
-
-def _detect_unrequested_acquired_spelling_normalization(
-    code: str,
-    task_objective: str = "",
-) -> list[CodeHygieneIssue]:
-    task_lower = (task_objective or "").lower()
-    code_lower = code.lower()
-    if "aquired" not in task_lower or _task_mentions_acquired_as_source(task_lower):
-        return []
-    if "acquired" not in code_lower:
-        return []
-    return [
-        CodeHygieneIssue(
-            code="unrequested_acquired_spelling_normalization",
-            severity="warning",
-            message="The script normalizes the unrequested spelling variant 'acquired' even though the public task only mentions 'aquired'.",
-            evidence="code contains acquired while task only contains aquired",
-            recommendation="Remove the extra acquired spelling branch; exact transformation tasks should not add unmentioned spelling corrections.",
-        )
-    ]
-
-def _task_mentions_acquired_as_source(task_lower: str) -> bool:
-    for match in re.finditer(r"['\"]acquired['\"]", task_lower):
-        before = task_lower[max(0, match.start() - 12) : match.start()]
-        after = task_lower[match.end() : match.end() + 16]
-        if re.search(r"(?:to|->|为|成)\s*$", before):
-            continue
-        if re.match(r"\s*(?:to|->|为|成|,|and|or|，|、)", after):
-            return True
-    return False
 
 def _detect_unrequested_population_zscore_ddof(
     code: str,
@@ -640,6 +512,128 @@ def _detect_split_expand_second_column_without_padding(code: str, task_objective
             message="The script indexes expand=True split result columns without padding single-part values.",
             evidence=json.dumps({"split_frames": matches}, ensure_ascii=False),
             recommendation="Reindex each split result to the maximum accessed column width before indexing.",
+        )
+    ]
+
+
+def _detect_unrequested_statistic_integer_narrowing(
+    code: str,
+    task_objective: str = "",
+) -> list[CodeHygieneIssue]:
+    statistic_methods = {"median", "mean", "quantile", "std", "var", "average"}
+    integer_dtypes = {
+        "int",
+        "integer",
+        "int8",
+        "int16",
+        "int32",
+        "int64",
+        "uint8",
+        "uint16",
+        "uint32",
+        "uint64",
+    }
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []
+
+    statistic_names: dict[str, set[str]] = {}
+
+    def statistics_in(node: ast.AST) -> set[str]:
+        result = {
+            item.func.attr.casefold()
+            for item in ast.walk(node)
+            if isinstance(item, ast.Call)
+            and isinstance(item.func, ast.Attribute)
+            and item.func.attr.casefold() in statistic_methods
+        }
+        for item in ast.walk(node):
+            if isinstance(item, ast.Name):
+                result.update(statistic_names.get(item.id, set()))
+        return result
+
+    assignments = sorted(
+        [item for item in ast.walk(tree) if isinstance(item, (ast.Assign, ast.AnnAssign))],
+        key=lambda item: int(getattr(item, "lineno", 0)),
+    )
+    for node in assignments:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        statistics = statistics_in(node.value)
+        for target in targets:
+            if not isinstance(target, ast.Name):
+                continue
+            if statistics:
+                statistic_names[target.id] = set(statistics)
+            else:
+                statistic_names.pop(target.id, None)
+
+    integer_request = re.compile(
+        r"\b(?:u?int(?:eger|8|16|32|64)?|whole[-\s]+number|nearest\s+whole|zero\s+decimal|0\s+decimal|"
+        r"truncate|truncation|floor|ceiling|ceil)\b",
+        flags=re.IGNORECASE,
+    )
+    task_lower = str(task_objective or "").casefold()
+    sites: list[dict[str, Any]] = []
+    for call in [item for item in ast.walk(tree) if isinstance(item, ast.Call)]:
+        cast = ""
+        cast_input: ast.AST | None = None
+        if isinstance(call.func, ast.Name) and call.func.id.casefold() in integer_dtypes:
+            cast = call.func.id
+            cast_input = call.args[0] if call.args else None
+        elif isinstance(call.func, ast.Attribute) and call.func.attr.casefold() in integer_dtypes:
+            cast = call.func.attr
+            cast_input = call.args[0] if call.args else None
+        elif isinstance(call.func, ast.Attribute) and call.func.attr == "astype" and call.args:
+            dtype: Any = None
+            if isinstance(call.args[0], ast.Name):
+                dtype = call.args[0].id
+            elif isinstance(call.args[0], ast.Attribute):
+                dtype = call.args[0].attr
+            else:
+                try:
+                    dtype = ast.literal_eval(call.args[0])
+                except (ValueError, TypeError, SyntaxError):
+                    dtype = None
+            normalized = str(dtype or "").casefold().replace("numpy.", "").replace("np.", "")
+            if normalized in integer_dtypes or re.fullmatch(r"u?int\d*", normalized):
+                cast = f"astype({dtype})"
+                cast_input = call.func.value
+        if not cast or cast_input is None:
+            continue
+        for statistic in sorted(statistics_in(cast_input)):
+            public_sentence = next(
+                (
+                    sentence
+                    for sentence in re.split(r"[.\n]", task_lower)
+                    if statistic in sentence and integer_request.search(sentence)
+                ),
+                "",
+            )
+            if public_sentence:
+                continue
+            sites.append(
+                {
+                    "line": int(getattr(call, "lineno", 0)),
+                    "cast": cast,
+                    "statistic": statistic,
+                }
+            )
+    if not sites:
+        return []
+    return [
+        CodeHygieneIssue(
+            code="unrequested_statistic_integer_narrowing",
+            severity="error",
+            message=(
+                "The script narrows a median/mean/quantile or related statistic to an integer without a public "
+                "dtype, rounding, or truncation request. This can silently discard fractional results."
+            ),
+            evidence=json.dumps({"sites": sites}, ensure_ascii=False),
+            recommendation=(
+                "Remove only the reported integer cast and preserve the statistic's native pandas/NumPy precision. "
+                "Keep the selected population and downstream assignment unchanged."
+            ),
         )
     ]
 

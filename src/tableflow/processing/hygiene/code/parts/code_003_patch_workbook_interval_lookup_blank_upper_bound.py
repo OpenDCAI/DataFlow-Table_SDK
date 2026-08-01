@@ -1,111 +1,44 @@
-def _patch_workbook_interval_lookup_blank_upper_bound(code: str) -> str:
-    patched = re.sub(
-        r"(?P<indent>^[ \t]*)if\s+(?P<start>start_v)\s+is\s+None\s+or\s+(?P<end>end_v)\s+is\s+None\s*:\s*\n(?P=indent)[ \t]+continue",
-        lambda m: (
-            f"{m.group('indent')}if {m.group('start')} is None:\n"
-            f"{m.group('indent')}    continue\n"
-            f"{m.group('indent')}if {m.group('end')} is None:\n"
-            f"{m.group('indent')}    {m.group('end')} = float('inf')"
-        ),
-        code,
-        flags=re.MULTILINE,
-    )
-    patched = re.sub(
-        r"(?P<indent>^[ \t]*)if\s+(?P<start>start_(?:v|num|number|value))\s+is\s+None\s+or\s+(?P<end>end_(?:v|num|number|value))\s+is\s+None\s*:\s*\n(?P=indent)[ \t]+continue",
-        lambda m: (
-            f"{m.group('indent')}if {m.group('start')} is None:\n"
-            f"{m.group('indent')}    continue\n"
-            f"{m.group('indent')}if {m.group('end')} is None:\n"
-            f"{m.group('indent')}    {m.group('end')} = float('inf')"
-        ),
-        patched,
-        flags=re.MULTILINE,
-    )
-    patched = _patch_workbook_interval_next_upper_bound(patched)
-    patched = re.sub(
-        r"(?P<indent>^[ \t]*)if\s+not\s+is_populated\(\s*(?P<start>start_v)\s*\)\s+or\s+not\s+is_populated\(\s*(?P<end>end_v)\s*\)\s*:\s*\n(?P=indent)[ \t]+continue",
-        lambda m: (
-            f"{m.group('indent')}if not is_populated({m.group('start')}):\n"
-            f"{m.group('indent')}    continue\n"
-            f"{m.group('indent')}if not is_populated({m.group('end')}):\n"
-            f"{m.group('indent')}    {m.group('end')} = float('inf')"
-        ),
-        patched,
-        flags=re.MULTILINE,
-    )
-    patched = _patch_workbook_interval_next_upper_bound(patched)
-    return patched
-
-def _patch_workbook_interval_next_upper_bound(code: str) -> str:
-    if " = float('inf')" not in code and ' = float("inf")' not in code:
-        return code
-    context = re.search(
-        r"(?P<keyvar>\w+)\s*=\s*(?:norm_text\()?(?P<ws>\w+)\[f?['\"]B\{r\}['\"]\]\.value\)?",
-        code,
-    )
-    if not context or "C{r}" not in code or "D{r}" not in code:
-        return code
-    key_var = context.group("keyvar")
-    ws_var = context.group("ws")
-    pattern = re.compile(
-        r"(?P<indent>^[ \t]*)if\s+(?P<end>end_(?:v|num|number|value))\s+is\s+None\s*:\s*\n"
-        r"(?P=indent)[ \t]+(?P=end)\s*=\s*float\((?P<quote>['\"])inf(?P=quote)\)",
-        flags=re.MULTILINE,
-    )
-
-    def _replace(match: re.Match[str]) -> str:
-        indent = match.group("indent")
-        end_var = match.group("end")
-        return (
-            f"{indent}if {end_var} is None:\n"
-            f"{indent}    {end_var} = _dataflow_next_interval_upper_bound({ws_var}, r, {key_var}, 'B', 'C')"
+# General script hygiene detectors and bounded syntax repairs.
+def _detect_input_path_joined_with_own_basename(code: str) -> list[CodeHygieneIssue]:
+    if _patch_input_path_joined_with_own_basename(code) == code:
+        return []
+    return [
+        CodeHygieneIssue(
+            code="input_path_joined_with_own_basename",
+            severity="error",
+            message="Generated script appends the basename of --input to the same input path.",
+            evidence="found os.path.join(args.input, os.path.basename(args.input))",
+            recommendation="Use args.input directly; joining a path to its own basename produces a duplicated path.",
         )
-
-    patched = pattern.sub(_replace, code)
-    if patched != code:
-        patched = _inject_workbook_interval_helper(patched)
-    return patched
-
-def _inject_workbook_interval_helper(code: str) -> str:
-    if "def _dataflow_next_interval_upper_bound" in code:
-        return code
-    helper = '''
-
-def _dataflow_interval_norm(value):
-    if value is None:
-        return ""
-    return " ".join(str(value).strip().split()).casefold()
+    ]
 
 
-def _dataflow_interval_num(value):
-    if value is None:
-        return None
-    if isinstance(value, (int, float)):
-        return float(value)
-    text = str(value).strip()
-    if text == "":
-        return None
-    try:
-        return float(text)
-    except Exception:
-        return None
+def _patch_input_path_joined_with_own_basename(code: str) -> str:
+    return re.sub(
+        r"os\.path\.join\(\s*(?P<input>args\.input)\s*,\s*"
+        r"os\.path\.basename\(\s*(?P=input)\s*\)\s*\)",
+        r"\g<input>",
+        code,
+    )
 
 
-def _dataflow_next_interval_upper_bound(ws, row_index, key_value, key_col, start_col):
-    key_norm = _dataflow_interval_norm(key_value)
-    for _row in range(row_index + 1, ws.max_row + 1):
-        if _dataflow_interval_norm(ws[f"{key_col}{_row}"].value) != key_norm:
-            continue
-        next_start = _dataflow_interval_num(ws[f"{start_col}{_row}"].value)
-        if next_start is None:
-            continue
-        return next_start - 1 if float(next_start).is_integer() else next_start - 1e-12
-    return float("inf")
-'''
-    first_def = re.search(r"^def\s+\w+\(", code, flags=re.MULTILINE)
-    if first_def:
-        return code[: first_def.start()] + helper + "\n" + code[first_def.start() :]
-    return helper + "\n" + code
+def _detect_openpyxl_axis_crosses_auto_value(code: str) -> list[CodeHygieneIssue]:
+    if re.search(r"\.crosses\s*=\s*(['\"])auto\1", code) is None:
+        return []
+    return [
+        CodeHygieneIssue(
+            code="openpyxl_axis_crosses_auto_value",
+            severity="error",
+            message="Generated chart code uses an unsupported openpyxl axis crosses value.",
+            evidence="found .crosses = 'auto'",
+            recommendation="Use openpyxl's supported autoZero axis-crossing value.",
+        )
+    ]
+
+
+def _patch_openpyxl_axis_crosses_auto_value(code: str) -> str:
+    return re.sub(r"(\.crosses\s*=\s*)(['\"])auto\2", r"\1\2autoZero\2", code)
+
 
 def _detect_empty_string_path_split_or_replace(code: str) -> list[CodeHygieneIssue]:
     has_empty_split = re.search(r"\.split\(\s*(['\"])\s*\1\s*\)\s*\[\s*-1\s*\]", code) is not None
@@ -641,6 +574,31 @@ def _detect_anchor_key_overwrite_risk(code: str) -> list[CodeHygieneIssue]:
         ]
     return []
 
+def _column_signal_key(text: str) -> str:
+    key = re.sub(r"[^a-z0-9]+", "", (text or "").lower())
+    if key.endswith("s") and len(key) > 3:
+        key = key[:-1]
+    return key
+
+
+def _task_anomaly_value_columns(task_objective: str) -> set[str]:
+    columns: set[str] = set()
+    for segment in re.split(r"[\n.;]", (task_objective or "").lower()):
+        if not any(token in segment for token in ("anomal", "outlier", "erroneous", "abnormal")):
+            continue
+        patterns = [
+            r"(?:values?|entries|rows)\s+in\s+(?P<col>[a-z_][\w.]*)\s+column",
+            r"\b(?P<col>[a-z_][\w.]*)\s+column\s+(?:less|below|greater|above|under|over|<=|>=|<|>|equal)",
+            r"\b(?:anomal\w*|outlier\w*|erroneous|abnormal)\s+(?P<col>[a-z_][\w.]*)\s+(?:below|less|greater|above|under|over|<=|>=|<|>|values?|rows?)",
+        ]
+        for pattern in patterns:
+            for match in re.finditer(pattern, segment):
+                key = _column_signal_key(match.group("col"))
+                if key:
+                    columns.add(key)
+    return columns
+
+
 def _detect_outlier_stat_includes_anomalies(code: str, task_objective: str = "") -> list[CodeHygieneIssue]:
     task_lower = (task_objective or "").lower()
     if not any(token in task_lower for token in ("anomal", "outlier", "erroneous", "abnormal")):
@@ -650,13 +608,33 @@ def _detect_outlier_stat_includes_anomalies(code: str, task_objective: str = "")
 
     code_lower = code.lower()
     suspicious_stat = re.search(
-        r"groupby\s*\([^)]*\)\s*\[\s*['\"](?:price|daily_mean_pm2_5_concentration|[^'\"]+)['\"]\s*\]\s*\.\s*(median|mean)\s*\(",
+        r"(?P<frame>[A-Za-z_]\w*)\s*\.\s*groupby\s*\([^)]*\)\s*\[\s*['\"](?P<column>[^'\"]+)['\"]\s*\]\s*\.\s*(median|mean)\s*\(",
         code_lower,
     )
     if not suspicious_stat:
         return []
-    has_anomaly_mask = re.search(r"(bad|anom|outlier|erroneous)\w*\s*=", code_lower) is not None
-    uses_normal_subset = re.search(r"\.loc\s*\[\s*(normal|valid|non_?anom|non_?outlier)\w*", code_lower) is not None
+    anomaly_columns = _task_anomaly_value_columns(task_objective)
+    if anomaly_columns:
+        stat_column = _column_signal_key(suspicious_stat.group("column"))
+        if stat_column and stat_column not in anomaly_columns:
+            return []
+    has_named_anomaly_mask = re.search(r"(bad|anom|outlier|erroneous)\w*\s*=", code_lower) is not None
+    has_threshold_anomaly_mask = re.search(
+        r"\b[A-Za-z_]\w*\s*=\s*[^#\n]*\[\s*['\"][^'\"]+['\"]\s*\]\s*(?:<|<=|>|>=|==|!=)\s*-?\d+(?:\.\d+)?",
+        code,
+    ) is not None
+    has_anomaly_mask = has_named_anomaly_mask or has_threshold_anomaly_mask
+    stat_frame = suspicious_stat.group("frame")
+    frame_name_is_safe_subset = re.search(r"(normal|valid|non_?anom|non_?outlier|clean|reference)", stat_frame) is not None
+    frame_assignment_is_filtered_subset = re.search(
+        rf"{re.escape(stat_frame)}\s*=\s*[^\n]*(>=|>|!=|~|notna|dropna|valid|normal|non_?anom|non_?outlier)",
+        code_lower,
+    ) is not None
+    uses_normal_subset = (
+        re.search(r"\.loc\s*\[\s*(normal|valid|non_?anom|non_?outlier)\w*", code_lower) is not None
+        or frame_name_is_safe_subset
+        or frame_assignment_is_filtered_subset
+    )
     if has_anomaly_mask and not uses_normal_subset:
         return [
             CodeHygieneIssue(
@@ -668,6 +646,44 @@ def _detect_outlier_stat_includes_anomalies(code: str, task_objective: str = "")
             )
         ]
     return []
+
+
+def _patch_outlier_stat_reference_population(code: str) -> str:
+    stat_pattern = re.compile(
+        r"^(?P<indent>[ \t]*)(?P<target>[A-Za-z_]\w*)\s*=\s*"
+        r"(?P<frame>[A-Za-z_]\w*)\s*\.\s*groupby\s*\((?P<groupby>[^)]*)\)"
+        r"\s*\[\s*['\"](?P<column>[^'\"]+)['\"]\s*\]\s*\.\s*(?P<agg>median|mean)\s*\(\s*\)\s*$",
+        flags=re.MULTILINE,
+    )
+
+    def _invert_threshold(op: str) -> str:
+        return {"<": ">=", "<=": ">", ">": "<=", ">=": "<"}.get(op, "")
+
+    def _replacement(match: re.Match[str]) -> str:
+        frame = match.group("frame")
+        column = match.group("column")
+        threshold_pattern = re.compile(
+            rf"\b[A-Za-z_]\w*\s*=\s*{re.escape(frame)}\s*\[\s*['\"]{re.escape(column)}['\"]\s*\]\s*"
+            r"(?P<op><=|>=|<|>)\s*(?P<threshold>-?\d+(?:\.\d+)?)"
+        )
+        threshold_match = threshold_pattern.search(code)
+        if not threshold_match:
+            return match.group(0)
+        normal_op = _invert_threshold(threshold_match.group("op"))
+        if not normal_op:
+            return match.group(0)
+        mask_suffix = _column_signal_key(column) or "value"
+        mask_name = f"__normal_reference_{mask_suffix}"
+        indent = match.group("indent")
+        mask_line = f"{indent}{mask_name} = {frame}['{column}'] {normal_op} {threshold_match.group('threshold')}"
+        stat_line = (
+            f"{indent}{match.group('target')} = "
+            f"{frame}.loc[{mask_name}].groupby({match.group('groupby')})['{column}'].{match.group('agg')}()"
+        )
+        return f"{mask_line}\n{stat_line}"
+
+    return stat_pattern.sub(_replacement, code, count=1)
+
 
 def _detect_nonpositive_anomaly_mean_includes_anomalies(
     code: str,
@@ -693,8 +709,9 @@ def _detect_nonpositive_anomaly_mean_includes_anomalies(
         code,
     )
     replacement_uses_stat = re.search(
-        rf"\.loc\[[^\n\]]+,\s*['\"]{re.escape(column)}['\"]\]\s*=",
+        rf"\.loc\[.*?,\s*['\"]{re.escape(column)}['\"]\s*\]\s*=",
         code,
+        flags=re.DOTALL,
     )
     if not (has_nonpositive_mask and replacement_uses_stat):
         return []
@@ -944,6 +961,65 @@ def _patch_invalid_merge_placeholder_before_rebuild(code: str, evidence: str) ->
         lines[start - 1 : end] = [f"{indent}# dataflow hygiene: removed invalid merge placeholder before explicit rebuild.\n"]
     return "".join(lines)
 
+def _detect_overwritten_invalid_merge_before_rebuild(code: str) -> list[CodeHygieneIssue]:
+    if "right_index" not in code:
+        return []
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []
+    lines = code.splitlines()
+    spans: list[dict[str, Any]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign):
+            continue
+        target_names = [target.id for target in node.targets if isinstance(target, ast.Name)]
+        if len(target_names) != 1:
+            continue
+        target = target_names[0]
+        if not isinstance(node.value, ast.Call) or not _is_merge_call(node.value):
+            continue
+        right_index = _keyword(node.value, "right_index")
+        if not (isinstance(right_index, ast.Constant) and right_index.value is True):
+            continue
+        left_on = _literal_string_list(_keyword(node.value, "left_on"))
+        if len(left_on) <= 1:
+            continue
+        start = int(getattr(node, "lineno", 0) or 0)
+        end = int(getattr(node, "end_lineno", 0) or 0)
+        if start <= 0 or end < start:
+            continue
+        next_lines = lines[end : min(len(lines), end + 16)]
+        window = "\n".join(next_lines)
+        later_match = re.search(rf"^\s*{re.escape(target)}\s*=", window, flags=re.MULTILINE)
+        if not later_match:
+            continue
+        before_rebuild = window[: later_match.start()]
+        if re.search(rf"\b{re.escape(target)}\b", before_rebuild):
+            continue
+        self_acknowledged = re.search(
+            r"\b(?:actually|redo|proper(?:ly)?|not using index|rebuild|replace|correct|fix)\b",
+            window,
+            flags=re.IGNORECASE,
+        )
+        if not self_acknowledged:
+            continue
+        spans.append({"start_line": start, "end_line": end, "target": target})
+    if not spans:
+        return []
+    return [
+        CodeHygieneIssue(
+            code="overwritten_invalid_merge_before_rebuild",
+            severity="warning",
+            message=(
+                "The script executes a likely invalid right_index merge with multiple left_on keys "
+                "before a later self-acknowledged rebuild for the same target."
+            ),
+            evidence=json.dumps({"spans": spans}, ensure_ascii=False),
+            recommendation="Remove the overwritten invalid merge block and keep the subsequent rebuilt merge.",
+        )
+    ]
+
 _INLINE_RIGHT_PAYLOAD_EXCLUDES_KEYS_RE = re.compile(
     r"^(?P<indent>[ \t]*)(?P<alias>[A-Za-z_]\w*)\s*=\s*(?P<source>[A-Za-z_]\w*)\[\[\s*"
     r"(?P<item>[A-Za-z_]\w*)\s+for\s+(?P=item)\s+in\s+(?P=source)\.columns\s+"
@@ -1045,211 +1121,120 @@ def _patch_drop_before_rename_source_column(code: str) -> str:
 
     return _DROP_BEFORE_RENAME_RE.sub(_replace, code)
 
-def _detect_latlong_swap_reorders_columns_without_swapping_values(
-    code: str,
-    task_objective: str = "",
-) -> list[CodeHygieneIssue]:
-    task_lower = (task_objective or "").lower()
-    if not (
-        "swap" in task_lower
-        and "average latitude" in task_lower
-        and "average longitude" in task_lower
-    ):
-        return []
-    has_reordered_projection = re.search(
-        r"\[\s*\[\s*['\"]state['\"]\s*,\s*['\"]average_longitude['\"]\s*,\s*['\"]average_latitude['\"]\s*\]\s*\]",
-        code,
-    )
-    if not has_reordered_projection:
-        return []
-    return [
-        CodeHygieneIssue(
-            code="latlong_swap_reorders_columns_without_swapping_values",
-            severity="warning",
-            message="The task asks to swap average latitude and average longitude, but the script only reorders the columns.",
-            evidence="projection contains state, average_longitude, average_latitude",
-            recommendation="Swap the latitude/longitude values under the output labels, then sort by the swapped average latitude column.",
+def _natural_language_aggregate_aliases(code: str, task_objective: str = "") -> dict[str, str]:
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return {}
+    stat_suffixes = {
+        "sum": "sum",
+        "mean": "avg",
+        "average": "avg",
+        "count": "count",
+        "max": "max",
+        "maximum": "max",
+        "min": "min",
+        "minimum": "min",
+        "median": "median",
+    }
+    aliases: dict[str, str] = {}
+
+    def record(output_name: str | None, pair: ast.AST | None) -> None:
+        if not output_name or not isinstance(pair, (ast.Tuple, ast.List)) or len(pair.elts) != 2:
+            return
+        source = _literal_string(pair.elts[0])
+        function = _literal_string(pair.elts[1])
+        if not source or not function:
+            return
+        natural_match = re.fullmatch(
+            r"\s*(sum|mean|average|count|max|maximum|min|minimum|median)\s+of\s+(.+?)\s*",
+            output_name,
+            flags=re.IGNORECASE,
         )
-    ]
-
-def _detect_geographic_merge_uses_ordinal_sequence_key(code: str, task_objective: str = "") -> list[CodeHygieneIssue]:
-    task_lower = (task_objective or "").lower()
-    if not any(term in task_lower for term in ("geographic", "location", "latitude", "longitude", "city", "state")):
-        return []
-    if "_loc_seq" not in code or "latitude" not in code or "longitude" not in code:
-        return []
-    if not re.search(r"on\s*=\s*\[\s*['\"]_city_key['\"]\s*,\s*['\"]_state_key['\"]\s*,\s*['\"]_loc_seq['\"]", code):
-        return []
-    if "cumcount()" not in code and "add_seq_key" not in code:
-        return []
-    return [
-        CodeHygieneIssue(
-            code="geographic_merge_uses_ordinal_sequence_key",
-            severity="warning",
-            message="A geographic city/state merge adds an ordinal sequence key, which can undercount duplicate public key matches before aggregation.",
-            evidence="merge uses _city_key, _state_key, and _loc_seq with latitude/longitude payload columns",
-            recommendation="Merge geographic tables on the public city/state keys unless the task explicitly requests positional duplicate matching.",
+        prefix_match = re.fullmatch(
+            r"\s*(sum|mean|avg|average|count|max|maximum|min|minimum|median)_(.+?)\s*",
+            output_name,
+            flags=re.IGNORECASE,
         )
-    ]
-
-def _patch_geographic_merge_uses_ordinal_sequence_key(code: str) -> str:
-    patched = re.sub(
-        r"(?m)^(?P<indent>[ \t]*)(?P<var>\w+)\s*=\s*add_seq_key\(\s*(?P=var)\s*,\s*\[\s*['\"]_city_key['\"]\s*,\s*['\"]_state_key['\"]\s*\]\s*,\s*seq_col\s*=\s*['\"]_loc_seq['\"]\s*\)\s*$",
-        r"\g<indent># Removed ordinal _loc_seq disambiguation for public geographic key merge.",
-        code,
-    )
-    patched = patched.replace(
-        '["_city_key", "_state_key", "_loc_seq", "latitude", "longitude"]',
-        '["_city_key", "_state_key", "latitude", "longitude"]',
-    )
-    patched = patched.replace(
-        "['_city_key', '_state_key', '_loc_seq', 'latitude', 'longitude']",
-        "['_city_key', '_state_key', 'latitude', 'longitude']",
-    )
-    patched = patched.replace(
-        'on=["_city_key", "_state_key", "_loc_seq"]',
-        'on=["_city_key", "_state_key"]',
-    )
-    patched = patched.replace(
-        "on=['_city_key', '_state_key', '_loc_seq']",
-        "on=['_city_key', '_state_key']",
-    )
-    patched = patched.replace(
-        'drop(columns=["_city_key", "_state_key", "_loc_seq"])',
-        'drop(columns=["_city_key", "_state_key"])',
-    )
-    patched = patched.replace(
-        "drop(columns=['_city_key', '_state_key', '_loc_seq'])",
-        "drop(columns=['_city_key', '_state_key'])",
-    )
-    return patched
-
-def _detect_entity_attribute_merge_uses_ordinal_sequence_key(code: str, task_objective: str = "") -> list[CodeHygieneIssue]:
-    task_lower = (task_objective or "").lower()
-    if not any(term in task_lower for term in ("school characteristic", "characteristics", "name", "state")):
-        return []
-    if "_char_seq" not in code or "_name_key" not in code or "_state_key" not in code:
-        return []
-    if not re.search(r"on\s*=\s*\[\s*['\"]_name_key['\"]\s*,\s*['\"]_state_key['\"]\s*,\s*['\"]_char_seq['\"]", code):
-        return []
-    if not any(column in code for column in ("deg_predominant", "deg_highest", "control")):
-        return []
-    if "cumcount()" not in code and "add_seq_key" not in code:
-        return []
-    return [
-        CodeHygieneIssue(
-            code="entity_attribute_merge_uses_ordinal_sequence_key",
-            severity="warning",
-            message="An entity attribute name/state merge adds an ordinal sequence key, which can drop repeated public-key matches after prior expansions.",
-            evidence="merge uses _name_key, _state_key, and _char_seq with school attribute payload columns",
-            recommendation="Merge entity attributes on the public semantic keys unless the task explicitly requests positional duplicate matching.",
+        # Prefix aliases such as metric_avg and records_sum are established,
+        # interoperable schemas. Do not rewrite them to a suffix convention
+        # unless the public contract names that target header.
+        match = natural_match
+        if not match or match.group(2).casefold() != source.casefold():
+            return
+        quoted = any(
+            literal.casefold() == output_name.casefold()
+            for literal in re.findall(r"['\"]([^'\"]+)['\"]", task_objective or "")
         )
-    ]
+        explicitly_named = bool(
+            re.search(
+                rf"\b(?:column|header)\s+(?:named\s+|called\s+)?{re.escape(output_name)}\b",
+                task_objective or "",
+                flags=re.IGNORECASE,
+            )
+        )
+        if quoted or explicitly_named:
+            return
+        normalized_function = function.casefold()
+        if normalized_function == "mean":
+            normalized_function = "average"
+        phrase_function = match.group(1).casefold()
+        if phrase_function in {"mean", "avg"}:
+            phrase_function = "average"
+        if phrase_function in {"maximum", "max"}:
+            phrase_function = "max"
+            normalized_function = "max" if normalized_function in {"max", "maximum"} else normalized_function
+        if phrase_function in {"minimum", "min"}:
+            phrase_function = "min"
+            normalized_function = "min" if normalized_function in {"min", "minimum"} else normalized_function
+        if phrase_function != normalized_function:
+            return
+        suffix_key = match.group(1).casefold()
+        if suffix_key == "avg":
+            suffix_key = "average"
+        suffix = stat_suffixes[suffix_key]
+        aliases[output_name] = f"{source}_{suffix}"
 
-def _patch_entity_attribute_merge_uses_ordinal_sequence_key(code: str) -> str:
-    patched = re.sub(
-        r"(?m)^(?P<indent>[ \t]*)(?P<var>\w+)\s*=\s*add_seq_key\(\s*(?P=var)\s*,\s*\[\s*['\"]_name_key['\"]\s*,\s*['\"]_state_key['\"]\s*\]\s*,\s*seq_col\s*=\s*['\"]_char_seq['\"]\s*\)\s*$",
-        r"\g<indent># Removed ordinal _char_seq disambiguation for public entity attribute merge.",
-        code,
-    )
-    patched = patched.replace(
-        '["_name_key", "_state_key", "_char_seq", "deg_predominant", "deg_highest", "control"]',
-        '["_name_key", "_state_key", "deg_predominant", "deg_highest", "control"]',
-    )
-    patched = patched.replace(
-        "['_name_key', '_state_key', '_char_seq', 'deg_predominant', 'deg_highest', 'control']",
-        "['_name_key', '_state_key', 'deg_predominant', 'deg_highest', 'control']",
-    )
-    patched = patched.replace(
-        'on=["_name_key", "_state_key", "_char_seq"]',
-        'on=["_name_key", "_state_key"]',
-    )
-    patched = patched.replace(
-        "on=['_name_key', '_state_key', '_char_seq']",
-        "on=['_name_key', '_state_key']",
-    )
-    patched = patched.replace(
-        'drop(columns=["_name_key", "_state_key", "_char_seq"])',
-        'drop(columns=["_name_key", "_state_key"])',
-    )
-    patched = patched.replace(
-        "drop(columns=['_name_key', '_state_key', '_char_seq'])",
-        "drop(columns=['_name_key', '_state_key'])",
-    )
-    return patched
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute) or node.func.attr != "agg":
+            continue
+        for keyword in node.keywords:
+            if keyword.arg is not None:
+                record(keyword.arg, keyword.value)
+            elif isinstance(keyword.value, ast.Dict):
+                for key, value in zip(keyword.value.keys, keyword.value.values):
+                    record(_literal_string(key), value)
+    return aliases
+
 
 def _detect_aggregation_output_columns_missing_stat_suffix(code: str, task_objective: str = "") -> list[CodeHygieneIssue]:
-    task_lower = (task_objective or "").lower()
-    wants_sales_summary = all(
-        phrase in task_lower
-        for phrase in ("sum of quantity", "sum of sales", "sum of profit", "average of totalamount")
-    )
-    if not wants_sales_summary:
-        return []
-    if "Quantity_sum" in code or "Sales_sum" in code or "TotalAmount_avg" in code:
-        return []
-    required_fragments = (
-        '"Quantity": "sum"',
-        '"Sales": "sum"',
-        '"Profit": "sum"',
-        '"TotalAmount": "mean"',
-    )
-    has_dict_agg = all(fragment in code for fragment in required_fragments)
-    has_prefix_named_agg = all(
-        name in code
-        for name in ("sum_Quantity", "sum_Sales", "sum_Profit", "avg_TotalAmount")
-    )
-    if not (has_dict_agg or has_prefix_named_agg):
+    aliases = _natural_language_aggregate_aliases(code, task_objective)
+    if not aliases:
         return []
     return [
         CodeHygieneIssue(
             code="aggregation_output_columns_missing_stat_suffix",
             severity="warning",
-            message="The grouped aggregation computes the requested stats but keeps source column names instead of stat-suffixed output names.",
-            evidence=json.dumps({"expected_columns": ["Quantity_sum", "Sales_sum", "Profit_sum", "TotalAmount_avg"]}, ensure_ascii=False),
-            recommendation="Rename aggregation outputs with their statistic suffix and update downstream sort keys.",
+            message="The grouped aggregation invents natural-language output headers instead of stable source/statistic aliases.",
+            evidence=json.dumps({"aliases": aliases}, ensure_ascii=False),
+            recommendation="Use source-based statistic aliases and update every downstream reference to those columns.",
         )
     ]
 
-def _patch_aggregation_output_columns_missing_stat_suffix(code: str) -> str:
-    rename_line = (
-        'r10 = r10.rename(columns={"Quantity": "Quantity_sum", "Sales": "Sales_sum", '
-        '"Profit": "Profit_sum", "TotalAmount": "TotalAmount_avg"})'
-    )
+def _patch_aggregation_output_columns_missing_stat_suffix(code: str, evidence: str) -> str:
+    try:
+        aliases = json.loads(evidence).get("aliases", {})
+    except Exception:
+        return code
     patched = code
-    patched = re.sub(
-        r"(?m)^(?P<indent>[ \t]*)r10\[\s*['\"]TotalAmount['\"]\s*\]\s*=\s*r10\[\s*['\"]TotalAmount['\"]\s*\]\.round\(2\)\s*$",
-        lambda match: f'{match.group(0)}\n{match.group("indent")}{rename_line}',
-        patched,
-    )
-    patched = patched.replace(
-        "r11 = r10.sort_values(by=[\"Quantity\", \"Sales\"], ascending=[False, False]).reset_index(drop=True)",
-        "r11 = r10.sort_values(by=[\"Quantity_sum\", \"Sales_sum\"], ascending=[False, False]).reset_index(drop=True)",
-    )
-    patched = patched.replace(
-        "r11 = r10.sort_values([\"Quantity\", \"Sales\"], ascending=[False, False]).reset_index(drop=True)",
-        "r11 = r10.sort_values([\"Quantity_sum\", \"Sales_sum\"], ascending=[False, False]).reset_index(drop=True)",
-    )
-    patched = patched.replace("sum_Quantity", "Quantity_sum")
-    patched = patched.replace("sum_Sales", "Sales_sum")
-    patched = patched.replace("sum_Profit", "Profit_sum")
-    patched = patched.replace("avg_TotalAmount", "TotalAmount_avg")
-    return patched
-
-def _detect_pivot_columns_whitelisted_before_sort_all_categories(code: str, task_objective: str = "") -> list[CodeHygieneIssue]:
-    task_lower = (task_objective or "").lower()
-    if not ("sort all" in task_lower and "hair" in task_lower and "alphabet" in task_lower):
-        return []
-    whitelist_vars = _pivot_hair_reference_whitelist_vars(code)
-    reindexed_vars = [var for var in whitelist_vars if re.search(rf"\.reindex\(\s*columns\s*=\s*{re.escape(var)}\b", code)]
-    if not reindexed_vars:
-        return []
-    return [
-        CodeHygieneIssue(
-            code="pivot_columns_whitelisted_before_sort_all_categories",
-            severity="warning",
-            message="The script whitelists pivot columns from a reference hair list before the task asks to sort all hair-related columns.",
-            evidence=f"hair reference list variables are used in pivot reindex: {', '.join(sorted(reindexed_vars))}",
-            recommendation="Let the pivot produce all observed category columns, then sort the resulting category columns alphabetically.",
+    for old, new in aliases.items():
+        if not isinstance(old, str) or not isinstance(new, str) or not old or not new:
+            continue
+        if old.isidentifier():
+            patched = re.sub(rf"\b{re.escape(old)}\b", new, patched)
+        patched = re.sub(
+            rf"(?P<quote>['\"]){re.escape(old)}(?P=quote)",
+            lambda match, replacement=new: f"{match.group('quote')}{replacement}{match.group('quote')}",
+            patched,
         )
-    ]
+    return patched

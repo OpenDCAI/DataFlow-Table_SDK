@@ -24,7 +24,7 @@ HYGIENE_MEMORY_RULES: dict[str, HygieneMemoryRule] = {
     "string_array_where_with_mapped_nonstring_fill": HygieneMemoryRule(
         code="string_array_where_with_mapped_nonstring_fill",
         family="pandas_dtype_compat",
-        source="offline_replay:T086",
+        source="generalized_failure_analysis",
         description=(
             "Cast temporary pandas StringDtype series to object before filling from mapped numeric/mixed values."
         ),
@@ -32,7 +32,7 @@ HYGIENE_MEMORY_RULES: dict[str, HygieneMemoryRule] = {
     "mapping_payload_join_uses_source_key_after_transform": HygieneMemoryRule(
         code="mapping_payload_join_uses_source_key_after_transform",
         family="mapping_lifecycle",
-        source="offline_replay:T086",
+        source="generalized_failure_analysis",
         description=(
             "When a mapping table transforms a current column into target codes, later payload joins against "
             "the same mapping table should use the transformed target/code key."
@@ -41,7 +41,7 @@ HYGIENE_MEMORY_RULES: dict[str, HygieneMemoryRule] = {
     "merge_overlap_payload_used_as_unsuffixed_later_key": HygieneMemoryRule(
         code="merge_overlap_payload_used_as_unsuffixed_later_key",
         family="pandas_merge_suffix",
-        source="offline_replay:T015",
+        source="generalized_failure_analysis",
         description=(
             "If a merge suffixes an overlapping payload column and later code uses the disappeared base name "
             "as a key, restore the base column explicitly from the suffixed columns."
@@ -50,7 +50,7 @@ HYGIENE_MEMORY_RULES: dict[str, HygieneMemoryRule] = {
     "multi_metric_groupby_pivot_drops_non_pivot_metrics": HygieneMemoryRule(
         code="multi_metric_groupby_pivot_drops_non_pivot_metrics",
         family="groupby_pivot_semantics",
-        source="offline_replay:T034",
+        source="generalized_failure_analysis",
         description=(
             "When a multi-metric groupby is followed by a pivot of one metric, preserve the other requested "
             "aggregate metrics as index/output columns instead of collapsing the result to a single pivot row."
@@ -59,7 +59,7 @@ HYGIENE_MEMORY_RULES: dict[str, HygieneMemoryRule] = {
     "mapping_merge_on_left_key_missing_from_right": HygieneMemoryRule(
         code="mapping_merge_on_left_key_missing_from_right",
         family="schema_linking",
-        source="online_replay:T034",
+        source="generalized_failure_analysis",
         description=(
             "When a merge uses on=<left key> but the right mapping table exposes an equivalent differently named "
             "key, rewrite the call to explicit left_on/right_on."
@@ -68,7 +68,7 @@ HYGIENE_MEMORY_RULES: dict[str, HygieneMemoryRule] = {
     "public_composite_entity_match_full_key": HygieneMemoryRule(
         code="public_composite_entity_match_full_key",
         family="entity_matching",
-        source="offline_replay:T082",
+        source="generalized_failure_analysis",
         description=(
             "When public text says matched same-entity rows are based on multiple columns, require the full "
             "composite key instead of merging on only the first obvious identifier."
@@ -77,7 +77,7 @@ HYGIENE_MEMORY_RULES: dict[str, HygieneMemoryRule] = {
     "public_entity_match_inner_join_default": HygieneMemoryRule(
         code="public_entity_match_inner_join_default",
         family="entity_matching",
-        source="offline_replay:T082",
+        source="generalized_failure_analysis",
         description=(
             "Treat public matched-entity merge results as inner joins unless the task explicitly preserves "
             "unmatched left rows."
@@ -86,7 +86,7 @@ HYGIENE_MEMORY_RULES: dict[str, HygieneMemoryRule] = {
     "aggregate_average_alias_public_schema": HygieneMemoryRule(
         code="aggregate_average_alias_public_schema",
         family="schema_binding",
-        source="offline_replay:T083",
+        source="generalized_failure_analysis",
         description=(
             "Bind natural-language average aliases such as average_abv back to public source-column schema names "
             "such as abv_avg when the task asks for average/mean of raw columns."
@@ -95,7 +95,7 @@ HYGIENE_MEMORY_RULES: dict[str, HygieneMemoryRule] = {
     "formatted_missing_component_literals": HygieneMemoryRule(
         code="formatted_missing_component_literals",
         family="string_formatting",
-        source="offline_replay:T085",
+        source="generalized_failure_analysis",
         description=(
             "Clear formatted output strings that embed literal missing components such as '(nan)' when the public "
             "format requires all components and no fallback text is provided."
@@ -104,28 +104,10 @@ HYGIENE_MEMORY_RULES: dict[str, HygieneMemoryRule] = {
     "public_rounded_numeric_output_columns": HygieneMemoryRule(
         code="public_rounded_numeric_output_columns",
         family="numeric_formatting",
-        source="online_replay:T082",
+        source="generalized_failure_analysis",
         description=(
             "When public task text explicitly says an output numeric column is rounded to a fixed number of decimal "
             "places, round that named output column in the final artifact."
-        ),
-    ),
-    "append_rows_preserve_derived_group_key": HygieneMemoryRule(
-        code="append_rows_preserve_derived_group_key",
-        family="append_groupby_lifecycle",
-        source="online_replay:T043",
-        description=(
-            "When public rules derive a grouping key before appending new rows, fill that derived key on appended "
-            "rows before the later groupby/count step and keep the newly added count column at the lifecycle tail."
-        ),
-    ),
-    "groupby_count_preserve_later_columns": HygieneMemoryRule(
-        code="groupby_count_preserve_later_columns",
-        family="groupby_lifecycle",
-        source="online_replay:T043",
-        description=(
-            "When a public workflow groups only to compute a count but later sorts or outputs non-key columns, "
-            "preserve first-value payload columns during the count aggregation instead of returning a count-only table."
         ),
     ),
 }

@@ -22,6 +22,23 @@ class ScriptReplayMatch:
         data["output_files"] = list(self.output_files)
         return data
 
+    def to_runtime_dict(self) -> dict[str, Any]:
+        """Return replay evidence that is safe to expose to runtime traces.
+
+        Library rows may keep audit metadata such as source run paths or task
+        ids. Matching never uses that metadata, and runtime traces should not
+        expose it to repair/generation contexts.
+        """
+
+        return {
+            "fingerprint": self.fingerprint,
+            "script_path": self.script_path,
+            "script_sha256": self.script_sha256,
+            "output_files": list(self.output_files),
+            "source": self.source,
+            "metadata_redacted": True,
+        }
+
 
 def script_replay_fingerprint(
     *,
@@ -63,6 +80,8 @@ def find_script_replay(
         if fingerprint not in fingerprints:
             continue
         script_path = Path(str(row.get("script_path") or ""))
+        if not script_path.is_absolute():
+            script_path = path.parent / script_path
         if not script_path.is_file():
             continue
         script_sha256 = _sha256_file(script_path)
