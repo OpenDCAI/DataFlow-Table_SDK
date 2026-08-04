@@ -64,6 +64,6 @@ product downstream stages need in `context` (e.g. `context["my_output"] = path`)
 
 - Match the style of the surrounding code.
 - Keep `claude_agent_sdk` imports lazy in modules that should import without it.
-- Don't commit experiment artifacts; `docs/archive/`, `runs/`, and
+- Don't commit experiment artifacts; `docs/`, `scripts/`, `tests/`, `runs/`, and
   `dataflow_runs/` are gitignored.
 - Supply API keys through environment variables, never in committed files.

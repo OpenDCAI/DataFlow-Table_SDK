@@ -35,8 +35,10 @@ _charts/
 /data/*
 !/data/README.md
 
-# Keep normal docs tracked; archive dumps are local/generated.
-docs/archive/
+# Docs, scripts, and tests are local-only, not published to the remote repo.
+docs/
+scripts/
+tests/
 
 # Tool-specific local state
 .claude/
