@@ -215,7 +215,8 @@ and configuration knobs:
 
 - [`src/tableflow/extraction/README.md`](src/tableflow/extraction/README.md) — SQL extraction (NL→SQL, single agent)
 - [`src/tableflow/processing/README.md`](src/tableflow/processing/README.md) — table/workbook processing (planner + code-gen + sandbox + finalizers)
-- [`src/tableflow/analysis/README.md`](src/tableflow/analysis/README.md) — heterogeneous-data insight (direct / focused / deep routes)
+- [`src/tableflow/analysis/README.md`](src/tableflow/analysis/README.md) — heterogeneous-data insight (quick / standard / expanded routes)
+- [`src/tableflow/visualization/README.md`](src/tableflow/visualization/README.md) — chart rendering (fast preview lane + LLM-planned conversation lane)
 - [`webapp/README.md`](webapp/README.md) — chat web UI architecture
 
 ## Contributing
