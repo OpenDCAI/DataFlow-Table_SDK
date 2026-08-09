@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import uuid
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +22,7 @@ import pandas as pd
 
 from .registry import StageSpec
 from tableflow.core.config import get_model
+from tableflow.core.naming import new_run_dir_name
 
 logger = logging.getLogger(__name__)
 
@@ -179,6 +179,8 @@ def extraction_result_to_csv(extraction_result: dict[str, Any], out_dir: Path) -
     if structured and structured.get("cells"):
         from tableflow.core.table_repr import render_csv, render_xlsx
 
+        # out_dir already carries a unique run name (see the caller), so the
+        # files inside it just need a readable, content-describing name.
         out_dir.mkdir(parents=True, exist_ok=True)
         xlsx_path = render_xlsx(structured, out_dir / "extracted.xlsx")
         # also emit a flat CSV for downstream stages / quick preview
@@ -348,7 +350,7 @@ async def run_extraction_stage(
     if result.get("success") and result.get("query_result_data"):
         try:
             csv_path = extraction_result_to_csv(
-                result, work_dir / "adapters" / uuid.uuid4().hex[:8]
+                result, work_dir / "adapters" / new_run_dir_name("extraction")
             )
             context["extracted_csv"] = str(csv_path)
             result["extracted_csv"] = str(csv_path)
@@ -364,7 +366,7 @@ async def run_processing_stage(
     from tableflow.processing import ProcessingClaudeSDKEntry, ProcessingTask
 
     work_dir = Path(context.get("work_dir", "./dataflow_runs"))
-    run_id = uuid.uuid4().hex[:8]
+    run_id = new_run_dir_name("processing")
 
     input_paths = inputs.get("input_paths")
     if not input_paths:
@@ -392,6 +394,9 @@ async def run_processing_stage(
             task_objective=objective,
             input_paths=[Path(p) for p in input_paths],
             output_dir=output_dir,
+            # "gt.csv" is a benchmark-scoring convention; give product users a
+            # readable default when the task text doesn't name an output file.
+            default_output_name="result.csv",
         )
         return ProcessingClaudeSDKEntry().run_task(task).to_dict()
 
@@ -482,7 +487,7 @@ async def run_visualization_stage(
         or inputs.get("question")
         or ""
     )
-    output_dir = work_dir / "visualization" / uuid.uuid4().hex[:8]
+    output_dir = work_dir / "visualization" / new_run_dir_name("visualization")
     planning = str(inputs.get("planning") or inputs.get("planner") or "llm").lower()
     mode = str(inputs.get("mode") or "conversation").lower()
     use_llm = planning not in {"rule", "fast"} and mode != "quick" and bool(str(task_text).strip())

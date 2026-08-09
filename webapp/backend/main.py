@@ -20,7 +20,6 @@ import json
 import logging
 import re
 import shutil
-import uuid
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +27,8 @@ from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from sse_starlette.sse import EventSourceResponse
+
+from tableflow.core.naming import new_artifact_name, new_run_dir_name
 
 from . import files as file_utils
 from . import streaming
@@ -47,6 +48,10 @@ from .schemas import (
     FileInfo,
     FileListResponse,
     SessionInfo,
+    SessionListResponse,
+    SessionStateRequest,
+    SessionStateResponse,
+    SessionSummary,
     UploadResponse,
 )
 from .session import RunState, Session, store
@@ -85,10 +90,69 @@ async def create_session() -> SessionInfo:
     return SessionInfo(session_id=session.session_id, work_dir=str(session.work_dir))
 
 
+@app.get("/api/sessions", response_model=SessionListResponse)
+async def list_sessions() -> SessionListResponse:
+    """List every known session, newest activity first, for the sidebar."""
+    return SessionListResponse(
+        sessions=[
+            SessionSummary(
+                session_id=s.session_id,
+                title=s.derive_title(),
+                created_at=s.created_at,
+                updated_at=s.updated_at,
+                message_count=len(s.messages),
+            )
+            for s in store.list()
+        ]
+    )
+
+
 @app.get("/api/sessions/{sid}", response_model=SessionInfo)
 async def get_session_info(sid: str) -> SessionInfo:
     session = _get_session(sid)
     return SessionInfo(session_id=session.session_id, work_dir=str(session.work_dir))
+
+
+@app.get("/api/sessions/{sid}/state", response_model=SessionStateResponse)
+async def get_session_state(sid: str) -> SessionStateResponse:
+    """Return a session's persisted chat transcript so the UI can restore it."""
+    session = _get_session(sid)
+    return SessionStateResponse(
+        session_id=session.session_id,
+        title=session.derive_title(),
+        created_at=session.created_at,
+        updated_at=session.updated_at,
+        messages=session.messages,
+    )
+
+
+@app.put("/api/sessions/{sid}/state", response_model=SessionStateResponse)
+async def put_session_state(sid: str, req: SessionStateRequest) -> SessionStateResponse:
+    """Persist the frontend's chat transcript for this session.
+
+    The frontend owns message rendering, so it pushes the transcript here after
+    each change instead of the backend trying to reconstruct it. This is what
+    makes a past session reopenable after a backend restart.
+    """
+    session = _get_session(sid)
+    session.messages = req.messages
+    session.touch()
+    session.save()
+    return SessionStateResponse(
+        session_id=session.session_id,
+        title=session.derive_title(),
+        created_at=session.created_at,
+        updated_at=session.updated_at,
+        messages=session.messages,
+    )
+
+
+@app.delete("/api/sessions/{sid}")
+async def delete_session(sid: str) -> dict[str, Any]:
+    """Delete a session and everything under its work directory."""
+    _get_session(sid)  # 404 if unknown
+    store.delete(sid)
+    return {"session_id": sid, "deleted": True}
 
 
 @app.get("/api/sessions/{sid}/history", response_model=ConversationHistoryResponse)
@@ -439,7 +503,7 @@ def _chart_source_for_request(
         df = pd.read_excel(target, sheet_name=sheet)
         tmp_dir = session.work_dir / "visualization" / "_chart_sources"
         tmp_dir.mkdir(parents=True, exist_ok=True)
-        tmp_path = tmp_dir / f"{target.stem}_{uuid.uuid4().hex[:8]}.csv"
+        tmp_path = tmp_dir / f"{new_artifact_name(target.stem)}.csv"
         df.to_csv(tmp_path, index=False)
         return tmp_path, tmp_path
     if kind == "sqlite":
@@ -461,7 +525,7 @@ def _chart_source_for_request(
             df = pd.read_sql_query(f"SELECT * FROM {_sqlite_quote(active)}", conn)
         tmp_dir = session.work_dir / "visualization" / "_chart_sources"
         tmp_dir.mkdir(parents=True, exist_ok=True)
-        tmp_path = tmp_dir / f"{target.stem}_{uuid.uuid4().hex[:8]}.csv"
+        tmp_path = tmp_dir / f"{new_artifact_name(target.stem)}.csv"
         df.to_csv(tmp_path, index=False)
         return tmp_path, tmp_path
     return target, None
@@ -603,7 +667,7 @@ def _tabular_artifact_paths(session: Session) -> list[str]:
         parts = rel.split("/")
         is_upload = parts[0] == "uploads"
         is_processing_output = "output" in parts
-        is_extracted = parts[0] == "adapters" or item["name"] in ("extracted.csv", "extracted.xlsx")
+        is_extracted = parts[0] == "adapters"
         # Visualization chart specs and internal run JSON are outputs, not
         # source tables for another visualization request.
         if not (is_upload or is_processing_output or is_extracted):
@@ -831,9 +895,9 @@ def _try_fast_chat(session: Session, req: ChatRequest) -> dict[str, Any] | None:
                 "cost_usd": 0.0,
                 "error": "",
             }
-        work_output = session.work_dir / "output" / uuid.uuid4().hex[:8]
+        work_output = session.work_dir / "output" / new_run_dir_name("dedup")
         work_output.mkdir(parents=True, exist_ok=True)
-        out_path = work_output / "deduplicated.csv"
+        out_path = work_output / "dedup.csv"
         result_df.to_csv(out_path, index=False)
         rel = out_path.relative_to(session.work_dir).as_posix()
         return {
@@ -852,9 +916,9 @@ def _try_fast_chat(session: Session, req: ChatRequest) -> dict[str, Any] | None:
         before = len(df)
         result_df = df.dropna()
         after = len(result_df)
-        work_output = session.work_dir / "output" / uuid.uuid4().hex[:8]
+        work_output = session.work_dir / "output" / new_run_dir_name("drop-null")
         work_output.mkdir(parents=True, exist_ok=True)
-        out_path = work_output / "dropped_nulls.csv"
+        out_path = work_output / "drop-null.csv"
         result_df.to_csv(out_path, index=False)
         rel = out_path.relative_to(session.work_dir).as_posix()
         return {
@@ -893,9 +957,9 @@ def _try_fast_chat(session: Session, req: ChatRequest) -> dict[str, Any] | None:
             except Exception:
                 pass
             result_df = result_df.sort_values(sort_col, ascending=ascending)
-        work_output = session.work_dir / "output" / uuid.uuid4().hex[:8]
+        work_output = session.work_dir / "output" / new_run_dir_name("sort")
         work_output.mkdir(parents=True, exist_ok=True)
-        out_path = work_output / "sorted.csv"
+        out_path = work_output / "sort.csv"
         result_df.to_csv(out_path, index=False)
         rel = out_path.relative_to(session.work_dir).as_posix()
         direction = "降序" if not ascending else "升序"
@@ -924,9 +988,10 @@ def _try_fast_chat(session: Session, req: ChatRequest) -> dict[str, Any] | None:
 
     import pandas as pd
 
-    work_output = session.work_dir / "output" / uuid.uuid4().hex[:8]
+    kind = "clean-score" if wants_clean_invalid_score else "filter-sort"
+    work_output = session.work_dir / "output" / new_run_dir_name(kind)
     work_output.mkdir(parents=True, exist_ok=True)
-    out_path = work_output / ("cleaned_scores.csv" if wants_clean_invalid_score else "filtered_sorted.csv")
+    out_path = work_output / f"{kind}.csv"
     result_df = df.copy()
     result_df["score"] = pd.to_numeric(result_df["score"], errors="coerce")
     if wants_clean_invalid_score:
@@ -971,7 +1036,7 @@ def _build_inputs(session: Session, req: ChatRequest) -> tuple[str, dict[str, An
         selected = [session.work_dir / p for p in req.file_paths]
         selected = [p for p in selected if p.is_file()]
         # Isolate the selection so data_folder-based stages see only these.
-        sel_dir = session.work_dir / "selections" / uuid.uuid4().hex[:8]
+        sel_dir = session.work_dir / "selections" / new_run_dir_name("selection")
         sel_dir.mkdir(parents=True, exist_ok=True)
         for src in selected:
             try:
@@ -986,7 +1051,7 @@ def _build_inputs(session: Session, req: ChatRequest) -> tuple[str, dict[str, An
 
     # Create a dedicated output directory for this run so the router can write
     # result files there when handling simple tasks directly via Bash.
-    output_dir = session.work_dir / "output" / uuid.uuid4().hex[:8]
+    output_dir = session.work_dir / "output" / new_run_dir_name("run")
     output_dir.mkdir(parents=True, exist_ok=True)
 
     inputs: dict[str, Any] = {
@@ -1178,6 +1243,10 @@ async def chat(sid: str, req: ChatRequest) -> ChatResponse:
     )
     session.conversation_history.append(user_msg)
     session.trim_history()  # Limit history length
+    # Keep the sidebar's "most recent first" ordering honest even if the
+    # frontend hasn't pushed its transcript yet.
+    session.touch()
+    session.save()
 
     fast_result = _try_fast_chat(session, req)
     if fast_result is not None:
@@ -1320,7 +1389,7 @@ def _artifacts(
             continue
         parts = rel.split("/")
         is_processing_output = "output" in parts
-        is_extracted = parts[0] == "adapters" or item["name"] in ("extracted.csv", "extracted.xlsx")
+        is_extracted = parts[0] == "adapters"
         is_report = "analysis" in parts and item["name"] == "report.md"
         is_visualization = parts[0] == "visualization" and item["kind"] in ("image", "json")
         is_direct_output = parts[0] == "output" and len(parts) > 1

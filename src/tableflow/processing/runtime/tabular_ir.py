@@ -997,6 +997,7 @@ def build_tabular_ir(
     workspace_manifest: list[dict[str, Any]],
     data_profiling: dict[str, Any] | None,
     workbook_task_contract: dict[str, Any] | None = None,
+    default_output_name: str = "gt.csv",
 ) -> dict[str, Any]:
     columns = _known_columns(data_profiling)
     segments = _rule_segments(task_objective or "")
@@ -1074,7 +1075,7 @@ def build_tabular_ir(
                 "public_sha256": str(item.get("sha256") or ""),
             }
         )
-    output_name = "gt.csv"
+    output_name = default_output_name or "gt.csv"
     output_match = re.search(r"Output\s+file\s*:\s*([^\s(,;]+)", task_objective or "", re.IGNORECASE)
     if output_match:
         output_name = output_match.group(1)

@@ -84,6 +84,11 @@ visualization/
                       per-chart-type spec builders, dashboard composition
 ```
 
+Generated chart artifacts are named `<chart_id>.png`/`.json` where `chart_id`
+comes from `tableflow.core.naming.new_artifact_name(chart_type)` — a
+`<UTC timestamp>_<chart type>_<short id>` stem shared with every other route's
+generated artifacts (see [`tableflow.core.naming`](../core/naming.py)).
+
 ## Configuration
 
 The conversation lane's planner reuses the same Claude Agent SDK credentials

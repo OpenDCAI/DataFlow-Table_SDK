@@ -11,13 +11,13 @@ from __future__ import annotations
 import json
 import math
 import warnings
-import uuid
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
 from tableflow.core.data_loader import load_table
+from tableflow.core.naming import new_artifact_name
 
 from .service import VisualizationError, _jsonable, _normalize_columns, _resolve_tabular
 
@@ -79,7 +79,7 @@ def render_echarts_visualization(
         source_name=resolved.name,
     )
 
-    chart_id = f"{spec['chart_type']}_{uuid.uuid4().hex[:8]}"
+    chart_id = new_artifact_name(spec["chart_type"])
     chart_dir = Path(output_dir) / "charts"
     chart_dir.mkdir(parents=True, exist_ok=True)
     spec_path = chart_dir / f"{chart_id}.echarts.json"

@@ -240,11 +240,15 @@ def _artifact_hashes(output_dir: Path) -> dict[str, str]:
     return {str(path): _sha256_file(path) for path in _find_artifacts(output_dir)}
 
 
-def _runtime_accepts(execution: PythonExecutionResult, output_dir: Path) -> bool:
+def _runtime_accepts(
+    execution: PythonExecutionResult, output_dir: Path, *, expected_csv_name: str = "gt.csv"
+) -> bool:
     if not execution.ok:
         return False
     artifacts = _find_artifacts(output_dir)
-    return any(path.name == "gt.csv" for path in artifacts) or any(path.suffix.lower() in {".xlsx", ".xlsm"} for path in artifacts)
+    return any(path.name == expected_csv_name for path in artifacts) or any(
+        path.suffix.lower() in {".xlsx", ".xlsm"} for path in artifacts
+    )
 
 
 def _workbook_evidence_valid(workbook_evidence_report: dict[str, Any]) -> bool:
@@ -268,12 +272,14 @@ def _output_artifact_contract_report(
     execution: PythonExecutionResult,
     output_dir: Path,
     modality: str,
+    expected_csv_name: str = "gt.csv",
 ) -> dict[str, Any]:
     artifacts = _find_artifacts(output_dir)
     artifact_names = [path.name for path in artifacts]
-    has_gt_csv = any(path.name == "gt.csv" for path in artifacts)
+    has_expected_csv = any(path.name == expected_csv_name for path in artifacts)
     has_workbook = any(path.suffix.lower() in {".xlsx", ".xlsm"} for path in artifacts)
-    expected_primary = "workbook artifact (.xlsx/.xlsm)" if modality == "xlsx" else "gt.csv"
+    accepted_patterns = [expected_csv_name, "*.xlsx", "*.xlsm"]
+    expected_primary = "workbook artifact (.xlsx/.xlsm)" if modality == "xlsx" else expected_csv_name
     if not execution.ok:
         return {
             "schema_version": "dataflow.sdk_output_artifact_contract.v1",
@@ -283,12 +289,12 @@ def _output_artifact_contract_report(
             "expected_primary": expected_primary,
             "observed_artifacts": artifact_names,
         }
-    if has_gt_csv or has_workbook:
+    if has_expected_csv or has_workbook:
         return {
             "schema_version": "dataflow.sdk_output_artifact_contract.v1",
             "status": "passed",
             "expected_primary": expected_primary,
-            "accepted_patterns": ["gt.csv", "*.xlsx", "*.xlsm"],
+            "accepted_patterns": accepted_patterns,
             "observed_artifacts": artifact_names,
         }
     return {
@@ -302,7 +308,7 @@ def _output_artifact_contract_report(
         "severity": "blocking",
         "repair_scope": "output_path",
         "expected_primary": expected_primary,
-        "accepted_patterns": ["gt.csv", "*.xlsx", "*.xlsm"],
+        "accepted_patterns": accepted_patterns,
         "observed_artifacts": artifact_names,
         "execution_returncode": execution.returncode,
     }
@@ -1491,11 +1497,13 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
     )
     preparation_ms = int((time.perf_counter() - preparation_started) * 1000)
     planning_started = time.perf_counter()
+    default_output_name = getattr(task, "default_output_name", "gt.csv") or "gt.csv"
     tabular_ir = build_tabular_ir(
         task_objective=task.task_objective,
         workspace_manifest=manifest,
         data_profiling=profile,
         workbook_task_contract=task.workbook_task_contract,
+        default_output_name=default_output_name,
     )
     optimizer_plan = build_tabular_optimizer_plan(
         task_objective=task.task_objective,
@@ -1829,6 +1837,7 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
             execution=execution,
             output_dir=output_dir,
             modality=run_modality,
+            expected_csv_name=default_output_name,
         )
         finalizer_reports = _build_public_finalizer_reports(
             config=config,
@@ -1862,7 +1871,7 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
             ),
             data_profiling=profile,
         ).to_dict()
-        basic_accepted = _runtime_accepts(execution, output_dir)
+        basic_accepted = _runtime_accepts(execution, output_dir, expected_csv_name=default_output_name)
         semantic_gate_valid = bool(semantic_risk_report.get("valid", True))
         workbook_evidence_valid = _workbook_evidence_valid(workbook_evidence_report)
         accepted_before_reflection_guard = bool(

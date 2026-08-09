@@ -3,6 +3,24 @@ export interface SessionInfo {
   work_dir: string;
 }
 
+/** One entry in the session-history sidebar. */
+export interface SessionSummary {
+  session_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  message_count: number;
+}
+
+/** A past session's persisted chat transcript, used to restore it. */
+export interface SessionState {
+  session_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  messages: ChatMessage[];
+}
+
 export interface FileInfo {
   name: string;
   rel_path: string;

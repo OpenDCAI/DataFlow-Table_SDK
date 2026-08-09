@@ -101,16 +101,3 @@ class RunConfig:
 
     def savedir_for_flag(self, flag_name: str) -> Path:
         return Path(self.base_savedir) / flag_name
-
-
-def get_config_dict(cfg: RunConfig) -> Dict[str, Any]:
-    return {
-        "model_name": cfg.model_name,
-        "fallback_model": cfg.fallback_model,
-        "base_savedir": cfg.base_savedir,
-        "max_turns": cfg.max_turns,
-        "subagent_max_turns": cfg.subagent_max_turns,
-        "permission_mode": cfg.permission_mode,
-        "output_mode": cfg.output_mode,
-        "allowed_tools": list(cfg.allowed_tools),
-    }

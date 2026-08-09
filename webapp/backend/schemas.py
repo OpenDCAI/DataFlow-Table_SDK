@@ -12,6 +12,36 @@ class SessionInfo(BaseModel):
     work_dir: str
 
 
+class SessionSummary(BaseModel):
+    """One entry in the session list shown in the sidebar."""
+
+    session_id: str
+    title: str
+    created_at: str
+    updated_at: str
+    message_count: int
+
+
+class SessionListResponse(BaseModel):
+    sessions: list[SessionSummary]
+
+
+class SessionStateResponse(BaseModel):
+    """Everything the frontend needs to restore a past session verbatim."""
+
+    session_id: str
+    title: str
+    created_at: str
+    updated_at: str
+    messages: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class SessionStateRequest(BaseModel):
+    """Frontend-pushed chat transcript, persisted so a restart can restore it."""
+
+    messages: list[dict[str, Any]] = Field(default_factory=list)
+
+
 class FileInfo(BaseModel):
     name: str
     rel_path: str

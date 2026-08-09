@@ -22,6 +22,11 @@ class ProcessingTask:
     score_rule: str = ""
     workbook_task_contract: dict[str, Any] = field(default_factory=dict)
     data_profiling: dict[str, Any] = field(default_factory=dict)
+    # Filename used when the task text doesn't request one. Benchmark callers
+    # (RITBench/SpreadsheetBench) rely on this staying "gt.csv" since their
+    # offline scorers read that exact name; product callers (the system
+    # router, the webapp) can pass a more descriptive default instead.
+    default_output_name: str = "gt.csv"
 
 
 class ProcessingClaudeSDKEntry:

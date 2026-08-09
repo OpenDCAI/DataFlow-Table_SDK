@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { AnalysisEvent, ChatMessage, ClarificationOption } from "../types";
@@ -141,7 +142,14 @@ export function MessageItem({
     (hasReport || hasImage || hasVisualizationSpec || !hasArtifacts);
   const status = latestStatus(trace);
   const startTime = message.timestamp ?? Date.now();
-  const elapsed = Date.now() - startTime;
+  const showProcessingIndicator = message.running && analysisEvents.length === 0;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!showProcessingIndicator) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [showProcessingIndicator]);
+  const elapsed = now - startTime;
 
   return (
     <div className={`message ${isUser ? "user" : "assistant"}`}>
@@ -183,7 +191,7 @@ export function MessageItem({
         </div>
       ) : hasArtifacts ? (
         <div className="done-line">已完成，结果文件如下：</div>
-      ) : message.running && analysisEvents.length === 0 ? (
+      ) : showProcessingIndicator ? (
         <div className="processing-indicator" title={`状态：${status}　耗时：${formatElapsed(elapsed)}　点击下方查看详细日志`}>
           <span className="processing-dot" />
           <span className="processing-text" key={status}>{status}</span>

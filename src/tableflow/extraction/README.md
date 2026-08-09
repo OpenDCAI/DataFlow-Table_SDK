@@ -2,32 +2,42 @@
 
 SQL-based data extraction over structured datasources (CSV / SQLite /
 Parquet) and table extraction from image datasources (a screenshot or photo
-of a table). A single Claude SDK agent decides which tools to call and in
-what order; the SDK exposes the datasource/schema/execution primitives as
-tools rather than hard-coding a fixed pipeline.
+of a table). The agent(s) decide which tools to call and in what order; the
+SDK exposes the datasource/schema/execution primitives as tools rather than
+hard-coding a fixed pipeline.
 
 ## Pipeline
 
 ```text
 question + datasource specs
-  -> extraction.agents.sql_agent.ClaudeSQLAgent
-     builds the Claude SDK prompt, inline compact schema, tool policy
-  -> Claude SDK + Anthropic-compatible endpoint
-  -> extraction.tools.core_tools
-     exposes schema/routing/validation/execution/diagnosis as MCP tools
+  -> extraction.extraction_entry.ExtractionEntry (default pipeline_mode="hybrid")
+  -> extraction.agents.hybrid_sql_agent.HybridSQLAgent
+       -> extraction.agents.openai_sql_agent.OpenAISQLAgent   (fast attempt)
+       -> extraction.agents.repair_agent.ClaudeRepairAgent    (repair, if the fast attempt is rejected)
+  -> extraction.tools.core_tools / repair_tools
+     expose schema/routing/validation/execution/diagnosis as MCP tools
   -> DuckDB / native execution
      SQL runs locally; only a short preview is echoed back to the model
   -> table result (+ CSV for downstream stages)
 ```
 
-The agent is free to call tools in any order and re-plan after seeing a
-result — there is no fixed multi-step graph. This trades a small amount of
-determinism for the ability to recover from a bad first attempt (a missing
-join key, an empty result, a misread column) within the same turn.
+The default `hybrid` pipeline runs one low-latency attempt first
+(`OpenAISQLAgent`) and only escalates to a Claude SDK repair agent
+(`ClaudeRepairAgent`) when that attempt is rejected — most questions resolve
+on the fast path without paying for a full agent loop. Setting
+`pipeline_mode="claude"` instead skips the fast attempt and calls
+`agents.sql_agent.ClaudeSQLAgent` directly for the whole question; this mode
+exists for direct single-agent use but isn't the default.
+
+Whichever agent is active is free to call tools in any order and re-plan
+after seeing a result — there is no fixed multi-step graph. This trades a
+small amount of determinism for the ability to recover from a bad first
+attempt (a missing join key, an empty result, a misread column) within the
+same turn.
 
 ## Design Rationale
 
-Extraction is deliberately kept to a single agent rather than a
+Extraction is deliberately kept to one or two agents rather than a
 multi-agent pipeline like `processing`. A SQL retrieval task is usually one
 coherent unit of reasoning — understand the question, find the right table
 and columns, write and execute SQL, sanity-check the result — and splitting
@@ -80,8 +90,10 @@ registration can be disabled via `ExtractionConfig.enable_image_tools=False`
 ```text
 extraction/
   agents/
-    sql_agent.py       Claude SDK agent: prompt construction, tool policy,
-                        token/cost accounting
+    hybrid_sql_agent.py  default pipeline: fast attempt + conditional repair
+    openai_sql_agent.py   fast, low-latency single-attempt agent
+    repair_agent.py         Claude SDK repair specialist (escalation path)
+    sql_agent.py              standalone single-agent mode (pipeline_mode="claude")
   core/
     native_engine.py   datasource loading and DuckDB execution
     schema.py           schema context, table profiles, join hints
@@ -91,11 +103,14 @@ extraction/
     planning.py             question-intent recognition
     retrieval.py             schema/sample retrieval and candidate hints
     routing.py                 complexity and tool-policy helpers
-    finish.py                    output shaping
+    router_agent.py             complexity-based routing wrapper
+    state.py                     shared agent-run state
   tools/
-    core_tools.py       MCP tool wrappers and tool-call instrumentation
+    core_tools.py       MCP tool wrappers for the primary/fast agent
+    repair_tools.py       MCP tool wrappers for the repair agent
+    vision.py               image datasource tool re-exports
   config.py             runtime configuration
-  extraction_entry.py   single-task entry point
+  extraction_entry.py   task entry point
 ```
 
 ## Configuration

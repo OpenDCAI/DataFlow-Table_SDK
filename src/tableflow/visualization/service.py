@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import math
 import warnings
-import uuid
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +16,7 @@ import pandas as pd
 
 from tableflow.core.data_loader import is_tabular, load_table
 from tableflow.core.dataframe_profiler import profile_dataframe
+from tableflow.core.naming import new_artifact_name
 
 
 SUPPORTED_CHART_TYPES = ("bar", "line", "scatter", "histogram")
@@ -178,7 +178,7 @@ def render_chart(
     ax.set_title(final_title, pad=14, fontsize=14, weight="semibold")
     fig.tight_layout()
 
-    chart_id = f"{chart_type}_{uuid.uuid4().hex[:8]}"
+    chart_id = new_artifact_name(chart_type)
     chart_dir = Path(output_dir) / "charts"
     chart_dir.mkdir(parents=True, exist_ok=True)
     image_path = chart_dir / f"{chart_id}.png"

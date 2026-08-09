@@ -80,6 +80,13 @@ during execution, and does not branch on task identity. Lesson replay is
 selected from public task/schema/risk features — it is reusable experience,
 not a lookup keyed by task id.
 
+The default output filename (when the task text doesn't request one) is
+`ProcessingTask.default_output_name`, which stays `gt.csv` unless a caller
+overrides it. RITBench/SpreadsheetBench offline scorers key off that exact
+name, so bench callers never change it; the system router passes a more
+descriptive default for product use instead of touching the benchmark
+convention.
+
 ## Package Layout
 
 ```text

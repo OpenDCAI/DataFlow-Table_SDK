@@ -61,6 +61,12 @@ export function FileUpload({
 
   const allChecked = files.length > 0 && files.every((f) => selected.has(f.rel_path));
 
+  // 数据预览（可视化）生成的图表产物（charts/ 与 visualization/ 下的文件）
+  // 不属于可继续处理的结果数据，从结果列表中过滤掉。
+  const isVisualizationArtifact = (relPath: string) =>
+    relPath.startsWith("charts/") || relPath.startsWith("visualization/");
+  const visibleResults = results.filter((r) => !isVisualizationArtifact(r.rel_path));
+
   return (
     <div className="panel">
       {error && <div className="error">{error}</div>}
@@ -125,7 +131,7 @@ export function FileUpload({
         </>
       )}
 
-      {results.length > 0 && (
+      {visibleResults.length > 0 && (
         <>
           <div className="section-header">
             <h3 className="results-heading">结果文件（可继续处理）</h3>
@@ -140,7 +146,7 @@ export function FileUpload({
 
           {!resultsCollapsed && (
             <ul className="file-list">
-              {results.map((r) => (
+              {visibleResults.map((r) => (
                 <li key={r.rel_path}>
                   <label className="file-row">
                     <input

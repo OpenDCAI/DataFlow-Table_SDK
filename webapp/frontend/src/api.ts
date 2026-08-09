@@ -4,6 +4,7 @@ import type {
   ChartRecommendation,
   ChartRequest,
   ChartResponse,
+  ChatMessage,
   ConversationHistoryItem,
   ClarificationOption,
   DataPreview,
@@ -11,6 +12,8 @@ import type {
   ProgressEvent,
   ResultEvent,
   SessionInfo,
+  SessionState,
+  SessionSummary,
 } from "./types";
 
 const BASE = "/api";
@@ -47,6 +50,35 @@ export async function runStatus(
 
 export async function createSession(): Promise<SessionInfo> {
   return asJson(await fetch(`${BASE}/sessions`, { method: "POST" }));
+}
+
+export async function listSessions(): Promise<SessionSummary[]> {
+  const data = await asJson<{ sessions: SessionSummary[] }>(
+    await fetch(`${BASE}/sessions`)
+  );
+  return data.sessions;
+}
+
+export async function getSessionState(sid: string): Promise<SessionState> {
+  return asJson(await fetch(`${BASE}/sessions/${sid}/state`));
+}
+
+/** Persist the chat transcript so a backend restart can restore this session. */
+export async function saveSessionState(
+  sid: string,
+  messages: ChatMessage[]
+): Promise<void> {
+  await asJson(
+    await fetch(`${BASE}/sessions/${sid}/state`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages }),
+    })
+  );
+}
+
+export async function deleteSession(sid: string): Promise<void> {
+  await asJson(await fetch(`${BASE}/sessions/${sid}`, { method: "DELETE" }));
 }
 
 export async function uploadFiles(sid: string, files: FileList): Promise<FileInfo[]> {

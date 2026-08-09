@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tableflow-bench"
+version = "0.1.0"
+description = "Benchmark, experiment, and offline-scoring tooling for the tableflow SDK"
+requires-python = ">=3.10"
+dependencies = [
+  "dataflow-table-sdk",
+  "pandas",
+  "openpyxl",
+]
+
+[project.optional-dependencies]
+vision = [
+  "dataflow-table-sdk[vision]",
+]
+
+[tool.setuptools]
+packages = [
+  "tableflow_bench.extraction",
+  "tableflow_bench.processing",
+  "tableflow_bench.analysis",
+  "tableflow_bench.visualization",
+  "tableflow_bench.pipeline",
+]
+
+[tool.setuptools.package-dir]
+"tableflow_bench.extraction" = "extraction/src/extraction"
+"tableflow_bench.processing" = "processing/src/processing"
+"tableflow_bench.analysis" = "analysis/src/analysis"
+"tableflow_bench.visualization" = "visualization/src/visualization"
+"tableflow_bench.pipeline" = "pipeline/src/pipeline"

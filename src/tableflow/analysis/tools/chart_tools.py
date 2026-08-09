@@ -17,7 +17,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
@@ -28,6 +27,8 @@ import matplotlib.pyplot as plt  # noqa: E402
 import seaborn as sns  # noqa: E402
 
 from claude_agent_sdk import tool
+
+from tableflow.core.naming import new_artifact_name
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +67,7 @@ def _chart_dir() -> Path:
 
 
 def _new_chart_id(prefix: str) -> str:
-    return f"{prefix}-{uuid.uuid4().hex[:8]}"
+    return new_artifact_name(prefix)
 
 
 def _setup_theme() -> None:

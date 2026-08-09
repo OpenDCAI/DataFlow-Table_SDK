@@ -8,41 +8,30 @@ import type {
   ConversationHistoryItem,
   DataPreview,
   FileInfo,
+  SessionSummary,
 } from "./types";
 import * as api from "./api";
 import { FileUpload } from "./components/FileUpload";
+import { SessionPanel } from "./components/SessionPanel";
 import { ChatPanel } from "./components/ChatPanel";
 import { VisualizationPanel } from "./components/VisualizationPanel";
-import { ChevronLeftIcon, ChevronRightIcon, ChevronDownIcon, UploadIcon, SparklesIcon } from "./components/Icons";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  ChevronDownIcon,
+  UploadIcon,
+  SparklesIcon,
+} from "./components/Icons";
 
 let _counter = 0;
 const nextId = () => `m${Date.now()}_${_counter++}`;
 
 const LS_SID = "tf_session_id";
-const LS_MSGS = "tf_messages";
-const LS_FILES = "tf_files";
 const LS_ACTIVE = "tf_active_run"; // { runId, messageId } of an in-flight run
 const LS_FILES_COLLAPSED = "tf_files_collapsed";
 const LS_RESULTS_COLLAPSED = "tf_results_collapsed";
-const LS_SIDEBAR_COLLAPSED = "tf_sidebar_collapsed";
-
-function loadMessages(): ChatMessage[] {
-  try {
-    const raw = localStorage.getItem(LS_MSGS);
-    return raw ? (JSON.parse(raw) as ChatMessage[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function loadFiles(): FileInfo[] {
-  try {
-    const raw = localStorage.getItem(LS_FILES);
-    return raw ? (JSON.parse(raw) as FileInfo[]) : [];
-  } catch {
-    return [];
-  }
-}
+const LS_LEFT_COLLAPSED = "tf_left_collapsed";
+const LS_RIGHT_COLLAPSED = "tf_right_collapsed";
 
 function loadCollapsed(key: string): boolean {
   try {
@@ -55,10 +44,11 @@ function loadCollapsed(key: string): boolean {
 
 export default function App() {
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [files, setFiles] = useState<FileInfo[]>(loadFiles);
+  const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [files, setFiles] = useState<FileInfo[]>([]);
   const [results, setResults] = useState<ArtifactInfo[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [messages, setMessages] = useState<ChatMessage[]>(loadMessages);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<DataPreview | null>(null);
   const [previewPath, setPreviewPath] = useState<string | null>(null);
@@ -72,8 +62,11 @@ export default function App() {
   const [resultsCollapsed, setResultsCollapsed] = useState<boolean>(() =>
     loadCollapsed(LS_RESULTS_COLLAPSED)
   );
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() =>
-    loadCollapsed(LS_SIDEBAR_COLLAPSED)
+  const [leftCollapsed, setLeftCollapsed] = useState<boolean>(() =>
+    loadCollapsed(LS_LEFT_COLLAPSED)
+  );
+  const [rightCollapsed, setRightCollapsed] = useState<boolean>(() =>
+    loadCollapsed(LS_RIGHT_COLLAPSED)
   );
   const [vizCollapsed, setVizCollapsed] = useState(false);
   const cleanupRef = useRef<(() => void) | null>(null);
@@ -81,34 +74,34 @@ export default function App() {
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const [uploadBusy, setUploadBusy] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  // Which session the `messages` state currently belongs to. Switching sessions
+  // updates `sessionId` and `messages` in separate renders, so a save effect
+  // keyed only on "skip the next run" would fire mid-switch and persist one
+  // session's id with another's transcript. Saving only when this matches
+  // `sessionId` makes the pairing explicit instead of order-dependent.
+  const loadedSessionRef = useRef<string | null>(null);
 
   function patchMessage(id: string, patch: Partial<ChatMessage>) {
     setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, ...patch } : m)));
   }
 
-  function toggleFilesCollapsed() {
-    setFilesCollapsed((prev) => {
-      const next = !prev;
-      localStorage.setItem(LS_FILES_COLLAPSED, JSON.stringify(next));
-      return next;
-    });
+  function makeToggle(key: string, setter: (fn: (prev: boolean) => boolean) => void) {
+    return () =>
+      setter((prev) => {
+        const next = !prev;
+        localStorage.setItem(key, JSON.stringify(next));
+        return next;
+      });
   }
 
-  function toggleResultsCollapsed() {
-    setResultsCollapsed((prev) => {
-      const next = !prev;
-      localStorage.setItem(LS_RESULTS_COLLAPSED, JSON.stringify(next));
-      return next;
-    });
-  }
+  const toggleFilesCollapsed = makeToggle(LS_FILES_COLLAPSED, setFilesCollapsed);
+  const toggleResultsCollapsed = makeToggle(LS_RESULTS_COLLAPSED, setResultsCollapsed);
+  const toggleLeftCollapsed = makeToggle(LS_LEFT_COLLAPSED, setLeftCollapsed);
+  const toggleRightCollapsed = makeToggle(LS_RIGHT_COLLAPSED, setRightCollapsed);
 
-  function toggleSidebarCollapsed() {
-    setSidebarCollapsed((prev) => {
-      const next = !prev;
-      localStorage.setItem(LS_SIDEBAR_COLLAPSED, JSON.stringify(next));
-      return next;
-    });
-  }
+  const refreshSessions = useCallback(() => {
+    api.listSessions().then(setSessions).catch(() => undefined);
+  }, []);
 
   async function handleUploadFiles(list: FileList | null) {
     if (!list || list.length === 0 || !sessionId) return;
@@ -184,6 +177,7 @@ export default function App() {
         activeRunRef.current = null;
         localStorage.removeItem(LS_ACTIVE);
         refreshResults(sid);
+        refreshSessions();
       },
     });
   }
@@ -193,13 +187,41 @@ export default function App() {
     if (active) api.cancelRun(active.sid, active.runId);
   }
 
+  /** Load a session's files, results, and transcript into the UI. */
+  const loadSession = useCallback(async (sid: string) => {
+    // Block the save effect until this session's transcript is in place.
+    loadedSessionRef.current = null;
+    setPreview(null);
+    setPreviewPath(null);
+    setCharts([]);
+    setVizError(null);
+    setSelected(new Set());
+    const [state, fileList] = await Promise.all([
+      api.getSessionState(sid).catch(() => null),
+      api.listFiles(sid).catch(() => [] as FileInfo[]),
+    ]);
+    // A restored transcript never has an in-flight run: any message still
+    // marked running died with the previous process, so clear the flag rather
+    // than leaving a spinner that never resolves.
+    setMessages(
+      (state?.messages ?? []).map((m) => (m.running ? { ...m, running: false } : m))
+    );
+    setFiles(fileList);
+    refreshResults(sid);
+    loadedSessionRef.current = sid;
+  }, []);
+
   // Restore or create session on mount; reconnect an in-flight run if present.
   useEffect(() => {
     async function init() {
+      const known = await api.listSessions().catch(() => [] as SessionSummary[]);
+      setSessions(known);
       const stored = localStorage.getItem(LS_SID);
+      let activeId: string | null = null;
       if (stored && (await api.probeSession(stored))) {
+        activeId = stored;
         setSessionId(stored);
-        refreshResults(stored);
+        await loadSession(stored);
         // If a run was in flight before the refresh, reconnect to it.
         const activeRaw = localStorage.getItem(LS_ACTIVE);
         if (activeRaw) {
@@ -222,19 +244,41 @@ export default function App() {
             localStorage.removeItem(LS_ACTIVE);
           }
         }
-        return;
       }
-      try {
-        const s = await api.createSession();
-        localStorage.setItem(LS_SID, s.session_id);
-        localStorage.removeItem(LS_MSGS);
-        localStorage.removeItem(LS_FILES);
+      // No usable stored session. Reuse the newest empty session if one is
+      // lying around instead of minting another — otherwise every reload with
+      // a stale/cleared session id would leave behind a "新会话" entry.
+      const reusable = known.find((s) => s.message_count === 0);
+      if (reusable) {
+        activeId = reusable.session_id;
+        localStorage.setItem(LS_SID, activeId);
         localStorage.removeItem(LS_ACTIVE);
-        setMessages([]);
-        setFiles([]);
-        setSessionId(s.session_id);
-      } catch (e) {
-        setInitError(e instanceof Error ? e.message : String(e));
+        setSessionId(activeId);
+        await loadSession(activeId);
+      } else {
+        try {
+          const s = await api.createSession();
+          activeId = s.session_id;
+          localStorage.setItem(LS_SID, activeId);
+          localStorage.removeItem(LS_ACTIVE);
+          setMessages([]);
+          setFiles([]);
+          setSessionId(activeId);
+          loadedSessionRef.current = activeId;
+          refreshSessions();
+        } catch (e) {
+          setInitError(e instanceof Error ? e.message : String(e));
+        }
+      }
+
+      // Clean up leftover empty sessions (not the active one) so the sidebar
+      // doesn't accumulate multiple "新会话" entries across reloads.
+      if (activeId) {
+        for (const s of known) {
+          if (s.session_id !== activeId && s.message_count === 0) {
+            void api.deleteSession(s.session_id).catch(() => {});
+          }
+        }
       }
     }
     init();
@@ -242,14 +286,73 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Persist messages and files to localStorage whenever they change.
+  // Persist the transcript to the backend so a restart can restore it. Only
+  // saves once `messages` is known to belong to `sessionId` (see the ref's
+  // comment), so switching sessions can't cross-write transcripts.
   useEffect(() => {
-    localStorage.setItem(LS_MSGS, JSON.stringify(messages));
-  }, [messages]);
+    if (!sessionId || loadedSessionRef.current !== sessionId) return;
+    api.saveSessionState(sessionId, messages).then(refreshSessions).catch(() => undefined);
+  }, [messages, sessionId, refreshSessions]);
 
-  useEffect(() => {
-    localStorage.setItem(LS_FILES, JSON.stringify(files));
-  }, [files]);
+  async function handleNewSession() {
+    if (busy) return;
+    // Already sitting in an untouched session — nothing to create.
+    if (messages.length === 0 && loadedSessionRef.current === sessionId) return;
+    try {
+      cleanupRef.current?.();
+      loadedSessionRef.current = null;
+      const s = await api.createSession();
+      localStorage.setItem(LS_SID, s.session_id);
+      localStorage.removeItem(LS_ACTIVE);
+      setSessionId(s.session_id);
+      setMessages([]);
+      setFiles([]);
+      setResults([]);
+      setSelected(new Set());
+      setPreview(null);
+      setPreviewPath(null);
+      setCharts([]);
+      setVizError(null);
+      loadedSessionRef.current = s.session_id;
+      refreshSessions();
+    } catch (e) {
+      setInitError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function handleSelectSession(sid: string) {
+    if (busy || sid === sessionId) return;
+    cleanupRef.current?.();
+    localStorage.setItem(LS_SID, sid);
+    localStorage.removeItem(LS_ACTIVE);
+    setSessionId(sid);
+    await loadSession(sid);
+  }
+
+  async function handleDeleteSession(sid: string) {
+    try {
+      await api.deleteSession(sid);
+    } catch {
+      // fall through: refresh will show whether it actually went away
+    }
+    if (sid === sessionId) {
+      // Deleted the open session: fall back to the newest remaining one, or
+      // create a fresh session if none is left.
+      const remaining = (await api.listSessions().catch(() => [])).filter(
+        (s) => s.session_id !== sid
+      );
+      setSessions(remaining);
+      if (remaining.length > 0) {
+        localStorage.setItem(LS_SID, remaining[0].session_id);
+        setSessionId(remaining[0].session_id);
+        await loadSession(remaining[0].session_id);
+      } else {
+        await handleNewSession();
+      }
+      return;
+    }
+    refreshSessions();
+  }
 
   function toggleFile(relPath: string) {
     setSelected((prev) => {
@@ -467,8 +570,69 @@ export default function App() {
         <h1><SparklesIcon size={18} /> TableFlow Chat</h1>
       </header>
       <div className="layout">
-        <aside className={`sidebar ${sidebarCollapsed ? "collapsed" : ""}`}>
-          {!sidebarCollapsed && (
+        <aside className={`sidebar sidebar-left ${leftCollapsed ? "collapsed" : ""}`}>
+          {!leftCollapsed && (
+            <>
+              <SessionPanel
+                sessions={sessions}
+                activeSessionId={sessionId}
+                busy={busy}
+                onNewSession={handleNewSession}
+                onSelectSession={handleSelectSession}
+                onDeleteSession={handleDeleteSession}
+              />
+              <button
+                className="sidebar-collapse-btn"
+                onClick={toggleLeftCollapsed}
+                title="折叠会话栏"
+              >
+                <ChevronLeftIcon size={14} />
+              </button>
+            </>
+          )}
+        </aside>
+        {leftCollapsed && (
+          <button
+            className="sidebar-expand-btn"
+            onClick={toggleLeftCollapsed}
+            title="展开会话栏"
+          >
+            <ChevronRightIcon size={14} />
+          </button>
+        )}
+        <main className="main">
+          {vizCollapsed ? (
+            <button
+              className="viz-expand-btn"
+              onClick={() => setVizCollapsed(false)}
+              title="展开数据预览"
+            >
+              <ChevronDownIcon size={16} />
+            </button>
+          ) : (
+            <VisualizationPanel
+              sessionId={sessionId}
+              preview={preview}
+              previewPath={previewPath}
+              charts={charts}
+              loading={vizLoading}
+              error={vizError}
+              onPreview={loadPreview}
+              onCreateChart={createChart}
+              onCollapse={() => setVizCollapsed(true)}
+            />
+          )}
+          <ChatPanel
+            sessionId={sessionId}
+            messages={messages}
+            busy={busy}
+            onSend={handleSend}
+            onCancel={handleCancel}
+            onAnalysisResume={handleAnalysisResume}
+          />
+        </main>
+        <aside className={`sidebar sidebar-right ${rightCollapsed ? "collapsed" : ""}`}>
+          {!rightCollapsed && (
             <>
               <div
                 className="dropzone"
@@ -511,55 +675,24 @@ export default function App() {
                 }}
               />
               <button
-                className="sidebar-collapse-btn"
-                onClick={toggleSidebarCollapsed}
-                title="折叠侧栏"
+                className="sidebar-collapse-btn sidebar-collapse-btn-right"
+                onClick={toggleRightCollapsed}
+                title="折叠文件栏"
               >
-                <ChevronLeftIcon size={14} />
+                <ChevronRightIcon size={14} />
               </button>
             </>
           )}
         </aside>
-        {sidebarCollapsed && (
+        {rightCollapsed && (
           <button
-            className="sidebar-expand-btn"
-            onClick={toggleSidebarCollapsed}
-            title="展开侧栏"
+            className="sidebar-expand-btn sidebar-expand-btn-right"
+            onClick={toggleRightCollapsed}
+            title="展开文件栏"
           >
-            <ChevronRightIcon size={14} />
+            <ChevronLeftIcon size={14} />
           </button>
         )}
-        <main className="main">
-          {vizCollapsed ? (
-            <button
-              className="viz-expand-btn"
-              onClick={() => setVizCollapsed(false)}
-              title="展开数据预览"
-            >
-              <ChevronDownIcon size={16} />
-            </button>
-          ) : (
-            <VisualizationPanel
-              sessionId={sessionId}
-              preview={preview}
-              previewPath={previewPath}
-              charts={charts}
-              loading={vizLoading}
-              error={vizError}
-              onPreview={loadPreview}
-              onCreateChart={createChart}
-              onCollapse={() => setVizCollapsed(true)}
-            />
-          )}
-          <ChatPanel
-            sessionId={sessionId}
-            messages={messages}
-            busy={busy}
-            onSend={handleSend}
-            onCancel={handleCancel}
-            onAnalysisResume={handleAnalysisResume}
-          />
-        </main>
       </div>
     </div>
   );

@@ -53,8 +53,19 @@ through stages, while still allowing direct answers for out-of-scope questions.
 │       ├── analysis/        # heterogeneous-data insight route
 │       └── visualization/   # chart rendering route (matplotlib + ECharts)
 ├── webapp/                  # chat-style web UI (FastAPI backend + React frontend)
-└── examples/                # quickstart, end-to-end smoke check, and pytest suite
+├── examples/                # quickstart, end-to-end smoke check
+└── packages/
+    └── tableflow-bench/     # separate distribution: benchmark/experiment tooling (see below)
 ```
+
+This repository holds two independently installable distributions. The root
+package (`dataflow-table-sdk`, importable as `tableflow`) is the product SDK —
+the four routes, the router, and the web app depend only on it. It carries no
+benchmark datasets, offline scorers, or ablation tooling. `packages/tableflow-bench`
+depends on the product package and adds everything needed to score a route
+against a benchmark dataset (RITBench, SpreadsheetBench, HDRBench,
+DataCrossBench) or replay a full extraction → processing → analysis pipeline
+for regression testing — code a product deployment never needs to install.
 
 ## Install
 
@@ -218,6 +229,21 @@ and configuration knobs:
 - [`src/tableflow/analysis/README.md`](src/tableflow/analysis/README.md) — heterogeneous-data insight (quick / standard / expanded routes)
 - [`src/tableflow/visualization/README.md`](src/tableflow/visualization/README.md) — chart rendering (fast preview lane + LLM-planned conversation lane)
 - [`webapp/README.md`](webapp/README.md) — chat web UI architecture
+
+## Benchmark & Experiment Tooling
+
+Per-route benchmark runners, offline scorers, and a full-pipeline end-to-end
+benchmark live in the separate `tableflow-bench` distribution, one directory
+per route (`extraction/`, `processing/`, `analysis/`, `visualization/`,
+`pipeline/`), each importable as `tableflow_bench.<route>`:
+
+```bash
+pip install -e .                          # product SDK first
+pip install -e packages/tableflow-bench    # then the bench tooling
+```
+
+See [packages/tableflow-bench](packages/tableflow-bench) for the layout and
+current status.
 
 ## Contributing
 

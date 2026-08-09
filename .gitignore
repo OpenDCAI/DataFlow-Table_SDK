@@ -31,14 +31,10 @@ _charts/
 .tableflow_proxy.*.log
 .tableflow_backend.*.log
 
-# External datasets live under data/, but keep the placeholder README tracked.
-/data/*
-!/data/README.md
-
-# Docs, scripts, and tests are local-only, not published to the remote repo.
-docs/
-scripts/
-tests/
+# External benchmark datasets live under packages/tableflow-bench/<module>/data/,
+# one per module. Keep each module's placeholder README tracked.
+/packages/tableflow-bench/*/data/*
+!/packages/tableflow-bench/*/data/README.md
 
 # Tool-specific local state
 .claude/
