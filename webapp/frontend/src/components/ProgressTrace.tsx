@@ -22,6 +22,13 @@ function parseProgress(line: string): string | null {
   if (!line) return null;
   const l = line.toLowerCase();
 
+  // --- Fast path (lightweight model-generated quick operations) ---
+  if (l.includes("fast_path start")) return "正在快速处理…";
+  if (l.includes("fast_path generating code")) return "正在生成处理脚本…";
+  if (l.includes("fast_path executing script")) return "正在执行处理…";
+  if (l.includes("fast_path done")) return "快速处理完成";
+  if (l.includes("fast_path fell back to router")) return "已转交路由处理";
+
   // --- Router ---
   if (l.includes("router start")) return "正在分析任务…";
 
@@ -70,6 +77,7 @@ function parseProgress(line: string): string | null {
 /** Derive the stage name from a log line. */
 function stageName(line: string): string {
   const l = line.toLowerCase();
+  if (l.includes("fast_path")) return "快处理";
   if (l.includes("router")) return "路由";
   if (l.includes("extraction")) return "取数";
   if (l.includes("processing")) return "处理";

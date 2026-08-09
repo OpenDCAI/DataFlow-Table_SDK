@@ -780,12 +780,19 @@ def _first_int(text: str, default: int) -> int:
     return max(1, int(match.group(1)))
 
 
-def _try_fast_chat(session: Session, req: ChatRequest) -> dict[str, Any] | None:
-    """Handle common UI chat tasks without invoking the model router.
+async def _try_fast_chat(session: Session, req: ChatRequest, run: RunState) -> dict[str, Any] | None:
+    """Handle common UI chat tasks with a lightweight model-generated code path.
 
-    These are the same operations the upload preview panel already supports.
-    Keeping them deterministic avoids Windows-specific Bash failures such as
-    model-generated ``python3 -c ...`` commands.
+    Deterministic operations (head/preview, row count, dedup, drop-null) stay
+    hand-written for speed and zero ambiguity. Operations whose correct result
+    depends on *understanding* column semantics (sort, filter, clean) are routed
+    to ``_llm_code_fast_path``: the model generates a pandas script, it runs in
+    the processing sandbox, and the artifact is archived by the caller. This
+    avoids the old bug where a hardcoded ``sort_values`` on an unrelated column
+    silently produced a wrong ``sort.csv``.
+
+    Returns None when the task is not a fast-path candidate, so the caller falls
+    back to the full router pipeline.
     """
     task = (req.task or "").strip()
     lowered = task.lower()
@@ -932,88 +939,76 @@ def _try_fast_chat(session: Session, req: ChatRequest) -> dict[str, Any] | None:
             "error": "",
         }
 
-    # --- Simple sort ---
+    # --- Sort: model-generated code (understands which column / direction) ---
     if wants_sort:
-        import pandas as pd
+        return await _llm_code_fast_path(session, req, run, source, "sort")
 
-        # Try to extract column name and direction from the task
-        sort_col = None
-        ascending = True
-        for col in df.columns:
-            col_str = str(col)
-            if col_str in task or col_str.lower() in lowered:
-                sort_col = col_str
-                break
-        if sort_col is None and len(df.columns) > 0:
-            sort_col = str(df.columns[0])
-        if "降序" in task or "descending" in lowered or "desc" in lowered:
-            ascending = False
-        elif "升序" in task or "ascending" in lowered or "asc" in lowered:
-            ascending = True
-        result_df = df.copy()
-        if sort_col:
-            try:
-                result_df[sort_col] = pd.to_numeric(result_df[sort_col], errors="coerce")
-            except Exception:
-                pass
-            result_df = result_df.sort_values(sort_col, ascending=ascending)
-        work_output = session.work_dir / "output" / new_run_dir_name("sort")
-        work_output.mkdir(parents=True, exist_ok=True)
-        out_path = work_output / "sort.csv"
-        result_df.to_csv(out_path, index=False)
-        rel = out_path.relative_to(session.work_dir).as_posix()
-        direction = "降序" if not ascending else "升序"
-        return {
-            "final_text": f"已按 `{sort_col}` {direction}排序。\n\n结果文件：`{rel}`\n\n预览：\n\n{_markdown_table(result_df.head(10))}",
-            "tool_calls": [{"name": "fast_path_sort", "input": {"path": str(source), "output": str(out_path), "column": sort_col, "ascending": ascending}}],
-            "stage_results": {},
-            "products": {"output_csv": str(out_path)},
-            "usage": {},
-            "num_turns": 0,
-            "cost_usd": 0.0,
-            "error": "",
-        }
+    # --- Filter / clean on a score-like column: model-generated code ---
+    if wants_filter or wants_clean_invalid_score:
+        return await _llm_code_fast_path(
+            session, req, run, source, "filter" if wants_filter else "clean"
+        )
 
-    if "score" not in df.columns:
-        return {
-            "final_text": "当前表格中没有 `score` 列，无法执行该操作。",
-            "tool_calls": [{"name": "fast_path_validate_columns", "input": {"required": ["score"]}}],
-            "stage_results": {},
-            "products": {},
-            "usage": {},
-            "num_turns": 0,
-            "cost_usd": 0.0,
-            "error": "",
-        }
+    return None
 
-    import pandas as pd
 
-    kind = "clean-score" if wants_clean_invalid_score else "filter-sort"
+async def _llm_code_fast_path(
+    session: Session, req: ChatRequest, run: RunState, source: Path, kind: str
+) -> dict[str, Any] | None:
+    """Generate a data-transform script via the model and run it in the sandbox.
+
+    This is path B: lightweight (no processing-stage pipeline), but the code is
+    written by the model so it understands composite intent. On success the
+    produced artifact is surfaced through the caller's existing artifact
+    collector. On failure it returns None so the caller falls back to the full
+    router pipeline.
+    """
+    from .fast_code import generate_and_run
+
     work_output = session.work_dir / "output" / new_run_dir_name(kind)
     work_output.mkdir(parents=True, exist_ok=True)
-    out_path = work_output / f"{kind}.csv"
-    result_df = df.copy()
-    result_df["score"] = pd.to_numeric(result_df["score"], errors="coerce")
-    if wants_clean_invalid_score:
-        result_df = result_df[result_df["score"].notna()]
-    else:
-        result_df = result_df[result_df["score"] >= 5]
-    result_df = result_df.sort_values("score", ascending=False)
-    result_df.to_csv(out_path, index=False)
-    rel = out_path.relative_to(session.work_dir).as_posix()
+    run.emit({"type": "progress", "logger": "tableflow.fast_path", "line": "fast_path generating code"})
+    try:
+        result = await generate_and_run(
+            task=req.task or "",
+            input_dir=str(source.parent),
+            output_dir=str(work_output),
+            source_name=source.name,
+        )
+    except Exception as exc:  # noqa: BLE001 - fall back to the router
+        logger.warning("llm fast path failed to run: %s", exc)
+        return None
+    if not result.get("success"):
+        logger.warning("llm fast path produced no usable artifact; falling back")
+        return None
+    run.emit({"type": "progress", "logger": "tableflow.fast_path", "line": "fast_path executing script"})
+
+    if not result.get("success"):
+        logger.warning("llm fast path produced no usable artifact; falling back")
+        return None
+
+    produced = [p for p in work_output.glob("*") if p.is_file() and p.suffix.lower() in {".csv", ".xlsx", ".parquet", ".json"}]
+    preview = ""
+    if produced:
+        try:
+            preview = _markdown_table(_read_table(produced[0]).head(10))
+        except Exception:
+            preview = ""
+    rel_paths = [p.relative_to(session.work_dir).as_posix() for p in produced]
+    products = {"output_csv": str(produced[0])} if produced else {}
+    summary = (result.get("stdout") or "已生成处理结果。").strip()
+    if preview:
+        summary += f"\n\n预览：\n\n{preview}"
     return {
-        "final_text": (
-            f"已生成结果 CSV：`{rel}`。\n\n"
-            f"预览：\n\n{_markdown_table(result_df.head(10))}"
-        ),
+        "final_text": summary,
         "tool_calls": [
             {
-                "name": "fast_path_filter_sort_save",
-                "input": {"path": str(source), "output": str(out_path), "rows": int(len(result_df))},
+                "name": "fast_path_llm_code",
+                "input": {"path": str(source), "output_dir": str(work_output), "kind": kind},
             }
         ],
         "stage_results": {},
-        "products": {"output_csv": str(out_path)},
+        "products": products,
         "usage": {},
         "num_turns": 0,
         "cost_usd": 0.0,
@@ -1248,8 +1243,12 @@ async def chat(sid: str, req: ChatRequest) -> ChatResponse:
     session.touch()
     session.save()
 
-    fast_result = _try_fast_chat(session, req)
+    run.emit({"type": "progress", "logger": "tableflow.fast_path", "line": "fast_path start"})
+    fast_result = await _try_fast_chat(session, req, run)
     if fast_result is not None:
+        run.emit({"type": "progress", "logger": "tableflow.fast_path", "line": "fast_path done"})
+    else:
+        run.emit({"type": "progress", "logger": "tableflow.fast_path", "line": "fast_path fell back to router"})
         run.result = fast_result
         new_artifacts = [
             a.rel_path for a in _artifacts(session) if a.rel_path not in run.artifacts_baseline
