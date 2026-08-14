@@ -5,6 +5,39 @@ SDK. This package depends on `dataflow-table-sdk` (`tableflow`) and is where
 everything needed to score a route against a dataset or replay a full
 pipeline belongs — none of which a product deployment needs to install.
 
+## Module Evaluation
+
+The analysis and visualization runners are independent of the full pipeline.
+Benchmark payloads stay in the ignored `data/` folders and resumable JSONL
+records and summaries are written under `runs/`.
+
+```bash
+python packages/tableflow-bench/scripts/download_benchmarks.py --all
+
+# DABench (257) with the fixed Sonnet model
+for agent in our claude codex; do
+  nohup python -m tableflow_bench.analysis.runner \
+    --agent "$agent" --benchmark dabench \
+    --data-root packages/tableflow-bench/analysis/data/raw \
+    --output-root runs/analysis --model claude-sonnet-5 --concurrency 16 \
+    > "runs/analysis-${agent}-dabench.log" 2>&1 &
+done
+
+# T2RBench uses --benchmark t2rbench --sample-size 100.
+# VisEval uses python -m tableflow_bench.visualization.runner --agent our ...
+
+# Or launch the complete 9-job primary matrix after downloads succeed:
+nohup python packages/tableflow-bench/scripts/run_matrix.py \
+  --concurrency 16 > runs/matrix.log 2>&1 &
+```
+
+`claude` and `codex` invoke their headless CLIs with no write/network tools;
+`our` calls the module entry points directly. Each result row records task id,
+model, prompt hash, latency, token usage, cost, and failure type. Use
+`scripts/make_report.py` to aggregate summaries. API rates can be overridden
+with `TABLE_PRICE_JSON`; credentials are read from `TABLE_API_URL` /
+`TABLE_API_KEY` and are never written to disk.
+
 ## Design Rationale
 
 The product SDK (`tableflow`) and this package share the same core logic —
