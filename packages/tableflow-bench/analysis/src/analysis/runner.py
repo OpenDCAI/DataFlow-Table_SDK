@@ -159,7 +159,7 @@ def _external(agent: str, benchmark: str, task: dict[str, Any], folder: Path, mo
 
 
 def run_task(agent: str, benchmark: str, task: dict[str, Any], data_root: Path, output_root: Path, model: str, env: dict[str, str]) -> dict[str, Any]:
-    task_id = str(task.get("id", task.get("task_id", task.get("index"))))
+    task_id = _task_id(task, benchmark)
     started = time.perf_counter()
     with tempfile.TemporaryDirectory(prefix="tableflow-bench-") as tmp:
         try:
@@ -197,7 +197,9 @@ def load_tasks(benchmark: str, data_root: Path, sample_size: int | None, seed: i
     return stratified_t2r(tasks, sample_size or 100, seed)
 
 
-def _task_id(task: dict[str, Any]) -> str:
+def _task_id(task: dict[str, Any], benchmark: str | None = None) -> str:
+    if benchmark == "t2rbench" or task.get("language") in {"zh", "en"}:
+        return f"{task.get('language', 'unknown')}-{task.get('index', task.get('id', task.get('task_id')))}"
     return str(task.get("id", task.get("task_id", task.get("index"))))
 
 
@@ -246,9 +248,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             except OSError:
                 time.sleep(0.05)
     results_path = output_root / "results.jsonl"
-    task_ids = {_task_id(task) for task in tasks}
+    task_ids = {_task_id(task, args.benchmark) for task in tasks}
     rows, completed = _load_resume_rows(results_path, task_ids) if args.resume else ([], set())
-    tasks_to_run = [task for task in tasks if _task_id(task) not in completed]
+    tasks_to_run = [task for task in tasks if _task_id(task, args.benchmark) not in completed]
     try:
         with ThreadPoolExecutor(max_workers=max(1, args.concurrency)) as pool:
             futures = [pool.submit(run_task, args.agent, args.benchmark, task, data_root, output_root, model, env) for task in tasks_to_run]

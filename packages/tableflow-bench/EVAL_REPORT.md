@@ -4,118 +4,115 @@ Date: 2026-08-15
 Repository baseline: `f9b52a26abba05b38cb9e297a6985891a1f42667`
 Evaluation branch: `eval/analysis-visualization-20260814`
 
-## Scope and Status
+## Scope and setup
 
-The runners call the Analysis and Visualization entry points independently.
+The runners exercise the Analysis and Visualization modules independently.
 They do not execute the extraction -> processing -> analysis -> visualization
-pipeline. The primary matrix is Our SDK, Claude Code, and Codex with the same
-`claude-sonnet-5` model and headless execution.
+pipeline. Every agent used the same `claude-sonnet-5` model, the same pinned
+benchmark archives, headless execution, seed `20260813`, and concurrency `2`.
 
-The local benchmark archives pass the pinned-count preflight:
-
-| Dataset | Pinned revision | Local records | Sampling |
-|---|---|---:|---|
+| Dataset | Pinned revision | Local records | Evaluated sample |
+|---|---|---:|---:|
 | DABench | `b455d578e30fee513abd79936cbdf7a6de026cb5` | 257 | all 257 |
-| T2RBench | `c68eff25ed64b91e17ed7a8aed8be88f3adc1562` | 386 | 100, fixed 50 zh / 50 en |
-| VisEval | `e31f904bce65b029d2b5fa0edb3be786a73a5452` | 1,150 (688 single / 462 multiple) | fixed 300, intended 150 / 150 |
+| T2RBench | `c68eff25ed64b91e17ed7a8aed8be88f3adc1562` | 386 (261 zh / 125 en) | 100 (50 zh / 50 en) |
+| VisEval | `e31f904bce65b029d2b5fa0edb3be786a73a5452` | 1,150 (688 single / 462 multiple) | 300 (150 single / 150 multiple) |
 
-The report below records the completed `runs/formal-20260815-r4` run. That
-run was started before two runner fixes landed: the VisEval merged-file
-sampler did not retain the single/multiple partition, and NUL bytes in some
-T2R table previews reached `subprocess`. Therefore the existing VisEval
-numbers are **provisional and must not be treated as the final stratified
-sample result**. The analysis runner now supports `--resume` to retry the
-known failed rows after exporting the API variables.
+The benchmark archives and run outputs are ignored local artifacts; no dataset
+or result JSONL is included in Git.
 
-## Metric Definitions
+The measured CLI versions were Claude Code `2.1.233` and Codex package
+`@openai/codex 0.147.0` (the local wrapper reports `10.147.0.2`).
 
-- **DABench Accuracy**: numeric exact match against the released
+## Metric definitions
+
+- **DABench Accuracy** is numeric exact match against the released
   `common_answers` label, with numeric formatting normalized and `1e-6`
   absolute/relative tolerance. The denominator is completed tasks; failures
   are reported separately.
-- **T2RBench NAC / ICC / GEC**: the release contains reference key points but
-  not the paper's external coder/BERTScore/GEC judge services. The local,
-  deterministic proxy is documented in
-  `analysis/src/analysis/scorer.py`: numeric key-point recall (NAC), key-point
-  token recall (ICC), and an equal-weight report-quality proxy (GEC). `AVG` is
-  the arithmetic mean of the three. These scores are not directly comparable
-  with the paper's official judge scores.
-- **VisEval Validity / Legality / Readability**: deterministic artifact
-  contracts in `visualization/src/visualization/scorer.py`. Validity requires
-  a non-empty JSON artifact plus PNG/ECharts output; legality checks the chart
-  type and referenced columns; readability checks title and image/ECharts
-  dimensions/structure. `Vis AVG` is their arithmetic mean. This is a
-  contract-level score, not semantic pixel judgment.
-- **Efficiency**: per-task wall-clock latency in milliseconds; report mean,
-  p50, and p95. Percentiles are computed over completed tasks.
-- **API cost**: `(input_tokens * input_rate + output_tokens * output_rate +
-  cache_read_tokens * cache_read_rate + cache_write_tokens *
-  cache_write_rate) / 1,000,000`. The default Sonnet rates in the runner are
-  input `$3/M`, output `$15/M`, cache read `$0.30/M`, and cache write `$3.75/M`;
-  `TABLE_PRICE_JSON` overrides them and an explicit gateway cost field wins.
-  Codex's CLI exposes only aggregate token text in this run, so its charge is
-  conservatively assigned to output tokens. Our Visualization planner did not
-  expose usage in this pre-fix run and is recorded as `$0` only in the raw
-  legacy summary; the new optional telemetry path prevents that omission in
-  subsequent runs.
+- **T2RBench NAC / ICC / GEC** are the reproducible local proxies implemented
+  in `analysis/src/analysis/scorer.py`: numeric key-point recall, key-point
+  token recall, and an equal-weight report-quality proxy. `AVG` is their
+  arithmetic mean. The release does not include the paper's external coder,
+  BERTScore, or GEC judge services, so these are not official paper scores.
+- **VisEval Validity / Legality / Readability** are deterministic artifact
+  contracts in `visualization/src/visualization/scorer.py`. A failed task
+  contributes zero to these aggregate metrics; therefore VisEval metrics use
+  all 300 sampled tasks, while `Completed/Failed` is shown separately.
+- **Efficiency** is per-task wall-clock latency in milliseconds. Analysis
+  percentiles use completed tasks; Visualization percentiles use all rows,
+  matching the runner's aggregate implementation. We report mean, p50, and
+  p95.
+- **API cost** is
+  `(input_tokens * input_rate + output_tokens * output_rate + cache_read_tokens * cache_read_rate + cache_write_tokens * cache_write_rate) / 1,000,000`.
+  Default Sonnet rates are input `$3/M`, output `$15/M`, cache read `$0.30/M`,
+  and cache write `$3.75/M`; `TABLE_PRICE_JSON` overrides them and an explicit
+  gateway cost field wins. Codex exposes only aggregate token text in this
+  run, so its charge is conservatively assigned to output tokens.
 
-## Completed Analysis Results (r4)
+## Analysis results
 
-Scores are percentages. `Accuracy` is DABench exact match; `T2R AVG` is the
-T2RBench proxy average.
+### Accuracy and report quality
 
 | Benchmark | Agent | Tasks | Completed | Failed | Accuracy | NAC | ICC | GEC | T2R AVG |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
 | DABench | Our SDK | 257 | 257 | 0 | 24.90% | - | - | - | - |
-| DABench | Claude Code | 257 | 232 | 25 | 22.84% | - | - | - | - |
+| DABench | Claude Code | 257 | 257 | 0 | 23.74% | - | - | - | - |
 | DABench | Codex | 257 | 256 | 1 | 14.84% | - | - | - | - |
 | T2RBench | Our SDK | 100 | 100 | 0 | - | 44.06% | 60.27% | 67.41% | 57.25% |
-| T2RBench | Claude Code | 100 | 67 | 33 | - | 47.11% | 65.23% | 72.53% | 61.62% |
-| T2RBench | Codex | 100 | 67 | 33 | - | 34.25% | 64.87% | 69.17% | 56.10% |
+| T2RBench | Claude Code | 100 | 100 | 0 | - | 41.72% | 63.42% | 69.57% | 58.24% |
+| T2RBench | Codex | 100 | 100 | 0 | - | 38.44% | 70.87% | 71.43% | 60.25% |
 
-## Provisional Visualization Results (r4)
-
-These rows used the pre-fix deterministic sample, not the required 150/150
-single/multiple split, and must be rerun before publication.
-
-| Agent | Tasks | Completed | Failed | Validity | Legality | Readability | Vis AVG |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| Our SDK | 300 | 245 | 55 | 81.67% | 74.00% | 81.67% | 79.11% |
-| Claude Code | 300 | 248 | 52 | 82.67% | 81.00% | 82.67% | 82.11% |
-| Codex | 300 | 252 | 48 | 84.00% | 82.00% | 84.00% | 83.33% |
-
-## Efficiency and Cost (r4)
+### Efficiency and cost
 
 | Benchmark | Agent | Mean ms | P50 ms | P95 ms | Input tokens | Output tokens | Cost |
 |---|---|---:|---:|---:|---:|---:|---:|
 | DABench | Our SDK | 109,346 | 95,703 | 205,458 | 934,924 | 2,911,754 | $48.8853 |
-| DABench | Claude Code | 193,209 | 186,884 | 343,938 | 22,025,120 | 37,519,264 | $692.9206 |
+| DABench | Claude Code | 191,739 | 184,466 | 342,163 | 24,136,916 | 41,101,148 | $759.6418 |
 | DABench | Codex | 29,079 | 28,790 | 37,397 | 0* | 995,705* | $14.9356 |
 | T2RBench | Our SDK | 142,707 | 130,136 | 286,901 | 446,199 | 1,441,225 | $24.1043 |
-| T2RBench | Claude Code | 194,669 | 177,455 | 498,549 | 2,805,609 | 5,171,242 | $94.7670 |
-| T2RBench | Codex | 56,328 | 51,578 | 88,504 | 0* | 291,852* | $4.3778 |
-| VisEval (provisional) | Our SDK | 21,710 | 21,497 | 35,241 | 0 | 0 | $0.0000** |
-| VisEval (provisional) | Claude Code | 27,980 | 28,250 | 47,002 | 403,128 | 905,995 | $19.2388 |
-| VisEval (provisional) | Codex | 22,213 | 23,124 | 32,342 | 0* | 419,618* | $6.2943 |
+| T2RBench | Claude Code | 221,355 | 214,701 | 501,780 | 4,383,943 | 8,005,968 | $146.7264 |
+| T2RBench | Codex | 60,920 | 54,173 | 108,554 | 0* | 479,532* | $7.1930 |
 
-`*` Codex aggregate-token fallback. `**` legacy Our Visualization summary
-before the new usage telemetry path; not a valid indication of zero API use.
+`*` Codex aggregate-token fallback.
 
-## Failure Accounting and Follow-up
+## Visualization results
 
-The 25 Claude DABench failures were `claude not found` races during a CLI
-installation. The 33 Claude and 33 Codex T2R failures were `embedded null
-byte` prompt construction failures. One Codex DABench task timed out. The
-runner now strips NULs before invoking a CLI and accepts `--resume`, so the
-retry command should target the existing Analysis output directory and only
-replace failed rows. Visualization should be run in a new output directory
-after the sampler fix, because its 300-task sample changed.
+| Agent | Tasks | Completed | Failed | Validity | Legality | Readability | Vis AVG |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Our SDK | 300 | 240 | 60 | 80.00% | 71.33% | 80.00% | 77.11% |
+| Claude Code | 300 | 249 | 51 | 83.00% | 80.67% | 83.00% | 82.22% |
+| Codex | 300 | 247 | 53 | 82.33% | 80.33% | 82.33% | 81.67% |
 
-No benchmark datasets are tracked by Git. No benchmark-specific gold-answer,
-evaluator, or task constraint code remains under `src/tableflow/analysis` or
-`src/tableflow/visualization`; the only core change is the optional,
-backwards-compatible usage metadata returned by
-`plan_chart_with_llm(..., return_metadata=True)` for cost accounting.
+| Agent | Mean ms | P50 ms | P95 ms | Input tokens | Output tokens | Cost |
+|---|---:|---:|---:|---:|---:|---:|
+| Our SDK | 19,673 | 20,139 | 32,045 | 1,470,468 | 976,831 | $17.3834 |
+| Claude Code | 27,215 | 27,857 | 44,715 | 358,361 | 832,048 | $17.8531 |
+| Codex | 20,017 | 21,927 | 28,387 | 0* | 409,296* | $6.1394 |
+
+## Failure accounting
+
+- Analysis completed all Claude DABench retries and all 100 T2R tasks for
+  every agent. Codex has one DABench timeout/exception.
+- Visualization failures are retained as explicit rows. Across the three
+  agents, the recurring classes are unsupported `.sqlite` preview inputs,
+  duplicate-key dataframe assembly, non-plottable requested column pairs, and
+  long generated values being passed as filesystem names. These are task-level
+  failures; no source-module workaround was added for benchmark-only data
+  problems.
+- The Analysis runner now scopes T2R task IDs by language (`zh-0`, `en-0`,
+  etc.), preventing resume collisions between the two language partitions.
+  The Visualization sampler now handles a one-item smoke sample and retains
+  the required single/multiple split metadata.
+
+## Code and core changes
+
+The evaluation code lives under `packages/tableflow-bench` and includes
+standalone runners, preflight checks, scorers, tests, and the report. The only
+core `src` change is the backwards-compatible optional usage metadata returned
+by `plan_chart_with_llm(..., return_metadata=True)`, used to account for Our
+Visualization API cost. No benchmark gold answers, evaluators, or task
+constraints were added to `src/tableflow/analysis` or
+`src/tableflow/visualization`.
 
 ## Reproduction
 
@@ -131,7 +128,7 @@ python packages/tableflow-bench/scripts/run_matrix.py \
   --concurrency 2
 ```
 
-For retries against the existing r4 Analysis results, add `--resume` to each
-Analysis runner invocation. The updated CLI versions are Claude Code
-`2.1.233` and `@openai/codex` `0.147.0` (the local wrapper reports
-`10.147.0.2`).
+The standalone runners also accept `--resume`; benchmark data is never uploaded
+by the runner. Required environment variable names are `TABLE_API_URL` and
+`TABLE_API_KEY`; `TABLE_MODEL` is optional and defaults to the configured
+model.

@@ -43,6 +43,8 @@ def deterministic_sample(rows: Iterable[dict[str, Any]], size: int, seed: int = 
 def stratified_sample(rows: Iterable[dict[str, Any]], size: int = 300, seed: int = 20260813) -> list[dict[str, Any]]:
     """Prefer equal single/multiple coverage; fall back deterministically."""
     rows = list(rows)
+    if size == 1:
+        return deterministic_sample(rows, size, seed)
     singles = [row for row in rows if _is_multi(row) is False]
     multiples = [row for row in rows if _is_multi(row) is True]
     target_single = size // 2

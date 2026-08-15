@@ -1,6 +1,6 @@
 from tableflow_bench.analysis.preflight import stratified_t2r
 from tableflow_bench.analysis import common
-from tableflow_bench.analysis.runner import _task_folder
+from tableflow_bench.analysis.runner import _task_folder, _task_id
 from tableflow_bench.analysis.scorer import exact_match, score_dabench, score_t2rbench
 
 
@@ -55,3 +55,8 @@ def test_headless_cli_strips_embedded_nul(monkeypatch):
     monkeypatch.setattr(common.subprocess, "run", fake_run)
     common.run_headless_cli(["fake-cli", "-p"], "left\x00right", env={})
     assert seen["argv"][-1] == "leftright"
+
+
+def test_t2r_task_ids_are_language_scoped():
+    assert _task_id({"language": "zh", "index": 0}, "t2rbench") == "zh-0"
+    assert _task_id({"language": "en", "index": 0}, "t2rbench") == "en-0"

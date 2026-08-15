@@ -17,3 +17,8 @@ def test_viseval_partition_metadata_is_respected():
     assert len(sample) == 10
     assert sum(row["_viseval_split"] == "single" for row in sample) == 5
     assert sum(row["_viseval_split"] == "multiple" for row in sample) == 5
+
+
+def test_viseval_single_item_sample_is_supported():
+    sample = stratified_sample([{"task_id": "one"}], 1, 11)
+    assert sample == [{"task_id": "one"}]
