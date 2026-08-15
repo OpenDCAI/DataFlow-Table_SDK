@@ -1,0 +1,88 @@
+# DataFlow-Table Extraction BIRD-Interact Lite 评测报告
+
+## 1. 设置与指标
+
+本实验只评测 Extraction，不调用顶层 `DataFlowSystem`、Processing、Analysis 或
+Visualization。Our、Claude Code、Codex 均使用团队网关实际返回的
+`claude-sonnet-5`。每条路线在 `a-interact` 和 `c-interact` 各跑固定 150 个任务，
+总规模为 `3 x 2 x 150 = 900` backend-task runs。
+
+| 项目 | 设置 |
+| --- | --- |
+| Benchmark | BIRD-Interact Lite 官方数据库环境、用户模拟器与 scorer |
+| 采样 | 每 mode 150 tasks，seed `20260810` |
+| 隔离 | 每任务独立 PostgreSQL 初始化、执行、评分与清理；无跨任务 cache/history |
+| 数据边界 | adapter 仅见 public task view；GT SQL、test cases、Oracle knowledge 只给 scorer |
+| 主指标 | 官方平均 reward |
+| 次指标 | 官方 P1/P2、端到端 mean/P50/P90 latency、交互次数、bird-coins |
+| 成本 | 记录 provider token usage；网关无可审计单价，USD cost=`unavailable` |
+
+费用公式（取得网关单价后使用）：
+
+```text
+USD = (input_tokens * input_price + output_tokens * output_price
+     + cached_input_tokens * cached_input_price) / 1,000,000
+```
+
+## 2. 兼容性工作与实现
+
+原 Extraction 主要服务于自主 one-shot 取数：内部执行 SQL、校验并按需 repair。BIRD
+要求外部 runner 逐步授予 action、限制预算，并把 `ask_user` 回答或 `submit_sql` 拒绝
+反馈交回待测 agent。为适配这一通用的交互式数据库运行时，本次新增：
+
+| 层级 | 内容 | 默认影响 |
+| --- | --- | --- |
+| Product | `InteractiveSQLAgent`：调用方提供 schema/知识、合法 action、历史和预算；agent 仅决定下一 action | 仅显式使用时生效 |
+| Product | `ExternalFeedbackRepairPolicy`：基于用户回答/外部拒绝构造 repair packet，阻止等价 SQL 重提 | 默认关闭，one-shot 不变 |
+| Product | `SemanticContractPolicy`：可选语义、join 和输出契约检查 | 默认关闭，one-shot 不变 |
+| Bench | `BirdRunner`：统一官方 action、预算、phase、评分、usage 和 cleanup | 评测专用 |
+| Bench | Our/Claude Code/Codex adapter、预检和可恢复执行器 | 评测专用 |
+
+中途探索的 native-MCP CLI loop、one-shot diagnostic、临时 schema 审计和阶段性 smoke
+报告未进入正式对比，已从最终 PR 移除。保留的可选 repair 能力均默认关闭，只有需要外部
+交互反馈的调用方显式开启时才会改变行为。
+
+## 3. 结果
+
+六个结果文件均有 150 个唯一 `task_id`。中断后的记录按 task 的最后有效记录去重；最终
+900 条有效记录无 `infra_failure`。
+
+### a-interact
+
+| Backend | P1 | P2 | Reward | Avg reward | Mean / P50 / P90 | Avg actions | bird-coins | agent failures |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: |
+| Our | 44/150 (29.3%) | 29/150 (19.3%) | 39.5 | 0.263 | 76.18 / 74.05 / 112.11 s | 8.81 | 1,969.0 | 5 |
+| Claude Code | 20/150 (13.3%) | 15/150 (10.0%) | 18.5 | 0.123 | 177.67 / 167.60 / 276.16 s | 7.40 | 1,653.5 | 2 |
+| Codex | 22/150 (14.7%) | 13/150 (8.7%) | 19.3 | 0.129 | 147.33 / 122.07 / 241.17 s | 7.61 | 1,735.0 | 3 |
+
+### c-interact
+
+| Backend | P1 | P2 | Reward | Avg reward | Mean / P50 / P90 | Avg actions | bird-coins | agent failures |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: |
+| Our | 51/150 (34.0%) | 31/150 (20.7%) | 42.1 | 0.281 | 64.84 / 62.83 / 98.47 s | 3.62 | 0.0 | 0 |
+| Claude Code | 39/150 (26.0%) | 24/150 (16.0%) | 33.4 | 0.223 | 129.44 / 122.49 / 195.93 s | 2.99 | 0.0 | 0 |
+| Codex | 34/150 (22.7%) | 21/150 (14.0%) | 28.2 | 0.188 | 100.63 / 79.38 / 191.15 s | 3.12 | 0.0 | 1 |
+
+### Overall (300 tasks/backend)
+
+| Backend | P1 | P2 | Reward | Avg reward | Mean latency | Input / Output / Cached tokens | agent failures |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| Our | 95 (31.7%) | 60 (20.0%) | 81.6 | 0.272 | 70.51 s | 3,941,739 / 6,833,064 / 33,787,004 | 5 |
+| Claude Code | 59 (19.7%) | 39 (13.0%) | 51.9 | 0.173 | 153.56 s | 2,437,808 / 6,128,559 / 20,895,997 | 2 |
+| Codex | 56 (18.7%) | 34 (11.3%) | 47.5 | 0.158 | 123.98 s | 3,924,367 / 6,828,268 / 33,638,464 | 4 |
+
+## 4. 分析与限制
+
+1. Our 在两个 mode 的 P1、P2、reward 均最高；整体 mean latency 比 Claude Code
+   低约 54%，比 Codex 低约 43%。
+2. `a-interact` 对所有路线都更难、更慢：约 7--9 次 action 且消耗 bird-coins；
+   `c-interact` 约 3 次 action 且不消耗 coins。
+3. 11 个 `agent_failure` 保留为质量失败，未伪装为基础设施错误。
+4. 本次长跑曾因中断进行恢复，并修复 runner 的协议/恢复健壮性。因此它是完整的集成
+   结果；对外发布前应冻结当前 commit，在新结果目录以同样配置重跑 900 次，形成严格
+   frozen-code baseline。
+
+## 5. 交付边界
+
+PR 仅包含评测 package、数据无关 manifest、预检/恢复脚本、单元测试、README 和本报告。
+不得提交 dataset、GT、test cases、密钥、Docker volume、原始 trajectory 或结果 JSONL。

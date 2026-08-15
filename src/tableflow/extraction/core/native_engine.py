@@ -130,6 +130,21 @@ def datasource_type(spec: Dict[str, Any]) -> str:
     return str(spec.get("type", "")).lower()
 
 
+def sql_dialect_for_datasources(
+    datasource_specs: Sequence[Dict[str, Any]],
+) -> str:
+    """Return the actual SQL dialect for a homogeneous datasource set."""
+
+    source_types = {
+        datasource_type(spec)
+        for spec in datasource_specs
+        if not _is_image_spec(spec)
+    }
+    # Local tabular sources execute through DuckDB. PostgreSQL sources execute
+    # remotely and need PostgreSQL syntax in generation and repair prompts.
+    return "postgres" if source_types == {"postgres"} else "duckdb"
+
+
 def _csv_schema(spec: Dict[str, Any]) -> Tuple[str, pd.DataFrame]:
     connection_config = spec.get("connection_config", {}) or {}
     file_path = connection_config.get("file_path")
@@ -179,6 +194,99 @@ def _sqlite_schema(spec: Dict[str, Any]) -> Tuple[str, List[str]]:
     return table_name, columns
 
 
+def _postgres_connection_config(spec: Dict[str, Any]) -> Dict[str, Any]:
+    """Return the connection settings for a PostgreSQL datasource.
+
+    Importing the driver stays lazy so CSV/SQLite-only installations do not
+    acquire a PostgreSQL dependency.  Hosts provide credentials through the
+    datasource configuration or their own environment-resolution layer.
+    """
+
+    config = dict(spec.get("connection_config", {}) or {})
+    required = ("host", "database", "user")
+    missing = [name for name in required if not config.get(name)]
+    if missing:
+        raise ValueError(
+            "PostgreSQL datasource requires connection_config."
+            + ", ".join(missing)
+        )
+    return config
+
+
+def _quoted_identifier(identifier: str) -> str:
+    return '"' + str(identifier).replace('"', '""') + '"'
+
+
+def _postgres_connect(config: Dict[str, Any]):
+    try:
+        import psycopg2
+    except ImportError as exc:  # pragma: no cover - optional dependency
+        raise RuntimeError(
+            "PostgreSQL datasources require the optional 'postgres' "
+            "dependency (install psycopg2-binary)."
+        ) from exc
+    kwargs = {
+        key: config[key]
+        for key in ("host", "port", "database", "user", "password", "sslmode")
+        if config.get(key) not in (None, "")
+    }
+    return psycopg2.connect(**kwargs)
+
+
+def _postgres_query_dataframe(
+    config: Dict[str, Any],
+    sql: str,
+    params: Sequence[Any] | None = None,
+) -> pd.DataFrame:
+    """Execute through the native driver without pandas DBAPI warnings."""
+
+    with _postgres_connect(config) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(sql, tuple(params or ()))
+            if cursor.description is None:
+                return pd.DataFrame()
+            columns = [str(column.name) for column in cursor.description]
+            return pd.DataFrame(cursor.fetchall(), columns=columns)
+
+
+def _postgres_schema(spec: Dict[str, Any]) -> Tuple[str, pd.DataFrame]:
+    config = _postgres_connection_config(spec)
+    table_name = str(config.get("table_name") or spec.get("name") or "")
+    if not table_name:
+        raise ValueError("PostgreSQL datasource requires connection_config.table_name")
+    schema = str(config.get("schema") or "public")
+    limit = max(1, int(config.get("profile_row_limit") or 2000))
+    query = (
+        f"SELECT * FROM {_quoted_identifier(schema)}.{_quoted_identifier(table_name)} "
+        "LIMIT %s"
+    )
+    return table_name, _postgres_query_dataframe(config, query, (limit,))
+
+
+def _postgres_execution_config(
+    datasource_specs: Sequence[Dict[str, Any]],
+) -> Dict[str, Any] | None:
+    """Return a shared PostgreSQL connection only for a homogeneous source set."""
+
+    postgres_specs = [
+        spec for spec in datasource_specs if not _is_image_spec(spec)
+        and datasource_type(spec) == "postgres"
+    ]
+    if not postgres_specs or len(postgres_specs) != len(
+        [spec for spec in datasource_specs if not _is_image_spec(spec)]
+    ):
+        return None
+    first = _postgres_connection_config(postgres_specs[0])
+    identity_keys = ("host", "port", "database", "user", "password", "sslmode")
+    for spec in postgres_specs[1:]:
+        candidate = _postgres_connection_config(spec)
+        if any(candidate.get(key) != first.get(key) for key in identity_keys):
+            raise ValueError(
+                "A native SQL request cannot mix PostgreSQL connections."
+            )
+    return first
+
+
 def _load_table_dataframe(spec: Dict[str, Any]) -> Tuple[str, pd.DataFrame]:
     ds_type = datasource_type(spec)
     if ds_type == "csv":
@@ -196,6 +304,9 @@ def _load_table_dataframe(spec: Dict[str, Any]) -> Tuple[str, pd.DataFrame]:
         with sqlite3.connect(db_path) as conn:
             df = pd.read_sql_query(f'SELECT * FROM "{table_name}"', conn)
         return table_name, df
+
+    if ds_type == "postgres":
+        return _postgres_schema(spec)
 
     raise ValueError(f"Native extraction does not yet support datasource type: {ds_type}")
 
@@ -890,6 +1001,9 @@ def _execute_duckdb_query(table_frames: Dict[str, pd.DataFrame], sql: str) -> pd
 
 
 def execute_native_sql(datasource_specs: Sequence[Dict[str, Any]], sql: str) -> pd.DataFrame:
+    postgres_config = _postgres_execution_config(datasource_specs)
+    if postgres_config is not None:
+        return _postgres_query_dataframe(postgres_config, str(sql or ""))
     table_frames = load_native_tables(datasource_specs)
     return _execute_duckdb_query(table_frames, sql)
 

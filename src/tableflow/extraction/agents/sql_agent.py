@@ -157,6 +157,7 @@ class ClaudeSQLAgent:
         question: str,
         datasource_specs: Sequence[Dict[str, Any]],
         required_columns: Optional[Sequence[str]] = None,
+        semantic_context: str = "",
         level: str = "",
         repair_context: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
@@ -164,6 +165,7 @@ class ClaudeSQLAgent:
             question=question,
             datasource_specs=datasource_specs,
             required_columns=list(required_columns or []),
+            semantic_context=str(semantic_context or ""),
             preview_rows=self.config.preview_rows,
             sample_values=self.config.sample_values,
             semantic_judge_mode=self.config.semantic_judge_mode,
@@ -172,6 +174,7 @@ class ClaudeSQLAgent:
             semantic_judge_model=self.config.semantic_judge_model,
             vision_model=self.config.vision_model,
         )
+        planning_evidence = self._planning_evidence(ctx)
         sdk = _load_sdk_symbols()
         options = sdk["ClaudeAgentOptions"](
             **self._options(
@@ -186,7 +189,12 @@ class ClaudeSQLAgent:
 
         try:
             async for message in sdk["query"](
-                prompt=self._prompt(question, ctx, repair_context=repair_context),
+                prompt=self._prompt(
+                    question,
+                    ctx,
+                    repair_context=repair_context,
+                    planning_evidence=planning_evidence,
+                ),
                 options=options,
             ):
                 usage = _message_usage(message)
@@ -301,6 +309,37 @@ class ClaudeSQLAgent:
             if path.exists():
                 opts["settings"] = str(path)
         return opts
+
+    @staticmethod
+    def _planning_evidence(ctx: CoreToolContext) -> Dict[str, Any]:
+        """Provide the same deterministic evidence an agent could request.
+
+        The evidence is derived solely from the question, exposed schema and
+        sampled data. Injecting it prevents a capable agent from silently
+        skipping its own discovery tools on a first successful SQL execution.
+        """
+
+        payload = ctx.prepare_query_context(["intent", "semantics", "datasources"])
+        evidence = payload.get("evidence") or {}
+        semantics = evidence.get("semantics") or {}
+        datasources = evidence.get("datasources") or {}
+        datasource_set = datasources.get("datasource_set_evidence") or {}
+        return {
+            "recommended_plan": payload.get("recommended_plan_evidence") or {},
+            "intent": evidence.get("intent") or {},
+            "column_candidates": list(semantics.get("column_candidates") or [])[:12],
+            "predicate_candidates": list(semantics.get("predicate_candidates") or [])[:10],
+            "selected_datasource_set": list(
+                datasource_set.get("selected_datasource_set") or []
+            )[:5],
+            "join_candidates": list(datasource_set.get("join_candidates") or [])[:10],
+            "join_hints": list(datasources.get("join_hints") or [])[:12],
+            "evidence_is_advisory": True,
+            "fairness_note": (
+                "This evidence is computed only from the question, exposed schema, "
+                "and sampled datasource values; it contains no answer key or benchmark metadata."
+            ),
+        }
 
     def _resolve_tool_policy(self, ctx: CoreToolContext, *, level: str = "") -> str:
         datasource_specs = (
@@ -606,6 +645,7 @@ class ClaudeSQLAgent:
         ctx: Optional[CoreToolContext] = None,
         *,
         repair_context: Optional[Dict[str, Any]] = None,
+        planning_evidence: Optional[Dict[str, Any]] = None,
     ) -> str:
         image_count = sum(
             str(spec.get("type") or "").strip().lower() == "image"
@@ -652,4 +692,9 @@ class ClaudeSQLAgent:
             )
         if self.config.inline_schema and ctx is not None:
             parts.append(f"Compact schema JSON:\n{ctx.inline_schema_text()}")
+        if planning_evidence:
+            parts.append(
+                "Deterministic planning evidence (advisory, computed from the exposed data):\n"
+                + json.dumps(planning_evidence, ensure_ascii=False, default=str)
+            )
         return "\n\n".join(parts)

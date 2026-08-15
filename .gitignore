@@ -36,6 +36,11 @@ _charts/
 /packages/tableflow-bench/*/data/*
 !/packages/tableflow-bench/*/data/README.md
 
+# Raw benchmark trajectories can contain task text, model output, and user-simulator
+# exchanges. Commit only data-free manifests and aggregated reports deliberately.
+/packages/tableflow-bench/*/results/
+/packages/tableflow-bench/*/preflight/
+
 # Tool-specific local state
 .claude/
 

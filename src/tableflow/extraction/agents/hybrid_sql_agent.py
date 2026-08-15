@@ -78,6 +78,7 @@ class HybridSQLAgent:
         question: str,
         datasource_specs: Sequence[Dict[str, Any]],
         required_columns: Optional[Sequence[str]] = None,
+        semantic_context: str = "",
         level: str = "",
     ) -> Dict[str, Any]:
         required = [str(column) for column in (required_columns or [])]
@@ -95,6 +96,7 @@ class HybridSQLAgent:
             question=question,
             datasource_specs=datasource_specs,
             required_columns=required,
+            semantic_context=semantic_context,
         )
         fast_duration_ms = int((time.perf_counter() - fast_started) * 1000)
         fast_result.update(
@@ -145,6 +147,7 @@ class HybridSQLAgent:
                 {
                     "fast_result": fast_result,
                     "escalation_reasons": escalation_reasons,
+                    "semantic_context": semantic_context,
                 }
             )
         repair_result = await self.repair_agent.run(**repair_kwargs)

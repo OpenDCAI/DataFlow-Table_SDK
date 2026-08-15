@@ -38,6 +38,7 @@ class ClaudeRepairAgent:
         fast_result: Optional[Dict[str, Any]] = None,
         escalation_reasons: Optional[Sequence[str]] = None,
         repair_context: Optional[Dict[str, Any]] = None,
+        semantic_context: str = "",
         level: str = "",
     ) -> Dict[str, Any]:
         _ = level
@@ -58,6 +59,7 @@ class ClaudeRepairAgent:
             fast_result=fast_result,
             escalation_reasons=reasons,
             config=self.config,
+            semantic_context=semantic_context,
         )
 
         mechanical = context.try_mechanical_repair()
