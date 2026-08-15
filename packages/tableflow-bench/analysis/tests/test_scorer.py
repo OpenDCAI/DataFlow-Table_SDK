@@ -1,5 +1,6 @@
 from tableflow_bench.analysis.preflight import stratified_t2r
-from tableflow_bench.analysis.scorer import exact_match, score_t2rbench
+from tableflow_bench.analysis.runner import _task_folder
+from tableflow_bench.analysis.scorer import exact_match, score_dabench, score_t2rbench
 
 
 def test_stratified_t2r_is_stable_and_balanced():
@@ -13,10 +14,26 @@ def test_stratified_t2r_is_stable_and_balanced():
 
 def test_numeric_exact_match_ignores_formatting():
     assert exact_match("answer: 1,000.00", "1000")
+    assert exact_match("The answer is 1000 based on 715 rows.", "1000")
     assert not exact_match("answer: 1001", "1000")
 
 
-def test_t2r_unavailable_components_are_null():
-    scored = score_t2rbench("42", {"answer": "42"})
+def test_dabench_common_answers_label():
+    label = {"common_answers": [["mean_fare", "34.65"]]}
+    assert score_dabench('{"answer":"34.65"}', label)["exact_match"] == 1
+
+
+def test_t2r_reference_keypoint_proxy_scores_all_components():
+    scored = score_t2rbench("The result is 42 and therefore improves.", {"reference_key_points": "Key Point 1: The result is 42 and improves."})
     assert scored["nac"] == 1
-    assert scored["icc"] is None
+    assert 0 < scored["icc"] <= 1
+    assert 0 < scored["gec"] <= 1
+
+
+def test_t2r_directory_input_is_expanded(tmp_path):
+    source = tmp_path / "TeleTableBench" / "data" / "English" / "domain" / "table"
+    source.mkdir(parents=True)
+    (source / "part.csv").write_text("x\n1\n", encoding="utf-8")
+    task = {"index": 3, "file_path": "./domain/table"}
+    output = _task_folder(tmp_path, task, tmp_path / "work")
+    assert (output / "part.csv").read_text(encoding="utf-8") == "x\n1\n"

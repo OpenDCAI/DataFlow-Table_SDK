@@ -33,13 +33,23 @@ from .preflight import api_config_from_env, load_dabench, load_t2rbench, stratif
 from .scorer import aggregate, score_dabench, score_t2rbench
 
 
-PROMPT = """You are answering one tabular analysis benchmark task.
+DABENCH_PROMPT = """You are answering one tabular analysis benchmark task.
 Read the supplied table file(s), compute the answer, and return STRICT JSON:
 {{"answer":"...","code":"optional reproducible calculation","explanation":"short evidence-based explanation"}}
+Use read-only file/table tools when needed to inspect the complete files; the inline table text is only a preview. Do not modify files, use the network, or return markdown outside the JSON.
+Question: {question}
+Table directory: {folder}
+Table preview:
+{tables}
+"""
+
+T2R_PROMPT = """You are answering one T2RBench table-to-report task.
+Inspect the complete supplied table file(s) with read-only tools and write a detailed, evidence-based report that answers the question. Cover numerical findings, trends, comparisons, and practical implications supported by the data. Return STRICT JSON only:
+{{"answer":"complete report"}}
 Do not modify files, use the network, or return markdown outside the JSON.
 Question: {question}
 Table directory: {folder}
-Table contents (use this context directly; do not call tools):
+Table preview:
 {tables}
 """
 
@@ -77,17 +87,33 @@ def _task_folder(root: Path, task: dict[str, Any], work_root: Path) -> Path:
         for path in root.rglob("*.csv"):
             if str(path.stem) in json.dumps(task, ensure_ascii=False):
                 candidates.append(path)
-    for source in candidates[:8]:
+    sources: list[Path] = []
+    for candidate in candidates:
+        if candidate.is_dir():
+            sources.extend(path for path in sorted(candidate.rglob("*")) if path.is_file())
+        elif candidate.is_file():
+            sources.append(candidate)
+        if len(sources) >= 8:
+            break
+    for source in sources[:8]:
         target = folder / source.name
         if not target.exists():
             # External CLIs enforce allowed-directory boundaries and reject a
             # symlink whose target is outside the task folder.
             target.write_bytes(source.read_bytes())
-    (folder / "meta.json").write_text(json.dumps(task, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
     return folder
 
 
-def _our(task: dict[str, Any], folder: Path, model: str, output_root: Path) -> dict[str, Any]:
+def _benchmark_question(benchmark: str, task: dict[str, Any]) -> str:
+    question = task_question(task)
+    if benchmark == "dabench":
+        constraints = str(task.get("constraints", "")).strip()
+        output_format = str(task.get("format", "")).strip()
+        return "\n".join(part for part in (question, constraints, output_format) if part)
+    return question
+
+
+def _our(benchmark: str, task: dict[str, Any], folder: Path, model: str, output_root: Path) -> dict[str, Any]:
     from tableflow.analysis import InsightEntry
 
     entry = InsightEntry(
@@ -97,14 +123,14 @@ def _our(task: dict[str, Any], folder: Path, model: str, output_root: Path) -> d
         permission_mode="default",
     )
     started = time.perf_counter()
-    result = entry.analyze_folder(str(folder), question=task_question(task), use_meta_goal=False)
+    result = entry.analyze_folder(str(folder), question=_benchmark_question(benchmark, task), use_meta_goal=False)
     duration_ms = int((time.perf_counter() - started) * 1000)
     meta = result.get("_meta") if isinstance(result, dict) else {}
     usage = extract_usage(meta or result)
     return {"text": first_text(result), "raw": result, "usage": usage, "duration_ms": duration_ms, "returncode": 0}
 
 
-def _external(agent: str, task: dict[str, Any], folder: Path, model: str, env: dict[str, str]) -> dict[str, Any]:
+def _external(agent: str, benchmark: str, task: dict[str, Any], folder: Path, model: str, env: dict[str, str]) -> dict[str, Any]:
     tables = []
     for path in sorted(folder.iterdir()):
         if path.name == "meta.json" or not path.is_file():
@@ -113,9 +139,10 @@ def _external(agent: str, task: dict[str, Any], folder: Path, model: str, env: d
             tables.append(f"## {path.name}\n{path.read_text(encoding='utf-8', errors='replace')[:20000]}")
         except OSError:
             continue
-    prompt = PROMPT.format(question=task_question(task), folder=folder.resolve(), tables="\n\n".join(tables))
+    template = DABENCH_PROMPT if benchmark == "dabench" else T2R_PROMPT
+    prompt = template.format(question=_benchmark_question(benchmark, task), folder=folder.resolve(), tables="\n\n".join(tables))
     if agent == "claude":
-        command = ["claude", "-p", "--bare", "--add-dir", str(folder.resolve()), "--system-prompt", "You are a benchmark answerer. Follow the user prompt exactly and return only the requested content.", "--output-format", "json", "--model", model, "--permission-mode", "default", "--disallowed-tools", "Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch"]
+        command = ["claude", "-p", "--bare", "--add-dir", str(folder.resolve()), "--system-prompt", "You are a benchmark answerer. Follow the user prompt exactly and return only the requested content.", "--output-format", "json", "--model", model, "--permission-mode", "default", "--disallowed-tools", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch"]
     elif agent == "codex":
         port = env.get("CODEX_PROXY_PORT", "18765")
         command = [
@@ -137,7 +164,7 @@ def run_task(agent: str, benchmark: str, task: dict[str, Any], data_root: Path, 
     with tempfile.TemporaryDirectory(prefix="tableflow-bench-") as tmp:
         folder = _task_folder(data_root, task, Path(tmp))
         try:
-            result = _our(task, folder, model, output_root) if agent == "our" else _external(agent, task, folder, model, env)
+            result = _our(benchmark, task, folder, model, output_root) if agent == "our" else _external(agent, benchmark, task, folder, model, env)
             prediction = result.get("text", "")
             scored = score_dabench(prediction, task.get("label", {})) if benchmark == "dabench" else score_t2rbench(prediction, task)
             usage = result.get("usage", {})
@@ -147,7 +174,7 @@ def run_task(agent: str, benchmark: str, task: dict[str, Any], data_root: Path, 
                 "benchmark_revision": BENCHMARK_REVISIONS[benchmark],
                 "agent": agent,
                 "model": model,
-                "prompt_hash": hash_payload({"question": task_question(task), "agent": agent, "model": model}),
+                "prompt_hash": hash_payload({"question": _benchmark_question(benchmark, task), "agent": agent, "model": model}),
                 "prediction": prediction,
                 "duration_ms": int(result.get("duration_ms", (time.perf_counter() - started) * 1000)),
                 "input_tokens": int(usage.get("input_tokens", usage.get("prompt_tokens", usage.get("input", 0))) or 0),
@@ -180,6 +207,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     write_jsonl(output_root / "sample.jsonl", tasks)
     env = api.sdk_environment()
     env.update({"OPENAI_API_KEY": api.key, "OPENAI_BASE_URL": api.url})
+    # The SDK entry point reads its Claude credentials from process env;
+    # external CLIs receive the same mapping explicitly below.
+    os.environ.update(env)
     proxy = None
     if args.agent == "codex":
         port = 18765 + (os.getpid() % 1000)

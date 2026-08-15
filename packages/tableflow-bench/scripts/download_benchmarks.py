@@ -8,6 +8,7 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -24,7 +25,7 @@ def _git_clone(url: str, revision: str, destination: Path) -> None:
         subprocess.run(["git", "-C", str(destination), "fetch", "--depth=1", "origin", revision], check=True)
         subprocess.run(["git", "-C", str(destination), "checkout", "--detach", revision], check=True)
         return
-    subprocess.run(["git", "clone", "--filter=blob:none", "--no-checkout", "https://github.com/Tele-AI/TeleTableBench.git", str(destination)], check=True)
+    subprocess.run(["git", "clone", "--filter=blob:none", "--no-checkout", url, str(destination)], check=True)
     subprocess.run(["git", "-C", str(destination), "fetch", "--depth=1", "origin", revision], check=True)
     subprocess.run(["git", "-C", str(destination), "checkout", "--detach", revision], check=True)
 
@@ -32,7 +33,15 @@ def _git_clone(url: str, revision: str, destination: Path) -> None:
 def download_dabench(destination: Path) -> None:
     from huggingface_hub import snapshot_download
     destination.mkdir(parents=True, exist_ok=True)
-    snapshot_download("infiagent/DABench", repo_type="dataset", revision=DABENCH_REV, local_dir=str(destination))
+    snapshot_download(
+        "infiagent/DABench",
+        repo_type="dataset",
+        revision=DABENCH_REV,
+        local_dir=str(destination),
+        endpoint=os.environ.get("HF_ENDPOINT") or None,
+        etag_timeout=float(os.environ.get("HF_HUB_ETAG_TIMEOUT", "120")),
+        max_workers=int(os.environ.get("HF_HUB_MAX_WORKERS", "2")),
+    )
 
 
 def download_t2r(destination: Path) -> None:

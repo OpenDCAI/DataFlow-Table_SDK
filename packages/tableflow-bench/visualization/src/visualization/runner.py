@@ -22,10 +22,10 @@ from .scorer import aggregate, score_artifact
 
 PROMPT = """You are a data visualization agent. Inspect the table file(s) and produce one chart plan as STRICT JSON only:
 {{"chart_type":"bar|horizontal_bar|line|area|scatter|bubble|histogram|box|pie|donut|heatmap|dashboard","x":"column or null","y":"column or null","title":"short title","limit":20,"reason":"short reason"}}
-Use only columns present in the data. Do not modify files or return markdown.
+Use read-only file/table tools when needed to inspect complete files; the inline table text is only a preview. Use only columns present in the data. Do not modify files or return markdown.
 User request: {question}
 Table directory: {folder}
-Table contents (use this context directly; do not call tools):
+Table preview:
 {tables}
 """
 
@@ -42,21 +42,22 @@ def _question(task: dict[str, Any]) -> str:
 
 def _paths(root: Path, task: dict[str, Any]) -> list[Path]:
     out: list[Path] = []
-    def walk(value: Any) -> None:
+    def walk(value: Any, key: str = "") -> None:
         if isinstance(value, dict):
             for key, child in value.items():
                 if any(token in str(key).lower() for token in ("file", "table", "path", "csv", "data", "database")):
                     path = resolve_path(root, child)
                     if path and path not in out:
                         out.append(path)
-                walk(child)
+                walk(child, str(key))
         elif isinstance(value, list):
             for child in value:
-                walk(child)
+                walk(child, key)
         elif isinstance(value, str):
-            path = resolve_path(root, value)
-            if path and path not in out:
-                out.append(path)
+            if any(token in key.lower() for token in ("file", "table", "path", "csv", "data", "database", "db_id")):
+                path = resolve_path(root, value)
+                if path and path not in out:
+                    out.append(path)
     walk(task)
     if not out:
         for suffix in ("*.csv", "*.xlsx", "*.xls", "*.json", "*.parquet"):
@@ -67,14 +68,21 @@ def _paths(root: Path, task: dict[str, Any]) -> list[Path]:
 def _task_folder(root: Path, task: dict[str, Any], temp_root: Path) -> tuple[Path, list[Path]]:
     folder = temp_root / str(task.get("task_id", "task"))
     folder.mkdir(parents=True, exist_ok=True)
-    sources = _paths(root, task)
+    candidates = _paths(root, task)
+    sources: list[Path] = []
+    for candidate in candidates:
+        if candidate.is_dir():
+            sources.extend(path for path in sorted(candidate.rglob("*")) if path.is_file())
+        elif candidate.is_file():
+            sources.append(candidate)
+        if len(sources) >= 8:
+            break
     linked: list[Path] = []
     for source in sources:
         target = folder / source.name
         if not target.exists():
             target.write_bytes(source.read_bytes())
         linked.append(target)
-    (folder / "meta.json").write_text(json.dumps(task, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
     return folder, linked
 
 
@@ -96,7 +104,7 @@ def _external(agent: str, task: dict[str, Any], folder: Path, model: str, env: d
     files = [path for path in files if path.name != "meta.json" and path.is_file()]
     previews = [build_preview(path) for path in files]
     if agent == "claude":
-        command = ["claude", "-p", "--bare", "--add-dir", str(folder.resolve()), "--system-prompt", "You are a benchmark visualization planner. Follow the user prompt exactly and return only the requested JSON.", "--output-format", "json", "--model", model, "--permission-mode", "default", "--disallowed-tools", "Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch"]
+        command = ["claude", "-p", "--bare", "--add-dir", str(folder.resolve()), "--system-prompt", "You are a benchmark visualization planner. Follow the user prompt exactly and return only the requested JSON.", "--output-format", "json", "--model", model, "--permission-mode", "default", "--disallowed-tools", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch"]
     else:
         port = env.get("CODEX_PROXY_PORT", "18765")
         command = ["codex", "-c", 'model_provider="table"', "-c", 'model_providers.table.name="table"', "-c", f'model_providers.table.base_url="http://127.0.0.1:{port}/v1"', "-c", 'model_providers.table.env_key="TABLE_API_KEY"', "-c", 'model_providers.table.wire_api="responses"', "--add-dir", str(folder.resolve()), "-a", "never", "-s", "read-only", "-m", model, "exec"]
@@ -141,11 +149,13 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     from tableflow_bench.analysis.preflight import api_config_from_env
     api = api_config_from_env()
     model = args.model or api.model
-    tasks = stratified_sample(load_viseval(Path(args.data_root), "all"), args.sample_size, args.seed)
+    data_root = Path(args.data_root)
+    tasks = stratified_sample(load_viseval(data_root / "viseval_dataset", "all"), args.sample_size, args.seed)
     write_jsonl(Path(args.output_root) / args.agent / "sample.jsonl", tasks)
     output_root = Path(args.output_root) / args.agent
     output_root.mkdir(parents=True, exist_ok=True)
     env = {**api.sdk_environment(), "OPENAI_API_KEY": api.key, "OPENAI_BASE_URL": api.url, "TABLE_BENCH_ARTIFACT_ROOT": str(output_root / "artifacts")}
+    os.environ.update(env)
     proxy = None
     if args.agent == "codex":
         port = 18765 + (os.getpid() % 1000)

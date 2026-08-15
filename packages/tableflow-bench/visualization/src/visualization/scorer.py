@@ -7,6 +7,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from tableflow_bench.analysis.scorer import percentile
+
 
 ALLOWED_TYPES = {"bar", "horizontal_bar", "line", "area", "scatter", "bubble", "histogram", "box", "pie", "donut", "heatmap", "dashboard"}
 
@@ -61,12 +63,17 @@ def aggregate(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "tasks": len(rows),
         "completed": sum(int(not row.get("failure_type")) for row in rows),
+        "failed": sum(int(bool(row.get("failure_type"))) for row in rows),
         "validity": mean("validity"),
         "legality": mean("legality"),
         "readability": mean("readability"),
         "vis_eval_score": mean("vis_eval_score"),
         "latency_ms_mean": mean("duration_ms"),
+        "latency_ms_p50": percentile([float(row["duration_ms"]) for row in rows if isinstance(row.get("duration_ms"), (int, float))], 50),
+        "latency_ms_p95": percentile([float(row["duration_ms"]) for row in rows if isinstance(row.get("duration_ms"), (int, float))], 95),
         "cost_usd": sum(float(row.get("cost_usd", 0) or 0) for row in rows),
+        "input_tokens": sum(int(row.get("input_tokens", 0) or 0) for row in rows),
+        "output_tokens": sum(int(row.get("output_tokens", 0) or 0) for row in rows),
         "tokens": sum(int(row.get("input_tokens", 0) or 0) + int(row.get("output_tokens", 0) or 0) for row in rows),
         "failure_types": dict(Counter(row.get("failure_type") for row in rows if row.get("failure_type"))),
     }

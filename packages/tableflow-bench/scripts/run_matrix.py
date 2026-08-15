@@ -18,6 +18,11 @@ def main() -> None:
     root = Path(args.data_root)
     if not args.skip_download:
         subprocess.run([sys.executable, "packages/tableflow-bench/scripts/download_benchmarks.py", "--all", "--root", str(root)], check=True)
+    # Fail before spending API budget if a pinned archive or directory is
+    # incomplete. The standalone runners still own task-level failures.
+    from tableflow_bench.analysis.preflight import validate_downloads as validate_analysis
+    from tableflow_bench.visualization.preflight import validate_downloads as validate_visualization
+    print({"analysis_data": validate_analysis(root / "analysis/data"), "visualization_data": validate_visualization(root / "visualization/data")}, flush=True)
     jobs = []
     for agent in ("our", "claude", "codex"):
         for benchmark in ("dabench", "t2rbench"):

@@ -132,7 +132,7 @@ def run_headless_cli(
             continue
     usage = extract_usage(parsed if parsed is not None else (stdout + "\n" + process.stderr))
     if not usage:
-        token_match = re.search(r"tokens used\s*\n\s*([\d,]+)", stdout, re.I)
+        token_match = re.search(r"tokens used\s*\n\s*([\d,]+)", stdout + "\n" + process.stderr, re.I)
         if token_match:
             # Codex prints only the aggregate count in exec mode; charge it
             # conservatively as output tokens and preserve the raw transcript.
@@ -175,8 +175,26 @@ def resolve_path(root: Path, value: Any) -> Path | None:
     candidate = Path(str(value))
     if candidate.is_file():
         return candidate
-    matches = list(root.rglob(candidate.name))
-    return matches[0] if matches else None
+    relative = Path(str(value).removeprefix("./"))
+    bases = (
+        root,
+        root / "DABench" / "da-dev-tables",
+        root / "TeleTableBench" / "data",
+        root / "TeleTableBench" / "data" / "Chinese",
+        root / "TeleTableBench" / "data" / "English",
+        root / "viseval_dataset",
+        root / "viseval_dataset" / "visEval_dataset",
+        root / "viseval_dataset" / "visEval_dataset" / "databases",
+    )
+    for base in bases:
+        direct = base / relative
+        if direct.exists():
+            return direct
+    # Bare SQL/table identifiers are common metadata values, not paths. Avoid
+    # a full recursive scan for those values on every task.
+    if len(relative.parts) == 1 and not relative.suffix:
+        return None
+    return next(root.rglob(candidate.name), None)
 
 
 def task_question(task: dict[str, Any]) -> str:
