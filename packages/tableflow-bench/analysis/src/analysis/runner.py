@@ -162,8 +162,8 @@ def run_task(agent: str, benchmark: str, task: dict[str, Any], data_root: Path, 
     task_id = str(task.get("id", task.get("task_id", task.get("index"))))
     started = time.perf_counter()
     with tempfile.TemporaryDirectory(prefix="tableflow-bench-") as tmp:
-        folder = _task_folder(data_root, task, Path(tmp))
         try:
+            folder = _task_folder(data_root, task, Path(tmp))
             result = _our(benchmark, task, folder, model, output_root) if agent == "our" else _external(agent, benchmark, task, folder, model, env)
             prediction = result.get("text", "")
             scored = score_dabench(prediction, task.get("label", {})) if benchmark == "dabench" else score_t2rbench(prediction, task)
