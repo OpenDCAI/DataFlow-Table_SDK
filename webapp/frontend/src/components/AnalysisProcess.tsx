@@ -99,6 +99,20 @@ export function AnalysisProcess({
   );
   const analyses = useMemo(() => groupAnalyses(userEvents), [userEvents]);
   const attemptCount = analyses.reduce((total, attempts) => total + attempts.length, 0);
+  // Accumulated total time across all analyses and attempts. Each attempt's
+  // duration is taken from its max elapsed_ms (cumulative within the attempt),
+  // so parallel/delegate work is not double-counted, while sequential retries
+  // and multiple analysis tasks are summed.
+  const totalElapsedMs = analyses.reduce(
+    (sum, attempts) =>
+      sum +
+      attempts.reduce(
+        (attemptSum, attempt) =>
+          attemptSum + attempt.reduce((m, e) => Math.max(m, e.elapsed_ms), 0),
+        0
+      ),
+    0
+  );
   if (userEvents.length === 0) return null;
 
   const latest = userEvents[userEvents.length - 1];
@@ -150,7 +164,7 @@ export function AnalysisProcess({
             {calculationCount > 0 && <span>{calculationCount} 项关键计算</span>}
             {agentCount > 0 && <span>{agentCount} 个并行任务</span>}
             {attemptCount > analyses.length && <span>{attemptCount} 次内部尝试</span>}
-            <span>{formatElapsed(latest.elapsed_ms)}</span>
+            <span>{formatElapsed(totalElapsedMs)}</span>
           </span>
         </span>
         <span className="analysis-process-toggle">{expanded ? "收起" : "查看过程"}</span>

@@ -115,6 +115,15 @@ export async function listArtifacts(sid: string): Promise<ArtifactInfo[]> {
   return data.artifacts;
 }
 
+export async function deleteArtifact(sid: string, relPath: string): Promise<void> {
+  await asJson(
+    await fetch(
+      `${BASE}/sessions/${sid}/artifacts?path=${encodeURIComponent(relPath)}`,
+      { method: "DELETE" }
+    )
+  );
+}
+
 export async function previewFile(
   sid: string,
   relPath: string,
@@ -156,6 +165,10 @@ export async function createChart(
 
 export function downloadUrl(sid: string, relPath: string): string {
   return `${BASE}/sessions/${sid}/download?path=${encodeURIComponent(relPath)}`;
+}
+
+export function exportZipUrl(sid: string): string {
+  return `${BASE}/sessions/${sid}/export`;
 }
 
 export async function cancelRun(sid: string, runId: string): Promise<void> {

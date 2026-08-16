@@ -8,8 +8,12 @@ import type {
 import {
   BarChartIcon,
   ChevronUpIcon,
+  DownloadIcon,
   EyeIcon,
   EyeOffIcon,
+  TableIcon,
+  XIcon,
+  ZoomInIcon,
 } from "./Icons";
 
 interface Props {
@@ -55,6 +59,8 @@ export function VisualizationPanel({
   const [limit, setLimit] = useState(20);
   const [collapsed, setCollapsed] = useState(true);
   const [chartCollapsed, setChartCollapsed] = useState(false);
+  const [lightbox, setLightbox] = useState<ChartResponse | null>(null);
+  const [zoom, setZoom] = useState(1);
 
   const columns = useMemo(
     () => preview?.columns.map((c) => c.name) ?? [],
@@ -112,6 +118,17 @@ export function VisualizationPanel({
     }
   }, [chartType, numericColumns, x, y]);
 
+  useEffect(() => {
+    if (!lightbox) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") setLightbox(null);
+      if (e.key === "+" || e.key === "=") setZoom((z) => Math.min(4, z + 0.25));
+      if (e.key === "-") setZoom((z) => Math.max(0.5, z - 0.25));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [lightbox]);
+
   function generateChart() {
     if (!previewPath) return;
     onCreateChart({
@@ -138,7 +155,7 @@ export function VisualizationPanel({
           <ChevronUpIcon size={16} />
         </button>
         <div className="visual-header-text">
-          <h2>数据预览</h2>
+          <h2><TableIcon size={15} /> 数据预览</h2>
         </div>
       </div>
 
@@ -316,7 +333,10 @@ export function VisualizationPanel({
 
       {!collapsed && preview && canQuickChart && (
         <div className="viz-controls">
-          <div className="viz-section-title">初步可视化</div>
+          <div className="viz-section-title">
+            <BarChartIcon size={14} />
+            <span>初步可视化</span>
+          </div>
           <div className="viz-control-row">
             <label>
               图表类型
@@ -370,7 +390,13 @@ export function VisualizationPanel({
                 onChange={(e) => setLimit(Number(e.target.value))}
               />
             </label>
-            <button type="button" onClick={generateChart} disabled={loading} title="生成图表">
+            <button
+              type="button"
+              className="viz-generate-btn"
+              onClick={generateChart}
+              disabled={loading}
+              title="生成图表"
+            >
               <BarChartIcon size={15} />
               生成图表
             </button>
@@ -394,20 +420,101 @@ export function VisualizationPanel({
           {!chartCollapsed && (
             <div className="chart-strip">
               {charts.map((chart) => (
-                <a
+                <button
                   key={chart.chart_id}
+                  type="button"
                   className="chart-preview"
-                  href={downloadUrl(sessionId, chart.image.rel_path)}
-                  target="_blank"
-                  rel="noreferrer"
                   title={chart.title}
+                  onClick={() => {
+                    setLightbox(chart);
+                    setZoom(1);
+                  }}
                 >
                   <img src={downloadUrl(sessionId, chart.image.rel_path)} alt={chart.title} />
-                  <span>{chart.title}</span>
-                </a>
+                </button>
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {lightbox && (
+        <div
+          className="lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label={lightbox.title}
+          onClick={() => setLightbox(null)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setLightbox(null);
+          }}
+          tabIndex={-1}
+        >
+          <div className="lightbox-toolbar" onClick={(e) => e.stopPropagation()}>
+            <span className="lightbox-title">{lightbox.title}</span>
+            <div className="lightbox-actions">
+              <button
+                type="button"
+                className="lightbox-btn"
+                onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))}
+                title="缩小"
+                aria-label="缩小"
+              >
+                <ZoomInIcon size={16} style={{ transform: "scaleX(-1)" }} />
+              </button>
+              <span className="lightbox-zoom">{Math.round(zoom * 100)}%</span>
+              <button
+                type="button"
+                className="lightbox-btn"
+                onClick={() => setZoom((z) => Math.min(4, z + 0.25))}
+                title="放大"
+                aria-label="放大"
+              >
+                <ZoomInIcon size={16} />
+              </button>
+              <button
+                type="button"
+                className="lightbox-btn"
+                onClick={() => setZoom(1)}
+                title="重置缩放"
+                aria-label="重置缩放"
+              >
+                1:1
+              </button>
+              <a
+                className="lightbox-btn"
+                href={downloadUrl(sessionId, lightbox.image.rel_path)}
+                download
+                title="下载图片"
+                aria-label="下载图片"
+              >
+                <DownloadIcon size={16} />
+              </a>
+              <button
+                type="button"
+                className="lightbox-btn"
+                onClick={() => setLightbox(null)}
+                title="关闭"
+                aria-label="关闭"
+              >
+                <XIcon size={16} />
+              </button>
+            </div>
+          </div>
+          <div
+            className="lightbox-stage"
+            onClick={(e) => e.stopPropagation()}
+            onWheel={(e) => {
+              e.preventDefault();
+              setZoom((z) => Math.min(4, Math.max(0.5, z - e.deltaY * 0.0015)));
+            }}
+          >
+            <img
+              src={downloadUrl(sessionId, lightbox.image.rel_path)}
+              alt={lightbox.title}
+              style={{ transform: `scale(${zoom})` }}
+            />
+          </div>
         </div>
       )}
     </section>
