@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
-from tableflow_bench.analysis.common import compute_cost, extract_usage, hash_payload, run_headless_cli, write_jsonl
+from tableflow_bench.analysis.common import apply_proxy_usage, compute_cost, extract_usage, hash_payload, run_headless_cli, write_jsonl
 from .materialize import materialize_task, task_question
 from .preflight import load_viseval, stratified_sample
 from .scorer import aggregate, score_artifact
@@ -149,9 +149,12 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     env = {**api.sdk_environment(), "OPENAI_API_KEY": api.key, "OPENAI_BASE_URL": api.url, "TABLE_BENCH_ARTIFACT_ROOT": str(output_root / "artifacts")}
     os.environ.update(env)
     proxy = None
+    proxy_usage_path = output_root / "proxy_usage.jsonl"
     if args.agent == "codex":
         port = 18765 + (os.getpid() % 1000)
         env["CODEX_PROXY_PORT"] = str(port)
+        env["TABLE_PROXY_USAGE_FILE"] = str(proxy_usage_path)
+        env["TABLE_PROXY_BENCHMARK"] = "viseval"
         script = Path(__file__).resolve().parents[3] / "scripts" / "codex_responses_proxy.py"
         proxy = subprocess.Popen([sys.executable, str(script), "--port", str(port)], env={**os.environ, **env}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(100):
@@ -174,8 +177,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             proxy.terminate()
             proxy.wait(timeout=5)
     rows.sort(key=lambda row: row["task_id"])
+    usage_summary = apply_proxy_usage(rows, proxy_usage_path, model) if args.agent == "codex" else {}
     write_jsonl(results_path, rows)
-    summary = {"agent": args.agent, "benchmark": "viseval", "benchmark_revision": BENCHMARK_REVISION, "model": model, "seed": args.seed, "sample_size": len(tasks), "concurrency": args.concurrency, "results": str(results_path), **aggregate(rows)}
+    summary = {"agent": args.agent, "benchmark": "viseval", "benchmark_revision": BENCHMARK_REVISION, "model": model, "seed": args.seed, "sample_size": len(tasks), "concurrency": args.concurrency, "results": str(results_path), **aggregate(rows), **usage_summary}
     (output_root / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     return summary
 

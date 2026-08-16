@@ -63,14 +63,17 @@ def main() -> None:
             benchmark=summary.get("benchmark", "-"), agent=summary.get("agent", "-"), tasks=summary.get("tasks", summary.get("sample_size", "-")), completed=summary.get("completed", "-"), failed=summary.get("failed", "-"), accuracy=pct(summary.get("accuracy")), nac=pct(summary.get("nac")), icc=pct(summary.get("icc")), gec=pct(summary.get("gec")), avg=pct(summary.get("avg")), validity=pct(summary.get("validity")), legality=pct(summary.get("legality")), readability=pct(summary.get("readability")), vis_avg=pct(summary.get("vis_eval_score"))))
     if not loaded:
         lines.append("| - | - | 0 | 0 | 0 | - | - | - | - | - | - | - | - | - |")
-    lines.extend(["", "## 效率与成本", "", "| Benchmark | Agent | Mean ms | P50 ms | P95 ms | Input tokens | Output tokens | Total tokens | Total cost | Cost/task |", "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|"])
+    lines.extend(["", "## 效率与成本", "", "| Benchmark | Agent | Mean ms | P50 ms | P95 ms | Input tokens | Cache read | Cache write | Output tokens | Total tokens | Total cost | Cost/task | Usage source |", "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|"])
     for summary in loaded:
         tasks = int(summary.get("tasks", summary.get("sample_size", 0)) or 0)
         cost = float(summary.get("cost_usd", 0) or 0)
         input_tokens = int(summary.get("input_tokens", 0) or 0)
+        cache_read = int(summary.get("cache_read_input_tokens", 0) or 0)
+        cache_write = int(summary.get("cache_creation_input_tokens", 0) or 0)
         output_tokens = int(summary.get("output_tokens", 0) or 0)
         total_tokens = int(summary.get("tokens", input_tokens + output_tokens) or 0)
-        lines.append(f"| {summary.get('benchmark', '-')} | {summary.get('agent', '-')} | {number(summary.get('latency_ms_mean'))} | {number(summary.get('latency_ms_p50'))} | {number(summary.get('latency_ms_p95'))} | {input_tokens:,} | {output_tokens:,} | {total_tokens:,} | {money(cost)} | {money(cost / tasks if tasks else None)} |")
+        source = "gateway response" if summary.get("usage_source") == "proxy_response" else ("CLI aggregate fallback" if summary.get("agent") == "codex" else "SDK/CLI response")
+        lines.append(f"| {summary.get('benchmark', '-')} | {summary.get('agent', '-')} | {number(summary.get('latency_ms_mean'))} | {number(summary.get('latency_ms_p50'))} | {number(summary.get('latency_ms_p95'))} | {input_tokens:,} | {cache_read:,} | {cache_write:,} | {output_tokens:,} | {total_tokens:,} | {money(cost)} | {money(cost / tasks if tasks else None)} | {source} |")
     lines.extend(["", "## 失败统计", ""])
     for summary in loaded:
         lines.append(f"- `{summary.get('benchmark', '-')}/{summary.get('agent', '-')}`: `{json.dumps(summary.get('failure_types', {}), ensure_ascii=False, sort_keys=True)}`")

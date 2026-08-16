@@ -96,6 +96,83 @@ def compute_cost(usage: dict[str, Any], model: str) -> float:
     return (input_tokens * prices["input"] + output_tokens * prices["output"] + cache_read * prices["cache_read"] + cache_write * prices["cache_write"]) / 1_000_000
 
 
+_PROXY_USAGE_FIELDS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens",
+    "total_tokens",
+)
+
+
+def _usage_bucket() -> dict[str, int]:
+    return {key: 0 for key in _PROXY_USAGE_FIELDS} | {"request_count": 0}
+
+
+def load_proxy_usage(path: str | Path) -> tuple[dict[str, dict[str, int]], dict[str, int], int]:
+    """Load per-task and run-level usage records emitted by the Codex proxy."""
+    by_task: dict[str, dict[str, int]] = {}
+    total = _usage_bucket()
+    invalid = 0
+    usage_path = Path(path)
+    if not usage_path.is_file():
+        return by_task, total, invalid
+    for line in usage_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            invalid += 1
+            continue
+        if record.get("status") != "completed":
+            continue
+        source = record.get("usage") if isinstance(record.get("usage"), dict) else {}
+        details = source.get("input_tokens_details") if isinstance(source.get("input_tokens_details"), dict) else {}
+        normalized = dict(source)
+        normalized.setdefault("cache_read_input_tokens", details.get("cached_tokens", 0))
+        normalized.setdefault("cache_creation_input_tokens", details.get("cache_write_tokens", 0))
+        bucket = by_task.setdefault(str(record.get("task_id") or ""), _usage_bucket())
+        bucket["request_count"] += 1
+        total["request_count"] += 1
+        for key in _PROXY_USAGE_FIELDS:
+            value = normalized.get(key, 0)
+            try:
+                value = int(value or 0)
+            except (TypeError, ValueError):
+                value = 0
+            bucket[key] += value
+            total[key] += value
+    return by_task, total, invalid
+
+
+def apply_proxy_usage(rows: list[dict[str, Any]], usage_path: str | Path, model: str) -> dict[str, Any]:
+    """Replace CLI token fallbacks with usage returned by the upstream gateway."""
+    by_task, total, invalid = load_proxy_usage(usage_path)
+    matched_requests = 0
+    for row in rows:
+        item = by_task.get(str(row.get("task_id", "")))
+        if not item or not item.get("request_count"):
+            row.setdefault("usage_source", "cli_aggregate_fallback")
+            continue
+        matched_requests += item["request_count"]
+        row.update({key: item[key] for key in _PROXY_USAGE_FIELDS})
+        row["cost_usd"] = compute_cost(item, model)
+        row["usage_source"] = "proxy_response"
+        row["proxy_request_count"] = item["request_count"]
+    summary = {
+        "usage_source": "proxy_response" if total["request_count"] else "cli_aggregate_fallback",
+        "usage_file": str(usage_path),
+        "proxy_request_count": total["request_count"],
+        "proxy_matched_request_count": matched_requests,
+        "proxy_unmatched_request_count": total["request_count"] - matched_requests,
+        "proxy_invalid_usage_records": invalid,
+        **{key: total[key] for key in _PROXY_USAGE_FIELDS},
+    }
+    if total["request_count"]:
+        summary["cost_usd"] = compute_cost(total, model)
+        summary["tokens"] = total["total_tokens"] or total["input_tokens"] + total["output_tokens"]
+    return summary
+
+
 def run_headless_cli(
     command: list[str],
     prompt: str,

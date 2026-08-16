@@ -49,8 +49,10 @@ Git。测评时使用的 CLI 版本为 Claude Code `2.1.233` 和 Codex package
   `(input_tokens * input_rate + output_tokens * output_rate + cache_read_tokens * cache_read_rate + cache_write_tokens * cache_write_rate) / 1,000,000`。
   Sonnet 默认价格为输入 `$3/M`、输出 `$15/M`、cache read `$0.30/M`、
   cache write `$3.75/M`；可通过 `TABLE_PRICE_JSON` 覆盖，网关返回的显式成本
-  字段优先。Codex 本次只暴露聚合 token 文本，因此保守地将其计费全部归入
-  output tokens。
+  字段优先。本次 Codex 通过本地 Responses proxy 保存每次上游响应的
+  `prompt_tokens`、`completion_tokens`、`total_tokens` 和 cache-read 字段，
+  因此 Codex 的输入、缓存读取、输出和成本均按网关真实 usage 汇总；不再使用
+  CLI 的 `tokens used` 聚合回退值。其他代理沿用原正式 run 的 usage 记录。
 
 ## Analysis 测评结果
 
@@ -60,10 +62,10 @@ Git。测评时使用的 CLI 版本为 Claude Code `2.1.233` 和 Codex package
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
 | DABench | Our SDK | 257 | 257 | 0 | 24.90% | - | - | - | - |
 | DABench | Claude Code | 257 | 257 | 0 | 23.74% | - | - | - | - |
-| DABench | Codex | 257 | 256 | 1 | 14.84% | - | - | - | - |
+| DABench | Codex | 257 | 257 | 0 | 13.62% | - | - | - | - |
 | T2RBench | Our SDK | 100 | 100 | 0 | - | 48.79% | 64.11% | 70.22% | 61.04% |
 | T2RBench | Claude Code | 100 | 100 | 0 | - | 41.72% | 63.42% | 69.57% | 58.24% |
-| T2RBench | Codex | 100 | 100 | 0 | - | 38.44% | 70.87% | 71.43% | 60.25% |
+| T2RBench | Codex | 100 | 100 | 0 | - | 41.36% | 70.19% | 72.10% | 61.22% |
 
 T2RBench 的三种代理使用相同的 100 个样本和统一评分口径；其中 18 条样本在
 发布内容中缺少目标文件，缺失输入仍计入完整样本分母，runner 不用相似文件替代
@@ -71,33 +73,36 @@ T2RBench 的三种代理使用相同的 100 个样本和统一评分口径；其
 
 ### 效率与成本
 
-| Benchmark | Agent | 平均毫秒 | P50 毫秒 | P95 毫秒 | 输入 tokens | 输出 tokens | 成本 |
-|---|---|---:|---:|---:|---:|---:|---:|
-| DABench | Our SDK | 109,346 | 95,703 | 205,458 | 934,924 | 2,911,754 | $48.8853 |
-| DABench | Claude Code | 191,739 | 184,466 | 342,163 | 24,136,916 | 41,101,148 | $759.6418 |
-| DABench | Codex | 29,079 | 28,790 | 37,397 | 0* | 995,705* | $14.9356 |
-| T2RBench | Our SDK | 139,288 | 133,670 | 237,265 | 520,653 | 1,593,613 | $26.8050 |
-| T2RBench | Claude Code | 221,355 | 214,701 | 501,780 | 4,383,943 | 8,005,968 | $146.7264 |
-| T2RBench | Codex | 60,920 | 54,173 | 108,554 | 0* | 479,532* | $7.1930 |
+| Benchmark | Agent | 平均毫秒 | P50 毫秒 | P95 毫秒 | 输入 tokens | Cache read tokens | 输出 tokens | 成本 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| DABench | Our SDK | 109,346 | 95,703 | 205,458 | 934,924 | - | 2,911,754 | $48.8853 |
+| DABench | Claude Code | 191,739 | 184,466 | 342,163 | 24,136,916 | - | 41,101,148 | $759.6418 |
+| DABench | Codex | 28,039 | 26,062 | 33,553 | 306,310 | 2,625,519 | 698,551 | $12.1849 |
+| T2RBench | Our SDK | 139,288 | 133,670 | 237,265 | 520,653 | - | 1,593,613 | $26.8050 |
+| T2RBench | Claude Code | 221,355 | 214,701 | 501,780 | 4,383,943 | - | 8,005,968 | $146.7264 |
+| T2RBench | Codex | 72,631 | 64,437 | 128,820 | 83,068 | 711,930 | 563,802 | $8.9198 |
 
-`*` Codex 使用聚合 token 回退值。
+`-` 表示旧正式 run 未单独保存 cache-read 分项；Codex 三个新 run 的 cache-read
+已纳入成本计算，且每条请求均有 proxy usage 记录。
 
 ### 结果分析
 
 Our SDK 在 DABench 上取得三种代理最高的 Accuracy（24.90%），比 Claude Code
-高 1.16 个百分点，比 Codex 高 10.06 个百分点，并完成全部 257 个任务。T2RBench
+高 1.16 个百分点，比 Codex 高 11.28 个百分点，并完成全部 257 个任务。T2RBench
 上，Our 的 NAC（48.79%）、GEC（70.22%）和综合 AVG（61.04%）均为最高，AVG
-比 Claude Code 高 2.80 个百分点、比 Codex 高 0.79 个百分点，说明 Our 在关键
-数值覆盖和报告整体质量上更稳定；ICC 为 64.11%，略高于 Claude Code，但低于
-Codex 的 70.87%，这是 Our 在证据文本细节一致性上的主要短板。
+比 Claude Code 高 2.80 个百分点；Codex 的 AVG 为 61.22%，仅高 Our 0.18 个
+百分点。Our 的 NAC（48.79%）和 GEC（70.22%）仍高于 Codex，说明 Our 在关键
+数值覆盖和报告整体质量上更稳定；ICC 为 64.11%，低于 Codex 的 70.19%，这是
+Our 在证据文本细节一致性上的主要短板。
 
 效率方面，Our 在 DABench 的平均延迟和 P95 分别比 Claude Code 低约 43% 和
-40%，API cost 低约 94%；在 T2RBench 的平均延迟和 P95 分别低约 37% 和 53%，
-API cost 低约 82%。Our 的输入、输出 token 量也显著低于 Claude Code。Codex 的
-延迟和成本更低，但在 DABench Accuracy、T2RBench NAC/GEC/AVG 上均落后于 Our，
-且 DABench 存在 1 个失败任务，因此 Our 在质量、稳定性和成本之间取得了更好的
-综合平衡。需要关注的是，Our 在 T2RBench 的英文任务、缺失输入任务以及多文件
-指标相近的目录上仍可能受到输入质量和来源选择的影响。
+40%，API cost 低约 94%；相对本次 Codex，Our 的平均延迟和 P95 分别高约 290%
+和 512%，但成本仍低约 75%。在 T2RBench，Our 的平均延迟和 P95 分别比 Claude
+Code 低约 37% 和 53%，API cost 低约 82%；相对 Codex，Our 的平均延迟和 P95
+分别低约 48% 和 46%，成本低约 67%。Codex 在本次 DABench 完成率为 100%，
+T2RBench 的 ICC/AVG 略占优势，但 Our 在 DABench Accuracy、T2RBench NAC/GEC
+以及整体成本上更有优势。需要关注的是，Our 在 T2RBench 的英文任务、缺失输入
+任务以及多文件指标相近的目录上仍可能受到输入质量和来源选择的影响。
 
 ## Visualization 测评结果
 
@@ -118,13 +123,13 @@ API cost 低约 82%。Our 的输入、输出 token 量也显著低于 Claude Cod
 |---|---:|---:|---:|---:|
 | Our SDK | 84.47% | 76.53% | 82.31% | 94.56% |
 | Claude Code | 76.42% | 55.78% | 80.61% | 92.86% |
-| Codex | 77.89% | 60.88% | 80.27% | 92.52% |
+| Codex | 77.89% | 61.56% | 79.59% | 92.52% |
 
-| Agent | 平均毫秒 | P50 毫秒 | P95 毫秒 | 输入 tokens | 输出 tokens | 成本 |
-|---|---:|---:|---:|---:|---:|---:|
-| Our SDK | 13,176 | 12,707 | 18,632 | 1,761,453 | 1,132,390 | $20.2647 |
-| Claude Code | 19,264 | 17,297 | 30,781 | 201,756 | 554,972 | $11.4174 |
-| Codex | 18,445 | 18,325 | 21,715 | 0* | 296,616* | $4.4492 |
+| Agent | 平均毫秒 | P50 毫秒 | P95 毫秒 | 输入 tokens | Cache read tokens | 输出 tokens | 成本 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Our SDK | 13,176 | 12,707 | 18,632 | 1,761,453 | - | 1,132,390 | $20.2647 |
+| Claude Code | 19,264 | 17,297 | 30,781 | 201,756 | - | 554,972 | $11.4174 |
+| Codex | 18,196 | 18,104 | 21,402 | 98,869 | 847,556 | 198,778 | $3.5325 |
 
 ### 结果分析
 
@@ -135,15 +140,15 @@ Code 高 8.05 个百分点、比 Codex 高 6.58 个百分点；其中图表类�
 20.75 和 15.65 个百分点，X/Y 字段匹配也均保持小幅领先。这表明 Our 对用户意图
 到图表编码的映射更准确，尤其擅长选择合适的图表类型。
 
-效率上，Our 的平均延迟比 Claude Code 低约 32%、比 Codex 低约 29%，P95 比两者
-分别低约 39% 和 14%，适合批量生成场景。主要劣势是 API cost 高于 Claude Code
-和 Codex，token 消耗也更高；另外，当前合同指标受发布数据中非法 SQL、缺失表和
+效率上，Our 的平均延迟比 Claude Code 低约 32%，P95 低约 39%；相对本次 Codex，
+Our 平均延迟低约 28%、P95 低约 13%，适合批量生成场景。主要劣势是 API cost
+仍高于 Claude Code 和 Codex，token 消耗也更高；另外，当前合同指标受发布数据中非法 SQL、缺失表和
 歧义字段影响，无法单独反映模型语义能力，后续应继续区分数据质量问题与模型失败。
 
 ## 失败任务说明
 
-- Analysis 中，三种代理均完成了全部 100 个 T2R 任务；Codex 有 1 个 DABench
-  超时/异常。T2R 样本中有 18 条任务缺少发布数据；运行日志另有两次 SDK
+- Analysis 中，三种代理均完成了全部 257 个 DABench 和 100 个 T2R 任务；本次
+  Codex 没有 DABench 失败。T2R 样本中有 18 条任务缺少发布数据；运行日志另有两次 SDK
   “JSON message exceeded maximum buffer size” 警告，对应任务虽被 runner 记为完成，
   但没有形成有效证据，代码已加入工具返回字符预算。
 - Visualization 的失败行会被显式保留。修正后，三种代理都在同样的 6 个任务
@@ -184,6 +189,10 @@ Excel 增加工作表发现工具；聚合、频数、TopK、相关性和时间�
 这些改动保持向后兼容，并由聚焦的单元测试覆盖。没有向
 `src/tableflow/analysis` 或 `src/tableflow/visualization` 添加 benchmark
 gold answer、评测器或任务特定约束。
+
+本次 Codex usage 重跑结果位于 `runs/formal-20260816-codex-usage-r2/`；三个
+`proxy_usage.jsonl` 文件保存逐请求的上游 token 计数，三组结果均满足
+`proxy_matched_request_count == proxy_request_count`。
 
 ## 复现方式
 

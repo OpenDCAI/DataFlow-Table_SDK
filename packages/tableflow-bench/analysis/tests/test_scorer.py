@@ -1,3 +1,5 @@
+import json
+
 from tableflow_bench.analysis.preflight import stratified_t2r
 from tableflow_bench.analysis import common
 from tableflow_bench.analysis.runner import _task_folder, _task_id
@@ -60,3 +62,32 @@ def test_headless_cli_strips_embedded_nul(monkeypatch):
 def test_t2r_task_ids_are_language_scoped():
     assert _task_id({"language": "zh", "index": 0}, "t2rbench") == "zh-0"
     assert _task_id({"language": "en", "index": 0}, "t2rbench") == "en-0"
+
+
+def test_proxy_usage_expands_cached_input_tokens(tmp_path):
+    usage_path = tmp_path / "proxy_usage.jsonl"
+    usage_path.write_text(
+        json.dumps(
+            {
+                "status": "completed",
+                "task_id": "task-1",
+                "usage": {
+                    "input_tokens": 7,
+                    "output_tokens": 14,
+                    "total_tokens": 21,
+                    "input_tokens_details": {"cached_tokens": 64},
+                },
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    rows = [{"task_id": "task-1", "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0}]
+
+    summary = common.apply_proxy_usage(rows, usage_path, "claude-sonnet-5")
+
+    assert rows[0]["input_tokens"] == 7
+    assert rows[0]["cache_read_input_tokens"] == 64
+    assert rows[0]["output_tokens"] == 14
+    assert summary["proxy_matched_request_count"] == 1
+    assert summary["cache_read_input_tokens"] == 64

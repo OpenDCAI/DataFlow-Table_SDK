@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .common import (
+    apply_proxy_usage,
     compute_cost,
     extract_usage,
     first_text,
@@ -260,9 +261,12 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     # external CLIs receive the same mapping explicitly below.
     os.environ.update(env)
     proxy = None
+    proxy_usage_path = output_root / "proxy_usage.jsonl"
     if args.agent == "codex":
         port = 18765 + (os.getpid() % 1000)
         env["CODEX_PROXY_PORT"] = str(port)
+        env["TABLE_PROXY_USAGE_FILE"] = str(proxy_usage_path)
+        env["TABLE_PROXY_BENCHMARK"] = args.benchmark
         script = Path(__file__).resolve().parents[3] / "scripts" / "codex_responses_proxy.py"
         proxy = subprocess.Popen([sys.executable, str(script), "--port", str(port)], env={**os.environ, **env}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(100):
@@ -287,6 +291,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             proxy.terminate()
             proxy.wait(timeout=5)
     rows.sort(key=lambda row: str(row.get("task_id")))
+    usage_summary = apply_proxy_usage(rows, proxy_usage_path, model) if args.agent == "codex" else {}
     write_jsonl(results_path, rows)
     summary = {
         "agent": args.agent,
@@ -300,6 +305,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "input_status_counts": dict(Counter(row.get("input_status", "unknown") for row in rows)),
         "input_file_count": sum(int(row.get("input_files", 0) or 0) for row in rows),
         **aggregate(rows),
+        **usage_summary,
     }
     (output_root / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     return summary
