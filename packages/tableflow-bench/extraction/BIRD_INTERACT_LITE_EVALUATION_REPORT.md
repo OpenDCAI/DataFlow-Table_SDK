@@ -15,14 +15,19 @@ Visualization。Our、Claude Code、Codex 均使用团队网关实际返回的
 | 数据边界 | adapter 仅见 public task view；GT SQL、test cases、Oracle knowledge 只给 scorer |
 | 主指标 | 官方平均 reward |
 | 次指标 | 官方 P1/P2、端到端 mean/P50/P90 latency、交互次数、bird-coins |
-| 成本 | 记录 provider token usage；网关无可审计单价，USD cost=`unavailable` |
+| 成本 | 记录 provider token usage；基于网关公开价给出估算区间，非账单金额 |
 
-费用公式（取得网关单价后使用）：
+费用估算（2026-08-17 查询团队网关 `/api/pricing`）：`claude-sonnet-5` 的
+`model_ratio=1`、`completion_ratio=5`；在 `default` 或 `claude_default` 分组
+（`group_ratio=1`）下，对应输入 `$2/M`、输出 `$10/M`。因此，不计缓存的下界为：
 
 ```text
-USD = (input_tokens * input_price + output_tokens * output_price
-     + cached_input_tokens * cached_input_price) / 1,000,000
+lower_bound_usd = (input_tokens * 2 + output_tokens * 10) / 1,000,000
 ```
+
+定价接口未公布 cached-input 的读写倍率，故不能将区间当作最终账单；保守上界把
+`cached_input_tokens` 按普通输入 `$2/M` 计费。若实际团队 key 属于
+`claude_high_quality`（`group_ratio=4`），以下全部估算需乘以 4。
 
 ## 2. 兼容性工作与实现
 
@@ -70,6 +75,19 @@ USD = (input_tokens * input_price + output_tokens * output_price
 | Our | 95 (31.7%) | 60 (20.0%) | 81.6 | 0.272 | 70.51 s | 3,941,739 / 6,833,064 / 33,787,004 | 5 |
 | Claude Code | 59 (19.7%) | 39 (13.0%) | 51.9 | 0.173 | 153.56 s | 2,437,808 / 6,128,559 / 20,895,997 | 2 |
 | Codex | 56 (18.7%) | 34 (11.3%) | 47.5 | 0.158 | 123.98 s | 3,924,367 / 6,828,268 / 33,638,464 | 4 |
+
+### 3.1 API 费用估算
+
+| Backend | 不计缓存下界 | 缓存按普通输入计费的上界 | 说明 |
+| --- | ---: | ---: | --- |
+| Our | $76.21 | $143.79 | 300 tasks |
+| Claude Code | $66.16 | $107.95 | 300 tasks |
+| Codex | $76.13 | $143.41 | 300 tasks |
+| 三方合计 | $218.51 | $395.15 | 900 backend-task runs |
+
+上述为默认/`claude_default` 分组的离线估算。`bird-coins` 仅是 benchmark 内的
+交互动作预算，不能替代或相加到 API 美元成本；`c-interact` 的 coins 为 0 不表示
+没有 API 调用或费用。
 
 ## 4. 分析与限制
 
