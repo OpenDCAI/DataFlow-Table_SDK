@@ -1,0 +1,42 @@
+{
+  "models": [
+    {
+      "slug": "openai/gpt-oss-120b",
+      "display_name": "GPT-OSS 120B",
+      "name": "openai/gpt-oss-120b",
+      "model": "openai/gpt-oss-120b",
+      "provider": "tableflow_gateway",
+      "description": "OpenAI-compatible open-weight model served by the TableFlow gateway.",
+      "context_window": 131072,
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 120000
+      },
+      "shell_type": "shell_command",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 0,
+      "base_instructions": "You are a coding agent. Inspect files, use shell tools, complete the requested task, and verify the resulting artifact.",
+      "supports_tools": true,
+      "supports_parallel_tool_calls": false,
+      "experimental_supported_tools": [],
+      "supports_reasoning_summaries": false,
+      "support_verbosity": false,
+      "default_reasoning_level": "medium",
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "Low reasoning effort"
+        },
+        {
+          "effort": "medium",
+          "description": "Medium reasoning effort"
+        },
+        {
+          "effort": "high",
+          "description": "High reasoning effort"
+        }
+      ]
+    }
+  ]
+}

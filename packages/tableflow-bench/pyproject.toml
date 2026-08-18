@@ -18,6 +18,9 @@ vision = [
   "dataflow-table-sdk[vision]",
 ]
 
+[project.scripts]
+tableflow-processing-bench = "tableflow_bench.processing.cli:main"
+
 [tool.setuptools]
 packages = [
   "tableflow_bench.extraction",
@@ -33,3 +36,6 @@ packages = [
 "tableflow_bench.analysis" = "analysis/src/analysis"
 "tableflow_bench.visualization" = "visualization/src/visualization"
 "tableflow_bench.pipeline" = "pipeline/src/pipeline"
+
+[tool.setuptools.package-data]
+"tableflow_bench.processing" = ["codex_model_catalog.json"]
