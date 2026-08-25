@@ -2,6 +2,7 @@ import json
 import unittest
 
 from tableflow_bench.extraction.bird_interact.metrics import summarize
+from tableflow_bench.extraction.bird_interact.replicates import summarize_replicates
 from tableflow_bench.extraction.bird_interact.models import BirdRunRecord, RunPricing
 from tableflow_bench.extraction.bird_interact.adapters import (
     CodexAdapter,
@@ -161,6 +162,52 @@ class BirdInteractTests(unittest.TestCase):
         row = summary["our:c-interact"]
         self.assertEqual(row["task_count"], 1)
         self.assertEqual(row["phase1_success_rate"], 1.0)
+        self.assertEqual(summary["_run_audit"]["duplicate_attempt_count"], 1)
+
+    def test_replicate_summary_keeps_independent_runs_and_retries(self):
+        rows = []
+        for run_id, passed in (("run-01", True), ("run-02", False)):
+            for task_id in ("a", "b"):
+                rows.append(
+                    BirdRunRecord(
+                        backend="our",
+                        mode="a-interact",
+                        task_id=task_id,
+                        database="db",
+                        elapsed_seconds=2.0 if passed else 4.0,
+                        phase1_passed=passed,
+                        total_reward=0.7 if passed else 0.0,
+                        input_tokens=100,
+                        output_tokens=10,
+                        metadata={"run_id": run_id, "model": "claude-sonnet-5"},
+                    )
+                )
+        # The service error is retained in raw data but the subsequent valid
+        # record for run-01/task-a is the only reportable measurement.
+        rows.insert(
+            0,
+            BirdRunRecord(
+                backend="our",
+                mode="a-interact",
+                task_id="a",
+                database="db",
+                elapsed_seconds=1.0,
+                error_class="infra_failure",
+                metadata={"run_id": "run-01", "model": "claude-sonnet-5"},
+            ),
+        )
+        summary = summarize_replicates(
+            rows,
+            expected_replicates=2,
+            expected_task_count=2,
+            pricing=RunPricing(input_per_million=2, output_per_million=10),
+        )
+        result = summary["our:a-interact:claude-sonnet-5"]
+        self.assertEqual(result["complete_run_count"], 2)
+        self.assertEqual(result["run_count"], 2)
+        self.assertEqual(result["metrics"]["phase1_success_rate"]["mean"], 0.5)
+        self.assertEqual(result["metrics"]["phase1_success_rate"]["min"], 0.0)
+        self.assertEqual(result["metrics"]["phase1_success_rate"]["max"], 1.0)
         self.assertEqual(summary["_run_audit"]["duplicate_attempt_count"], 1)
 
     def test_semantic_checks_tolerate_non_query_sql_block(self):

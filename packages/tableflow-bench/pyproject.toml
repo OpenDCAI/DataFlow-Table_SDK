@@ -28,6 +28,7 @@ bird = [
 packages = [
   "tableflow_bench.extraction",
   "tableflow_bench.extraction.bird_interact",
+  "tableflow_bench.extraction.spider2",
   "tableflow_bench.processing",
   "tableflow_bench.analysis",
   "tableflow_bench.visualization",

@@ -16,6 +16,7 @@ from .metrics import load_records, summarize, write_summary
 from .models import RunPricing
 from .preflight import run_preflight, write_preflight
 from .report import render_markdown, write_markdown
+from .replicates import render_replicate_markdown, summarize_replicates
 from .runner import BirdRunner
 from .sampling import (
     create_sample_manifest,
@@ -125,6 +126,19 @@ def main() -> None:
     report.add_argument("--output-price", type=float)
     report.add_argument("--cached-input-price", type=float, default=0.0)
 
+    replicates = subparsers.add_parser(
+        "summarize-replicates",
+        help="Aggregate three independent BIRD runs without collapsing replicates.",
+    )
+    replicates.add_argument("--records", nargs="+", required=True)
+    replicates.add_argument("--summary-output", required=True)
+    replicates.add_argument("--report-output", required=True)
+    replicates.add_argument("--expected-replicates", type=int, default=3)
+    replicates.add_argument("--expected-task-count", type=int, default=300)
+    replicates.add_argument("--input-price", type=float)
+    replicates.add_argument("--output-price", type=float)
+    replicates.add_argument("--cached-input-price", type=float, default=0.0)
+
     args = parser.parse_args()
     if args.command == "sample":
         write_manifest(
@@ -210,6 +224,18 @@ def main() -> None:
             require_usage=not args.allow_missing_usage,
         )
         print(json.dumps({"completed": len(records), "output": args.output}))
+        return
+
+    if args.command == "summarize-replicates":
+        pricing = _pricing_from_args(args)
+        summary = summarize_replicates(
+            load_records(args.records),
+            expected_replicates=args.expected_replicates,
+            expected_task_count=args.expected_task_count,
+            pricing=pricing,
+        )
+        write_summary(summary, args.summary_output)
+        write_markdown(render_replicate_markdown(summary), args.report_output)
         return
 
 
