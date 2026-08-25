@@ -127,7 +127,7 @@ def _build_spec(
     if chart_type in {"heatmap"} or ("热力" in task or "相关" in task or "correlation" in lowered):
         if len(numeric) >= 2:
             return _correlation_heatmap_spec(df, numeric, title or "数值字段相关性热力图")
-    if chart_type in {"line", "area"} or temporal:
+    if chart_type in {"line", "area"} or (not chart_type and temporal):
         trend_x = _temporal_choice([x, y], temporal)
         trend_y = _numeric_choice([y, x], numeric)
         if trend_x and trend_y:
@@ -270,8 +270,8 @@ def _trend_spec(
                     "data": values,
                     "smooth": True,
                     "symbolSize": 6,
-                    "lineStyle": {"width": 3, "color": "#2563eb"},
-                    "itemStyle": {"color": "#2563eb"},
+                    "lineStyle": {"width": 3, "color": "#475569"},
+                    "itemStyle": {"color": "#475569"},
                     "areaStyle": {"color": _area_gradient()} if area else None,
                 }
             ],
@@ -354,7 +354,7 @@ def _box_spec(df: pd.DataFrame, col: str, title: str) -> dict[str, Any]:
             "grid": {"left": "8%", "right": "5%", "top": 72, "bottom": "12%"},
             "xAxis": {"type": "category", "data": [col]},
             "yAxis": {"type": "value"},
-            "series": [{"type": "boxplot", "data": [stats], "itemStyle": {"color": "#f8fafc", "borderColor": "#2563eb"}}],
+            "series": [{"type": "boxplot", "data": [stats], "itemStyle": {"color": "#f8fafc", "borderColor": "#475569"}}],
         }
     )
     return _spec("box", final_title, option, x=col, y=col, rows=len(values))
@@ -491,17 +491,22 @@ def _base_option(title: str) -> dict[str, Any]:
             "text": title,
             "left": 12,
             "top": 10,
-            "textStyle": {"fontSize": 18, "fontWeight": 650, "color": "#111827"},
-            "subtextStyle": {"fontSize": 12, "color": "#6b7280"},
+            "textStyle": {
+                "fontSize": 16,
+                "fontWeight": 600,
+                "color": "#0f172a",
+                "fontFamily": "Inter, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif",
+            },
+            "subtextStyle": {"fontSize": 12, "color": "#64748b"},
         },
         "tooltip": {
             "trigger": "axis",
             "backgroundColor": "rgba(255,255,255,0.96)",
-            "borderColor": "#e5e7eb",
+            "borderColor": "#e2e8f0",
             "borderWidth": 1,
-            "textStyle": {"color": "#111827"},
+            "textStyle": {"color": "#0f172a"},
         },
-        "color": ["#2563eb", "#7c3aed", "#0f766e", "#dc2626", "#f59e0b", "#0891b2"],
+        "color": ["#475569", "#64748b", "#94a3b8", "#0f766e", "#7c3aed", "#0891b2"],
     }
 
 
@@ -657,7 +662,7 @@ def _bar_gradient(horizontal: bool) -> dict[str, Any]:
         "x2": 1 if horizontal else 0,
         "y2": 0 if horizontal else 1,
         "colorStops": [
-            {"offset": 0, "color": "#2563eb"},
+            {"offset": 0, "color": "#475569"},
             {"offset": 1, "color": "#7c3aed"},
         ],
     }

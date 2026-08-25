@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { AnalysisEvent, ChatMessage, ClarificationOption } from "../types";
 import { Artifacts } from "./Artifacts";
-import { FileIcon } from "./Icons";
+import { CopyIcon, FileIcon, RotateIcon, TrashIcon } from "./Icons";
 import { ProgressTrace } from "./ProgressTrace";
 import { AnalysisProcess } from "./AnalysisProcess";
 import { AnalysisEvidence, FollowUpSuggestions } from "./AnalysisEvidence";
@@ -13,6 +13,10 @@ interface Props {
   sessionId: string;
   resumeDisabled?: boolean;
   onAnalysisResume?: (runId: string, resumeToken: string, option: ClarificationOption) => void;
+  onRetry?: () => void;
+  onDeleteRound?: () => void;
+  onDeleteAssistant?: () => void;
+  onCopyAssistant?: () => void;
   onSuggestedQuestion?: (question: string) => void;
 }
 
@@ -62,6 +66,11 @@ function parseProgress(line: string): string | null {
   // --- Extraction done (after processing to avoid false match) ---
   if (l.includes("extraction done:")) return "数据提取完成";
 
+  // --- Fast path visualization ---
+  if (l.includes("fast_path visualization start")) return "正在生成图表…";
+  if (l.includes("fast_path visualization done")) return "图表生成完成";
+  if (l.includes("fast_path generating code")) return "正在编写处理逻辑…";
+
   // --- System ---
   if (l.includes("cancelled")) return "任务已中断";
   if (l.includes("started local") && l.includes("proxy")) return "正在连接本地服务…";
@@ -90,11 +99,15 @@ function formatElapsed(ms: number): string {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
-export function MessageItem({
+function MessageItemImpl({
   message,
   sessionId,
   resumeDisabled,
   onAnalysisResume,
+  onRetry,
+  onDeleteRound,
+  onDeleteAssistant,
+  onCopyAssistant,
   onSuggestedQuestion,
 }: Props) {
   const isUser = message.role === "user";
@@ -144,6 +157,7 @@ export function MessageItem({
   const startTime = message.timestamp ?? Date.now();
   const showProcessingIndicator = message.running && analysisEvents.length === 0;
   const [now, setNow] = useState(() => Date.now());
+  const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!showProcessingIndicator) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -151,8 +165,45 @@ export function MessageItem({
   }, [showProcessingIndicator]);
   const elapsed = now - startTime;
 
+  // Markdown parsing is the heaviest part of rendering an assistant message.
+  // Cache the parsed output by text so a memoized MessageItem skips re-parsing
+  // when only unrelated props (e.g. busy) change.
+  const markdown = useMemo(
+    () => (
+      <div className="markdown">
+        <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.text}</ReactMarkdown>
+      </div>
+    ),
+    [message.text]
+  );
+
   return (
     <div className={`message ${isUser ? "user" : "assistant"}`}>
+      {isUser && (onRetry || onDeleteRound) && (
+        <div className="message-user-actions">
+          {onRetry && (
+            <button
+              className="retry-icon-btn"
+              onClick={onRetry}
+              disabled={resumeDisabled}
+              title="重新生成回复"
+              aria-label="重试"
+            >
+              <RotateIcon size={14} />
+            </button>
+          )}
+          {onDeleteRound && (
+            <button
+              className="retry-icon-btn danger"
+              onClick={onDeleteRound}
+              title="删除这一轮对话"
+              aria-label="删除"
+            >
+              <TrashIcon size={14} />
+            </button>
+          )}
+        </div>
+      )}
       <div className="message-role">{isUser ? "你" : "TableFlow"}</div>
       {isUser && filePaths.length > 0 && (
         <div className="message-files">
@@ -186,9 +237,7 @@ export function MessageItem({
       ) : message.cancelled ? (
         <div className="cancelled-line">已中断</div>
       ) : showText ? (
-        <div className="markdown">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.text}</ReactMarkdown>
-        </div>
+        markdown
       ) : hasArtifacts ? (
         <div className="done-line">已完成，结果文件如下：</div>
       ) : showProcessingIndicator ? (
@@ -218,6 +267,43 @@ export function MessageItem({
           previews={artifactPreviews}
         />
       )}
+      {!isUser && !message.running && !message.error && !message.cancelled && showText && (onCopyAssistant || onDeleteAssistant) && (
+        <div className="assistant-actions">
+          {onCopyAssistant && (
+            <button
+              className="assistant-action-btn"
+              onClick={() => { onCopyAssistant(); setCopied(true); setTimeout(() => setCopied(false), 1500); }}
+              title={copied ? "已复制" : "复制"}
+              aria-label="复制"
+            >
+              <CopyIcon size={14} />
+            </button>
+          )}
+          {onDeleteAssistant && (
+            <button
+              className="assistant-action-btn danger"
+              onClick={onDeleteAssistant}
+              title="删除回答"
+              aria-label="删除回答"
+            >
+              <TrashIcon size={14} />
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
+
+// Only re-render when the message itself, the session, or the busy-derived
+// resume flag changes. The callback props are event handlers whose behavior is
+// always current (they read live state at call time), so their identity is
+// intentionally excluded from the comparison — otherwise the inline closures
+// passed from ChatPanel would defeat the memo on every parent render.
+export const MessageItem = memo(
+  MessageItemImpl,
+  (prev, next) =>
+    prev.message === next.message &&
+    prev.sessionId === next.sessionId &&
+    prev.resumeDisabled === next.resumeDisabled
+);

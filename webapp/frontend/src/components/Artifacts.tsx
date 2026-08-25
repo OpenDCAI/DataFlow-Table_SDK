@@ -1,7 +1,12 @@
-import { useState } from "react";
+import { Suspense, lazy, useState } from "react";
 import type { ArtifactInfo, ArtifactPreview } from "../types";
 import { downloadUrl } from "../api";
-import { ChartArtifactPreview } from "./ChartArtifactPreview";
+
+// echarts is heavy (~1MB). Lazy-load the chart preview so it stays out of the
+// main bundle and is only fetched when a visualization artifact actually renders.
+const ChartArtifactPreview = lazy(() =>
+  import("./ChartArtifactPreview").then((m) => ({ default: m.ChartArtifactPreview }))
+);
 import {
   DownloadIcon,
   EyeIcon,
@@ -10,6 +15,7 @@ import {
   FileSpreadsheetIcon,
   FileIcon,
   ImageIcon,
+  PackageIcon,
   TableIcon,
 } from "./Icons";
 
@@ -62,7 +68,10 @@ export function Artifacts({ sessionId, artifacts, previews = [] }: Props) {
 
   return (
     <div className="artifacts">
-      <div className="artifacts-title">处理结果</div>
+      <div className="artifacts-title">
+        <PackageIcon size={14} />
+        <span>处理结果</span>
+      </div>
       <div className="artifact-grid">
         {artifacts.map((a) => {
           const isImage = a.kind === "image";
@@ -75,7 +84,9 @@ export function Artifacts({ sessionId, artifacts, previews = [] }: Props) {
           return (
             <div key={a.rel_path} className="artifact-entry">
               {isVisualizationSpec && (
-                <ChartArtifactPreview sessionId={sessionId} artifact={a} />
+                <Suspense fallback={null}>
+                  <ChartArtifactPreview sessionId={sessionId} artifact={a} />
+                </Suspense>
               )}
               <div
                 className={`artifact-card${canPreview ? " artifact-card-expandable" : ""}`}
@@ -103,17 +114,21 @@ export function Artifacts({ sessionId, artifacts, previews = [] }: Props) {
                 ) : (
                   <span className="artifact-action-placeholder" />
                 )}
-                <a
-                  className="artifact-action-btn"
-                  href={downloadUrl(sessionId, a.rel_path)}
-                  download={isImage ? undefined : true}
-                  target={isImage ? "_blank" : undefined}
-                  rel={isImage ? "noreferrer" : undefined}
-                  title={isImage ? "打开" : "下载"}
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <DownloadIcon size={16} />
-                </a>
+                {isVisualizationSpec ? (
+                  <span className="artifact-action-placeholder" />
+                ) : (
+                  <a
+                    className="artifact-action-btn"
+                    href={downloadUrl(sessionId, a.rel_path)}
+                    download={isImage ? undefined : true}
+                    target={isImage ? "_blank" : undefined}
+                    rel={isImage ? "noreferrer" : undefined}
+                    title={isImage ? "打开" : "下载"}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <DownloadIcon size={16} />
+                  </a>
+                )}
               </div>
               {canPreview && isOpen && preview && (
                 <div className="artifact-preview-panel">

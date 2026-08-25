@@ -11,7 +11,7 @@ __pycache__/
 .venv/
 venv/
 build/
-dist/
+# dist/ — allow webapp/frontend/dist for production deployment
 *.egg-info/
 
 # Local credentials/config
@@ -46,4 +46,6 @@ _charts/
 
 # Web frontend generated dependencies/build output
 webapp/frontend/node_modules/
-webapp/frontend/dist/
+webapp/frontend/.vite/
+# Include dist/ for production deployment (pre-built SPA served by FastAPI)
+# webapp/frontend/dist/

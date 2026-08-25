@@ -15,12 +15,15 @@ import { FileUpload } from "./components/FileUpload";
 import { SessionPanel } from "./components/SessionPanel";
 import { ChatPanel } from "./components/ChatPanel";
 import { VisualizationPanel } from "./components/VisualizationPanel";
+import { ToastProvider } from "./components/Toast";
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
   ChevronDownIcon,
+  FileTextIcon,
+  LogoIcon,
+  PackageIcon,
   UploadIcon,
-  SparklesIcon,
 } from "./components/Icons";
 
 let _counter = 0;
@@ -28,6 +31,10 @@ const nextId = () => `m${Date.now()}_${_counter++}`;
 
 const LS_SID = "tf_session_id";
 const LS_ACTIVE = "tf_active_run"; // { runId, messageId } of an in-flight run
+// A settled transcript is written once the user stops changing it. Streamed
+// runs are excluded entirely (see the save effect), so this only smooths out
+// bursts like editing or deleting messages.
+const SAVE_DEBOUNCE_MS = 1000;
 const LS_FILES_COLLAPSED = "tf_files_collapsed";
 const LS_RESULTS_COLLAPSED = "tf_results_collapsed";
 const LS_LEFT_COLLAPSED = "tf_left_collapsed";
@@ -70,6 +77,10 @@ export default function App() {
   );
   const [vizCollapsed, setVizCollapsed] = useState(false);
   const cleanupRef = useRef<(() => void) | null>(null);
+  // Guards the mount-time init against React StrictMode's double-invoke in dev,
+  // which would otherwise race two concurrent init() calls and mint duplicate
+  // sessions before either sees the other's creation.
+  const didInitRef = useRef(false);
   const activeRunRef = useRef<{ runId: string; sid: string } | null>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const [uploadBusy, setUploadBusy] = useState(false);
@@ -80,10 +91,45 @@ export default function App() {
   // session's id with another's transcript. Saving only when this matches
   // `sessionId` makes the pairing explicit instead of order-dependent.
   const loadedSessionRef = useRef<string | null>(null);
+  // Mirrors of `messages`/`busy` so the chat callbacks can read current state
+  // without listing it as a dependency. Keeping those callbacks referentially
+  // stable is what lets the memoized MessageItem skip re-rendering the whole
+  // transcript on every streamed event.
+  const messagesStateRef = useRef<ChatMessage[]>(messages);
+  const busyRef = useRef(busy);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveImmediatelyRef = useRef(false);
+
+  useEffect(() => {
+    messagesStateRef.current = messages;
+  }, [messages]);
+
+  useEffect(() => {
+    busyRef.current = busy;
+  }, [busy]);
 
   function patchMessage(id: string, patch: Partial<ChatMessage>) {
     setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, ...patch } : m)));
   }
+
+  const cancelPendingSave = useCallback(() => {
+    if (saveTimerRef.current !== null) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+  }, []);
+
+  /** Write the transcript now, dropping any pending debounced save. */
+  const flushSave = useCallback(
+    (sid: string | null, transcript: ChatMessage[]) => {
+      cancelPendingSave();
+      if (!sid) return;
+      // Only the PUT — the session list is refreshed separately at meaningful
+      // events (run done, new/delete session) so saves don't each chase a GET.
+      api.saveSessionState(sid, transcript).catch(() => undefined);
+    },
+    [cancelPendingSave]
+  );
 
   function makeToggle(key: string, setter: (fn: (prev: boolean) => boolean) => void) {
     return () =>
@@ -129,12 +175,12 @@ export default function App() {
   }
 
   // Refresh the session-wide list of produced result files.
-  function refreshResults(sid: string) {
+  const refreshResults = useCallback((sid: string) => {
     api.listArtifacts(sid).then(setResults).catch(() => undefined);
-  }
+  }, []);
 
   // Subscribe to a run's SSE stream, wiring events to the assistant message.
-  function subscribe(sid: string, runId: string, assistantId: string) {
+  const subscribe = useCallback((sid: string, runId: string, assistantId: string) => {
     setBusy(true);
     activeRunRef.current = { runId, sid };
     cleanupRef.current = api.streamRun(sid, runId, {
@@ -173,6 +219,9 @@ export default function App() {
       onCancelled: () => patchMessage(assistantId, { cancelled: true }),
       onDone: () => {
         patchMessage(assistantId, { running: false });
+        // The save effect skips writes while a run streams, so ask it to write
+        // the completed transcript straight away instead of after the debounce.
+        saveImmediatelyRef.current = true;
         setBusy(false);
         activeRunRef.current = null;
         localStorage.removeItem(LS_ACTIVE);
@@ -180,7 +229,7 @@ export default function App() {
         refreshSessions();
       },
     });
-  }
+  }, [refreshResults, refreshSessions]);
 
   function handleCancel() {
     const active = activeRunRef.current;
@@ -213,12 +262,19 @@ export default function App() {
 
   // Restore or create session on mount; reconnect an in-flight run if present.
   useEffect(() => {
+    if (didInitRef.current) return;
+    didInitRef.current = true;
     async function init() {
-      const known = await api.listSessions().catch(() => [] as SessionSummary[]);
-      setSessions(known);
       const stored = localStorage.getItem(LS_SID);
+      // The session list and the stored-id probe are independent — run them
+      // concurrently instead of as a serial waterfall so cold start is faster.
+      const [known, probeOk] = await Promise.all([
+        api.listSessions().catch(() => [] as SessionSummary[]),
+        stored ? api.probeSession(stored) : Promise.resolve(false),
+      ]);
+      setSessions(known);
       let activeId: string | null = null;
-      if (stored && (await api.probeSession(stored))) {
+      if (stored && probeOk) {
         activeId = stored;
         setSessionId(stored);
         await loadSession(stored);
@@ -244,30 +300,31 @@ export default function App() {
             localStorage.removeItem(LS_ACTIVE);
           }
         }
-      }
-      // No usable stored session. Reuse the newest empty session if one is
-      // lying around instead of minting another — otherwise every reload with
-      // a stale/cleared session id would leave behind a "新会话" entry.
-      const reusable = known.find((s) => s.message_count === 0);
-      if (reusable) {
-        activeId = reusable.session_id;
-        localStorage.setItem(LS_SID, activeId);
-        localStorage.removeItem(LS_ACTIVE);
-        setSessionId(activeId);
-        await loadSession(activeId);
       } else {
-        try {
-          const s = await api.createSession();
-          activeId = s.session_id;
+        // No usable stored session. Reuse the newest empty session if one is
+        // lying around instead of minting another — otherwise every reload with
+        // a stale/cleared session id would leave behind a "新会话" entry.
+        const reusable = known.find((s) => s.message_count === 0);
+        if (reusable) {
+          activeId = reusable.session_id;
           localStorage.setItem(LS_SID, activeId);
           localStorage.removeItem(LS_ACTIVE);
-          setMessages([]);
-          setFiles([]);
           setSessionId(activeId);
-          loadedSessionRef.current = activeId;
-          refreshSessions();
-        } catch (e) {
-          setInitError(e instanceof Error ? e.message : String(e));
+          await loadSession(activeId);
+        } else {
+          try {
+            const s = await api.createSession();
+            activeId = s.session_id;
+            localStorage.setItem(LS_SID, activeId);
+            localStorage.removeItem(LS_ACTIVE);
+            setMessages([]);
+            setFiles([]);
+            setSessionId(activeId);
+            loadedSessionRef.current = activeId;
+            refreshSessions();
+          } catch (e) {
+            setInitError(e instanceof Error ? e.message : String(e));
+          }
         }
       }
 
@@ -282,17 +339,60 @@ export default function App() {
       }
     }
     init();
-    return () => cleanupRef.current?.();
+    // Stream cleanup is handled by a separate unmount effect below so React
+    // StrictMode's setup-cleanup-setup cycle can't fire it before the async
+    // init has set cleanupRef.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Close the SSE stream on real unmount. Kept separate from the guarded init
+  // above: StrictMode runs the init effect's cleanup before the async init
+  // finishes (cleanupRef is still null then), so folding cleanup into the init
+  // effect would miss the stream. This effect's cleanup always reads the latest
+  // cleanupRef value at unmount time.
+  useEffect(() => () => cleanupRef.current?.(), []);
 
   // Persist the transcript to the backend so a restart can restore it. Only
   // saves once `messages` is known to belong to `sessionId` (see the ref's
   // comment), so switching sessions can't cross-write transcripts.
+  //
+  // A streaming run mutates `messages` on every progress line, and each save is
+  // a full-transcript PUT that the backend fsyncs. Writing per event made the
+  // request volume grow with the square of the run length and starved the UI of
+  // connections, so streamed runs are skipped and the completed transcript is
+  // written once from `onDone`. Everything else is debounced.
   useEffect(() => {
     if (!sessionId || loadedSessionRef.current !== sessionId) return;
-    api.saveSessionState(sessionId, messages).then(refreshSessions).catch(() => undefined);
-  }, [messages, sessionId, refreshSessions]);
+    if (busy) return;
+
+    if (saveImmediatelyRef.current) {
+      saveImmediatelyRef.current = false;
+      flushSave(sessionId, messages);
+      return;
+    }
+
+    cancelPendingSave();
+    saveTimerRef.current = setTimeout(() => {
+      saveTimerRef.current = null;
+      flushSave(sessionId, messages);
+    }, SAVE_DEBOUNCE_MS);
+    return cancelPendingSave;
+  }, [messages, sessionId, busy, flushSave, cancelPendingSave]);
+
+  // Don't lose a debounced transcript when the tab goes away.
+  useEffect(() => {
+    const onHide = () => {
+      if (saveTimerRef.current === null) return;
+      const sid = loadedSessionRef.current;
+      if (sid) flushSave(sid, messagesStateRef.current);
+    };
+    window.addEventListener("pagehide", onHide);
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      window.removeEventListener("pagehide", onHide);
+      document.removeEventListener("visibilitychange", onHide);
+    };
+  }, [flushSave]);
 
   async function handleNewSession() {
     if (busy) return;
@@ -300,6 +400,9 @@ export default function App() {
     if (messages.length === 0 && loadedSessionRef.current === sessionId) return;
     try {
       cleanupRef.current?.();
+      // Land any debounced transcript against the session it belongs to before
+      // `loadedSessionRef` moves on.
+      flushSave(loadedSessionRef.current, messagesStateRef.current);
       loadedSessionRef.current = null;
       const s = await api.createSession();
       localStorage.setItem(LS_SID, s.session_id);
@@ -401,8 +504,11 @@ export default function App() {
     }
   }, [sessionId]);
 
-  // Build conversation history from messages (last 10 rounds = 20 messages)
-  function buildConversationHistory(): ConversationHistoryItem[] {
+  // Build conversation history from messages (last 10 rounds = 20 messages).
+  // Accepts an optional source array so retry can build history from only the
+  // messages preceding the retried turn.
+  function buildConversationHistory(source?: ChatMessage[]): ConversationHistoryItem[] {
+    const msgs = source ?? messages;
     const MAX_HISTORY_ROUNDS = 10;
     const history: ConversationHistoryItem[] = [];
 
@@ -410,9 +516,9 @@ export default function App() {
     // message was removed while its user request remained, making that old
     // request look like an unfinished instruction on the next turn.
     const completedTurns: ChatMessage[] = [];
-    for (let i = 0; i + 1 < messages.length; i += 1) {
-      const user = messages[i];
-      const assistant = messages[i + 1];
+    for (let i = 0; i + 1 < msgs.length; i += 1) {
+      const user = msgs[i];
+      const assistant = msgs[i + 1];
       const isCompletePair =
         user.role === "user" &&
         assistant.role === "assistant" &&
@@ -439,11 +545,12 @@ export default function App() {
           artifact_paths: [],
         });
       } else {
-        // Assistant message: include artifact paths
-        const artifactPaths = (msg.artifacts || []).map((a) => a.rel_path);
+        // Assistant message: if deleted, use empty content (keeps the user
+        // turn in history but signals no assistant response for this round).
+        const artifactPaths = msg.deleted ? [] : (msg.artifacts || []).map((a) => a.rel_path);
         history.push({
           role: "assistant",
-          content: msg.text,
+          content: msg.deleted ? "" : msg.text,
           file_paths: [],
           artifact_paths: artifactPaths,
         });
@@ -462,6 +569,7 @@ export default function App() {
       role: "user",
       text: task,
       filePaths: filePaths,
+      deepThinking,
       timestamp: now,
     };
     const assistantId = nextId();
@@ -501,6 +609,96 @@ export default function App() {
       });
       setBusy(false);
       localStorage.removeItem(LS_ACTIVE);
+    }
+  }
+
+  async function handleRetry(userMessageId: string) {
+    if (!sessionId || busy) return;
+    const idx = messages.findIndex((m) => m.id === userMessageId);
+    if (idx < 0) return;
+    const userMsg = messages[idx];
+    if (userMsg.role !== "user") return;
+    const assistantMsg = messages[idx + 1];
+    if (!assistantMsg || assistantMsg.role !== "assistant") return;
+    const assistantId = assistantMsg.id;
+
+    // Discard any messages after the retried turn — the regenerated answer
+    // may take the conversation in a different direction.
+    if (idx + 2 < messages.length) {
+      setMessages((prev) => prev.slice(0, idx + 2));
+    }
+
+    // Reset the assistant message to a fresh running state.
+    // Update timestamp so the elapsed-time indicator restarts from zero.
+    patchMessage(assistantId, {
+      text: "",
+      trace: [],
+      analysisEvents: [],
+      artifacts: undefined,
+      artifactPreviews: undefined,
+      analysisDetails: null,
+      running: true,
+      error: undefined,
+      cancelled: undefined,
+      runId: undefined,
+      timestamp: Date.now(),
+    });
+    setBusy(true);
+
+    // Build history from only the messages before the retried user message
+    const conversationHistory = buildConversationHistory(messages.slice(0, idx));
+
+    try {
+      const runId = await api.startChat(
+        sessionId,
+        userMsg.text,
+        userMsg.filePaths ?? [],
+        conversationHistory,
+        userMsg.deepThinking ?? false
+      );
+      patchMessage(assistantId, { runId });
+      localStorage.setItem(
+        LS_ACTIVE,
+        JSON.stringify({ runId, messageId: assistantId })
+      );
+      subscribe(sessionId, runId, assistantId);
+    } catch (e) {
+      patchMessage(assistantId, {
+        running: false,
+        error: e instanceof Error ? e.message : String(e),
+      });
+      setBusy(false);
+      localStorage.removeItem(LS_ACTIVE);
+    }
+  }
+
+  function handleDeleteRound(userMessageId: string) {
+    setMessages((prev) => {
+      const idx = prev.findIndex((m) => m.id === userMessageId);
+      if (idx < 0) return prev;
+      // Remove the user message and every assistant message that belongs to this
+      // round (clarification exchanges can produce several), stopping at the next
+      // user message. Using idx+2 assumed exactly one assistant reply and would
+      // wrongly swallow a following user message when no reply existed.
+      let endIdx = idx + 1;
+      while (endIdx < prev.length && prev[endIdx].role !== "user") {
+        endIdx++;
+      }
+      return prev.slice(0, idx).concat(prev.slice(endIdx));
+    });
+  }
+
+  function handleDeleteAssistant(assistantMessageId: string) {
+    patchMessage(assistantMessageId, { deleted: true });
+  }
+
+  async function handleCopyAssistant(assistantMessageId: string) {
+    const msg = messages.find((m) => m.id === assistantMessageId);
+    if (!msg) return;
+    try {
+      await navigator.clipboard.writeText(msg.text);
+    } catch {
+      // clipboard may be unavailable
     }
   }
 
@@ -561,26 +759,101 @@ export default function App() {
   }
 
   if (!sessionId) {
-    return <div className="loading">正在初始化会话…</div>;
+    // Render the app shell immediately so cold start shows structure instead of
+    // a bare text line; session data fills in once init resolves.
+    return (
+      <div className="app">
+        <header className="header">
+          <h1><span className="logo-icon"><LogoIcon size={16} /></span> TableFlow Chat</h1>
+        </header>
+        <div className="layout">
+          <aside className="sidebar sidebar-left" />
+          <main className="main">
+            <div className="loading">正在初始化会话…</div>
+          </main>
+          <aside className="sidebar sidebar-right" />
+        </div>
+      </div>
+    );
+  }
+
+  function handleExportMarkdown() {
+    const lines: string[] = ["# TableFlow 对话记录", ""];
+    for (const m of messages.filter((x) => !x.deleted)) {
+      const ts = m.timestamp ? new Date(m.timestamp).toLocaleString("zh-CN") : "";
+      if (m.role === "user") {
+        lines.push(`## 用户${ts ? ` · ${ts}` : ""}`, "");
+        if (m.filePaths?.length) {
+          lines.push(`> 附件: ${m.filePaths.map((p) => p.split("/").pop()).join(", ")}`, "");
+        }
+        lines.push(m.text, "");
+      } else {
+        lines.push(`## 助手${ts ? ` · ${ts}` : ""}`, "");
+        if (m.error) lines.push(`> 错误: ${m.error}`, "");
+        else if (m.cancelled) lines.push("> 已取消", "");
+        lines.push(m.text || "_(无文本输出)_", "");
+        if (m.artifacts?.length) {
+          lines.push("**产物:**", "");
+          for (const a of m.artifacts) lines.push(`- ${a.rel_path} (${a.kind})`);
+          lines.push("");
+        }
+      }
+    }
+    const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `tableflow-conversation-${sessionId}.md`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   }
 
   return (
+    <ToastProvider>
     <div className="app">
       <header className="header">
-        <h1><SparklesIcon size={18} /> TableFlow Chat</h1>
+        <h1><span className="logo-icon"><LogoIcon size={16} /></span> TableFlow Chat</h1>
+        <div className="header-actions">
+          {messages.length > 0 && (
+            <button
+              type="button"
+              className="header-btn"
+              onClick={handleExportMarkdown}
+              data-tip="将当前对话导出为 Markdown 文件"
+            >
+              <FileTextIcon size={15} />
+              <span>导出对话</span>
+            </button>
+          )}
+          {results.length > 0 && (
+            <a
+              className="header-btn"
+              href={api.exportZipUrl(sessionId)}
+              download
+              data-tip="打包下载所有结果文件 (ZIP)"
+            >
+              <PackageIcon size={15} />
+              <span>导出结果</span>
+            </a>
+          )}
+        </div>
       </header>
       <div className="layout">
         <aside className={`sidebar sidebar-left ${leftCollapsed ? "collapsed" : ""}`}>
           {!leftCollapsed && (
             <>
-              <SessionPanel
-                sessions={sessions}
-                activeSessionId={sessionId}
-                busy={busy}
-                onNewSession={handleNewSession}
-                onSelectSession={handleSelectSession}
-                onDeleteSession={handleDeleteSession}
-              />
+              <div className="sidebar-scroll">
+                <SessionPanel
+                  sessions={sessions}
+                  activeSessionId={sessionId}
+                  busy={busy}
+                  onNewSession={handleNewSession}
+                  onSelectSession={handleSelectSession}
+                  onDeleteSession={handleDeleteSession}
+                />
+              </div>
               <button
                 className="sidebar-collapse-btn"
                 onClick={toggleLeftCollapsed}
@@ -626,54 +899,78 @@ export default function App() {
             sessionId={sessionId}
             messages={messages}
             busy={busy}
+            files={files}
             onSend={handleSend}
             onCancel={handleCancel}
+            onRetry={handleRetry}
+            onDeleteRound={handleDeleteRound}
+            onDeleteAssistant={handleDeleteAssistant}
+            onCopyAssistant={handleCopyAssistant}
             onAnalysisResume={handleAnalysisResume}
+            onAttachFiles={handleUploadFiles}
           />
         </main>
         <aside className={`sidebar sidebar-right ${rightCollapsed ? "collapsed" : ""}`}>
           {!rightCollapsed && (
             <>
-              <div
-                className="dropzone"
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  handleUploadFiles(e.dataTransfer.files);
-                }}
-                onClick={() => uploadInputRef?.current?.click()}
-              >
-                {uploadBusy ? "上传中…" : (<><UploadIcon size={15} /> 拖拽文件到此处，或点击选择</>)}
-                <input
-                  ref={uploadInputRef}
-                  type="file"
-                  multiple
-                  hidden
-                  onChange={(e) => handleUploadFiles(e.target.files)}
+              <div className="sidebar-scroll">
+                <div
+                  className="dropzone"
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    handleUploadFiles(e.dataTransfer.files);
+                  }}
+                  onClick={() => uploadInputRef?.current?.click()}
+                >
+                  {uploadBusy ? "上传中…" : (<><UploadIcon size={15} /> 拖拽文件到此处，或点击选择</>)}
+                  <input
+                    ref={uploadInputRef}
+                    type="file"
+                    multiple
+                    hidden
+                    onChange={(e) => handleUploadFiles(e.target.files)}
+                  />
+                </div>
+                {uploadError && <div className="error">{uploadError}</div>}
+                <FileUpload
+                  sessionId={sessionId}
+                  files={files}
+                  results={results}
+                  selected={selected}
+                  filesCollapsed={filesCollapsed}
+                  resultsCollapsed={resultsCollapsed}
+                  onToggle={toggleFile}
+                  onToggleAll={toggleAll}
+                  onToggleFilesCollapse={toggleFilesCollapsed}
+                  onToggleResultsCollapse={toggleResultsCollapsed}
+                  onPreview={loadPreview}
+                  onDeleted={(relPath) => {
+                    setFiles((prev) => prev.filter((f) => f.rel_path !== relPath));
+                    setSelected((prev) => { const n = new Set(prev); n.delete(relPath); return n; });
+                    if (previewPath === relPath) {
+                      setPreview(null);
+                      setPreviewPath(null);
+                    }
+                  }}
+                  onResultDeleted={(relPath) => {
+                    setResults((prev) => prev.filter((r) => r.rel_path !== relPath));
+                    setSelected((prev) => { const n = new Set(prev); n.delete(relPath); return n; });
+                    if (previewPath === relPath) {
+                      setPreview(null);
+                      setPreviewPath(null);
+                    }
+                  }}
+                  onRestoreFile={(file, wasSelected) => {
+                    setFiles((prev) => [...prev, file]);
+                    if (wasSelected) setSelected((prev) => new Set(prev).add(file.rel_path));
+                  }}
+                  onRestoreResult={(artifact, wasSelected) => {
+                    setResults((prev) => [...prev, artifact]);
+                    if (wasSelected) setSelected((prev) => new Set(prev).add(artifact.rel_path));
+                  }}
                 />
               </div>
-              {uploadError && <div className="error">{uploadError}</div>}
-              <FileUpload
-                sessionId={sessionId}
-                files={files}
-                results={results}
-                selected={selected}
-                filesCollapsed={filesCollapsed}
-                resultsCollapsed={resultsCollapsed}
-                onToggle={toggleFile}
-                onToggleAll={toggleAll}
-                onToggleFilesCollapse={toggleFilesCollapsed}
-                onToggleResultsCollapse={toggleResultsCollapsed}
-                onPreview={loadPreview}
-                onDeleted={(relPath) => {
-                  setFiles((prev) => prev.filter((f) => f.rel_path !== relPath));
-                  setSelected((prev) => { const n = new Set(prev); n.delete(relPath); return n; });
-                  if (previewPath === relPath) {
-                    setPreview(null);
-                    setPreviewPath(null);
-                  }
-                }}
-              />
               <button
                 className="sidebar-collapse-btn sidebar-collapse-btn-right"
                 onClick={toggleRightCollapsed}
@@ -695,5 +992,6 @@ export default function App() {
         )}
       </div>
     </div>
+    </ToastProvider>
   );
 }

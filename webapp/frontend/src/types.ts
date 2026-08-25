@@ -238,8 +238,11 @@ export interface ChatMessage {
   running?: boolean;
   cancelled?: boolean;
   error?: string;
+  deleted?: boolean;
   // For user messages: files selected when sending
   filePaths?: string[];
+  // For user messages: whether deep thinking was enabled when sending
+  deepThinking?: boolean;
   // Timestamp when the message was created (ms epoch)
   timestamp?: number;
   runId?: string;

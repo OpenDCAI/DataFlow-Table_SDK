@@ -16,16 +16,19 @@ to the public internet. CORS is restricted to localhost dev origins.
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import logging
 import re
 import shutil
+import zipfile
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from sse_starlette.sse import EventSourceResponse
 
 from tableflow.core.naming import new_artifact_name, new_run_dir_name
@@ -135,9 +138,14 @@ async def put_session_state(sid: str, req: SessionStateRequest) -> SessionStateR
     makes a past session reopenable after a backend restart.
     """
     session = _get_session(sid)
-    session.messages = req.messages
-    session.touch()
-    session.save()
+    # Skip the fsync when the transcript didn't change since the last persist.
+    # The frontend debounces saves, but a redundant PUT (e.g. a debounced write
+    # that fires with identical content) would otherwise still trigger a full
+    # json.dumps(indent=2) + temp-file replace.
+    if session.messages != req.messages:
+        session.messages = req.messages
+        session.touch()
+        session.save()
     return SessionStateResponse(
         session_id=session.session_id,
         title=session.derive_title(),
@@ -726,6 +734,8 @@ def _task_requires_tabular_input(task: str) -> bool:
             "分析数据",
             "分析趋势",
             "分析",
+            "报告",
+            "report",
             "画图",
             "图表",
             "可视化",
@@ -780,6 +790,114 @@ def _first_int(text: str, default: int) -> int:
     return max(1, int(match.group(1)))
 
 
+def _detect_chart_type(task: str) -> str | None:
+    """Detect chart type from natural language. Returns one of:
+    bar, line, pie, scatter, area, or None if not a chart request."""
+    t = (task or "").lower()
+    if not any(k in t for k in ("画", "图", "chart", "plot", "可视化", "visualize")):
+        return None
+    if any(k in t for k in ("柱状", "条形", "bar")):
+        return "bar"
+    if any(k in t for k in ("折线", "趋势", "line", "趋势线")):
+        return "line"
+    if any(k in t for k in ("饼", "占比", "比例", "pie", "donut")):
+        return "pie"
+    if any(k in t for k in ("散点", "scatter", "bubble")):
+        return "scatter"
+    if any(k in t for k in ("面积", "area")):
+        return "area"
+    # Generic "画图" → default to bar
+    if any(k in t for k in ("画", "plot", "draw")):
+        return "bar"
+    return None
+
+
+def _extract_column_hints(task: str, columns: list[str]) -> tuple[str | None, str | None]:
+    """Best-effort: extract x/y column names mentioned in the task."""
+    x_hint: str | None = None
+    y_hint: str | None = None
+    for col in columns:
+        if col in task:
+            if not x_hint:
+                x_hint = col
+            elif not y_hint:
+                y_hint = col
+    return x_hint, y_hint
+
+
+async def _visualization_fast_path(
+    session: Session, req: ChatRequest, run: RunState, source: Path, chart_type: str
+) -> dict[str, Any]:
+    """Render a chart directly via render_echarts_visualization, skipping the
+    full Claude Code router. This reduces chart generation from 2-3 minutes
+    to a few seconds."""
+    from tableflow.visualization import VisualizationError
+    from tableflow.visualization.advanced import render_echarts_visualization
+
+    work_output = session.work_dir / "visualization" / new_run_dir_name("visualization")
+    charts_dir = work_output / "charts"
+    charts_dir.mkdir(parents=True, exist_ok=True)
+
+    run.emit({"type": "progress", "logger": "tableflow.fast_path", "line": "fast_path visualization start"})
+
+    # Read columns for column-hint extraction
+    x_hint, y_hint = None, None
+    try:
+        df_tmp = _read_table(source)
+        x_hint, y_hint = _extract_column_hints(req.task or "", list(df_tmp.columns))
+    except Exception:
+        pass
+
+    try:
+        result = render_echarts_visualization(
+            path=source,
+            output_dir=str(charts_dir),
+            chart_type=chart_type,
+            x=x_hint,
+            y=y_hint,
+            task=req.task or "",
+            workspace_root=str(session.work_dir),
+        )
+    except VisualizationError as exc:
+        logger.warning("visualization fast path failed: %s", exc)
+        return None  # type: ignore[return-value]
+    except Exception as exc:
+        logger.warning("visualization fast path error: %s", exc)
+        return None  # type: ignore[return-value]
+
+    # Find the generated echarts JSON file
+    chart_files = list(charts_dir.glob("*.echarts.json"))
+    if not chart_files:
+        return None  # type: ignore[return-value]
+
+    chart_file = chart_files[0]
+    rel = chart_file.relative_to(session.work_dir).as_posix()
+
+    # Build narrative text
+    narrative = result.get("narrative", "")
+    title = result.get("title", "")
+    summary_parts = [f"已生成{chart_type}图表"]
+    if title:
+        summary_parts.append(f"**{title}**")
+    if narrative:
+        summary_parts.append(narrative)
+    summary_parts.append(f"\n\n图表文件：`{rel}`")
+    final_text = "\n\n".join(summary_parts)
+
+    run.emit({"type": "progress", "logger": "tableflow.fast_path", "line": "fast_path visualization done"})
+
+    return {
+        "final_text": final_text,
+        "tool_calls": [{"name": "fast_path_visualization", "input": {"chart_type": chart_type, "x": x_hint, "y": y_hint, "output": str(chart_file)}}],
+        "stage_results": {},
+        "products": {"chart_spec": str(chart_file)},
+        "usage": {},
+        "num_turns": 0,
+        "cost_usd": 0.0,
+        "error": "",
+    }
+
+
 async def _try_fast_chat(session: Session, req: ChatRequest, run: RunState) -> dict[str, Any] | None:
     """Handle common UI chat tasks with a lightweight model-generated code path.
 
@@ -797,8 +915,30 @@ async def _try_fast_chat(session: Session, req: ChatRequest, run: RunState) -> d
     task = (req.task or "").strip()
     lowered = task.lower()
     selected = _selected_session_files(session, req.file_paths)
+    # No explicit selection — fall back to the session's uploads so that
+    # context-dependent requests (e.g. "给我一份报告") can still access
+    # previously uploaded data. This mirrors _build_inputs' fallback and
+    # prevents the fast-path guard from falsely rejecting such requests
+    # when an upload is available.
+    if not selected and session.uploads_dir.is_dir():
+        selected = [
+            f for f in sorted(session.uploads_dir.iterdir()) if f.is_file()
+        ]
 
-    if not selected and _task_requires_tabular_input(task) and not _task_mentions_previous_result(task):
+    # Guard: only reject when there is truly no data source (no selection
+    # AND no uploads). If uploads exist, let the request proceed — either
+    # the fast-path patterns match a single file, or we return None below
+    # so the full router pipeline handles report generation.
+    _has_uploads = (
+        session.uploads_dir.is_dir()
+        and any(f.is_file() for f in session.uploads_dir.iterdir())
+    )
+    if (
+        not selected
+        and not _has_uploads
+        and _task_requires_tabular_input(task)
+        and not _task_mentions_previous_result(task)
+    ):
         return {
             "final_text": "请先在左侧勾选要处理的文件，然后再发送任务。",
             "tool_calls": [],
@@ -841,6 +981,11 @@ async def _try_fast_chat(session: Session, req: ChatRequest, run: RunState) -> d
         ("删除空行" in task or "删除缺失" in task or "drop null" in lowered or "drop missing" in lowered or "dropna" in lowered)
         and not wants_clean_invalid_score
     )
+    # --- Visualization fast path: skip Claude Code for direct chart requests ---
+    chart_type = _detect_chart_type(task)
+    if chart_type:
+        return await _visualization_fast_path(session, req, run, source, chart_type)
+
     if not (wants_head or wants_filter or wants_clean_invalid_score or wants_dedup or wants_sort or wants_count or wants_drop_null):
         return None
 
@@ -1024,8 +1169,8 @@ def _build_inputs(session: Session, req: ChatRequest) -> tuple[str, dict[str, An
     a missing file.
 
     File selection: only the explicitly selected files are passed to the
-    router. If nothing is selected, no files are passed — the user must
-    explicitly choose files to process.
+    router. If nothing is selected, fall back to the session's uploaded
+    files so context-dependent requests (e.g. "生成报告") can still work.
     """
     if req.file_paths:
         selected = [session.work_dir / p for p in req.file_paths]
@@ -1041,8 +1186,27 @@ def _build_inputs(session: Session, req: ChatRequest) -> tuple[str, dict[str, An
         paths = [str(sel_dir / src.name) for src in selected]
         data_folder = str(sel_dir)
     else:
-        paths = []
-        data_folder = ""
+        # No files explicitly selected — fall back to the session's uploads
+        # so requests like "给我一份报告" can still access previously
+        # uploaded data without requiring the user to re-select files.
+        uploaded = (
+            sorted(f for f in session.uploads_dir.iterdir() if f.is_file())
+            if session.uploads_dir.is_dir()
+            else []
+        )
+        if uploaded:
+            sel_dir = session.work_dir / "selections" / new_run_dir_name("selection")
+            sel_dir.mkdir(parents=True, exist_ok=True)
+            for src in uploaded:
+                try:
+                    shutil.copy2(src, sel_dir / src.name)
+                except Exception as exc:  # pragma: no cover - defensive
+                    logger.warning("failed to stage uploaded file %s: %s", src, exc)
+            paths = [str(sel_dir / src.name) for src in uploaded]
+            data_folder = str(sel_dir)
+        else:
+            paths = []
+            data_folder = ""
 
     # Create a dedicated output directory for this run so the router can write
     # result files there when handling simple tasks directly via Bash.
@@ -1247,8 +1411,6 @@ async def chat(sid: str, req: ChatRequest) -> ChatResponse:
     fast_result = await _try_fast_chat(session, req, run)
     if fast_result is not None:
         run.emit({"type": "progress", "logger": "tableflow.fast_path", "line": "fast_path done"})
-    else:
-        run.emit({"type": "progress", "logger": "tableflow.fast_path", "line": "fast_path fell back to router"})
         run.result = fast_result
         new_artifacts = [
             a.rel_path for a in _artifacts(session) if a.rel_path not in run.artifacts_baseline
@@ -1265,10 +1427,22 @@ async def chat(sid: str, req: ChatRequest) -> ChatResponse:
         if run.updated is not None:
             run.updated.set()
         return ChatResponse(run_id=run.run_id)
+    else:
+        run.emit({"type": "progress", "logger": "tableflow.fast_path", "line": "fast_path fell back to router"})
 
-    # Guard: if the task requires tabular input but no files are selected,
-    # return a friendly reminder instead of invoking the router with empty inputs.
-    if not req.file_paths and _task_requires_tabular_input(req.task) and not _task_mentions_previous_result(req.task):
+    # Guard: if the task requires tabular input but no files are selected AND
+    # there are no uploaded files to fall back to, return a friendly reminder
+    # instead of invoking the router with empty inputs.
+    _has_uploads = (
+        session.uploads_dir.is_dir()
+        and any(f.is_file() for f in session.uploads_dir.iterdir())
+    )
+    if (
+        not req.file_paths
+        and not _has_uploads
+        and _task_requires_tabular_input(req.task)
+        and not _task_mentions_previous_result(req.task)
+    ):
         reminder = {
             "final_text": "请先在左侧勾选需要处理的文件，然后再发送任务。",
             "tool_calls": [],
@@ -1527,6 +1701,52 @@ async def list_artifacts(sid: str) -> ArtifactListResponse:
     )
 
 
+def _is_artifact_rel_path(rel_path: str) -> bool:
+    """Whether a relative path points at a deletable result artifact."""
+    parts = rel_path.split("/")
+    is_processing_output = "output" in parts
+    is_extracted = parts[0] == "adapters"
+    is_report = "analysis" in parts and parts[-1] == "report.md"
+    is_visualization = parts[0] == "visualization"
+    is_direct_output = parts[0] == "output" and len(parts) > 1
+    return (
+        is_processing_output
+        or is_extracted
+        or is_report
+        or is_visualization
+        or is_direct_output
+    )
+
+
+@app.delete("/api/sessions/{sid}/artifacts")
+async def delete_artifact(sid: str, path: str = Query(...)) -> dict:
+    session = _get_session(sid)
+    if not _is_artifact_rel_path(path):
+        raise HTTPException(status_code=403, detail="only result artifacts can be deleted")
+    try:
+        target = file_utils.safe_resolve(session.work_dir, path)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="invalid path")
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="artifact not found")
+    if target.is_file():
+        target.unlink()
+    else:
+        shutil.rmtree(target, ignore_errors=True)
+    # Clean up any now-empty parent output directories
+    parent = target.parent
+    while parent != session.work_dir and parent.exists():
+        try:
+            if not any(parent.iterdir()):
+                parent.rmdir()
+                parent = parent.parent
+            else:
+                break
+        except OSError:
+            break
+    return {"deleted": path}
+
+
 @app.get("/api/sessions/{sid}/download")
 async def download(sid: str, path: str = Query(...)) -> FileResponse:
     session = _get_session(sid)
@@ -1537,3 +1757,66 @@ async def download(sid: str, path: str = Query(...)) -> FileResponse:
     if not target.is_file():
         raise HTTPException(status_code=404, detail="file not found")
     return FileResponse(target, filename=target.name)
+
+
+@app.get("/api/sessions/{sid}/export")
+async def export_session(sid: str) -> StreamingResponse:
+    """Bundle every result artifact into a single downloadable .zip."""
+    session = _get_session(sid)
+    artifacts = _artifacts(session, include_visualization=True)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for art in artifacts:
+            try:
+                target = file_utils.safe_resolve(session.work_dir, art.rel_path)
+            except ValueError:
+                continue
+            if target.is_file():
+                zf.write(target, art.rel_path)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="tableflow-{sid}.zip"'},
+    )
+
+
+# ----------------------------------------------------------------------
+# Static SPA serving (production)
+# ----------------------------------------------------------------------
+# When the frontend has been built (webapp/frontend/dist exists), serve it
+# from the same origin as the API so a single port handles everything. In
+# development the Vite dev server (separate port) is used instead, and this
+# block is skipped because dist/ does not exist.
+
+_FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+
+
+@app.get("/")
+async def spa_root():
+    """Serve index.html at the root when the frontend build is present."""
+    index = _FRONTEND_DIST / "index.html"
+    if index.is_file():
+        return FileResponse(index)
+    raise HTTPException(status_code=404, detail="frontend not built")
+
+
+if _FRONTEND_DIST.is_dir():
+    # Serve hashed assets (js/css/images) with proper caching.
+    _ASSETS_DIR = _FRONTEND_DIST / "assets"
+    if _ASSETS_DIR.is_dir():
+        app.mount("/assets", StaticFiles(directory=_ASSETS_DIR), name="frontend-assets")
+
+    @app.get("/{full_path:path}")
+    async def spa_fallback(full_path: str, request: Request):
+        # API routes are matched earlier (defined above), so this only runs
+        # for non-api paths. Be defensive anyway.
+        if full_path.startswith("api"):
+            raise HTTPException(status_code=404, detail="not found")
+        candidate = _FRONTEND_DIST / full_path
+        if full_path and candidate.is_file():
+            return FileResponse(candidate)
+        index = _FRONTEND_DIST / "index.html"
+        if index.is_file():
+            return FileResponse(index)
+        raise HTTPException(status_code=404, detail="frontend not built")

@@ -1,12 +1,12 @@
-import { useState } from "react";
 import type { ArtifactInfo, FileInfo } from "../types";
-import { deleteFile } from "../api";
+import { deleteArtifact, deleteFile } from "../api";
 import {
   ChevronDownIcon,
   ChevronRightIcon,
   EyeIcon,
   TrashIcon,
 } from "./Icons";
+import { useToast } from "./Toast";
 
 interface Props {
   sessionId: string;
@@ -16,6 +16,9 @@ interface Props {
   filesCollapsed: boolean;
   resultsCollapsed: boolean;
   onDeleted: (relPath: string) => void;
+  onResultDeleted: (relPath: string) => void;
+  onRestoreFile: (file: FileInfo, wasSelected: boolean) => void;
+  onRestoreResult: (artifact: ArtifactInfo, wasSelected: boolean) => void;
   onToggle: (relPath: string) => void;
   onToggleAll: (checked: boolean) => void;
   onToggleFilesCollapse: () => void;
@@ -42,21 +45,74 @@ export function FileUpload({
   filesCollapsed,
   resultsCollapsed,
   onDeleted,
+  onResultDeleted,
+  onRestoreFile,
+  onRestoreResult,
   onToggle,
   onToggleAll,
   onToggleFilesCollapse,
   onToggleResultsCollapse,
   onPreview,
 }: Props) {
-  const [error, setError] = useState<string | null>(null);
+  const { showToast } = useToast();
 
-  async function handleDelete(relPath: string) {
-    try {
-      await deleteFile(sessionId, relPath);
-      onDeleted(relPath);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
+  // Optimistic removal with a 5s undo window: the item disappears from the UI
+  // immediately, the backend delete is deferred, and "撤销" restores it.
+  function handleDelete(relPath: string) {
+    const file = files.find((f) => f.rel_path === relPath);
+    if (!file) return;
+    const wasSelected = selected.has(relPath);
+    onDeleted(relPath);
+    let undone = false;
+    const timer = window.setTimeout(() => {
+      if (!undone) {
+        deleteFile(sessionId, relPath).catch(() =>
+          showToast({ message: "删除失败，请重试", kind: "error" })
+        );
+      }
+    }, 5000);
+    showToast({
+      message: `已删除 ${file.name}`,
+      kind: "info",
+      duration: 5500,
+      action: {
+        label: "撤销",
+        onClick: () => {
+          undone = true;
+          window.clearTimeout(timer);
+          onRestoreFile(file, wasSelected);
+        },
+      },
+    });
+  }
+
+  function handleDeleteResult(relPath: string) {
+    const artifact = results.find((r) => r.rel_path === relPath);
+    if (!artifact) return;
+    const wasSelected = selected.has(relPath);
+    onResultDeleted(relPath);
+    let undone = false;
+    const timer = window.setTimeout(() => {
+      if (!undone) {
+        deleteArtifact(sessionId, relPath).catch(() =>
+          showToast({ message: "删除失败，请重试", kind: "error" })
+        );
+      }
+    }, 5000);
+    const baseName = relPath.split("/").pop() || relPath;
+    showToast({
+      message: `已删除 ${baseName}`,
+      kind: "info",
+      duration: 5500,
+      action: {
+        label: "撤销",
+        onClick: () => {
+          undone = true;
+          window.clearTimeout(timer);
+          onRestoreResult(artifact, wasSelected);
+        },
+      },
+    });
   }
 
   const allChecked = files.length > 0 && files.every((f) => selected.has(f.rel_path));
@@ -69,8 +125,6 @@ export function FileUpload({
 
   return (
     <div className="panel">
-      {error && <div className="error">{error}</div>}
-
       <div className="section-header">
         <h3>上传文件</h3>
         <button
@@ -81,6 +135,12 @@ export function FileUpload({
           {filesCollapsed ? <ChevronRightIcon size={14} /> : <ChevronDownIcon size={14} />}
         </button>
       </div>
+
+      {files.length > 0 && selected.size > 0 && (
+        <div className="muted hint-small">
+          已选 {selected.size} 个文件参与处理
+        </div>
+      )}
 
       {!filesCollapsed && (
         <>
@@ -166,19 +226,19 @@ export function FileUpload({
                     >
                       <EyeIcon size={13} />
                     </button>
-                    <span className="delete-btn-placeholder" />
+                    <button
+                      className="delete-btn"
+                      title="删除"
+                      onClick={() => handleDeleteResult(r.rel_path)}
+                    >
+                      <TrashIcon size={13} />
+                    </button>
                   </div>
                 </li>
               ))}
             </ul>
           )}
         </>
-      )}
-
-      {files.length > 0 && !filesCollapsed && selected.size > 0 && (
-        <div className="muted hint-small">
-          已选 {selected.size} 个文件参与处理
-        </div>
       )}
     </div>
   );

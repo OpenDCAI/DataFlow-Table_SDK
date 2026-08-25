@@ -4,6 +4,7 @@ import type {
   EvidenceTrace,
   FollowUpSuggestion,
 } from "../types";
+import { ArrowRightIcon, CompassIcon } from "./Icons";
 
 interface EvidenceProps {
   details: AnalysisDetails;
@@ -226,8 +227,8 @@ export function FollowUpSuggestions({
   return (
     <section className="follow-up-suggestions">
       <div className="follow-up-heading">
-        <strong>接下来可以继续探索</strong>
-        <span>点击后直接发起下一轮分析</span>
+        <CompassIcon size={15} />
+        <strong>继续探索</strong>
       </div>
       <div className="follow-up-chips">
         {suggestions.map((suggestion) => (
@@ -238,8 +239,13 @@ export function FollowUpSuggestions({
             title={suggestion.rationale || suggestion.question}
             onClick={() => onSelect?.(suggestion.question)}
           >
-            <span>{suggestion.label}</span>
-            {suggestion.rationale && <small>{suggestion.rationale}</small>}
+            <ArrowRightIcon size={14} />
+            <span className="follow-up-chip-text">
+              <span className="follow-up-chip-label">{suggestion.label}</span>
+              {suggestion.rationale && (
+                <span className="follow-up-chip-desc">{suggestion.rationale}</span>
+              )}
+            </span>
           </button>
         ))}
       </div>

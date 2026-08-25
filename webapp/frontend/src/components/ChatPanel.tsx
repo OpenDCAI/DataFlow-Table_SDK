@@ -1,24 +1,62 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import type { ChatMessage, ClarificationOption } from "../types";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import type { ChatMessage, ClarificationOption, FileInfo } from "../types";
 import { MessageItem } from "./MessageItem";
-import { SendIcon, SquareIcon, BrainIcon } from "./Icons";
+import {
+  BrainIcon,
+  ChevronDownIcon,
+  CornerDownLeftIcon,
+  FileIcon,
+  LogoIcon,
+  SendIcon,
+  SquareIcon,
+} from "./Icons";
 
 interface Props {
   sessionId: string;
   messages: ChatMessage[];
   busy: boolean;
+  files: FileInfo[];
   onSend: (task: string, deepThinking: boolean) => void;
   onCancel: () => void;
+  onRetry: (messageId: string) => void;
+  onDeleteRound: (messageId: string) => void;
+  onDeleteAssistant: (messageId: string) => void;
+  onCopyAssistant: (messageId: string) => void;
   onAnalysisResume: (runId: string, resumeToken: string, option: ClarificationOption) => void;
+  onAttachFiles: (files: FileList | null) => void;
 }
 
-export function ChatPanel({ sessionId, messages, busy, onSend, onCancel, onAnalysisResume }: Props) {
+const LS_ENTER_MODE = "tf-enter-mode";
+type EnterMode = "enter-send" | "cmd-enter";
+
+export function ChatPanel({
+  sessionId,
+  messages,
+  busy,
+  files,
+  onSend,
+  onCancel,
+  onRetry,
+  onDeleteRound,
+  onDeleteAssistant,
+  onCopyAssistant,
+  onAnalysisResume,
+  onAttachFiles,
+}: Props) {
   const [draft, setDraft] = useState("");
   const [cancelling, setCancelling] = useState(false);
   const [deepThinking, setDeepThinking] = useState(false);
   const [fileWarning, setFileWarning] = useState<string | null>(null);
+  const [enterMode, setEnterMode] = useState<EnterMode>(
+    () => (localStorage.getItem(LS_ENTER_MODE) as EnterMode) || "enter-send"
+  );
+  const [showJump, setShowJump] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [mentionIndex, setMentionIndex] = useState(0);
+
   const messagesRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const animationRef = useRef<number | null>(null);
   const stickToBottomRef = useRef(true);
   const previousMessageCountRef = useRef(0);
@@ -80,14 +118,71 @@ export function ChatPanel({ sessionId, messages, busy, onSend, onCancel, onAnaly
   useEffect(() => {
     const content = contentRef.current;
     if (!content || typeof ResizeObserver === "undefined") return;
+    let lastScroll = 0;
     const observer = new ResizeObserver(() => {
-      if (busy && stickToBottomRef.current) scrollToLatest(true, 220);
+      if (!busy || !stickToBottomRef.current) return;
+      const now = performance.now();
+      if (now - lastScroll < 100) return;
+      lastScroll = now;
+      const container = messagesRef.current;
+      if (container)
+        container.scrollTop = container.scrollHeight - container.clientHeight;
     });
     observer.observe(content);
     return () => observer.disconnect();
-  }, [busy, scrollToLatest]);
+  }, [busy]);
 
   useEffect(() => cancelScrollAnimation, [cancelScrollAnimation]);
+
+  // Auto-resize the textarea to fit content, clamped to a max height.
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const next = Math.min(el.scrollHeight, 220);
+    el.style.height = `${next}px`;
+  }, [draft]);
+
+  // ----- @mention detection -----
+  const mentionMatches = useMemo(() => {
+    const el = textareaRef.current;
+    if (!el) return null;
+    const pos = el.selectionStart;
+    const before = draft.slice(0, pos);
+    const at = before.lastIndexOf("@");
+    if (at < 0) return null;
+    const fragment = before.slice(at + 1);
+    // Only treat as a mention trigger if @ starts a token (preceded by space or start)
+    if (at > 0 && !/\s/.test(before[at - 1])) return null;
+    if (fragment.length > 40 || /[\s\n]/.test(fragment)) return null;
+    return { at, fragment };
+  }, [draft]);
+
+  const mentionItems = useMemo(() => {
+    if (!mentionMatches) return [];
+    const q = mentionMatches.fragment.toLowerCase();
+    return files
+      .filter((f) => f.name.toLowerCase().includes(q))
+      .slice(0, 6);
+  }, [mentionMatches, files]);
+
+  useEffect(() => {
+    setMentionIndex(0);
+  }, [mentionItems]);
+
+  function insertMention(file: FileInfo) {
+    const el = textareaRef.current;
+    if (!el || !mentionMatches) return;
+    const at = mentionMatches.at;
+    const after = draft.slice(el.selectionStart);
+    const next = `${draft.slice(0, at)}@${file.name} ${after}`;
+    setDraft(next);
+    requestAnimationFrame(() => {
+      const caret = at + file.name.length + 2;
+      el.focus();
+      el.setSelectionRange(caret, caret);
+    });
+  }
 
   function submit() {
     const text = draft.trim();
@@ -99,15 +194,67 @@ export function ChatPanel({ sessionId, messages, busy, onSend, onCancel, onAnaly
 
   function handleStop() {
     if (cancelling) return;
-    setCancelling(true); // immediate feedback; backend cancel may take a few seconds
+    setCancelling(true);
     onCancel();
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    // @mention navigation
+    if (mentionItems.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setMentionIndex((i) => (i + 1) % mentionItems.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setMentionIndex((i) => (i - 1 + mentionItems.length) % mentionItems.length);
+        return;
+      }
+      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+        if (mentionIndex >= 0 && mentionItems[mentionIndex]) {
+          e.preventDefault();
+          insertMention(mentionItems[mentionIndex]);
+          return;
+        }
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setMentionIndex(-1);
+        return;
+      }
+    }
+
+    const cmdEnter = (e.metaKey || e.ctrlKey) && e.key === "Enter";
+    if (cmdEnter) {
+      e.preventDefault();
+      submit();
+      return;
+    }
+    if (enterMode === "cmd-enter") {
+      // Enter = newline (default textarea behavior); only Cmd/Ctrl+Enter sends
+      return;
+    }
+    // enter-send mode
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       submit();
     }
+  }
+
+  function toggleEnterMode() {
+    setEnterMode((prev) => {
+      const next = prev === "enter-send" ? "cmd-enter" : "enter-send";
+      localStorage.setItem(LS_ENTER_MODE, next);
+      return next;
+    });
+  }
+
+  function onScrollMessages(e: React.UIEvent<HTMLDivElement>) {
+    const el = e.currentTarget;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    stickToBottomRef.current = distance < 140;
+    setShowJump(distance > 240);
   }
 
   return (
@@ -115,44 +262,122 @@ export function ChatPanel({ sessionId, messages, busy, onSend, onCancel, onAnaly
       <div
         className="messages"
         ref={messagesRef}
-        onScroll={(event) => {
-          const element = event.currentTarget;
-          const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
-          stickToBottomRef.current = distance < 140;
-        }}
+        onScroll={onScrollMessages}
         onWheel={cancelScrollAnimation}
         onTouchStart={cancelScrollAnimation}
       >
         <div className="messages-content" ref={contentRef}>
           {messages.length === 0 && (
-            <div className="muted empty-hint">
-              上传文件后，用自然语言描述你想做的事，例如：<br />
-              "清洗这个 CSV，保留 score ≥ 5 的行并按分数降序，然后分析趋势。"
+            <div className="empty-hero">
+              <div className="empty-hero-icon">
+                <LogoIcon size={32} />
+              </div>
+              <h2 className="empty-hero-title">用自然语言处理你的数据</h2>
+              <p className="empty-hero-sub">
+                上传文件后，描述你想做的事。TableFlow 会自动清洗、分析、可视化并生成报告。
+              </p>
             </div>
           )}
-          {messages.map((m) => (
+          {messages.filter((m) => !m.deleted).map((m, _idx, visible) => {
+            const mIdx = visible.indexOf(m);
+            const isLastUser =
+              m.role === "user" &&
+              !visible.slice(mIdx + 1).some((x) => x.role === "user");
+            return (
             <MessageItem
               key={m.id}
               message={m}
               sessionId={sessionId}
               resumeDisabled={busy}
               onAnalysisResume={onAnalysisResume}
+              onRetry={isLastUser ? () => onRetry(m.id) : undefined}
+              onDeleteRound={m.role === "user" && !(isLastUser && busy) ? () => onDeleteRound(m.id) : undefined}
+              onDeleteAssistant={m.role === "assistant" ? () => onDeleteAssistant(m.id) : undefined}
+              onCopyAssistant={m.role === "assistant" ? () => onCopyAssistant(m.id) : undefined}
               onSuggestedQuestion={(question) => onSend(question, deepThinking)}
             />
-          ))}
+            );
+          })}
           <div className="messages-scroll-anchor" aria-hidden="true" />
         </div>
+
+        {showJump && (
+          <button
+            type="button"
+            className="jump-to-bottom"
+            onClick={() => {
+              setShowJump(false);
+              scrollToLatest(true, 360);
+            }}
+            title="回到底部"
+            aria-label="回到底部"
+          >
+            <ChevronDownIcon size={18} />
+          </button>
+        )}
       </div>
       <div className="composer">
         {fileWarning && <div className="error composer-warning">{fileWarning}</div>}
-        <div className="composer-field">
+        <div
+          className={`composer-field${dragging ? " dragging" : ""}`}
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes("Files")) {
+              e.preventDefault();
+              setDragging(true);
+            }
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            if (!e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
+            e.preventDefault();
+            setDragging(false);
+            onAttachFiles(e.dataTransfer.files);
+          }}
+        >
+          {dragging && <div className="composer-drop-hint">松开以附加文件</div>}
           <textarea
+            ref={textareaRef}
             value={draft}
             placeholder="描述你的数据处理任务…（Enter 发送，Shift+Enter 换行）"
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={onKeyDown}
-            rows={3}
+            rows={1}
           />
+          {mentionItems.length > 0 && mentionIndex >= 0 && (
+            <div className="mention-popover">
+              {mentionItems.map((f, i) => (
+                <button
+                  key={f.rel_path}
+                  type="button"
+                  className={`mention-item${i === mentionIndex ? " active" : ""}`}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    insertMention(f);
+                  }}
+                  onMouseEnter={() => setMentionIndex(i)}
+                >
+                  <FileIcon size={13} />
+                  <span className="mention-name">{f.name}</span>
+                  <span className="mention-kind">{f.kind}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="composer-hint">
+            <button
+              type="button"
+              className="enter-mode-btn"
+              onClick={toggleEnterMode}
+              title={
+                enterMode === "enter-send"
+                  ? "当前：Enter 发送。点击切换为 Cmd+Enter 发送"
+                  : "当前：Cmd+Enter 发送。点击切换为 Enter 发送"
+              }
+            >
+              <CornerDownLeftIcon size={12} />
+              {enterMode === "enter-send" ? "Enter 发送" : "⌘↵ 发送"}
+            </button>
+          </div>
           <button
             className={`composer-deep-btn${deepThinking ? " active" : ""}`}
             onClick={() => setDeepThinking(!deepThinking)}
@@ -176,7 +401,7 @@ export function ChatPanel({ sessionId, messages, busy, onSend, onCancel, onAnaly
               className="icon-btn send-btn composer-btn"
               onClick={submit}
               disabled={!draft.trim()}
-              title="发送（Enter）"
+              title={enterMode === "enter-send" ? "发送（Enter）" : "发送（⌘Enter）"}
               aria-label="发送"
             >
               <SendIcon size={15} />

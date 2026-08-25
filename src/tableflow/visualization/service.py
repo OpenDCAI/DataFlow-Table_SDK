@@ -175,7 +175,7 @@ def render_chart(
         payload = _draw_histogram(ax, df, column=y or x, limit=limit)
 
     final_title = title.strip() if title and title.strip() else payload["title"]
-    ax.set_title(final_title, pad=14, fontsize=14, weight="semibold")
+    ax.set_title(final_title, pad=16, fontsize=14, weight="semibold", color="#0f172a", loc="left")
     fig.tight_layout()
 
     chart_id = new_artifact_name(chart_type)
@@ -338,10 +338,23 @@ def _draw_bar(
         title = f"{x_col} 的记录数分布"
     cats = [str(v) for v in grouped.index.tolist()]
     vals = [float(v) for v in grouped.tolist()]
-    ax.bar(cats, vals, color="#2563eb")
+    ax.bar(cats, vals, color="#475569", edgecolor="white", linewidth=0.6, zorder=3)
     ax.set_xlabel(x_col)
     ax.set_ylabel(ylabel)
     ax.tick_params(axis="x", rotation=25)
+    if len(cats) <= 15:
+        ymax = max(vals) if vals else 0
+        for i, v in enumerate(vals):
+            ax.text(
+                i,
+                v + ymax * 0.015,
+                _fmt_value(v),
+                ha="center",
+                va="bottom",
+                fontsize=9,
+                color="#64748b",
+                zorder=4,
+            )
     return {
         "title": title,
         "x": x_col,
@@ -371,7 +384,18 @@ def _draw_line(
     if parsed.notna().mean() >= 0.75:
         data[x_col] = parsed
     data = data.sort_values(x_col).head(limit)
-    ax.plot(data[x_col].astype(str), pd.to_numeric(data[y_col], errors="coerce"), marker="o", color="#2563eb")
+    ax.plot(
+        data[x_col].astype(str),
+        pd.to_numeric(data[y_col], errors="coerce"),
+        marker="o",
+        markersize=5,
+        markerfacecolor="#475569",
+        markeredgecolor="white",
+        markeredgewidth=1,
+        linewidth=2.2,
+        color="#475569",
+        zorder=3,
+    )
     ax.set_xlabel(x_col)
     ax.set_ylabel(y_col)
     ax.tick_params(axis="x", rotation=25)
@@ -406,10 +430,12 @@ def _draw_scatter(
     ax.scatter(
         pd.to_numeric(data[x_col], errors="coerce"),
         pd.to_numeric(data[y_col], errors="coerce"),
-        color="#2563eb",
-        alpha=0.72,
+        s=42,
+        color="#475569",
+        alpha=0.68,
         edgecolors="white",
-        linewidths=0.5,
+        linewidths=0.6,
+        zorder=3,
     )
     ax.set_xlabel(x_col)
     ax.set_ylabel(y_col)
@@ -432,7 +458,7 @@ def _draw_histogram(
     if values.empty:
         raise VisualizationError("所选列没有可绘制的数值")
     bins = min(30, max(8, int(math.sqrt(min(len(values), max(limit, 100))))))
-    ax.hist(values, bins=bins, color="#2563eb", edgecolor="white", alpha=0.88)
+    ax.hist(values, bins=bins, color="#475569", edgecolor="white", linewidth=0.6, alpha=0.92, zorder=3)
     ax.set_xlabel(col)
     ax.set_ylabel("频数")
     return {
@@ -444,15 +470,23 @@ def _draw_histogram(
 
 
 def _style_axes(ax: Any) -> None:
-    ax.grid(True, axis="y", color="#e5e7eb", linewidth=0.7)
+    ax.grid(True, axis="y", color="#eef2f6", linewidth=0.8, zorder=0)
     ax.grid(False, axis="x")
+    ax.set_axisbelow(True)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
-    ax.spines["left"].set_color("#e5e7eb")
-    ax.spines["bottom"].set_color("#e5e7eb")
+    ax.spines["left"].set_color("#e2e8f0")
+    ax.spines["bottom"].set_color("#e2e8f0")
+    ax.spines["left"].set_linewidth(0.8)
+    ax.spines["bottom"].set_linewidth(0.8)
 
 
 def _setup_matplotlib() -> None:
+    # NOTE: matplotlib does NOT do per-character font fallback like browsers.
+    # Chart text is mostly Chinese (column names, titles), so a CJK-capable
+    # font MUST come first — otherwise Latin-only fonts (Arial) get picked and
+    # Chinese glyphs render as tofu boxes. PingFang SC / Microsoft YaHei also
+    # cover Latin acceptably.
     candidates = [
         "PingFang SC",
         "Hiragino Sans GB",
@@ -462,22 +496,48 @@ def _setup_matplotlib() -> None:
         "SimHei",
         "Noto Sans CJK SC",
         "Arial Unicode MS",
+        "Inter",
+        "Helvetica Neue",
+        "Arial",
     ]
     plt.rcParams.update(
         {
+            "font.family": "sans-serif",
             "font.sans-serif": candidates + plt.rcParams.get("font.sans-serif", []),
             "axes.unicode_minus": False,
-            "axes.edgecolor": "#e5e7eb",
-            "axes.labelcolor": "#374151",
-            "xtick.color": "#4b5563",
-            "ytick.color": "#4b5563",
             "figure.facecolor": "white",
+            "axes.facecolor": "white",
+            "axes.edgecolor": "#e2e8f0",
+            "axes.labelcolor": "#475569",
+            "axes.labelsize": 11,
+            "axes.titlesize": 14,
+            "axes.titleweight": "semibold",
+            "axes.titlecolor": "#0f172a",
+            "xtick.color": "#64748b",
+            "ytick.color": "#64748b",
+            "xtick.labelsize": 10,
+            "ytick.labelsize": 10,
+            "grid.color": "#eef2f6",
+            "grid.linewidth": 0.8,
+            "axes.linewidth": 0.8,
         }
     )
 
 
 def _records(df: pd.DataFrame) -> list[dict[str, Any]]:
     return [_jsonable(row) for row in df.to_dict(orient="records")]
+
+
+def _fmt_value(value: float) -> str:
+    """Compact label for bar value annotations (e.g. 1.2k, 3.4M)."""
+    av = abs(value)
+    if av >= 1_000_000:
+        return f"{value / 1_000_000:.1f}M"
+    if av >= 1_000:
+        return f"{value / 1_000:.1f}k"
+    if av > 0 and av < 1:
+        return f"{value:.2f}"
+    return f"{value:g}"
 
 
 def _jsonable(value: Any) -> Any:

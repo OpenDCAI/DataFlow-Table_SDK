@@ -14,4 +14,17 @@ export default defineConfig({
       },
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        // Split the heavy vendors into their own chunks so the main bundle
+        // stays small and each can be cached independently.
+        manualChunks: {
+          react: ["react", "react-dom"],
+          echarts: ["echarts", "echarts-for-react"],
+          markdown: ["react-markdown", "remark-gfm"],
+        },
+      },
+    },
+  },
 });

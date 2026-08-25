@@ -18,9 +18,33 @@ export function ArtifactDataPreview({ sessionId, previews }: Props) {
   return (
     <div className="message-data-previews">
       {previews.map(({ artifact, preview }) => {
+        if (preview.preview_type === "text") {
+          return (
+            <div className="message-data-preview" key={artifact.rel_path}>
+              <div className="message-data-preview-header">
+                <div className="message-data-preview-title">
+                  <strong>{preview.name}</strong>
+                  <span>
+                    {preview.rows} 行
+                    {preview.truncated ? " · 内容已截断" : ""}
+                  </span>
+                </div>
+                <a href={downloadUrl(sessionId, artifact.rel_path)} download>
+                  下载完整文件
+                </a>
+              </div>
+              <pre className="message-text-preview">{preview.text_sample || ""}</pre>
+            </div>
+          );
+        }
         const columns = preview.head[0]
           ? Object.keys(preview.head[0])
           : preview.columns.map((col) => col.name);
+        const numericCols = new Set(
+          preview.columns
+            .filter((c) => /int|float|double|number|decimal/i.test(c.dtype))
+            .map((c) => c.name)
+        );
         return (
           <div className="message-data-preview" key={artifact.rel_path}>
             <div className="message-data-preview-header">
@@ -40,7 +64,9 @@ export function ArtifactDataPreview({ sessionId, previews }: Props) {
                 <thead>
                   <tr>
                     {columns.map((col) => (
-                      <th key={col}>{col}</th>
+                      <th key={col} className={numericCols.has(col) ? "num" : undefined}>
+                        {col}
+                      </th>
                     ))}
                   </tr>
                 </thead>
@@ -49,7 +75,9 @@ export function ArtifactDataPreview({ sessionId, previews }: Props) {
                     preview.head.map((row, idx) => (
                       <tr key={idx}>
                         {columns.map((col) => (
-                          <td key={col}>{valueText(row[col])}</td>
+                          <td key={col} className={numericCols.has(col) ? "num" : undefined}>
+                            {valueText(row[col])}
+                          </td>
                         ))}
                       </tr>
                     ))
