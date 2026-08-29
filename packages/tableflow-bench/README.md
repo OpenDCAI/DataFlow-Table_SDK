@@ -38,6 +38,10 @@ model, prompt hash, latency, token usage, cost, and failure type. Use
 with `TABLE_PRICE_JSON`; credentials are read from `TABLE_API_URL` /
 `TABLE_API_KEY` and are never written to disk.
 
+To retry only failed or missing tasks in an existing run, add `--resume` to the
+corresponding module runner. Successful rows are retained and the summary is
+recomputed after the retry.
+
 ## Design Rationale
 
 The product SDK (`tableflow`) and this package share the same core logic —

@@ -14,7 +14,19 @@ def load_viseval(root: str | Path, split: str = "all") -> list[dict[str, Any]]:
     if filename is None:
         raise ValueError("split must be all, single, or multiple")
     payload = json.loads((root / filename).read_text(encoding="utf-8"))
-    return [{"task_id": str(task_id), **task} for task_id, task in sorted(payload.items(), key=lambda item: str(item[0]))]
+    split_by_id: dict[str, str] = {}
+    if split == "all":
+        # The release stores the single/multiple partition in separate JSON
+        # files; the merged file does not carry that metadata per task.
+        for partition in ("single", "multiple"):
+            partition_payload = json.loads((root / f"visEval_{partition}.json").read_text(encoding="utf-8"))
+            split_by_id.update({str(task_id): partition for task_id in partition_payload})
+    else:
+        split_by_id = {str(task_id): split for task_id in payload}
+    return [
+        {"task_id": str(task_id), "_viseval_split": split_by_id.get(str(task_id), split), **task}
+        for task_id, task in sorted(payload.items(), key=lambda item: str(item[0]))
+    ]
 
 
 def stable_key(row: dict[str, Any], seed: int) -> str:
@@ -43,6 +55,9 @@ def stratified_sample(rows: Iterable[dict[str, Any]], size: int = 300, seed: int
 
 
 def _is_multi(row: dict[str, Any]) -> bool:
+    partition = row.get("_viseval_split")
+    if partition in {"single", "multiple"}:
+        return partition == "multiple"
     value = row.get("multi_table", row.get("multiple", row.get("is_multi_table")))
     if isinstance(value, bool):
         return value

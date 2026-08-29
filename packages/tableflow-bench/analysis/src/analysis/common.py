@@ -105,6 +105,9 @@ def run_headless_cli(
 ) -> dict[str, Any]:
     started = time.perf_counter()
     argv = list(command)
+    # Some released benchmark tables contain embedded NULs.  They are valid
+    # file bytes, but POSIX subprocess arguments cannot contain NUL characters.
+    prompt = prompt.replace("\x00", "")
     # Claude Code treats the argument immediately following ``-p`` as the
     # prompt; putting it after other flags silently starts a generic session.
     if "-p" in argv and argv.index("-p") == len(argv) - 1:

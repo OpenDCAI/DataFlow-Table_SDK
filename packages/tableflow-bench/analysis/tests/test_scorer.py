@@ -1,4 +1,5 @@
 from tableflow_bench.analysis.preflight import stratified_t2r
+from tableflow_bench.analysis import common
 from tableflow_bench.analysis.runner import _task_folder
 from tableflow_bench.analysis.scorer import exact_match, score_dabench, score_t2rbench
 
@@ -37,3 +38,20 @@ def test_t2r_directory_input_is_expanded(tmp_path):
     task = {"index": 3, "file_path": "./domain/table"}
     output = _task_folder(tmp_path, task, tmp_path / "work")
     assert (output / "part.csv").read_text(encoding="utf-8") == "x\n1\n"
+
+
+def test_headless_cli_strips_embedded_nul(monkeypatch):
+    seen = {}
+
+    class Result:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    def fake_run(argv, **kwargs):
+        seen["argv"] = argv
+        return Result()
+
+    monkeypatch.setattr(common.subprocess, "run", fake_run)
+    common.run_headless_cli(["fake-cli", "-p"], "left\x00right", env={})
+    assert seen["argv"][-1] == "leftright"

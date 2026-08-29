@@ -197,6 +197,29 @@ def load_tasks(benchmark: str, data_root: Path, sample_size: int | None, seed: i
     return stratified_t2r(tasks, sample_size or 100, seed)
 
 
+def _task_id(task: dict[str, Any]) -> str:
+    return str(task.get("id", task.get("task_id", task.get("index"))))
+
+
+def _load_resume_rows(path: Path, task_ids: set[str]) -> tuple[list[dict[str, Any]], set[str]]:
+    if not path.is_file():
+        return [], set()
+    rows: list[dict[str, Any]] = []
+    completed: set[str] = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        task_id = str(row.get("task_id", ""))
+        if task_id in task_ids and not row.get("failure_type"):
+            rows.append(row)
+            completed.add(task_id)
+    return rows, completed
+
+
 def run(args: argparse.Namespace) -> dict[str, Any]:
     api = api_config_from_env()
     model = args.model or api.model
@@ -223,10 +246,12 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             except OSError:
                 time.sleep(0.05)
     results_path = output_root / "results.jsonl"
-    rows: list[dict[str, Any]] = []
+    task_ids = {_task_id(task) for task in tasks}
+    rows, completed = _load_resume_rows(results_path, task_ids) if args.resume else ([], set())
+    tasks_to_run = [task for task in tasks if _task_id(task) not in completed]
     try:
         with ThreadPoolExecutor(max_workers=max(1, args.concurrency)) as pool:
-            futures = [pool.submit(run_task, args.agent, args.benchmark, task, data_root, output_root, model, env) for task in tasks]
+            futures = [pool.submit(run_task, args.agent, args.benchmark, task, data_root, output_root, model, env) for task in tasks_to_run]
             for future in as_completed(futures):
                 row = future.result()
                 rows.append(row)
@@ -252,6 +277,7 @@ def main() -> None:
     parser.add_argument("--sample-size", type=int, default=None)
     parser.add_argument("--seed", type=int, default=20260813)
     parser.add_argument("--concurrency", type=int, default=16)
+    parser.add_argument("--resume", action="store_true", help="reuse successful rows in an existing results.jsonl")
     args = parser.parse_args()
     print(json.dumps(run(args), ensure_ascii=False, indent=2, default=str))
 

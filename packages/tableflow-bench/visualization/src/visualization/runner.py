@@ -91,7 +91,7 @@ def _our(task: dict[str, Any], files: list[Path], output_root: Path, model: str)
     from tableflow.visualization.conversation import plan_chart_with_llm
     previews = [build_preview(path) for path in files]
     recommendations = recommend_charts(files[0]) if files else []
-    plan = asyncio.run(plan_chart_with_llm(_question(task), previews[0], recommendations, model_name=model)) if files else None
+    plan = asyncio.run(plan_chart_with_llm(_question(task), previews[0], recommendations, model_name=model, return_metadata=True)) if files else None
     artifact = None
     if files:
         artifact = render_echarts_visualization(files[0], output_root, task=_question(task), plan=plan or (recommendations[0] if recommendations else {}))
@@ -145,6 +145,25 @@ def run_task(agent: str, task: dict[str, Any], data_root: Path, output_root: Pat
             return {"task_id": str(task.get("task_id")), "benchmark_revision": BENCHMARK_REVISION, "agent": agent, "model": model, "prompt_hash": hash_payload(task), "duration_ms": int((time.perf_counter() - started) * 1000), "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "failure_type": "exception", "error": f"{type(exc).__name__}: {exc}", "validity": 0, "legality": 0, "readability": 0, "vis_eval_score": 0.0}
 
 
+def _load_resume_rows(path: Path, task_ids: set[str]) -> tuple[list[dict[str, Any]], set[str]]:
+    if not path.is_file():
+        return [], set()
+    rows: list[dict[str, Any]] = []
+    completed: set[str] = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        task_id = str(row.get("task_id", ""))
+        if task_id in task_ids and not row.get("failure_type"):
+            rows.append(row)
+            completed.add(task_id)
+    return rows, completed
+
+
 def run(args: argparse.Namespace) -> dict[str, Any]:
     from tableflow_bench.analysis.preflight import api_config_from_env
     api = api_config_from_env()
@@ -168,10 +187,13 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                     break
             except OSError:
                 time.sleep(0.05)
-    rows: list[dict[str, Any]] = []
+    results_path = output_root / "results.jsonl"
+    task_ids = {str(task.get("task_id")) for task in tasks}
+    rows, completed = _load_resume_rows(results_path, task_ids) if args.resume else ([], set())
+    tasks_to_run = [task for task in tasks if str(task.get("task_id")) not in completed]
     try:
         with ThreadPoolExecutor(max_workers=max(1, args.concurrency)) as pool:
-            futures = [pool.submit(run_task, args.agent, task, Path(args.data_root), output_root, model, env) for task in tasks]
+            futures = [pool.submit(run_task, args.agent, task, Path(args.data_root), output_root, model, env) for task in tasks_to_run]
             for future in as_completed(futures):
                 row = future.result(); rows.append(row); print(json.dumps({"task_id": row["task_id"], "failure_type": row.get("failure_type")}, ensure_ascii=False), flush=True)
     finally:
@@ -179,7 +201,6 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             proxy.terminate()
             proxy.wait(timeout=5)
     rows.sort(key=lambda row: row["task_id"])
-    results_path = output_root / "results.jsonl"
     write_jsonl(results_path, rows)
     summary = {"agent": args.agent, "benchmark": "viseval", "benchmark_revision": BENCHMARK_REVISION, "model": model, "seed": args.seed, "sample_size": len(tasks), "concurrency": args.concurrency, "results": str(results_path), **aggregate(rows)}
     (output_root / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -195,6 +216,7 @@ def main() -> None:
     parser.add_argument("--sample-size", type=int, default=300)
     parser.add_argument("--seed", type=int, default=20260813)
     parser.add_argument("--concurrency", type=int, default=16)
+    parser.add_argument("--resume", action="store_true", help="reuse successful rows in an existing results.jsonl")
     args = parser.parse_args()
     print(json.dumps(run(args), ensure_ascii=False, indent=2, default=str))
 
