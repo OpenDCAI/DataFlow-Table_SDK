@@ -1,7 +1,7 @@
 # DataFlow-Table Analysis / Visualization Evaluation Report
 
-Date: 2026-08-15
-Repository baseline: `f9b52a26abba05b38cb9e297a6985891a1f42667`
+Date: 2026-08-16
+Repository baseline: `9d78b08`
 Evaluation branch: `eval/analysis-visualization-20260814`
 
 ## Scope and setup
@@ -36,8 +36,15 @@ The measured CLI versions were Claude Code `2.1.233` and Codex package
   BERTScore, or GEC judge services, so these are not official paper scores.
 - **VisEval Validity / Legality / Readability** are deterministic artifact
   contracts in `visualization/src/visualization/scorer.py`. A failed task
-  contributes zero to these aggregate metrics; therefore VisEval metrics use
-  all 300 sampled tasks, while `Completed/Failed` is shown separately.
+  contributes zero to these aggregate metrics; therefore VisEval contract
+  metrics use all 300 sampled tasks, while `Completed/Failed` is shown
+  separately.
+- **VisEval semantic score** is the equal-weight mean of chart-type, X-field,
+  and Y-field matches against the released `chart` and `vis_obj` fields.
+  `horizontal_bar`/`bar`, `area`/`line`, and `donut`/`pie` are canonicalized;
+  a missing Y is correct when the gold measure is a derived `COUNT(...)`.
+  This is an additional transparent diagnostic, not a replacement for the
+  released VisEval contract score.
 - **Efficiency** is per-task wall-clock latency in milliseconds. Analysis
   percentiles use completed tasks; Visualization percentiles use all rows,
   matching the runner's aggregate implementation. We report mean, p50, and
@@ -77,28 +84,48 @@ The measured CLI versions were Claude Code `2.1.233` and Codex package
 
 ## Visualization results
 
+The first local smoke/formal attempt used the task's first arbitrary CSV and
+missed VisEval's `nl_queries` field. Those provisional contract-only numbers
+are not comparable and are intentionally superseded below. The corrected
+runner materializes each task's `vis_query.data_part.sql_part` into
+`query_result.csv`, places it first in the agent input, and only then exposes
+referenced source tables. The sample remains stratified at 150 single-table and
+150 multiple-table tasks.
+
 | Agent | Tasks | Completed | Failed | Validity | Legality | Readability | Vis AVG |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Our SDK | 300 | 240 | 60 | 80.00% | 71.33% | 80.00% | 77.11% |
-| Claude Code | 300 | 249 | 51 | 83.00% | 80.67% | 83.00% | 82.22% |
-| Codex | 300 | 247 | 53 | 82.33% | 80.33% | 82.33% | 81.67% |
+| Our SDK | 300 | 294 | 6 | 98.00% | 98.00% | 98.00% | 98.00% |
+| Claude Code | 300 | 294 | 6 | 98.00% | 98.00% | 98.00% | 98.00% |
+| Codex | 300 | 294 | 6 | 98.00% | 98.00% | 98.00% | 98.00% |
+
+| Agent | Semantic AVG | Chart type | X field | Y field |
+|---|---:|---:|---:|---:|
+| Our SDK | 84.47% | 76.53% | 82.31% | 94.56% |
+| Claude Code | 76.42% | 55.78% | 80.61% | 92.86% |
+| Codex | 77.89% | 60.88% | 80.27% | 92.52% |
 
 | Agent | Mean ms | P50 ms | P95 ms | Input tokens | Output tokens | Cost |
 |---|---:|---:|---:|---:|---:|---:|
-| Our SDK | 19,673 | 20,139 | 32,045 | 1,470,468 | 976,831 | $17.3834 |
-| Claude Code | 27,215 | 27,857 | 44,715 | 358,361 | 832,048 | $17.8531 |
-| Codex | 20,017 | 21,927 | 28,387 | 0* | 409,296* | $6.1394 |
+| Our SDK | 13,176 | 12,707 | 18,632 | 1,761,453 | 1,132,390 | $20.2647 |
+| Claude Code | 19,264 | 17,297 | 30,781 | 201,756 | 554,972 | $11.4174 |
+| Codex | 18,445 | 18,325 | 21,715 | 0* | 296,616* | $4.4492 |
 
 ## Failure accounting
 
 - Analysis completed all Claude DABench retries and all 100 T2R tasks for
   every agent. Codex has one DABench timeout/exception.
-- Visualization failures are retained as explicit rows. Across the three
-  agents, the recurring classes are unsupported `.sqlite` preview inputs,
-  duplicate-key dataframe assembly, non-plottable requested column pairs, and
-  long generated values being passed as filesystem names. These are task-level
-  failures; no source-module workaround was added for benchmark-only data
-  problems.
+- Visualization failures are retained as explicit rows. All three agents fail
+  on the same six tasks after correction: tasks `1307@y_name@DESC` and `1309`
+  contain invalid `SUM(COUNT(*))`; task `158` has an ambiguous `year`; task
+  `2051@x_name@ASC` references an invalid `EXCEPT` alias; task `4020` points to
+  tables absent from its declared `customer_deliveries` database; and task
+  `676` has a missing `GROUP BY` conjunction. These are released benchmark
+  data/query inconsistencies, not agent or renderer failures, and are retained
+  rather than patched with task-specific aliases.
+- The corrected materializer also handles VisEval databases whose bundled
+  `.sqlite` file is empty by loading the referenced CSV tables into an isolated
+  in-memory SQLite database. It never passes arbitrary SQL/data strings to path
+  resolution.
 - The Analysis runner now scopes T2R task IDs by language (`zh-0`, `en-0`,
   etc.), preventing resume collisions between the two language partitions.
   The Visualization sampler now handles a one-item smoke sample and retains
@@ -107,12 +134,21 @@ The measured CLI versions were Claude Code `2.1.233` and Codex package
 ## Code and core changes
 
 The evaluation code lives under `packages/tableflow-bench` and includes
-standalone runners, preflight checks, scorers, tests, and the report. The only
-core `src` change is the backwards-compatible optional usage metadata returned
-by `plan_chart_with_llm(..., return_metadata=True)`, used to account for Our
-Visualization API cost. No benchmark gold answers, evaluators, or task
-constraints were added to `src/tableflow/analysis` or
-`src/tableflow/visualization`.
+standalone runners, preflight checks, scorers, materialization, tests, and the
+report. The generic core visualization changes are:
+
+- explicit chart types now take precedence over automatic temporal inference;
+- numeric identifiers are excluded from date detection;
+- histogram/count charts represent derived counts without inventing a physical
+  `count` column;
+- LLM plans are normalized to valid channel roles and may declare
+  `aggregate=count`;
+- rendering can try deterministic fallback plans after an invalid or
+  non-plottable proposal.
+
+These changes are backwards-compatible and are covered by focused tests. No
+benchmark gold answers, evaluators, or task-specific constraints were added to
+`src/tableflow/analysis` or `src/tableflow/visualization`.
 
 ## Reproduction
 

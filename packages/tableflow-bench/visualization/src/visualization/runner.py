@@ -15,7 +15,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
-from tableflow_bench.analysis.common import compute_cost, extract_usage, first_text, hash_payload, resolve_path, run_headless_cli, write_jsonl
+from tableflow_bench.analysis.common import compute_cost, extract_usage, hash_payload, run_headless_cli, write_jsonl
+from .materialize import materialize_task, task_question
 from .preflight import load_viseval, stratified_sample
 from .scorer import aggregate, score_artifact
 
@@ -33,75 +34,41 @@ BENCHMARK_REVISION = "e31f904bce65b029d2b5fa0edb3be786a73a5452"
 
 
 def _question(task: dict[str, Any]) -> str:
-    for key in ("query", "question", "prompt", "instruction", "task", "description"):
-        value = task.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return "Create the most informative chart for this table."
-
-
-def _paths(root: Path, task: dict[str, Any]) -> list[Path]:
-    out: list[Path] = []
-    def walk(value: Any, key: str = "") -> None:
-        if isinstance(value, dict):
-            for key, child in value.items():
-                if any(token in str(key).lower() for token in ("file", "table", "path", "csv", "data", "database")):
-                    path = resolve_path(root, child)
-                    if path and path not in out:
-                        out.append(path)
-                walk(child, str(key))
-        elif isinstance(value, list):
-            for child in value:
-                walk(child, key)
-        elif isinstance(value, str):
-            if any(token in key.lower() for token in ("file", "table", "path", "csv", "data", "database", "db_id")):
-                path = resolve_path(root, value)
-                if path and path not in out:
-                    out.append(path)
-    walk(task)
-    if not out:
-        for suffix in ("*.csv", "*.xlsx", "*.xls", "*.json", "*.parquet"):
-            out.extend(path for path in root.rglob(suffix) if path not in out)
-    return out[:8]
+    return task_question(task)
 
 
 def _task_folder(root: Path, task: dict[str, Any], temp_root: Path) -> tuple[Path, list[Path]]:
     folder = temp_root / str(task.get("task_id", "task"))
-    folder.mkdir(parents=True, exist_ok=True)
-    candidates = _paths(root, task)
-    sources: list[Path] = []
-    for candidate in candidates:
-        if candidate.is_dir():
-            sources.extend(path for path in sorted(candidate.rglob("*")) if path.is_file())
-        elif candidate.is_file():
-            sources.append(candidate)
-        if len(sources) >= 8:
-            break
-    linked: list[Path] = []
-    for source in sources:
-        target = folder / source.name
-        if not target.exists():
-            target.write_bytes(source.read_bytes())
-        linked.append(target)
-    return folder, linked
+    return materialize_task(root, task, folder)
+
+
+def _ordered_files(folder: Path) -> list[Path]:
+    files = [path for path in folder.iterdir() if path.is_file() and path.name != "meta.json"]
+    return sorted(files, key=lambda path: (path.name != "query_result.csv", path.name.lower()))
 
 
 def _our(task: dict[str, Any], files: list[Path], output_root: Path, model: str) -> tuple[dict[str, Any] | None, list[dict[str, Any]], dict[str, Any]]:
     from tableflow.visualization import build_preview, recommend_charts, render_echarts_visualization
     from tableflow.visualization.conversation import plan_chart_with_llm
+    files = sorted(files, key=lambda path: (path.name != "query_result.csv", path.name.lower()))
     previews = [build_preview(path) for path in files]
     recommendations = recommend_charts(files[0]) if files else []
     plan = asyncio.run(plan_chart_with_llm(_question(task), previews[0], recommendations, model_name=model, return_metadata=True)) if files else None
     artifact = None
     if files:
-        artifact = render_echarts_visualization(files[0], output_root, task=_question(task), plan=plan or (recommendations[0] if recommendations else {}))
+        artifact = render_echarts_visualization(
+            files[0],
+            output_root,
+            task=_question(task),
+            plan=plan or (recommendations[0] if recommendations else {}),
+            fallback_plans=recommendations[1:],
+        )
     return artifact, previews, extract_usage(plan or {})
 
 
 def _external(agent: str, task: dict[str, Any], folder: Path, model: str, env: dict[str, str]) -> tuple[dict[str, Any] | None, list[dict[str, Any]], dict[str, Any]]:
     from tableflow.visualization import build_preview, recommend_charts, render_echarts_visualization
-    files = list(folder.iterdir())
-    files = [path for path in files if path.name != "meta.json" and path.is_file()]
+    files = _ordered_files(folder)
     previews = [build_preview(path) for path in files]
     if agent == "claude":
         command = ["claude", "-p", "--bare", "--add-dir", str(folder.resolve()), "--system-prompt", "You are a benchmark visualization planner. Follow the user prompt exactly and return only the requested JSON.", "--output-format", "json", "--model", model, "--permission-mode", "default", "--disallowed-tools", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch"]
@@ -126,10 +93,16 @@ def _external(agent: str, task: dict[str, Any], folder: Path, model: str, env: d
             plan = decoded if isinstance(decoded, dict) else None
         except (TypeError, ValueError):
             plan = None
+    recommendations = recommend_charts(files[0]) if files else []
     if files and plan is None:
-        recommendations = recommend_charts(files[0])
         plan = recommendations[0] if recommendations else None
-    artifact = render_echarts_visualization(files[0], Path(os.environ.get("TABLE_BENCH_ARTIFACT_ROOT", "runs/visualization/artifacts")), task=_question(task), plan=plan) if files and plan else None
+    artifact = render_echarts_visualization(
+        files[0],
+        Path(os.environ.get("TABLE_BENCH_ARTIFACT_ROOT", "runs/visualization/artifacts")),
+        task=_question(task),
+        plan=plan,
+        fallback_plans=recommendations[1:],
+    ) if files and plan else None
     return artifact, previews, result.get("usage", {})
 
 
