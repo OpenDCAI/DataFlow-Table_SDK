@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
@@ -44,7 +45,7 @@ Table preview:
 """
 
 T2R_PROMPT = """You are answering one T2RBench table-to-report task.
-Inspect the complete supplied table file(s) with read-only tools and write a detailed, evidence-based report that answers the question. Cover numerical findings, trends, comparisons, and practical implications supported by the data. Return STRICT JSON only:
+Inspect every supplied table file (and enumerate Excel worksheets before choosing one) with read-only tools and write a detailed, evidence-based report that answers the question. Apply the same explicit filters to every related calculation, state units and denominators, and cover numerical findings, trends, comparisons, and practical implications supported by the data. Do not infer values from filenames or unrelated files. Return STRICT JSON only:
 {{"answer":"complete report"}}
 Do not modify files, use the network, or return markdown outside the JSON.
 Question: {question}
@@ -74,33 +75,50 @@ def _candidate_paths(task: dict[str, Any]) -> list[Any]:
     return values
 
 
-def _task_folder(root: Path, task: dict[str, Any], work_root: Path) -> Path:
-    folder = work_root / str(task.get("id", task.get("index", "task")))
-    folder.mkdir(parents=True, exist_ok=True)
+def _task_sources(root: Path, task: dict[str, Any]) -> tuple[list[Path], list[Path]]:
     candidates: list[Path] = []
     for value in _candidate_paths(task):
         path = resolve_path(root, value)
         if path and path not in candidates:
             candidates.append(path)
-    # A few released records use only a table id in nested metadata.
-    if not candidates:
-        for path in root.rglob("*.csv"):
-            if str(path.stem) in json.dumps(task, ensure_ascii=False):
-                candidates.append(path)
     sources: list[Path] = []
+    seen: set[Path] = set()
     for candidate in candidates:
         if candidate.is_dir():
-            sources.extend(path for path in sorted(candidate.rglob("*")) if path.is_file())
+            paths = (path for path in sorted(candidate.rglob("*")) if path.is_file())
         elif candidate.is_file():
-            sources.append(candidate)
-        if len(sources) >= 8:
-            break
-    for source in sources[:8]:
+            paths = (candidate,)
+        else:
+            paths = ()
+        for source in paths:
+            resolved = source.resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                sources.append(source)
+    return candidates, sources
+
+
+def _task_folder(root: Path, task: dict[str, Any], work_root: Path) -> Path:
+    folder_name = (
+        _task_id(task, "t2rbench")
+        if task.get("language") in {"zh", "en"}
+        else str(task.get("id", task.get("index", "task")))
+    )
+    folder = work_root / folder_name
+    folder.mkdir(parents=True, exist_ok=True)
+    _, sources = _task_sources(root, task)
+    for source in sources:
         target = folder / source.name
-        if not target.exists():
-            # External CLIs enforce allowed-directory boundaries and reject a
-            # symlink whose target is outside the task folder.
-            target.write_bytes(source.read_bytes())
+        if target.exists():
+            stem, suffix = source.stem, source.suffix
+            target = folder / f"{source.parent.name}__{stem}{suffix}"
+            counter = 2
+            while target.exists():
+                target = folder / f"{source.parent.name}__{stem}_{counter}{suffix}"
+                counter += 1
+        # External CLIs enforce allowed-directory boundaries and reject a
+        # symlink whose target is outside the task folder.
+        target.write_bytes(source.read_bytes())
     return folder
 
 
@@ -168,6 +186,8 @@ def run_task(agent: str, benchmark: str, task: dict[str, Any], data_root: Path, 
             prediction = result.get("text", "")
             scored = score_dabench(prediction, task.get("label", {})) if benchmark == "dabench" else score_t2rbench(prediction, task)
             usage = result.get("usage", {})
+            candidates, sources = _task_sources(data_root, task)
+            source_bytes = sum(path.stat().st_size for path in sources if path.exists())
             row = {
                 "task_id": task_id,
                 "benchmark": benchmark,
@@ -182,6 +202,10 @@ def run_task(agent: str, benchmark: str, task: dict[str, Any], data_root: Path, 
                 "cost_usd": compute_cost(usage, model),
                 "failure_type": result.get("failure_type"),
                 "stderr": result.get("stderr", ""),
+                "input_candidates": len(candidates),
+                "input_files": len(sources),
+                "input_bytes": int(source_bytes),
+                "input_status": "present" if sources else "missing",
                 **scored,
             }
         except Exception as exc:  # one bad task must not abort a long run
@@ -264,7 +288,19 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             proxy.wait(timeout=5)
     rows.sort(key=lambda row: str(row.get("task_id")))
     write_jsonl(results_path, rows)
-    summary = {"agent": args.agent, "benchmark": args.benchmark, "benchmark_revision": BENCHMARK_REVISIONS[args.benchmark], "model": model, "seed": args.seed, "sample_size": len(tasks), "concurrency": args.concurrency, "results": str(results_path), **aggregate(rows)}
+    summary = {
+        "agent": args.agent,
+        "benchmark": args.benchmark,
+        "benchmark_revision": BENCHMARK_REVISIONS[args.benchmark],
+        "model": model,
+        "seed": args.seed,
+        "sample_size": len(tasks),
+        "concurrency": args.concurrency,
+        "results": str(results_path),
+        "input_status_counts": dict(Counter(row.get("input_status", "unknown") for row in rows)),
+        "input_file_count": sum(int(row.get("input_files", 0) or 0) for row in rows),
+        **aggregate(rows),
+    }
     (output_root / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     return summary
 

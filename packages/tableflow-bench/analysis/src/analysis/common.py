@@ -193,11 +193,10 @@ def resolve_path(root: Path, value: Any) -> Path | None:
         direct = base / relative
         if direct.exists():
             return direct
-    # Bare SQL/table identifiers are common metadata values, not paths. Avoid
-    # a full recursive scan for those values on every task.
-    if len(relative.parts) == 1 and not relative.suffix:
-        return None
-    return next(root.rglob(candidate.name), None)
+    # Do not recursively search by basename.  A benchmark record that points
+    # to a missing table must remain missing; matching an unrelated file can
+    # produce a plausible-looking but invalid score.
+    return None
 
 
 def task_question(task: dict[str, Any]) -> str:
