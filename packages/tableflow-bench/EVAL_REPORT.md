@@ -1,5 +1,8 @@
 # DataFlow-Table Analysis / Visualization 测评报告
 
+> 历史报告：这是 2026-08-16 的 Sonnet-only 旧协议结果，不进入 2026-08-29
+> 三模型、每任务三轮的新测评聚合。复用决策见 `REUSE_MANIFEST.md`。
+
 日期：2026-08-16
 
 仓库基线：`fe6900d`

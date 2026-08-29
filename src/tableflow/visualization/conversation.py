@@ -100,6 +100,8 @@ async def plan_chart_with_llm(
     option_kwargs = dict(
         system_prompt=SYSTEM_PROMPT,
         model=model_name,
+        tools=[],
+        skills=[],
         allowed_tools=[],
         disallowed_tools=["Bash", "Read", "Write", "Edit", "WebFetch", "WebSearch"],
         max_turns=1,

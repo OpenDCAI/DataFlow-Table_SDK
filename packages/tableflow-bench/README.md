@@ -12,35 +12,34 @@ Benchmark payloads stay in the ignored `data/` folders and resumable JSONL
 records and summaries are written under `runs/`.
 
 ```bash
-python packages/tableflow-bench/scripts/download_benchmarks.py --all
+export TABLE_API_URL="https://gateway.example"
+export TABLE_API_KEY="..."
 
-# DABench (257) with the fixed Sonnet model
-for agent in our claude codex; do
-  nohup python -m tableflow_bench.analysis.runner \
-    --agent "$agent" --benchmark dabench \
-    --data-root packages/tableflow-bench/analysis/data/raw \
-    --output-root runs/analysis --model claude-sonnet-5 --concurrency 16 \
-    > "runs/analysis-${agent}-dabench.log" 2>&1 &
-done
-
-# T2RBench uses --benchmark t2rbench --sample-size 100.
-# VisEval uses python -m tableflow_bench.visualization.runner --agent our ...
-
-# Or launch the complete 9-job primary matrix after downloads succeed:
-nohup python packages/tableflow-bench/scripts/run_matrix.py \
-  --concurrency 16 > runs/matrix.log 2>&1 &
+python packages/tableflow-bench/scripts/run_matrix.py \
+  --skip-download \
+  --output-root runs/formal-20260829 \
+  --task-concurrency 4 \
+  --max-jobs 3
 ```
 
-`claude` and `codex` invoke their headless CLIs with no write/network tools;
-`our` calls the module entry points directly. Each result row records task id,
-model, prompt hash, latency, token usage, cost, and failure type. Use
-`scripts/make_report.py` to aggregate summaries. API rates can be overridden
-with `TABLE_PRICE_JSON`; credentials are read from `TABLE_API_URL` /
-`TABLE_API_KEY` and are never written to disk.
+The launcher runs 36 resumable jobs: three agents, three models, and four
+benchmarks. DABench uses all 257 tasks; T2RBench, VisEval, and PLOTCRAFT each
+use a deterministic 300-task sample. Every task is run three valid times; API
+failures are recorded and retried without counting toward the three. See
+`PROTOCOL.md` for sampling, metrics, headless permissions, and accounting.
 
-To retry only failed or missing tasks in an existing run, add `--resume` to the
-corresponding module runner. Successful rows are retained and the summary is
-recomputed after the retry.
+`our` calls public module entry points. `claude` and `codex` invoke the current
+headless CLIs. Each result records task/trial/model identity, prompt hash,
+latency, normalized token usage, comparable cost, failure type, scores, and
+artifact paths. `scripts/make_report.py` emits a Feishu-ready report with each
+metric's three-round mean and max-minus-min range. `TABLE_PRICE_JSON` can
+override the rate card. Credentials are never written to disk.
+
+Use `scripts/download_benchmarks.py --all` for DABench, T2RBench, and VisEval.
+PLOTCRAFT task files come from the pinned official release; then run
+`scripts/download_plotcraft_data.py --data-root <official-data-dir>` to fetch
+the reproducible size-bounded input subset. Dataset and `runs/` paths are
+ignored by Git.
 
 ## Design Rationale
 
@@ -101,11 +100,6 @@ its own top-level directory while still being importable as
 drives the router (`DataFlowSystem`) across a full chain of stages, so its
 `data/` directory stays a placeholder; per-route benchmark data lives under
 each route's own `data/`.
-
-This layout is currently an empty skeleton — previous bench code (HDR-Bench
-runner, RITBench/SpreadsheetBench baselines and offline scorers, DataCrossBench
-batch runner, the full-pipeline runner) was removed during a repository
-cleanup and is being rebuilt into this structure.
 
 ## Install
 

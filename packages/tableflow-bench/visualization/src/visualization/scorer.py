@@ -121,8 +121,11 @@ def aggregate(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "latency_ms_p50": percentile([float(row["duration_ms"]) for row in rows if isinstance(row.get("duration_ms"), (int, float))], 50),
         "latency_ms_p95": percentile([float(row["duration_ms"]) for row in rows if isinstance(row.get("duration_ms"), (int, float))], 95),
         "cost_usd": sum(float(row.get("cost_usd", 0) or 0) for row in rows),
+        "gateway_cost_usd": sum(float(row.get("gateway_cost_usd", 0) or 0) for row in rows),
         "input_tokens": sum(int(row.get("input_tokens", 0) or 0) for row in rows),
         "output_tokens": sum(int(row.get("output_tokens", 0) or 0) for row in rows),
+        "cache_read_input_tokens": sum(int(row.get("cache_read_input_tokens", 0) or 0) for row in rows),
+        "cache_creation_input_tokens": sum(int(row.get("cache_creation_input_tokens", 0) or 0) for row in rows),
         "tokens": sum(int(row.get("input_tokens", 0) or 0) + int(row.get("output_tokens", 0) or 0) for row in rows),
         "failure_types": dict(Counter(row.get("failure_type") for row in rows if row.get("failure_type"))),
     }

@@ -130,8 +130,8 @@ def score_t2rbench(prediction: Any, task: dict[str, Any]) -> dict[str, Any]:
 
 def aggregate(rows: list[dict[str, Any]]) -> dict[str, Any]:
     completed = [row for row in rows if not row.get("failure_type")]
-    def mean(key: str) -> float | None:
-        values = [float(row[key]) for row in completed if isinstance(row.get(key), (int, float))]
+    def mean(key: str, source: list[dict[str, Any]] = rows) -> float | None:
+        values = [float(row[key]) for row in source if isinstance(row.get(key), (int, float))]
         return sum(values) / len(values) if values else None
     return {
         "tasks": len(rows),
@@ -142,10 +142,13 @@ def aggregate(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "icc": mean("icc"),
         "gec": mean("gec"),
         "avg": mean("avg"),
-        "latency_ms_mean": mean("duration_ms"),
+        "latency_ms_mean": mean("duration_ms", completed),
         "latency_ms_p50": percentile([float(r["duration_ms"]) for r in completed if isinstance(r.get("duration_ms"), (int, float))], 50),
         "latency_ms_p95": percentile([float(r["duration_ms"]) for r in completed if isinstance(r.get("duration_ms"), (int, float))], 95),
         "cost_usd": sum(float(row.get("cost_usd", 0) or 0) for row in rows),
+        "gateway_cost_usd": sum(float(row.get("gateway_cost_usd", 0) or 0) for row in rows),
+        "cache_read_input_tokens": sum(int(row.get("cache_read_input_tokens", 0) or 0) for row in rows),
+        "cache_creation_input_tokens": sum(int(row.get("cache_creation_input_tokens", 0) or 0) for row in rows),
         "input_tokens": sum(int(row.get("input_tokens", 0) or 0) for row in rows),
         "output_tokens": sum(int(row.get("output_tokens", 0) or 0) for row in rows),
         "tokens": sum(int(row.get("input_tokens", 0) or 0) + int(row.get("output_tokens", 0) or 0) for row in rows),

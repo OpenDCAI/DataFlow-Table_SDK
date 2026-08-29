@@ -16,13 +16,20 @@ class ApiConfig:
     key: str
     model: str = "claude-sonnet-5"
 
+    @property
+    def openai_base_url(self) -> str:
+        return self.url if self.url.rstrip("/").endswith("/v1") else f"{self.url.rstrip('/')}/v1"
+
     def sdk_environment(self) -> dict[str, str]:
         return {
-            "DF_API_URL": self.url,
+            "DF_API_URL": self.openai_base_url,
             "DF_API_KEY": self.key,
             "DF_MODEL": self.model,
-            "ANTHROPIC_BASE_URL": self.url,
             "ANTHROPIC_API_KEY": self.key,
+            "DF_API_PROTOCOL": "openai",
+            "OPENAI_API_BASE": self.openai_base_url,
+            "OPENAI_BASE_URL": self.openai_base_url,
+            "OPENAI_API_KEY": self.key,
         }
 
 
@@ -70,14 +77,24 @@ def deterministic_sample(rows: Iterable[dict[str, Any]], size: int, seed: int = 
     return sorted(rows, key=lambda row: stable_key(row, seed))[:size]
 
 
-def stratified_t2r(rows: Iterable[dict[str, Any]], size: int = 100, seed: int = 20260813) -> list[dict[str, Any]]:
-    """Return an exact 50/50 language sample when both releases allow it."""
+def stratified_t2r(rows: Iterable[dict[str, Any]], size: int = 300, seed: int = 20260813) -> list[dict[str, Any]]:
+    """Return a deterministic language-proportional sample.
+
+    Targets are proportional to the runnable language pool after records whose
+    released input paths are missing have been excluded.
+    """
     rows = list(rows)
+    if size > len(rows):
+        raise ValueError(f"sample size {size} exceeds T2RBench size {len(rows)}")
     if size < 2:
         return deterministic_sample(rows, size, seed)
-    target_zh = size // 2
-    target_en = size - target_zh
     by_lang = {lang: [row for row in rows if row.get("language") == lang] for lang in ("zh", "en")}
+    target_zh = round(size * len(by_lang["zh"]) / len(rows))
+    target_zh = min(len(by_lang["zh"]), max(0, target_zh))
+    target_en = size - target_zh
+    if target_en > len(by_lang["en"]):
+        target_en = len(by_lang["en"])
+        target_zh = size - target_en
     if len(by_lang["zh"]) < target_zh or len(by_lang["en"]) < target_en:
         return deterministic_sample(rows, size, seed)
     return sorted(
