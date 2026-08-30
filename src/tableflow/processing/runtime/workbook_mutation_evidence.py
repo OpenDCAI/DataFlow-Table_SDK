@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import hashlib
+import os
+import tempfile
 from pathlib import Path
 from typing import Any, Iterable
 
 from openpyxl import load_workbook
+from openpyxl.formula.tokenizer import TokenizerError
 from openpyxl.utils import range_boundaries
 
+from .intent_classification import extract_workbook_intent
 
 _ALL_FACETS = {
     "cell_values",
@@ -18,6 +23,7 @@ _ALL_FACETS = {
     "column_dimensions",
     "defined_names",
     "tables",
+    "conditional_formats",
 }
 
 
@@ -84,6 +90,28 @@ def review_workbook_mutation_evidence(
 
     try:
         diff = _workbook_diff(raw_wb, out_wb, scope)
+        if diff.get("outside_write_set_cells") and _workbook_runtime_v2_enabled():
+            try:
+                with tempfile.TemporaryDirectory(prefix="tableflow-style-normalization-") as temporary:
+                    normalized_path = Path(temporary) / "roundtrip.xlsx"
+                    raw_wb.save(normalized_path)
+                    normalized_wb = load_workbook(normalized_path, data_only=False)
+                    try:
+                        diff = _workbook_diff(
+                            raw_wb,
+                            out_wb,
+                            scope,
+                            serializer_normalized_wb=normalized_wb,
+                        )
+                    finally:
+                        normalized_wb.close()
+            except Exception as exc:
+                check["warnings"].append(
+                    {
+                        "code": "workbook_serializer_normalization_probe_failed",
+                        "message": f"Could not isolate serializer-only style changes: {type(exc).__name__}: {exc}",
+                    }
+                )
     finally:
         raw_wb.close()
         out_wb.close()
@@ -127,6 +155,23 @@ def _mutation_scope(
                 "row_dimensions",
                 "column_dimensions",
                 "tables",
+                "conditional_formats",
+            }
+        if mode == "local_ranges" and target_ranges:
+            return {
+                "mode": mode,
+                "source": str(declared.get("source") or "public_task_contract"),
+                "allowed_facets": sorted(facets),
+                "target_sheets": sorted({sheet for sheet, _ in target_ranges}),
+                "target_ranges": _format_ranges(target_ranges),
+            }
+        if mode == "new_sheet_only":
+            return {
+                "mode": mode,
+                "source": str(declared.get("source") or "public_task_contract"),
+                "allowed_facets": ["sheet_set"],
+                "target_sheets": sorted(target_sheets),
+                "target_ranges": [],
             }
         if mode == "global_workbook" or (mode == "global_sheets" and target_sheets):
             return {
@@ -149,12 +194,13 @@ def _mutation_scope(
                     "row_dimensions",
                     "column_dimensions",
                     "tables",
+                    "conditional_formats",
                 }
             ),
             "target_sheets": sorted({sheet for sheet, _ in target_ranges}),
             "target_ranges": _format_ranges(target_ranges),
         }
-    if _task_requests_new_sheet_only(str(task_objective or "").lower()):
+    if _task_requests_new_sheet_only(task_objective):
         return {
             "mode": "new_sheet_only",
             "source": "public_task_new_sheet_request",
@@ -214,7 +260,13 @@ def _ir_scope(tabular_ir: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
-def _workbook_diff(raw_wb: Any, out_wb: Any, scope: dict[str, Any]) -> dict[str, Any]:
+def _workbook_diff(
+    raw_wb: Any,
+    out_wb: Any,
+    scope: dict[str, Any],
+    *,
+    serializer_normalized_wb: Any | None = None,
+) -> dict[str, Any]:
     raw_names = list(raw_wb.sheetnames)
     out_names = list(out_wb.sheetnames)
     raw_set = set(raw_names)
@@ -225,6 +277,9 @@ def _workbook_diff(raw_wb: Any, out_wb: Any, scope: dict[str, Any]) -> dict[str,
     outside_cells: list[str] = []
     outside_cell_count = 0
     inside_cell_count = 0
+    outside_style_only_cells: list[str] = []
+    serializer_normalized_cells: list[str] = []
+    serializer_normalized_style_cells: list[str] = []
     cell_facets = {"cell_values": 0, "cell_formulas": 0, "cell_styles": 0}
     structure_changes: dict[str, list[dict[str, Any]]] = {
         "merged_ranges": [],
@@ -232,6 +287,7 @@ def _workbook_diff(raw_wb: Any, out_wb: Any, scope: dict[str, Any]) -> dict[str,
         "column_dimensions": [],
         "defined_names": [],
         "tables": [],
+        "conditional_formats": [],
     }
 
     for sheet_name in shared_sheets:
@@ -244,6 +300,35 @@ def _workbook_diff(raw_wb: Any, out_wb: Any, scope: dict[str, Any]) -> dict[str,
             changed_facets = _cell_changed_facets(raw_cell, out_cell)
             if not changed_facets:
                 continue
+            coordinate = f"{sheet_name}!{out_cell.coordinate}"
+            outside_write_set = not _cell_change_allowed(
+                scope,
+                sheet_name,
+                row,
+                col,
+                changed_facets,
+            )
+            if (
+                outside_write_set
+                and serializer_normalized_wb is not None
+                and sheet_name in serializer_normalized_wb.sheetnames
+            ):
+                normalized_cell = serializer_normalized_wb[sheet_name].cell(row=row, column=col)
+                if normalized_cell.value == out_cell.value and normalized_cell._style == out_cell._style:
+                    if len(serializer_normalized_cells) < 100:
+                        serializer_normalized_cells.append(coordinate)
+                    if changed_facets == {"cell_styles"} and len(serializer_normalized_style_cells) < 100:
+                        serializer_normalized_style_cells.append(coordinate)
+                    continue
+            if changed_facets == {"cell_styles"} and not _cell_change_allowed(
+                scope,
+                sheet_name,
+                row,
+                col,
+                changed_facets,
+            ):
+                if len(outside_style_only_cells) < 100:
+                    outside_style_only_cells.append(coordinate)
             for facet in changed_facets:
                 cell_facets[facet] += 1
             if _cell_change_allowed(scope, sheet_name, row, col, changed_facets):
@@ -294,6 +379,33 @@ def _workbook_diff(raw_wb: Any, out_wb: Any, scope: dict[str, Any]) -> dict[str,
             allowed = bool(refs) and all(_range_change_allowed(scope, "tables", sheet_name, ref) for ref in refs)
             structure_changes["tables"].append(_structure_change(sheet_name, name, allowed=allowed))
 
+        raw_conditional_formats = _conditional_format_signatures(raw_ws)
+        out_conditional_formats = _conditional_format_signatures(out_ws)
+        for signature in sorted(
+            set(raw_conditional_formats) ^ set(out_conditional_formats)
+        ):
+            ranges = (
+                raw_conditional_formats.get(signature)
+                or out_conditional_formats.get(signature)
+                or []
+            )
+            allowed = bool(ranges) and all(
+                _range_change_allowed(
+                    scope,
+                    "conditional_formats",
+                    sheet_name,
+                    a1_range,
+                )
+                for a1_range in ranges
+            )
+            structure_changes["conditional_formats"].append(
+                _structure_change(
+                    sheet_name,
+                    f"{','.join(ranges)}#{signature}",
+                    allowed=allowed,
+                )
+            )
+
     raw_names_map = _defined_name_signatures(raw_wb)
     out_names_map = _defined_name_signatures(out_wb)
     for name in sorted(set(raw_names_map) | set(out_names_map)):
@@ -324,6 +436,11 @@ def _workbook_diff(raw_wb: Any, out_wb: Any, scope: dict[str, Any]) -> dict[str,
         "inside_write_set_cell_change_count": inside_cell_count,
         "outside_write_set_cell_change_count": outside_cell_count,
         "outside_write_set_cells": outside_cells,
+        "outside_write_set_style_only_cells": outside_style_only_cells,
+        "serializer_normalized_cells": serializer_normalized_cells,
+        "serializer_normalized_cell_count": len(serializer_normalized_cells),
+        "serializer_normalized_style_cells": serializer_normalized_style_cells,
+        "serializer_normalized_style_cell_count": len(serializer_normalized_style_cells),
         "cell_change_facets": cell_facets,
         "structure_changes": structure_changes,
         "disallowed_structure_changes": disallowed_structure,
@@ -578,21 +695,61 @@ def _table_signatures(ws: Any) -> dict[str, dict[str, Any]]:
     return result
 
 
+def _conditional_format_signatures(ws: Any) -> dict[str, list[str]]:
+    result: dict[str, list[str]] = {}
+    for item in ws.conditional_formatting:
+        ranges = [part for part in str(getattr(item, "sqref", "")).split() if part]
+        rules = []
+        for rule in getattr(item, "rules", []) or []:
+            rules.append(
+                (
+                    getattr(rule, "type", None),
+                    getattr(rule, "operator", None),
+                    tuple(getattr(rule, "formula", None) or ()),
+                    getattr(rule, "aboveAverage", None),
+                    getattr(rule, "percent", None),
+                    getattr(rule, "rank", None),
+                    getattr(rule, "dxfId", None),
+                    str(getattr(rule, "dxf", None)),
+                )
+            )
+        payload = repr((tuple(ranges), tuple(rules))).encode("utf-8")
+        signature = hashlib.sha256(payload).hexdigest()[:20]
+        result[signature] = ranges
+    return result
+
+
 def _defined_name_signatures(wb: Any) -> dict[str, dict[str, Any]]:
     result: dict[str, dict[str, Any]] = {}
     for name, value in wb.defined_names.items():
         destinations: list[tuple[str, str]] = []
+        parse_error: str | None = None
         try:
             destinations = [(str(sheet), str(a1_range).replace("$", "")) for sheet, a1_range in value.destinations]
-        except (AttributeError, TypeError, ValueError):
+        except (AttributeError, TypeError, ValueError, TokenizerError) as exc:
+            if isinstance(exc, TokenizerError) and not _workbook_runtime_v2_enabled():
+                raise
             destinations = []
+            parse_error = type(exc).__name__
         result[str(name)] = {
             "attr_text": str(getattr(value, "attr_text", "") or ""),
             "local_sheet_id": getattr(value, "localSheetId", None),
             "hidden": getattr(value, "hidden", None),
             "destinations": destinations,
+            **({"destination_parse_error": parse_error} if parse_error else {}),
         }
     return result
+
+
+def _workbook_runtime_v2_enabled() -> bool:
+    true_values = {"1", "true", "yes", "on", "enabled"}
+    return any(
+        os.getenv(name, "1").strip().casefold() in true_values
+        for name in (
+            "DF_PROCESSING_SDK_WORKBOOK_RUNTIME_V2",
+            "DF_PROCESSING_SDK_WORKBOOK_SEMANTIC_ENGINE_V1",
+        )
+    )
 
 
 def _structure_change(sheet: str, item: str, *, allowed: bool) -> dict[str, Any]:
@@ -619,6 +776,8 @@ def _normalize_facets(values: Any) -> set[str]:
         "values": {"cell_values"},
         "formulas": {"cell_formulas"},
         "styles": {"cell_styles"},
+        "conditional_formatting": {"conditional_formats"},
+        "conditional_formats": {"conditional_formats"},
         "structure": {"sheet_set", "sheet_order", "merged_ranges", "row_dimensions", "column_dimensions", "defined_names", "tables"},
         "sheets": {"sheet_set", "sheet_order"},
         "dimensions": {"row_dimensions", "column_dimensions"},
@@ -644,27 +803,12 @@ def _format_ranges(ranges: list[tuple[str, str]]) -> list[str]:
     return [f"{sheet}!{a1_range}" for sheet, a1_range in ranges]
 
 
-def _task_requests_new_sheet_only(task_lower: str) -> bool:
-    import re
+def _task_requests_new_sheet_only(task_objective: str) -> bool:
+    """Use the shared intent evidence instead of a second phrase classifier.
 
-    if not re.search(r"\bnew\b.{0,80}\b(?:worksheet|sheet|tab)\b", task_lower, flags=re.DOTALL):
-        return False
-    if not any(
-        token in task_lower
-        for token in ("create", "add", "build", "generate", "produce", "consolidate", "summarize", "copy", "move")
-    ):
-        return False
-    return not any(
-        token in task_lower
-        for token in (
-            "modify the existing",
-            "update the existing",
-            "edit the existing",
-            "replace the existing",
-            "delete the existing",
-            "remove the existing",
-            "rename the existing",
-            "reformat the existing",
-            "change the existing",
-        )
-    )
+    Without an explicit range or a declared broader scope, a new-sheet
+    request authorizes the added output sheet but never mutation of an
+    existing sheet. Mixed tasks therefore remain conservative by default.
+    """
+
+    return "new_sheet" in extract_workbook_intent(task_objective)["capabilities"]

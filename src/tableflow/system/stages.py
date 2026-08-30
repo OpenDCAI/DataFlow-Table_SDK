@@ -202,6 +202,12 @@ def extraction_result_to_csv(extraction_result: dict[str, Any], out_dir: Path) -
 
 def processing_output_folder(processing_result: dict[str, Any]) -> Path:
     """Locate the output folder of the accepted processing attempt."""
+    selected_output_dir = processing_result.get("selected_output_dir")
+    if selected_output_dir:
+        folder = Path(str(selected_output_dir))
+        if folder.is_dir():
+            return folder
+        raise ValueError(f"processing selected output folder not found: {folder}")
     run_dir = processing_result.get("run_dir")
     idx = processing_result.get("selected_attempt")
     if not run_dir or idx is None:

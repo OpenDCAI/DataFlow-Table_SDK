@@ -60,6 +60,28 @@ def resolve_public_finalizer_mode() -> str:
     )
 
 
+def _optional_positive_float_env(name: str) -> float | None:
+    value = os.getenv(name)
+    if value is None or not value.strip():
+        return None
+    try:
+        parsed = float(value)
+    except ValueError:
+        return None
+    return parsed if parsed > 0 else None
+
+
+def _optional_positive_int_env(name: str) -> int | None:
+    value = os.getenv(name)
+    if value is None or not value.strip():
+        return None
+    try:
+        parsed = int(value)
+    except ValueError:
+        return None
+    return parsed if parsed > 0 else None
+
+
 def resolve_api_key() -> str:
     direct = _env_first(*API_KEY_ENV_ORDER)
     if direct:
@@ -214,7 +236,7 @@ class ProcessingClaudeSDKConfig:
         default_factory=lambda: os.getenv("DF_PROCESSING_SDK_FAST_MODEL") or _get_model()
     )
     node_model_routing: bool = field(
-        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_NODE_MODEL_ROUTING", "1")
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_NODE_MODEL_ROUTING", "0")
         not in {"0", "false", "False", "no", "off"}
     )
     api_key: str = field(default_factory=resolve_api_key)
@@ -223,6 +245,12 @@ class ProcessingClaudeSDKConfig:
     max_turns: int = field(default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_MAX_TURNS", "24")))
     subagent_max_turns: int = field(default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_SUBAGENT_MAX_TURNS", "10")))
     repair_rounds: int = field(default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_REPAIR_ROUNDS", "1")))
+    max_budget_usd: float | None = field(
+        default_factory=lambda: _optional_positive_float_env("DF_PROCESSING_SDK_MAX_BUDGET_USD")
+    )
+    task_budget_tokens: int | None = field(
+        default_factory=lambda: _optional_positive_int_env("DF_PROCESSING_SDK_TASK_BUDGET_TOKENS")
+    )
     execution_timeout_sec: int = field(default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_EXEC_TIMEOUT_SEC", "600")))
     thinking_enabled: bool = field(default_factory=lambda: os.getenv("DF_PROCESSING_SDK_THINKING", "1") not in {"0", "false", "False"})
     max_thinking_tokens: int = field(default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_MAX_THINKING_TOKENS", "4096")))
@@ -255,12 +283,57 @@ class ProcessingClaudeSDKConfig:
         not in {"0", "false", "False", "no", "off"}
     )
     explicit_subagent_prepass: bool = field(
-        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_EXPLICIT_SUBAGENT_PREPASS", "1")
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_EXPLICIT_SUBAGENT_PREPASS", "0")
         not in {"0", "false", "False", "no"}
     )
+    stable_python_sandbox: bool = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_STABLE_SANDBOX", "1")
+        not in {"0", "false", "False", "no", "off"}
+    )
+    candidate_probe_enabled: bool = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_CANDIDATE_PROBE", "1")
+        not in {"0", "false", "False", "no", "off"}
+    )
+    candidate_probe_max_executions: int = field(
+        default_factory=lambda: max(
+            0, int(os.getenv("DF_PROCESSING_SDK_CANDIDATE_PROBE_MAX", "2"))
+        )
+    )
+    candidate_probe_timeout_sec: int = field(
+        default_factory=lambda: max(
+            1, int(os.getenv("DF_PROCESSING_SDK_CANDIDATE_PROBE_TIMEOUT_SEC", "180"))
+        )
+    )
+    workspace_copy_limit_mb: int = field(
+        default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_COPY_LIMIT_MB", "25"))
+    )
+    sheet_role_isolation: bool = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_SHEET_ROLE_ISOLATION", "0")
+        in {"1", "true", "True", "yes", "on", "enabled"}
+    )
+    legacy_shadow_diagnostics: bool = field(
+        default_factory=lambda: os.getenv(
+            "DF_PROCESSING_SDK_LEGACY_SHADOW_DIAGNOSTICS", "0"
+        )
+        in {"1", "true", "True", "yes", "on", "enabled"}
+    )
+    best_of_n: int = field(
+        default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_BEST_OF_N", "1"))
+    )
+    candidate_temperature_diversity: float = field(
+        default_factory=lambda: float(os.getenv("DF_PROCESSING_SDK_CANDIDATE_TEMP_DIVERSITY", "0.5"))
+    )
+    dual_candidate_mode: str = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_DUAL_CANDIDATE", "off").strip().lower()
+        or "off"
+    )
+    dual_candidate_abstain_repair_seed: bool = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_DUAL_CANDIDATE_ABSTAIN_REPAIR", "0")
+        in {"1", "true", "True", "yes", "on", "enabled"}
+    )
     incremental_execution: str = field(
-        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_INCREMENTAL_EXECUTION", "auto").strip().lower()
-        or "auto"
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_INCREMENTAL_EXECUTION", "off").strip().lower()
+        or "off"
     )
     incremental_step_repairs: int = field(
         default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_INCREMENTAL_STEP_REPAIRS", "2"))

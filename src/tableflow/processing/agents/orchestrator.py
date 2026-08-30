@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import json
 import logging
 import re
@@ -7,6 +8,7 @@ import asyncio
 import os
 import copy
 import hashlib
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -20,8 +22,13 @@ from ..runtime.agent_selection import (
 )
 
 from ..runtime.config import SDKProcessingConfig
+from ..runtime.candidate_probe import CandidateProbeSession
 from ..memory.experience_replay import build_experience_replay
 from ..runtime.models import SDKProcessingPayload
+from ..runtime.operation_graph import (
+    OperationGraphSession,
+    validate_operation_graph,
+)
 from ..runtime.model_router import (
     call_openai_compatible_text,
     is_openai_compatible_model,
@@ -166,6 +173,24 @@ def _normalize_payload_for_schema(payload: Any) -> Any:
             item if isinstance(item, dict) else {"step": index + 1, "description": str(item)}
             for index, item in enumerate(operation_plan)
         ]
+    task_formula_graph = normalized.get("task_formula_graph")
+    if isinstance(task_formula_graph, dict):
+        normalized_graph = dict(task_formula_graph)
+        normalized_requirements: list[Any] = []
+        for requirement in normalized_graph.get("requirements") or []:
+            if not isinstance(requirement, dict):
+                normalized_requirements.append(requirement)
+                continue
+            normalized_requirement = dict(requirement)
+            period = normalized_requirement.get("period")
+            unit = normalized_requirement.get("unit")
+            if isinstance(period, str) and period.strip():
+                normalized_requirement["period"] = {"label": period.strip()}
+            if isinstance(unit, str) and unit.strip():
+                normalized_requirement["unit"] = {"label": unit.strip()}
+            normalized_requirements.append(normalized_requirement)
+        normalized_graph["requirements"] = normalized_requirements
+        normalized["task_formula_graph"] = normalized_graph
     final_script = normalized.get("final_script")
     if isinstance(final_script, str):
         normalized["final_script"] = _normalize_final_script_text(final_script)
@@ -246,6 +271,7 @@ class SDKProcessingArtifacts:
     repaired: bool = False
     parse_error: str | None = None
     payload_parse_reports: list[dict[str, Any]] = field(default_factory=list)
+    candidate_probe_report: dict[str, Any] = field(default_factory=dict)
 
     def merge(self, other: "SDKProcessingArtifacts") -> None:
         self.transcript.extend(other.transcript)
@@ -256,6 +282,8 @@ class SDKProcessingArtifacts:
         self.num_turns += int(other.num_turns or 0)
         self.repaired = self.repaired or other.repaired
         self.payload_parse_reports.extend(other.payload_parse_reports)
+        if other.candidate_probe_report:
+            self.candidate_probe_report = dict(other.candidate_probe_report)
         if other.parse_error:
             self.parse_error = other.parse_error
         for key, value in (other.usage or {}).items():
@@ -300,6 +328,7 @@ def _try_parse_payload_with_report(text: str) -> tuple[SDKProcessingPayload | No
         "plan_only_json_detected": False,
         "script_protocol_marker_count": 0,
         "candidates": [],
+        "rejected_candidates": [],
     }
     if not text:
         report["parse_error"] = "empty_text"
@@ -311,11 +340,43 @@ def _try_parse_payload_with_report(text: str) -> tuple[SDKProcessingPayload | No
         for match_index, match in enumerate(regex.finditer(text), start=1):
             try:
                 payload = json.loads(match.group(1))
-            except Exception:
+            except Exception as exc:
+                report["rejected_candidates"].append(
+                    {
+                        "source": source,
+                        "match_index": match_index,
+                        "stage": "json_decode",
+                        "error_type": type(exc).__name__,
+                        "message": str(exc)[:500],
+                    }
+                )
                 continue
             try:
                 parsed = SDKProcessingPayload.model_validate(_normalize_payload_for_schema(payload))
-            except Exception:
+            except Exception as exc:
+                validation_errors: list[dict[str, Any]] = []
+                errors_method = getattr(exc, "errors", None)
+                if callable(errors_method):
+                    try:
+                        for error in errors_method(include_input=False, include_url=False)[:12]:
+                            validation_errors.append(
+                                {
+                                    "location": [str(item) for item in error.get("loc") or []],
+                                    "type": str(error.get("type") or ""),
+                                    "message": str(error.get("msg") or "")[:300],
+                                }
+                            )
+                    except Exception:
+                        validation_errors = []
+                report["rejected_candidates"].append(
+                    {
+                        "source": source,
+                        "match_index": match_index,
+                        "stage": "schema_validation",
+                        "error_type": type(exc).__name__,
+                        "errors": validation_errors,
+                    }
+                )
                 continue
             if not str(parsed.final_script or "").strip():
                 continue
@@ -339,7 +400,8 @@ def _try_parse_payload_with_report(text: str) -> tuple[SDKProcessingPayload | No
     python_candidates: list[SDKProcessingPayload] = []
     python_reports: list[dict[str, Any]] = []
     for match_index, match in enumerate(_PYTHON_FENCE_RE.finditer(text), start=1):
-        script = match.group(1).strip()
+        fenced_text = match.group(1).strip()
+        script, assignment_unwrapped = _unwrap_final_script_assignment(fenced_text)
         if not _looks_like_processing_script(script) or not _script_compiles(script):
             continue
         payload = SDKProcessingPayload(
@@ -349,7 +411,13 @@ def _try_parse_payload_with_report(text: str) -> tuple[SDKProcessingPayload | No
             self_checks=["parser accepted complete fenced python repair output"],
         )
         python_candidates.append(payload)
-        python_reports.append(_payload_candidate_report(payload, source="fenced_python", match_index=match_index))
+        candidate_report = _payload_candidate_report(
+            payload,
+            source="fenced_python",
+            match_index=match_index,
+        )
+        candidate_report["final_script_assignment_unwrapped"] = assignment_unwrapped
+        python_reports.append(candidate_report)
     if python_candidates:
         report["candidate_count"] = len(python_candidates)
         report["selected_candidate_index"] = len(python_candidates)
@@ -366,6 +434,49 @@ def _try_parse_payload_with_report(text: str) -> tuple[SDKProcessingPayload | No
     if report["plan_only_json_detected"]:
         report["protocol_failure_family"] = "plan_only_without_final_script"
     return None, report
+
+
+def _unwrap_final_script_assignment(text: str) -> tuple[str, bool]:
+    """Unwrap only a literal ``final_script = \"\"\"...\"\"\"`` fence.
+
+    Some models label a Python fence correctly but wrap the runnable script in
+    a variable assignment. Executing that wrapper would only create a string
+    and no workbook. The unwrap is deliberately structural: one literal
+    assignment is accepted; mixed code, expressions, or computed values are
+    left untouched and fail the normal artifact-script checks.
+    """
+
+    try:
+        tree = ast.parse(text, filename="<sdk-final-script-fence>", mode="exec")
+    except SyntaxError:
+        return text, False
+    body = list(tree.body)
+    if len(body) != 1 or not isinstance(body[0], (ast.Assign, ast.AnnAssign)):
+        return text, False
+    assignment = body[0]
+    if isinstance(assignment, ast.Assign):
+        if len(assignment.targets) != 1:
+            return text, False
+        target = assignment.targets[0]
+        value = assignment.value
+    else:
+        target = assignment.target
+        value = assignment.value
+    if not (
+        isinstance(target, ast.Name)
+        and target.id == "final_script"
+        and isinstance(value, ast.Constant)
+        and isinstance(value.value, str)
+    ):
+        return text, False
+    source = ast.get_source_segment(text, value) or ""
+    for quote in ('"""', "'''"):
+        if source.startswith(quote) and source.endswith(quote):
+            # Preserve the source spelling inside the wrapper. Evaluating the
+            # outer literal would collapse one escape layer (for example
+            # ``\\\\n`` to ``\\n``) and falsely change an executed script.
+            return source[len(quote) : -len(quote)], True
+    return value.value, True
 
 
 def _payload_candidate_report(payload: SDKProcessingPayload, *, source: str, match_index: int) -> dict[str, Any]:
@@ -406,67 +517,189 @@ def _raise_if_transient_provider_text(text: str) -> None:
         raise RuntimeError(f"transient provider error from Claude SDK backend: {excerpt}")
 
 
-def _ensure_public_ir_operation_plan(
+def _collect_public_entities(prompt_payload: dict[str, Any]) -> tuple[str, ...]:
+    """Collect literal public/profile entities without interpreting task semantics."""
+
+    entities: list[str] = []
+    for item in prompt_payload.get("workspace_manifest") or []:
+        if not isinstance(item, dict):
+            continue
+        entities.extend(
+            str(item.get(key) or "")
+            for key in ("local_name", "source_path", "workspace_path")
+        )
+    profile = prompt_payload.get("data_profiling")
+    scalar_keys = {
+        "column",
+        "column_name",
+        "name",
+        "sheet",
+        "sheet_name",
+        "range",
+        "table",
+        "table_name",
+        "named_range",
+        "path",
+    }
+    collection_keys = {
+        "columns",
+        "column_names",
+        "headers",
+        "sheet_names",
+        "ranges",
+        "table_names",
+        "named_ranges",
+    }
+    stack = [profile]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, dict):
+            sheet = str(value.get("sheet") or value.get("sheet_name") or "").strip()
+            coordinate_range = str(value.get("range") or "").strip()
+            if sheet and coordinate_range:
+                entities.append(
+                    coordinate_range
+                    if "!" in coordinate_range
+                    else f"{sheet}!{coordinate_range}"
+                )
+            for key, child in value.items():
+                normalized_key = str(key).casefold()
+                if normalized_key in scalar_keys:
+                    if isinstance(child, (str, int, float)):
+                        entities.append(str(child))
+                elif normalized_key in collection_keys and isinstance(child, (list, tuple, set)):
+                    entities.extend(
+                        str(item)
+                        for item in child
+                        if isinstance(item, (str, int, float)) and str(item).strip()
+                    )
+                stack.append(child)
+        elif isinstance(value, list):
+            stack.extend(value)
+    return tuple(dict.fromkeys(item.strip() for item in entities if item.strip()))
+
+
+def _collect_harness_write_hints(data_profiling: Any) -> list[dict[str, Any]]:
+    """Collect r5.2 workbook locator hypotheses without promoting their authority.
+
+    Public workbook profiles already expose two useful, deliberately advisory
+    locators: rectangular candidate regions and task-label-adjacent ranges.
+    Keep their provenance so the candidate runtime can reconcile them with the
+    model's own write declaration.  This function does not infer a new target
+    from task prose and never marks a hint as a required write.
+    """
+
+    if not isinstance(data_profiling, dict):
+        return []
+    profiles: list[dict[str, Any]] = []
+    for item in data_profiling.get("inputs") or []:
+        if not isinstance(item, dict):
+            continue
+        profile = item.get("workbook_profile")
+        if isinstance(profile, dict):
+            profiles.append(profile)
+        elif str(item.get("schema_version") or "").startswith(
+            "dataflow.sdk_public_workbook_profile."
+        ):
+            profiles.append(item)
+
+    hints: list[dict[str, Any]] = []
+    for profile in profiles:
+        for sheet in profile.get("sheets") or []:
+            if not isinstance(sheet, dict):
+                continue
+            sheet_name = str(sheet.get("sheet") or "").strip()
+            if not sheet_name:
+                continue
+            for region_key in ("candidate_target_regions", "search_regions"):
+                for region in sheet.get(region_key) or []:
+                    if not isinstance(region, dict):
+                        continue
+                    coordinate = str(region.get("range") or "").strip()
+                    if not coordinate:
+                        continue
+                    hints.append(
+                        {
+                            "sheet": sheet_name,
+                            "range": coordinate,
+                            "confidence": str(region.get("confidence") or "candidate"),
+                            "evidence": list(region.get("evidence") or [])[:12],
+                            "source": "r5.2_profile_region",
+                            "authority": "advisory_search_hint_not_task_semantics",
+                        }
+                    )
+            for anchor in sheet.get("task_label_anchors") or []:
+                if not isinstance(anchor, dict):
+                    continue
+                ranges = [
+                    *(anchor.get("candidate_write_ranges") or []),
+                    *(anchor.get("search_ranges") or []),
+                ]
+                for coordinate in ranges:
+                    if not str(coordinate or "").strip():
+                        continue
+                    hints.append(
+                        {
+                            "sheet": sheet_name,
+                            "range": str(coordinate).strip(),
+                            "confidence": "candidate",
+                            "evidence": [
+                                *(anchor.get("evidence") or []),
+                                f"label_cell:{anchor.get('cell') or ''}",
+                                f"label:{anchor.get('label') or ''}",
+                            ][:12],
+                            "source": "r5.2_task_label_anchor",
+                            "authority": "advisory_search_hint_not_task_semantics",
+                        }
+                    )
+
+    unique: dict[tuple[str, str], dict[str, Any]] = {}
+    for hint in hints:
+        key = (
+            str(hint.get("sheet") or "").casefold(),
+            str(hint.get("range") or "").replace("$", "").upper(),
+        )
+        unique.setdefault(key, hint)
+    return list(unique.values())[:80]
+
+
+def _attach_validated_operation_graph(
     payload: SDKProcessingPayload,
     *,
     prompt_payload: dict[str, Any],
     parse_report: dict[str, Any],
+    graph_session: OperationGraphSession | None = None,
 ) -> SDKProcessingPayload:
-    if payload.operation_plan:
-        payload.operation_plan_source = payload.operation_plan_source or "model"
-        return payload
-    tabular_ir = prompt_payload.get("tabular_ir") if isinstance(prompt_payload.get("tabular_ir"), dict) else {}
-    optimizer = (
-        prompt_payload.get("tabular_optimizer_plan")
-        if isinstance(prompt_payload.get("tabular_optimizer_plan"), dict)
-        else {}
-    )
-    physical_by_node = {
-        str(item.get("node_id") or ""): item.get("physical_plan") or {}
-        for item in optimizer.get("logical_plan") or []
-        if isinstance(item, dict)
-    }
-    recovered: list[dict[str, Any]] = []
-    for index, node in enumerate(tabular_ir.get("nodes") or [], start=1):
-        if not isinstance(node, dict):
-            continue
-        node_id = str(node.get("node_id") or f"op_{index}")
-        physical = physical_by_node.get(node_id) if isinstance(physical_by_node.get(node_id), dict) else {}
-        parameters = node.get("parameters") if isinstance(node.get("parameters"), dict) else {}
-        join = parameters.get("join") if isinstance(parameters.get("join"), dict) else {}
-        physical_left_keys = [str(item) for item in physical.get("left_keys") or []]
-        physical_right_keys = [str(item) for item in physical.get("right_keys") or []]
-        if not physical_left_keys and physical.get("left_key"):
-            physical_left_keys = [str(physical["left_key"])]
-        if not physical_right_keys and physical.get("right_key"):
-            physical_right_keys = [str(physical["right_key"])]
-        columns_or_keys = (
-            list(join.get("public_key_pair") or [])
-            or list(dict.fromkeys(physical_left_keys + physical_right_keys))
-            or list(node.get("columns_read") or [])
+    graph = payload.operation_graph
+    if graph is None and graph_session is not None:
+        graph = graph_session.graph
+    if graph is not None:
+        observed_entities = list(_collect_public_entities(prompt_payload))
+        if graph_session is not None:
+            observed_entities.extend(graph_session.workbook_entities)
+        validation = validate_operation_graph(
+            graph,
+            public_task=str(prompt_payload.get("task_objective") or ""),
+            workbook_entities=observed_entities,
         )
-        recovered.append(
-            {
-                "step": index,
-                "node_id": node_id,
-                "operation": node.get("primary_operation") or "transform",
-                "inputs": node.get("dependencies") or node.get("input_tables") or [],
-                "columns_or_keys": columns_or_keys,
-                "row_grain_after": node.get("grain_after") or "inherited",
-                "cardinality_check": node.get("cardinality_expectation") or "public_data_dependent",
-                "physical_implementation": physical.get("implementation") or "script_lowering_requires_static_review",
-                "why": "Recovered from deterministic public Tabular IR after response-format degradation.",
-            }
-        )
-    if recovered:
-        payload.operation_plan = recovered
-        payload.operation_plan_source = "deterministic_public_ir_recovery"
-        payload.self_checks = list(payload.self_checks or []) + [
-            "operation_plan recovered from public Tabular IR; final script still requires plan conformance validation"
-        ]
-        parse_report["operation_plan_recovered"] = True
+        payload.operation_graph = validation.graph
+        payload.operation_graph_validation = validation.model_dump(mode="json")
+        payload.operation_plan = validation.graph.as_legacy_operation_plan()
+        payload.operation_plan_source = "model_grounded_operation_graph"
+        parse_report["operation_graph_present"] = True
+        parse_report["operation_graph_structurally_valid"] = validation.structurally_valid
+        parse_report["operation_graph_grounded"] = validation.grounded
+        parse_report["operation_graph_issue_count"] = len(validation.issues)
         parse_report["operation_plan_source"] = payload.operation_plan_source
-        parse_report["operation_plan_node_count"] = len(recovered)
+        parse_report["operation_plan_node_count"] = len(payload.operation_plan)
+    elif payload.operation_plan:
+        payload.operation_plan_source = payload.operation_plan_source or "legacy_model_plan"
+        parse_report["operation_graph_present"] = False
+        parse_report["legacy_operation_plan_present"] = True
+    else:
+        payload.operation_plan_source = "missing_model_graph"
+        parse_report["operation_graph_present"] = False
+        parse_report["operation_graph_missing_disposition"] = "optional_not_a_failure"
     return payload
 
 
@@ -477,6 +710,7 @@ def _build_prompt_payload(
     workspace_manifest: list[dict[str, Any]],
     workbook_task_contract: dict[str, Any],
     data_profiling: dict[str, Any],
+    output_artifact_contract: dict[str, Any] | None = None,
     tabular_ir: dict[str, Any] | None = None,
     optimizer_plan: dict[str, Any] | None = None,
     repair_context: dict[str, Any] | None = None,
@@ -498,6 +732,9 @@ def _build_prompt_payload(
         "workspace_manifest": workspace_manifest,
         "workbook_task_contract": workbook_task_contract,
         "data_profiling": data_profiling,
+        "output_artifact_contract": _compact_output_artifact_contract(
+            output_artifact_contract
+        ),
         "public_contracts": _extract_public_contracts(
             task_objective=task_objective,
             data_profiling=data_profiling,
@@ -534,12 +771,11 @@ def _format_prompt_payload(payload: dict[str, Any]) -> str:
         )
     return (
         "Solve this DataFlow-Table processing task using the provided public workspace files and SDK tools.\n"
-        "Treat `tabular_ir` and `tabular_optimizer_plan` as the required compiler front-end: verify the logical nodes first, "
-        "then emit one machine-readable operation_plan and lower that plan to final_script.\n"
-        "Before writing code, compare key cardinality and estimated row multiplicity. Never materialize a high-risk "
-        "many-to-many merge without rebinding the public semantic key or adding a fail-fast cardinality contract.\n"
-        "The optimizer may change physical implementation for cost, but it may not change public semantics, rule order, "
-        "row grain, null behavior, deduplication, or join keys merely to make execution cheaper.\n\n"
+        "Use the lightest sound route: solve directly when the task and write scope are clear; use the operation-graph "
+        "tool only when ambiguity, multiple dependent stages, risky joins, or complex formulas materially benefit from it. "
+        "Use the one-shot candidate execution probe only when seeing real output materially reduces uncertainty; skip it "
+        "for straightforward work. Mark unresolved semantics instead of guessing.\n"
+        "Before a potentially expanding join, inspect public key cardinality and add a bounded resource check.\n\n"
         "One-shot output requirement: the final response must contain one complete runnable Python `final_script`. "
         "Do not answer with a profiling request, future plan, or promise to inspect later; use the supplied public profile if further tool calls are unavailable.\n\n"
         + (memory_header + "\n" if memory_header else "")
@@ -557,12 +793,17 @@ def _prompt_safe_payload(payload: dict[str, Any]) -> dict[str, Any]:
     compact["workspace_manifest"] = _compact_workspace_manifest(payload.get("workspace_manifest"))
     compact["data_profiling"] = _compact_data_profile(payload.get("data_profiling"))
     compact["public_contracts"] = _compact_public_contracts(payload.get("public_contracts"))
-    compact["tabular_ir"] = _compact_tabular_ir_for_prompt(payload.get("tabular_ir"))
-    optimizer = payload.get("tabular_optimizer_plan") or payload.get("query_optimizer_plan")
-    compact["tabular_optimizer_plan"] = _compact_optimizer_for_prompt(optimizer)
-    compact["runtime_memory_summary"] = _compact_experience_replay(payload.get("experience_replay"))
-    compact.pop("experience_replay", None)
+    compact["output_artifact_contract"] = _compact_output_artifact_contract(
+        payload.get("output_artifact_contract")
+    )
+    # Deterministic IR, optimizer guesses, and historical lessons remain in
+    # run diagnostics. They are deliberately absent from the model's initial
+    # semantic context so they cannot become self-fulfilling task facts.
+    compact.pop("tabular_ir", None)
+    compact.pop("tabular_optimizer_plan", None)
     compact.pop("query_optimizer_plan", None)
+    compact.pop("runtime_memory_summary", None)
+    compact.pop("experience_replay", None)
     return compact
 
 
@@ -706,7 +947,10 @@ def _compact_optimizer_for_prompt(value: Any) -> dict[str, Any]:
 
 
 def _format_initial_memory_header(payload: dict[str, Any]) -> str:
-    """Lift minimal evidence-backed lessons out of JSON so first-pass code obeys them."""
+    """Historical lesson packets never enter first-pass semantic context."""
+
+    del payload
+    return ""
 
     packet, lessons, preflight, lesson_details = _initial_memory_packet_and_text(payload)
     selected_ids = [str(item) for item in packet.get("selected_lesson_ids") or [] if str(item).strip()]
@@ -792,7 +1036,7 @@ def _initial_hard_constraint_lines(selected_ids: list[str]) -> list[str]:
             [
                 "- JOIN KEY LOCK: if the public rule states exact join keys, every merge for that rule must use exactly those keys and no extra grain columns.",
                 "- JOIN KEY LOCK: before final_script, self_checks must quote the public join-key phrase and compare it with the code merge key list.",
-                "- JOIN KEY LOCK: include a machine-readable self check exactly like `MERGE_LEDGER: public_key=country_code; code_keys=[country_code]; extra_keys=[]` for every explicit public single-key join.",
+                "- JOIN KEY LOCK: include a machine-readable self check such as `MERGE_LEDGER: public_keys=[<quoted public key>]; code_keys=[<actual code key>]; extra_keys=[]` for every explicit public-key join.",
                 "- JOIN KEY LOCK: do not add another key because it appears in both tables, matches an aggregate grain, or seems needed to avoid duplicate payload rows.",
                 "- JOIN KEY LOCK: if an extra key seems necessary, keep the public-key merge and handle duplicate/right-grain payload after the merge, or stop and state missing public evidence.",
             ]
@@ -802,8 +1046,8 @@ def _initial_hard_constraint_lines(selected_ids: list[str]) -> list[str]:
             [
                 "- RULE TABLE LEDGER LOCK: before final_script, self_checks must list every public rule-table input, its columns, rows used, and the code block that consumes it.",
                 "- RULE TABLE LEDGER LOCK: if task text says merge/sort/format rules are provided in inputN.csv, the script must read that inputN.csv and derive the operation from its rows or assert row-level consistency before using the task-prose shortcut.",
-                "- RULE TABLE LEDGER LOCK: for source_columns/target_column/format_template rows, parse source_columns in row order and create exactly target_column before dropping source fields.",
-                "- RULE TABLE LEDGER LOCK: for column_name/sort_direction/sort_order rows, build sort keys/directions in rule-table row order and do not hardcode or skip the table.",
+                "- RULE TABLE LEDGER LOCK: infer source-field, output-field, and format-pattern roles from the public rule-table headers and row values; record the binding before dropping source fields.",
+                "- RULE TABLE LEDGER LOCK: infer sort-field, direction, and precedence roles from public headers, then build keys/directions in rule-table row order; do not assume a fixed rule-table schema.",
             ]
         )
     if "csv_rule_bound_input_usage_projection" in selected or "csv_unreferenced_input_payload_lock" in selected:
@@ -856,15 +1100,10 @@ def _compact_prompt_payload(payload: dict[str, Any]) -> dict[str, Any]:
         "workspace_manifest": _compact_workspace_manifest(payload.get("workspace_manifest")),
         "data_profile": _compact_data_profile(payload.get("data_profiling")),
         "public_contracts": _compact_public_contracts(payload.get("public_contracts")),
-        "output_contract_hint": _compact_output_contract_hint(payload),
-        "runtime_memory_summary": _compact_experience_replay(payload.get("experience_replay")),
+        "output_artifact_contract": _compact_output_artifact_contract(
+            payload.get("output_artifact_contract")
+        ),
     }
-    tabular_ir = payload.get("tabular_ir")
-    if isinstance(tabular_ir, dict) and tabular_ir:
-        compact["tabular_ir"] = _compact_tabular_ir_for_prompt(tabular_ir)
-    optimizer = payload.get("tabular_optimizer_plan") or payload.get("query_optimizer_plan")
-    if isinstance(optimizer, dict) and optimizer:
-        compact["tabular_optimizer_plan"] = _compact_optimizer_for_prompt(optimizer)
     workbook_contract = payload.get("workbook_task_contract")
     if isinstance(workbook_contract, dict) and workbook_contract:
         compact["workbook_task_contract"] = _compact_json(workbook_contract, max_chars=2000)
@@ -878,8 +1117,8 @@ def _extract_public_contracts(*, task_objective: str, data_profiling: dict[str, 
     """Extract small public-only contracts that generation can check mechanically.
 
     This is deliberately narrower than a full planner. It converts high-confidence
-    public wording such as "joining on the country_code field" into a compact
-    contract the code writer and critic can compare against AST merge keys.
+    public wording that names join fields into a compact contract the code writer
+    and critic can compare against AST merge keys.
     """
 
     join_key_contracts = _extract_public_join_key_contracts(task_objective)
@@ -974,7 +1213,7 @@ def _initial_lesson_details_from_context(lesson_context: dict[str, Any]) -> list
     return details[:4]
 
 
-def _compact_repair_context_for_prompt(value: Any) -> dict[str, Any]:
+def _legacy_compact_repair_context_for_prompt(value: Any) -> dict[str, Any]:
     """Keep repair prompts focused on the active public blocker and prior code."""
 
     if not isinstance(value, dict):
@@ -1064,6 +1303,85 @@ def _compact_repair_context_for_prompt(value: Any) -> dict[str, Any]:
     }
 
 
+def _compact_repair_context_for_prompt(value: Any) -> dict[str, Any]:
+    """Expose only centrally authorized evidence to a repair session."""
+
+    if not isinstance(value, dict):
+        return {}
+    feedback = value.get("public_feedback")
+    failures = feedback.get("failure_codes") if isinstance(feedback, dict) else []
+    compact_failures: list[dict[str, Any]] = []
+    for item in failures or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("runtime_disposition") not in {"repair", "hard_block"}:
+            continue
+        compact_failures.append(
+            {
+                "source": str(item.get("source") or ""),
+                "code": str(item.get("code") or ""),
+                "runtime_disposition": str(item.get("runtime_disposition") or ""),
+                "message": str(item.get("message") or "")[:600],
+                "repair_scope": str(item.get("repair_scope") or "")[:160],
+                "evidence": item.get("evidence") if isinstance(item.get("evidence"), dict) else {},
+            }
+        )
+    graph_validation = (
+        value.get("operation_graph_validation")
+        if isinstance(value.get("operation_graph_validation"), dict)
+        else {}
+    )
+    formula_validation = (
+        value.get("formula_validation")
+        if isinstance(value.get("formula_validation"), dict)
+        else {}
+    )
+    workbook_artifact_diff = (
+        value.get("workbook_artifact_diff")
+        if isinstance(value.get("workbook_artifact_diff"), dict)
+        else {}
+    )
+    previous_candidate = (
+        value.get("previous_candidate")
+        if isinstance(value.get("previous_candidate"), dict)
+        else {}
+    )
+    return {
+        "schema_version": "dataflow.processing.compact_evidence_repair_context.v1",
+        "execution_error": str(value.get("execution_error") or "")[:2400],
+        "failure_trace": (
+            value.get("failure_trace") if isinstance(value.get("failure_trace"), dict) else {}
+        ),
+        "authorized_failures": compact_failures[:12],
+        "repair_target": (
+            value.get("repair_target") if isinstance(value.get("repair_target"), dict) else {}
+        ),
+        "operation_graph_validation": {
+            "structurally_valid": graph_validation.get("structurally_valid"),
+            "grounded": graph_validation.get("grounded"),
+            "issues": list(graph_validation.get("issues") or [])[:8],
+        },
+        "formula_validation": {
+            "hard_issues": list(formula_validation.get("hard_issues") or [])[:8],
+            "repair_issues": list(formula_validation.get("repair_issues") or [])[:8],
+        },
+        "workbook_artifact_diff": {
+            "hard_issues": list(workbook_artifact_diff.get("hard_issues") or [])[:8],
+            "repair_issues": list(workbook_artifact_diff.get("repair_issues") or [])[:8],
+        },
+        "public_evidence": (
+            value.get("public_evidence") if isinstance(value.get("public_evidence"), dict) else {}
+        ),
+        "previous_candidate": {
+            "attempt_index": previous_candidate.get("attempt_index"),
+            "payload_summary": str(previous_candidate.get("payload_summary") or "")[:800],
+            "accepted_for_runtime": previous_candidate.get("accepted_for_runtime"),
+            "previous_code_excerpt": str(value.get("previous_code_excerpt") or "")[:16000],
+        },
+        "policy": list(value.get("policy") or [])[:8],
+    }
+
+
 def _compact_workspace_manifest(value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         return []
@@ -1076,7 +1394,6 @@ def _compact_workspace_manifest(value: Any) -> list[dict[str, Any]]:
                 "input_index": item.get("input_index"),
                 "local_name": item.get("local_name") or Path(str(item.get("workspace_path") or "")).name,
                 "suffix": item.get("suffix") or Path(str(item.get("local_name") or "")).suffix,
-                "sha256_prefix": str(item.get("sha256") or "")[:16],
                 **(
                     {"sheet_role_policy": item.get("sheet_role_policy")}
                     if isinstance(item.get("sheet_role_policy"), dict)
@@ -1162,15 +1479,29 @@ def _compact_data_profile(value: Any) -> dict[str, Any]:
         for item in value.get("cross_table_relationships") or []
         if isinstance(item, dict)
     ]
+    semantic_contracts = [
+        _compact_workbook_semantic_contract(item)
+        for item in value.get("workbook_semantic_contracts") or []
+        if isinstance(item, dict)
+    ]
     return {
         "schema_version": value.get("schema_version"),
         "inputs": compact_inputs,
         "cross_table_relationships": relationships[:24],
+        **(
+            {"workbook_semantic_contracts": semantic_contracts[:4]}
+            if semantic_contracts
+            else {}
+        ),
     }
 
 
 def _compact_workbook_profile(profile: dict[str, Any]) -> dict[str, Any]:
-    if profile.get("schema_version") != "dataflow.sdk_public_workbook_profile.v1":
+    schema_version = profile.get("schema_version")
+    if schema_version not in {
+        "dataflow.sdk_public_workbook_profile.v1",
+        "dataflow.sdk_public_workbook_profile.v2",
+    }:
         return {}
     if profile.get("read_error"):
         return {
@@ -1178,22 +1509,184 @@ def _compact_workbook_profile(profile: dict[str, Any]) -> dict[str, Any]:
             "read_error": _compact_cell(profile.get("read_error")),
             "profile_policy": profile.get("profile_policy") or {},
         }
-    # The producer already enforces a conservative 6k-token/UTF-8-byte cap.
-    # Keep its structured fields intact so a target range does not turn into an
-    # unusable truncated JSON prefix in the model prompt.
+    # Both producers enforce a serialized profile budget. Keep their structured
+    # fields intact so a target range does not turn into an unusable truncated
+    # JSON prefix in the model prompt. The v2 profile is the production default;
+    # dropping it would leave the model with only an input filename.
+    sheets = [
+        _model_visible_workbook_sheet(sheet)
+        for sheet in profile.get("sheets") or []
+        if isinstance(sheet, dict)
+    ]
+    search_hint_policy = dict(profile.get("target_candidate_policy") or {})
+    if search_hint_policy:
+        search_hint_policy.update(
+            {
+                "status": "search_hints_only",
+                "authority": "advisory",
+                "requirement": (
+                    "inspect and verify each suggested range against the public task and "
+                    "current workbook before writing; search hints never authorize mutation"
+                ),
+            }
+        )
+    profile_policy = dict(profile.get("profile_policy") or {})
+    if "candidate_regions_are_binding" in profile_policy:
+        profile_policy.pop("candidate_regions_are_binding", None)
+        profile_policy["search_hints_are_binding"] = False
     return {
-        "schema_version": profile.get("schema_version"),
+        "schema_version": schema_version,
         "workbook_type": profile.get("workbook_type"),
         "sheet_count": profile.get("sheet_count"),
         "active_sheet": profile.get("active_sheet"),
-        "sheets": profile.get("sheets") or [],
+        "sheet_catalog": profile.get("sheet_catalog") or [],
+        "task_mentioned_sheets": profile.get("task_mentioned_sheets") or [],
+        "sheets": sheets,
         "omitted_sheet_count": profile.get("omitted_sheet_count") or 0,
         "workbook_named_ranges": profile.get("workbook_named_ranges") or [],
-        "target_candidate_policy": profile.get("target_candidate_policy") or {},
+        **(
+            {"search_hint_policy": search_hint_policy}
+            if search_hint_policy
+            else {}
+        ),
         "preservation_contract": profile.get("preservation_contract") or [],
-        "profile_policy": profile.get("profile_policy") or {},
+        "profile_policy": profile_policy,
         "profile_budget": profile.get("profile_budget") or {},
         "sheet_role_policy": profile.get("sheet_role_policy") or {},
+    }
+
+
+def _model_visible_workbook_sheet(sheet: dict[str, Any]) -> dict[str, Any]:
+    """Reframe heuristic target candidates as non-authoritative search hints.
+
+    The profiler and legacy shadow compiler retain their internal field names.
+    Only the model-facing projection changes, so a useful locator cannot be
+    mistaken for a write contract or runtime permission.
+    """
+
+    visible = dict(sheet)
+    search_regions: list[dict[str, Any]] = []
+    for region in visible.pop("candidate_target_regions", []) or []:
+        if not isinstance(region, dict):
+            continue
+        search_regions.append(
+            {
+                **region,
+                "authority": "advisory",
+                "purpose": "inspection_hint_not_write_permission",
+            }
+        )
+    if search_regions:
+        visible["search_regions"] = search_regions
+
+    anchors: list[dict[str, Any]] = []
+    for anchor in visible.get("task_label_anchors") or []:
+        if not isinstance(anchor, dict):
+            continue
+        public_anchor = dict(anchor)
+        ranges = list(public_anchor.pop("candidate_write_ranges", []) or [])
+        evidence = [
+            (
+                "search_range_from_public_style_band"
+                if str(item) == "candidate_write_range_from_public_style_band"
+                else item
+            )
+            for item in public_anchor.get("evidence") or []
+        ]
+        if evidence:
+            public_anchor["evidence"] = evidence
+        if ranges:
+            public_anchor.update(
+                {
+                    "search_ranges": ranges,
+                    "search_range_authority": "advisory",
+                    "search_range_purpose": "inspect_before_selecting_a_write_scope",
+                }
+            )
+        anchors.append(public_anchor)
+    visible["task_label_anchors"] = anchors
+    return visible
+
+
+def _compact_workbook_semantic_contract(value: dict[str, Any]) -> dict[str, Any]:
+    """Keep the executable public contract while bounding prompt growth."""
+
+    write_set = [
+        {
+            key: item.get(key)
+            for key in (
+                "sheet",
+                "a1_range",
+                "role",
+                "value_kind",
+                "unit",
+                "allowed_facets",
+                "evidence",
+                "confidence",
+                "binding",
+                "label_cell",
+                "label",
+                "period_axis",
+            )
+            if item.get(key) not in (None, "", [], {})
+        }
+        for item in value.get("typed_write_set") or []
+        if isinstance(item, dict)
+    ]
+    source_parameters = [
+        {
+            key: item.get(key)
+            for key in (
+                "sheet",
+                "a1_range",
+                "role",
+                "unit",
+                "evidence",
+                "confidence",
+                "label_cell",
+                "label",
+            )
+            if item.get(key) not in (None, "", [], {})
+        }
+        for item in value.get("source_parameters") or []
+        if isinstance(item, dict)
+    ]
+    formula_proposals = [
+        {
+            key: item.get(key)
+            for key in (
+                "sheet",
+                "cell",
+                "formula",
+                "rule",
+                "confidence",
+                "evidence",
+                "source_cells",
+                "dependencies",
+            )
+            if item.get(key) not in (None, "", [], {})
+        }
+        for item in value.get("formula_proposals") or []
+        if isinstance(item, dict)
+    ]
+    return {
+        "schema_version": value.get("schema_version"),
+        "source": value.get("source"),
+        "operation_family": value.get("operation_family"),
+        "operation_capabilities": list(value.get("operation_capabilities") or [])[:12],
+        "operation_capability_evidence": [
+            dict(item)
+            for item in value.get("operation_capability_evidence") or []
+            if isinstance(item, dict)
+        ][:24],
+        "typed_write_set": write_set[:24],
+        "source_parameters": source_parameters[:16],
+        "formula_proposals": formula_proposals[:32],
+        "formula_graph_summary": value.get("formula_graph_summary") or {},
+        "formatting_contract": value.get("formatting_contract") or {},
+        "output_layout_contract": value.get("output_layout_contract") or {},
+        "preservation_contract": value.get("preservation_contract") or {},
+        "warnings": list(value.get("warnings") or [])[:16],
     }
 
 
@@ -1264,20 +1757,25 @@ def _compact_experience_replay(value: Any) -> dict[str, Any]:
     }
 
 
-def _compact_output_contract_hint(payload: dict[str, Any]) -> dict[str, Any]:
-    task = str(payload.get("task_objective") or "")
-    filenames = [
-        str(item.get("local_name") or "")
-        for item in (payload.get("workspace_manifest") or [])
-        if isinstance(item, dict)
-    ]
+def _compact_output_artifact_contract(value: Any) -> dict[str, Any]:
+    """Keep the caller-owned delivery contract small and non-inferential."""
+
+    if not isinstance(value, dict):
+        return {}
     return {
-        "default_csv_output": "gt.csv",
-        "input_files": filenames,
-        "task_mentions_sort": bool(re.search(r"\b(sort|top|highest|lowest|ascending|descending)\b", task, re.I)),
-        "task_mentions_join": bool(re.search(r"\b(join|merge|match|lookup)\b", task, re.I)),
-        "task_mentions_groupby": bool(re.search(r"\b(group|aggregate|sum|average|mean|count|pivot)\b", task, re.I)),
-        "task_mentions_rounding": bool(re.search(r"\b(round|decimal|precision)\b", task, re.I)),
+        key: value.get(key)
+        for key in (
+            "schema_version",
+            "authority",
+            "kind",
+            "modality",
+            "preferred_name",
+            "required_names",
+            "minimum_count",
+            "accepted_extensions",
+            "filename_policy",
+        )
+        if value.get(key) not in (None, "", [], {})
     }
 
 
@@ -1302,6 +1800,7 @@ def _build_prompt(
     workspace_manifest: list[dict[str, Any]],
     workbook_task_contract: dict[str, Any],
     data_profiling: dict[str, Any],
+    output_artifact_contract: dict[str, Any] | None = None,
     tabular_ir: dict[str, Any] | None = None,
     optimizer_plan: dict[str, Any] | None = None,
     repair_context: dict[str, Any] | None = None,
@@ -1313,6 +1812,7 @@ def _build_prompt(
             workspace_manifest=workspace_manifest,
             workbook_task_contract=workbook_task_contract,
             data_profiling=data_profiling,
+            output_artifact_contract=output_artifact_contract,
             tabular_ir=tabular_ir,
             optimizer_plan=optimizer_plan,
             repair_context=repair_context,
@@ -1332,16 +1832,12 @@ def _build_runtime_repair_prompt(repair_context: dict[str, Any] | None) -> str:
     return REPAIR_PROMPT_TEMPLATE.format(
         execution_error=json.dumps(compact.get("execution_error", ""), ensure_ascii=False),
         failure_trace=json.dumps(compact.get("failure_trace", {}), ensure_ascii=False, default=str),
-        public_feedback=json.dumps({"failure_codes": compact.get("failure_codes", [])}, ensure_ascii=False, default=str),
-        semantic_risk_review=json.dumps(compact.get("semantic_gate", {}), ensure_ascii=False, default=str),
+        authorized_failures=json.dumps(
+            compact.get("authorized_failures", []), ensure_ascii=False, default=str
+        ),
         repair_target=json.dumps(compact.get("repair_target", {}), ensure_ascii=False, default=str),
-        refinement_plan=json.dumps(compact.get("refinement_plan") or {}, ensure_ascii=False, default=str),
-        previous_payload=json.dumps(
-            {
-                "payload": compact.get("previous_payload", {}),
-                "previous_code_excerpt": compact.get("previous_code_excerpt", ""),
-                "lesson_recall": compact.get("lesson_recall", {}),
-            },
+        previous_candidate=json.dumps(
+            compact.get("previous_candidate", {}),
             ensure_ascii=False,
             default=str,
         ),
@@ -1403,6 +1899,8 @@ def _build_options(
     env: dict[str, str],
     settings: str | None,
     setting_sources: list[str] | None,
+    operation_graph_session: OperationGraphSession | None = None,
+    candidate_probe_session: CandidateProbeSession | None = None,
 ) -> ClaudeAgentOptions:
     extra_args: dict[str, str | None] = {}
     if cfg.bare_mode:
@@ -1421,7 +1919,13 @@ def _build_options(
         system_prompt=system_prompt,
         model=cfg.model_name,
         fallback_model=cfg.fallback_model,
-        mcp_servers={"table_processing": build_processing_mcp_server(workspace_root)},
+        mcp_servers={
+            "table_processing": build_processing_mcp_server(
+                workspace_root,
+                operation_graph_session=operation_graph_session,
+                candidate_probe_session=candidate_probe_session,
+            )
+        },
         allowed_tools=list(cfg.allowed_tools),
         disallowed_tools=select_disallowed_tools(cfg.disallowed_tools),
         agents=agents,
@@ -1508,6 +2012,445 @@ def _thinking_options(cfg: SDKProcessingConfig) -> tuple[dict[str, Any], int]:
 
 def _env_flag(name: str) -> bool:
     return str(os.getenv(name, "")).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _candidate_probe_root(workspace_path: Path, session_id: str | None = None) -> Path:
+    token = (session_id or uuid.uuid4().hex).replace("-", "")[:8]
+    return workspace_path.parent / ".p" / token
+
+
+def _record_candidate_probe_usage(
+    artifacts: SDKProcessingArtifacts,
+    session: CandidateProbeSession | None,
+) -> None:
+    if session is None:
+        return
+    artifacts.candidate_probe_report = session.report()
+    if any(
+        item.get("candidate_probe_usage") is not None
+        for item in artifacts.transcript
+        if isinstance(item, dict)
+    ):
+        return
+    artifacts.transcript.append(
+        {
+            "role": "runtime",
+            "text": "candidate probe task-budget usage",
+            "candidate_probe_usage": {
+                "executions": len(session.executions),
+                "max_executions": session.max_executions,
+                "remaining_executions": session.remaining_executions,
+            },
+            "candidate_probe_report": artifacts.candidate_probe_report,
+        }
+    )
+
+
+def _attach_candidate_probe_validation(
+    payload: SDKProcessingPayload,
+    session: CandidateProbeSession | None,
+) -> dict[str, Any]:
+    if session is None:
+        validation = {
+            "schema_version": "dataflow.processing.candidate_probe_validation.v1",
+            "probe_used": False,
+            "execution_verified": False,
+            "reason": "candidate_probe_disabled",
+            "remaining_executions": 0,
+        }
+    else:
+        validation = session.validation_for_script(payload.final_script)
+    payload.candidate_probe_validation = validation
+    return validation
+
+
+def _candidate_probe_confirmation_prompt(
+    validation: dict[str, Any],
+    session: CandidateProbeSession,
+) -> str:
+    latest = session.executions[-1] if session.executions else {}
+    artifact_feedback = []
+    for artifact in latest.get("artifacts") or []:
+        if not isinstance(artifact, dict):
+            continue
+        workbook_diff = artifact.get("workbook_diff") or {}
+        artifact_feedback.append(
+            {
+                "name": artifact.get("name"),
+                "readable": artifact.get("readable"),
+                "new_formula_error_cells": list(
+                    artifact.get("new_formula_error_cells") or []
+                )[:40],
+                "preexisting_formula_error_cells": list(
+                    artifact.get("preexisting_formula_error_cells") or []
+                )[:40],
+                "proven_formula_issues": list(
+                    workbook_diff.get("proven_formula_issues") or []
+                )[:40],
+                "formula_pattern_warnings": list(
+                    workbook_diff.get("formula_pattern_warnings") or []
+                )[:20],
+                "preservation_risks": list(
+                    workbook_diff.get("preservation_risks") or []
+                )[:40],
+                "changed_cell_count": workbook_diff.get("changed_cell_count"),
+                "value_change_count": workbook_diff.get("value_change_count"),
+                "style_change_count": workbook_diff.get("style_change_count"),
+                "style_only_change_count": workbook_diff.get(
+                    "style_only_change_count"
+                ),
+                "changed_sheet_summary": list(
+                    workbook_diff.get("changed_sheet_summary") or []
+                )[:24],
+                "changed_cell_samples": list(
+                    workbook_diff.get("changed_cells") or []
+                )[:20],
+            }
+        )
+    declared_preserve_violations = list(
+        latest.get("declared_preserve_violations") or []
+    )[:80]
+    raw_declared_effect = dict(latest.get("declared_effect_observation") or {})
+    declared_effect_observation = {
+        **raw_declared_effect,
+        "targets": list(raw_declared_effect.get("targets") or [])[:40],
+        "grounding_issues": list(
+            raw_declared_effect.get("grounding_issues") or []
+        )[:40],
+        "mismatches": list(raw_declared_effect.get("mismatches") or [])[:40],
+    }
+    raw_scope_reconciliation = dict(
+        latest.get("write_scope_reconciliation") or {}
+    )
+    write_scope_reconciliation = {
+        **raw_scope_reconciliation,
+        "allowed_write_envelope": list(
+            raw_scope_reconciliation.get("allowed_write_envelope") or []
+        )[:80],
+        "consensus_ranges": list(
+            raw_scope_reconciliation.get("consensus_ranges") or []
+        )[:40],
+        "harness_hint_reviews": list(
+            raw_scope_reconciliation.get("harness_hint_reviews") or []
+        )[:80],
+        "review_risks": list(
+            raw_scope_reconciliation.get("review_risks") or []
+        )[:40],
+        "issues": list(raw_scope_reconciliation.get("issues") or [])[:80],
+    }
+    raw_formula_error_obligations = dict(
+        latest.get("formula_error_obligations") or {}
+    )
+    formula_error_obligations = {
+        **raw_formula_error_obligations,
+        "targets": list(raw_formula_error_obligations.get("targets") or [])[:40],
+        "source_error_cells": list(
+            raw_formula_error_obligations.get("source_error_cells") or []
+        )[:80],
+        "resolved_cells": list(
+            raw_formula_error_obligations.get("resolved_cells") or []
+        )[:80],
+        "unresolved_cells": list(
+            raw_formula_error_obligations.get("unresolved_cells") or []
+        )[:80],
+    }
+    unresolved_formula_frontiers = list(
+        latest.get("unresolved_formula_frontiers") or []
+    )[:80]
+    pending_observed_risk = any(
+        str(item).startswith(
+            (
+                "preservation_confirmation_required:",
+                "formula_frontier_confirmation_required:",
+                "scope_review_confirmation_required:",
+            )
+        )
+        for item in latest.get("factual_blockers") or []
+    )
+    blockers = [str(item) for item in latest.get("factual_blockers") or []]
+    declaration_only_blockers = bool(blockers) and all(
+        item.startswith(
+            (
+                "declared_effect_mismatch:",
+                "write_scope_reconciliation:",
+            )
+        )
+        for item in blockers
+    )
+    if pending_observed_risk:
+        lineage_instruction = (
+            "Inspect the listed preservation, formula-coverage, or model/profile scope-divergence risk. "
+            "If the observed edit is accidental, revise only the returned allowed_revision_cells. If and only "
+            "if public evidence supports the exact observed transition, call execute_candidate with the exact unchanged script, "
+            "the latest base_candidate_id, confirm_observed_risks=true, and a specific revision_reason "
+            "quoting that public evidence. For a scope-divergence risk, also pass confirmation_evidence "
+            "covering every returned risk cell with either a prior inspect_sheet range or an exact A1 range "
+            "quoted from the public task. Returning only a widened write declaration does not close this review."
+        )
+    elif declaration_only_blockers:
+        lineage_instruction = (
+            "This is a declaration-versus-artifact contradiction, not proof that the artifact is wrong. "
+            "If the observed edit is intentional and supported by the public task or inspection, return the "
+            "exact byte-for-byte unchanged final_script with a corrected task_contract.write_targets or "
+            "search_hint_decisions declaration; do not call execute_candidate and do not rerun the script. "
+            "If the observed edit is accidental, revise the script locally and execute that revision against "
+            "the latest candidate_id."
+        )
+    elif latest:
+        lineage_instruction = (
+            "Call execute_candidate with the exact complete revised script, set base_candidate_id to the "
+            "latest candidate_id, and give a concise revision_reason grounded only in the returned "
+            "execution/artifact facts."
+        )
+    else:
+        lineage_instruction = (
+            "Call execute_candidate with the exact complete corrected script and omit base_candidate_id."
+        )
+    return (
+        "Continue the same Processing task. The runtime executed the exact final_script from your last "
+        "JSON, but it was not confirmed as a successful readable candidate. Do not re-plan, broaden the "
+        "task, or change anything unrelated to the factual blockers below.\n\n"
+        f"Validation reason: {validation.get('reason')}\n"
+        f"Latest candidate_id: {latest.get('candidate_id') or ''}\n"
+        f"Latest factual blockers: {json.dumps(latest.get('factual_blockers') or [], ensure_ascii=False)}\n"
+        f"Allowed revision cells: {json.dumps(latest.get('allowed_revision_cells') or [], ensure_ascii=False)}\n"
+        f"Model-declared preserve violations: {json.dumps(declared_preserve_violations, ensure_ascii=False, default=str)}\n"
+        f"Declared effect versus actual diff: {json.dumps(declared_effect_observation, ensure_ascii=False, default=str)}\n"
+        f"Model/profile write-scope reconciliation: {json.dumps(write_scope_reconciliation, ensure_ascii=False, default=str)}\n"
+        f"Adopted source formula-error obligations: {json.dumps(formula_error_obligations, ensure_ascii=False, default=str)}\n"
+        f"Unresolved formula frontiers: {json.dumps(unresolved_formula_frontiers, ensure_ascii=False, default=str)}\n"
+        f"Latest bounded artifact facts: {json.dumps(artifact_feedback, ensure_ascii=False, default=str)}\n"
+        f"Latest stderr tail: {json.dumps((latest.get('execution') or {}).get('stderr_tail') or '', ensure_ascii=False)}\n"
+        f"Remaining candidate executions: {session.remaining_executions}\n\n"
+        "When Allowed revision cells is non-empty, change only those cells; referenced operands "
+        "explain the failure but are not write targets. A declared-effect mismatch is only a factual "
+        "difference between your own task_contract and the executed artifact, not a runtime judgment "
+        "of task meaning. Use the local before/after facts and, when necessary, inspect the nearby "
+        "range; then correct either the script or an inaccurate declaration. Your first declaration is "
+        "provisional and may be revised when the observed diff proves it incomplete, but do not broaden it "
+        "merely to silence a warning or fit accidental edits. A profile search hint is satisfied by an overlapping write "
+        "target or an explicit evidence-backed no_change/unresolved decision; it never requires filling "
+        "the whole hinted range. "
+        f"{lineage_instruction} Then return one complete fenced JSON payload. "
+        "After a successful probe, keep final_script byte-for-byte identical to that probed script."
+    )
+
+
+def _atomically_select_best_observed_candidate(
+    payload: SDKProcessingPayload,
+    session: CandidateProbeSession,
+    artifacts: SDKProcessingArtifacts,
+) -> SDKProcessingPayload:
+    if session is not None:
+        session.configure_task_contract(payload.task_contract)
+    validation = _attach_candidate_probe_validation(payload, session)
+    selected = session.best_available_candidate()
+    if selected is None:
+        return payload
+    candidate_id, script, selection_reason = selected
+    if validation.get("matched_candidate_id") == candidate_id:
+        return payload
+    rejected_sha256 = validation.get("script_sha256")
+    payload.final_script = script
+    selected_validation = _attach_candidate_probe_validation(payload, session)
+    artifacts.transcript.append(
+        {
+            "role": "runtime",
+            "text": "atomically selected the best candidate supported by objective execution facts",
+            "selected_candidate_id": candidate_id,
+            "selection_reason": selection_reason,
+            "rejected_script_sha256": rejected_sha256,
+            "selected_script_sha256": selected_validation.get("script_sha256"),
+        }
+    )
+    return payload
+
+
+def _scope_review_surfaced_after_declaration_repair(
+    previous: dict[str, Any],
+    current: dict[str, Any],
+    origin_blockers: list[str],
+) -> bool:
+    """Continue only when a declaration repair reveals a new review state.
+
+    This is deliberately narrower than retrying every unverified candidate:
+    the extra closure exists only when the model first declared cells preserved,
+    then widened its declaration over those same observed writes. The already
+    executed artifact remains the incumbent, and no extra turn is added to
+    verified or ordinary scope-review paths.
+    """
+
+    return bool(
+        previous.get("reason")
+        in {
+            "exact_final_script_needs_write_scope_reconciliation",
+            "exact_final_script_contradicts_declared_effect",
+        }
+        and current.get("reason")
+        == "exact_final_script_pending_scope_divergence_review"
+        and current.get("artifact_usable")
+        and current.get("matched_candidate_id")
+        and any(
+            str(item).startswith("declared_preserve_violation:")
+            for item in origin_blockers
+        )
+    )
+
+
+async def _confirm_probed_final_script(
+    *,
+    client: ClaudeSDKClient,
+    payload: SDKProcessingPayload,
+    artifacts: SDKProcessingArtifacts,
+    session: CandidateProbeSession | None,
+    prompt_payload: dict[str, Any],
+    graph_session: OperationGraphSession,
+) -> SDKProcessingPayload:
+    if session is not None:
+        session.configure_task_contract(payload.task_contract)
+    validation = _attach_candidate_probe_validation(payload, session)
+    if (
+        session is not None
+        and not session.executions
+        and session.remaining_executions > 0
+        and payload.final_script.strip()
+    ):
+        observation = session.execute(payload.final_script)
+        artifacts.transcript.append(
+            {
+                "role": "runtime",
+                "text": "automatically executed exact final script as first candidate",
+                "candidate_id": observation.get("candidate_id"),
+                "execution_verified": observation.get("execution_verified"),
+                "factual_blockers": observation.get("factual_blockers") or [],
+            }
+        )
+        validation = _attach_candidate_probe_validation(payload, session)
+
+    if session is None or not payload.final_script.strip():
+        return payload
+    if validation.get("execution_verified"):
+        return payload
+    latest = session.executions[-1] if session.executions else {}
+    if latest.get("execution_verified"):
+        return _atomically_select_best_observed_candidate(payload, session, artifacts)
+    if session.remaining_executions <= 0:
+        return _atomically_select_best_observed_candidate(payload, session, artifacts)
+
+    artifacts.transcript.append(
+        {
+            "role": "runtime",
+            "text": (
+                "requesting one same-session repair for a factual execution, artifact, "
+                "or declared-effect contradiction"
+            ),
+            "candidate_probe_validation": validation,
+        }
+    )
+    confirmed_payload = payload
+    prior_validation = validation
+    review_origin_blockers = [
+        str(item)
+        for item in (
+            (session.executions[-1] if session.executions else {}).get(
+                "factual_blockers"
+            )
+            or []
+        )
+    ]
+    for review_round in range(2):
+        confirmation_text, confirmation_result = await _query_and_drain_with_provider_retry(
+            client,
+            _candidate_probe_confirmation_prompt(prior_validation, session),
+            artifacts,
+        )
+        _merge_result_usage(artifacts, confirmation_result)
+        _raise_if_transient_provider_text(confirmation_text)
+        confirmed, parse_report = _try_parse_payload_with_report(confirmation_text)
+        parse_report["stage"] = (
+            "same_session_candidate_factual_repair"
+            if review_round == 0
+            else "same_session_candidate_scope_review_closure"
+        )
+        artifacts.payload_parse_reports.append(parse_report)
+        artifacts.transcript.append(
+            {
+                "role": "runtime",
+                "text": (
+                    "payload parse completed for same-session candidate confirmation"
+                    if review_round == 0
+                    else "payload parse completed for surfaced scope-review closure"
+                ),
+                "payload_parse_report": parse_report,
+            }
+        )
+        if confirmed is None:
+            break
+        artifacts.final_text = confirmation_text
+        confirmed = _attach_validated_operation_graph(
+            confirmed,
+            prompt_payload=prompt_payload,
+            parse_report=parse_report,
+            graph_session=graph_session,
+        )
+        session.configure_task_contract(confirmed.task_contract)
+        confirmed_validation = _attach_candidate_probe_validation(confirmed, session)
+        if (
+            not confirmed_validation.get("matched_candidate_id")
+            and session.remaining_executions > 0
+            and confirmed.final_script.strip()
+        ):
+            latest = session.executions[-1] if session.executions else {}
+            blockers = list(latest.get("factual_blockers") or [])
+            observation = session.execute(
+                confirmed.final_script,
+                base_candidate_id=(str(latest.get("candidate_id") or "") or None),
+                revision_reason=(
+                    "Automatic final verification after factual blockers: "
+                    + (
+                        ", ".join(str(item) for item in blockers)
+                        or "prior candidate was not verified"
+                    )
+                    if latest
+                    else ""
+                ),
+            )
+            artifacts.transcript.append(
+                {
+                    "role": "runtime",
+                    "text": "automatically executed exact revised final script",
+                    "candidate_id": observation.get("candidate_id"),
+                    "execution_verified": observation.get("execution_verified"),
+                    "factual_blockers": observation.get("factual_blockers") or [],
+                }
+            )
+        confirmed_validation = _attach_candidate_probe_validation(confirmed, session)
+        confirmed_payload = confirmed
+        if confirmed_validation.get("execution_verified"):
+            break
+        if not _scope_review_surfaced_after_declaration_repair(
+            prior_validation,
+            confirmed_validation,
+            review_origin_blockers,
+        ):
+            break
+        artifacts.transcript.append(
+            {
+                "role": "runtime",
+                "text": (
+                    "declaration reconciliation exposed a still-pending scope review; "
+                    "retaining the incumbent and requesting one evidence-closure turn"
+                ),
+                "candidate_probe_validation": confirmed_validation,
+            }
+        )
+        session.require_grounded_scope_confirmation = True
+        prior_validation = confirmed_validation
+    return _atomically_select_best_observed_candidate(
+        confirmed_payload,
+        session,
+        artifacts,
+    )
 
 
 _EXPLICIT_PREPASS_SYSTEMS = {
@@ -1832,6 +2775,7 @@ async def run_processing_orchestrator(
     workspace_manifest: list[dict[str, Any]],
     workbook_task_contract: dict[str, Any],
     data_profiling: dict[str, Any],
+    output_artifact_contract: dict[str, Any] | None = None,
     tabular_ir: dict[str, Any] | None = None,
     optimizer_plan: dict[str, Any] | None = None,
     repair_context: dict[str, Any] | None = None,
@@ -1843,6 +2787,7 @@ async def run_processing_orchestrator(
         workspace_manifest=workspace_manifest,
         workbook_task_contract=workbook_task_contract,
         data_profiling=data_profiling,
+        output_artifact_contract=output_artifact_contract,
         tabular_ir=tabular_ir,
         optimizer_plan=optimizer_plan,
         repair_context=repair_context,
@@ -1872,12 +2817,34 @@ async def run_processing_orchestrator(
             + "\n\nPublic task payload and public evidence for this repair:\n"
             + prompt
         )
+    graph_session = OperationGraphSession(
+        public_task=task_objective,
+        workbook_entities=_collect_public_entities(prompt_payload),
+    )
+    candidate_probe_session = None
+    if cfg.candidate_probe_enabled and cfg.candidate_probe_max_executions > 0:
+        workspace_path = Path(workspace_root).resolve()
+        candidate_probe_session = CandidateProbeSession(
+            workspace_root=workspace_path,
+            probe_root=_candidate_probe_root(workspace_path),
+            max_executions=cfg.candidate_probe_max_executions,
+            timeout_sec=min(
+                max(1, cfg.candidate_probe_timeout_sec),
+                max(1, cfg.execution_timeout_sec),
+            ),
+            public_task=task_objective,
+        )
+        candidate_probe_session.configure_harness_write_hints(
+            _collect_harness_write_hints(data_profiling)
+        )
     options = _build_options(
         workspace_root=workspace_root,
         cfg=cfg,
         env=env,
         settings=settings,
         setting_sources=setting_sources,
+        operation_graph_session=graph_session,
+        candidate_probe_session=candidate_probe_session,
     )
     async with ClaudeSDKClient(options=options) as client:
         last_text, result = await _query_and_drain_with_provider_retry(client, prompt, artifacts)
@@ -1895,7 +2862,21 @@ async def run_processing_orchestrator(
             }
         )
         if parsed is not None:
-            parsed = _ensure_public_ir_operation_plan(parsed, prompt_payload=prompt_payload, parse_report=parse_report)
+            parsed = _attach_validated_operation_graph(
+                parsed,
+                prompt_payload=prompt_payload,
+                parse_report=parse_report,
+                graph_session=graph_session,
+            )
+            parsed = await _confirm_probed_final_script(
+                client=client,
+                payload=parsed,
+                artifacts=artifacts,
+                session=candidate_probe_session,
+                prompt_payload=prompt_payload,
+                graph_session=graph_session,
+            )
+            _record_candidate_probe_usage(artifacts, candidate_probe_session)
             return parsed, artifacts
 
         artifacts.repaired = True
@@ -1921,7 +2902,21 @@ async def run_processing_orchestrator(
             }
         )
         if parsed is not None:
-            parsed = _ensure_public_ir_operation_plan(parsed, prompt_payload=prompt_payload, parse_report=parse_report)
+            parsed = _attach_validated_operation_graph(
+                parsed,
+                prompt_payload=prompt_payload,
+                parse_report=parse_report,
+                graph_session=graph_session,
+            )
+            parsed = await _confirm_probed_final_script(
+                client=client,
+                payload=parsed,
+                artifacts=artifacts,
+                session=candidate_probe_session,
+                prompt_payload=prompt_payload,
+                graph_session=graph_session,
+            )
+            _record_candidate_probe_usage(artifacts, candidate_probe_session)
             return parsed, artifacts
 
         if _should_use_python_only_format_repair(parse_report, artifacts.final_text):
@@ -1943,12 +2938,23 @@ async def run_processing_orchestrator(
                 }
             )
             if parsed is not None:
-                parsed = _ensure_public_ir_operation_plan(
+                parsed = _attach_validated_operation_graph(
                     parsed,
                     prompt_payload=prompt_payload,
                     parse_report=strict_parse_report,
+                    graph_session=graph_session,
                 )
+                parsed = await _confirm_probed_final_script(
+                    client=client,
+                    payload=parsed,
+                    artifacts=artifacts,
+                    session=candidate_probe_session,
+                    prompt_payload=prompt_payload,
+                    graph_session=graph_session,
+                )
+                _record_candidate_probe_usage(artifacts, candidate_probe_session)
                 return parsed, artifacts
 
     artifacts.parse_error = "could not parse orchestrator json payload"
+    _record_candidate_probe_usage(artifacts, candidate_probe_session)
     return SDKProcessingPayload(summary=artifacts.final_text[:2000]), artifacts

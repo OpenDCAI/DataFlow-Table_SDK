@@ -1,9 +1,9 @@
-"""CSV and workbook finalization layers."""
+"""Historical semantic finalizers retained only for experiment reproduction.
 
-from .csv_finalizer import finalize_public_csv_output
-from .workbook_finalizer import finalize_public_workbook_output
+The production Processing runtime exposes contract validation and bounded
+evidence-based repair instead.  Task-shaped finalizers are deliberately not
+re-exported as SDK capabilities; frozen experiments that need them must import
+their legacy module explicitly.
+"""
 
-__all__ = [
-    "finalize_public_csv_output",
-    "finalize_public_workbook_output",
-]
+__all__: list[str] = []

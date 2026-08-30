@@ -12,6 +12,12 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Iterable
 
+from .evidence_policy import (
+    EvidenceClaim as AuthorityClaim,
+    EvidencePhase as AuthorityPhase,
+    EvidenceSource as AuthoritySource,
+)
+
 
 class CandidateOrigin(str, Enum):
     INCREMENTAL = "incremental"
@@ -218,11 +224,16 @@ class EvidenceClaim:
     code: str = ""
     evidence_summary: str = ""
     blocking: bool = False
+    evidence_source: AuthoritySource = AuthoritySource.MODEL_GROUNDED_PROPOSAL
+    directly_observed: bool = False
+    binds_explicit_constraint: bool = False
+    safety_impact: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "dimension", EvidenceDimension(self.dimension))
         object.__setattr__(self, "status", EvidenceStatus(self.status))
         object.__setattr__(self, "confidence", EvidenceConfidence(self.confidence))
+        object.__setattr__(self, "evidence_source", AuthoritySource(self.evidence_source))
         if self.blocking and self.status is not EvidenceStatus.FAIL:
             raise ValueError("only a failed evidence claim can be blocking")
 
@@ -294,7 +305,6 @@ class PublicSelectionDecision:
 def required_dimensions(task: PublicTaskEvidence) -> tuple[EvidenceDimension, ...]:
     required = {
         EvidenceDimension.ARTIFACT,
-        EvidenceDimension.PLAN_CONFORMANCE,
         EvidenceDimension.SCHEMA,
     }
     for operation in task.operations:
@@ -313,7 +323,7 @@ def required_dimensions(task: PublicTaskEvidence) -> tuple[EvidenceDimension, ..
 
 
 def critical_dimensions(task: PublicTaskEvidence) -> tuple[EvidenceDimension, ...]:
-    critical = {EvidenceDimension.ARTIFACT, EvidenceDimension.PLAN_CONFORMANCE}
+    critical = {EvidenceDimension.ARTIFACT}
     for operation in task.operations:
         critical.update(_OPERATION_CRITICAL_DIMENSIONS.get(operation, ()))
     if task.explicit_output_schema:
@@ -342,15 +352,20 @@ def _hard_rejections(candidate: PublicCandidate) -> list[str]:
         (not execution.output_within_directory, "output_outside_directory"),
         (not execution.input_unchanged, "input_mutated"),
         (not execution.modality_matches, "output_modality_mismatch"),
-        (not candidate.plan_conformance_valid, "plan_conformance_failed"),
-        (not candidate.semantic_risk_valid, "semantic_risk_blocked"),
-        (not candidate.public_checks_valid, "public_check_blocked"),
     )
     rejected.extend(code for applies, code in checks if applies)
     for claim in candidate.claims:
-        if claim.status is EvidenceStatus.FAIL and (
-            claim.blocking or claim.confidence is EvidenceConfidence.HIGH
-        ):
+        authority = AuthorityClaim(
+            code=claim.code or claim.source or "candidate_evidence_failure",
+            source=claim.evidence_source,
+            phase=AuthorityPhase.CANDIDATE_SELECTION,
+            failed=claim.status is EvidenceStatus.FAIL,
+            directly_observed=claim.directly_observed,
+            binds_explicit_constraint=claim.binds_explicit_constraint,
+            safety_impact=claim.safety_impact,
+            message=claim.evidence_summary,
+        )
+        if authority.is_hard_failure:
             rejected.append(f"evidence_failed:{claim.dimension.value}:{claim.code or claim.source or 'unspecified'}")
     return list(dict.fromkeys(rejected))
 
@@ -362,7 +377,13 @@ def _dimension_evaluation(
     applicable = [
         claim
         for claim in claims
-        if claim.dimension is dimension and claim.status is not EvidenceStatus.NOT_APPLICABLE
+        if claim.dimension is dimension
+        and claim.status is not EvidenceStatus.NOT_APPLICABLE
+        and claim.evidence_source is not AuthoritySource.HEURISTIC_HYPOTHESIS
+        and not (
+            claim.evidence_source is AuthoritySource.MODEL_GROUNDED_PROPOSAL
+            and claim.status is EvidenceStatus.PASS
+        )
     ]
     sources = tuple(dict.fromkeys(claim.source for claim in applicable if claim.source))
     failed = [claim for claim in applicable if claim.status is EvidenceStatus.FAIL]
@@ -404,11 +425,8 @@ def evaluate_public_candidate(
             EvidenceDimension.ARTIFACT,
             EvidenceStatus.PASS,
             source="public_execution_evidence",
-        ),
-        EvidenceClaim(
-            EvidenceDimension.PLAN_CONFORMANCE,
-            EvidenceStatus.PASS,
-            source="public_plan_conformance",
+            evidence_source=AuthoritySource.EXECUTION_FACT,
+            directly_observed=True,
         ),
     )
     dimensions = tuple(
@@ -472,8 +490,6 @@ def select_public_candidate(
     minimum_coverage: float = 0.7,
 ) -> PublicSelectionDecision:
     candidate_tuple = tuple(candidates)
-    if len(candidate_tuple) > 2:
-        raise ValueError("public candidate selection accepts at most two candidates")
     candidate_ids = [item.candidate_id for item in candidate_tuple]
     if len(candidate_ids) != len(set(candidate_ids)):
         raise ValueError("candidate_id values must be unique")

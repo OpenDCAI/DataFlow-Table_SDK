@@ -1,24 +1,25 @@
-def _patch_categorical_unknown_fillna(code: str, evidence: str) -> str:
+def _patch_public_missing_literal_fill(code: str, evidence: str) -> str:
     try:
         payload = json.loads(evidence)
     except Exception:
         return code
     columns = [str(value) for value in payload.get("columns", []) if str(value)]
-    if not columns:
+    literal = str(payload.get("literal") or "")
+    if not columns or not literal:
         return code
     patched = code
     for column in columns:
         pattern = re.compile(
             rf"^(?P<indent>[ \t]*)(?P<frame>[A-Za-z_]\w*)\s*\[\s*['\"]{re.escape(column)}['\"]\s*\]\s*="
-            rf"(?P<expr>[^\n]*\.replace\([^\n]*['\"]Unknown['\"][^\n]*)$",
+            rf"(?P<expr>[^\n]*\.replace\([^\n]*['\"]{re.escape(literal)}['\"][^\n]*)$",
             flags=re.MULTILINE,
         )
 
         def _replace(match: re.Match[str]) -> str:
             following = patched[match.end() : match.end() + 250]
             frame = match.group("frame")
-            fill_line = f"{frame}[{column!r}] = {frame}[{column!r}].fillna('Unknown')"
-            if fill_line in following or f"{column}" in following and ".fillna('Unknown')" in following:
+            fill_line = f"{frame}[{column!r}] = {frame}[{column!r}].fillna({literal!r})"
+            if fill_line in following or f"{column}" in following and f".fillna({literal!r})" in following:
                 return match.group(0)
             indent = match.group("indent")
             return match.group(0) + "\n" + f"{indent}{fill_line}"
@@ -1249,28 +1250,43 @@ def _detect_escaped_quote_tokens_in_script(code: str) -> list[CodeHygieneIssue]:
 def _patch_escaped_quote_tokens_in_script(code: str) -> str:
     return code.replace('\\"', '"')
 
-def _detect_public_new_literal_case_mismatch(code: str, task_objective: str = "") -> list[CodeHygieneIssue]:
+def _detect_public_quoted_literal_case_mismatch(
+    code: str,
+    task_objective: str = "",
+) -> list[CodeHygieneIssue]:
     task = str(task_objective or "")
-    if '"NEW"' not in task and "'NEW'" not in task:
+    public_literals = [
+        match.group("literal")
+        for match in re.finditer(
+            r"(?P<quote>['\"`])(?P<literal>[A-Za-z][A-Za-z0-9 _./-]{0,39})(?P=quote)",
+            task,
+        )
+    ]
+    public_by_fold: dict[str, set[str]] = {}
+    for literal in public_literals:
+        public_by_fold.setdefault(literal.casefold(), set()).add(literal)
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
         return []
-    if '"New"' not in code and "'New'" not in code:
-        return []
-    workbook_or_lookup_context = re.search(
-        r"\b(workbook|worksheet|sheet|cell|formula|lookup|index|match|fallback|available|missing)\b",
-        task,
-        flags=re.IGNORECASE,
-    )
-    if not workbook_or_lookup_context:
+    mismatches: list[dict[str, str]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+            continue
+        candidates = public_by_fold.get(node.value.casefold(), set())
+        if len(candidates) != 1:
+            continue
+        expected = next(iter(candidates))
+        if node.value != expected:
+            mismatches.append({"actual": node.value, "public_literal": expected})
+    if not mismatches:
         return []
     return [
         CodeHygieneIssue(
-            code="public_new_literal_case_mismatch",
+            code="public_quoted_literal_case_mismatch",
             severity="warning",
-            message="Generated script uses mixed-case New even though the public task text specifies uppercase NEW.",
-            evidence="public task contains literal NEW; generated script contains literal New",
+            message="Generated script changes the casing of a literal quoted by the public instruction.",
+            evidence=json.dumps({"mismatches": mismatches}, ensure_ascii=False),
             recommendation="Preserve the exact public fallback literal casing.",
         )
     ]
-
-def _patch_public_new_literal_case(code: str) -> str:
-    return code.replace('"New"', '"NEW"').replace("'New'", "'NEW'")

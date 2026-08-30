@@ -55,6 +55,7 @@ def data_only_workbook_save_issues(
     task_objective: str = "",
     tabular_ir: dict[str, Any] | None = None,
     workbook_task_contract: dict[str, Any] | None = None,
+    authorized_write_targets: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, str]]:
     """Reject statically provable workbook-wide destructive write patterns."""
 
@@ -112,6 +113,7 @@ def data_only_workbook_save_issues(
             task_objective=task_objective,
             tabular_ir=tabular_ir or {},
             workbook_task_contract=workbook_task_contract or {},
+            authorized_write_targets=authorized_write_targets or [],
         )
     )
     return issues
@@ -123,6 +125,7 @@ def _existing_worksheet_full_clear_issues(
     task_objective: str,
     tabular_ir: dict[str, Any],
     workbook_task_contract: dict[str, Any],
+    authorized_write_targets: list[dict[str, Any]],
 ) -> list[dict[str, str]]:
     """Block clearing an existing sheet wholesale and then rebuilding it from values."""
 
@@ -182,6 +185,7 @@ def _existing_worksheet_full_clear_issues(
         task_objective=task_objective,
         tabular_ir=tabular_ir,
         workbook_task_contract=workbook_task_contract,
+        authorized_write_targets=authorized_write_targets,
     )
     blocked = [item for item in rewritten if not _scope_allows_full_rewrite(public_scope, item[3])]
     if not blocked:
@@ -236,23 +240,30 @@ def _public_workbook_mutation_scope(
     task_objective: str,
     tabular_ir: dict[str, Any],
     workbook_task_contract: dict[str, Any],
+    authorized_write_targets: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    scopes = [
-        *_declared_contract_scopes(workbook_task_contract),
-        *_declared_ir_scopes(tabular_ir),
-    ]
+    del task_objective, tabular_ir
+    scopes = [*_declared_contract_scopes(workbook_task_contract)]
     target_sheets = _public_target_sheets(workbook_task_contract)
+    for target in authorized_write_targets or []:
+        if not isinstance(target, dict):
+            continue
+        if str(target.get("state") or "").casefold() not in {"explicit", "confirmed"}:
+            continue
+        kind = str(target.get("kind") or "").casefold()
+        sheet = str(target.get("sheet") or "").strip()
+        coordinate_range = str(target.get("range") or "").strip()
+        if kind == "file" and not sheet and not coordinate_range:
+            return {"mode": "global_workbook", "target_sheets": sorted(target_sheets)}
+        if kind == "sheet" and sheet and not coordinate_range:
+            target_sheets.add(sheet)
+            scopes.append({"mode": "global_sheets", "target_sheets": [sheet]})
     for scope in scopes:
         target_sheets.update(_strings(scope.get("target_sheets")))
         if _normalize_scope_mode(scope.get("mode")) == "global_workbook":
             return {"mode": "global_workbook", "target_sheets": sorted(target_sheets)}
 
-    task_mode = _explicit_task_scope(task_objective)
-    if task_mode == "global_workbook":
-        return {"mode": "global_workbook", "target_sheets": sorted(target_sheets)}
-
-    target_sheets.update(_task_target_sheets(task_objective))
-    has_global_sheets = task_mode == "global_sheets" or any(
+    has_global_sheets = any(
         _normalize_scope_mode(scope.get("mode")) == "global_sheets" for scope in scopes
     )
     if has_global_sheets and target_sheets:

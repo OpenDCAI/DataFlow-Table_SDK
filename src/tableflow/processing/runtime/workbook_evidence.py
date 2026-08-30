@@ -8,6 +8,7 @@ from typing import Any
 from openpyxl import load_workbook
 from openpyxl.utils import range_boundaries
 
+from .intent_classification import public_directive_text
 from .workbook_mutation_evidence import review_workbook_mutation_evidence
 
 
@@ -18,6 +19,8 @@ def review_workbook_output_evidence(
     processed_files: list[str],
     workbook_task_contract: dict[str, Any] | None = None,
     tabular_ir: dict[str, Any] | None = None,
+    semantic_contract: dict[str, Any] | None = None,
+    semantic_transaction_report: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Check public workbook evidence before accepting a workbook artifact.
 
@@ -28,6 +31,12 @@ def review_workbook_output_evidence(
     raw_workbook = _first_workbook(raw_paths)
     output_workbook = _first_workbook([Path(path) for path in processed_files])
     target_ranges = _target_ranges(task_objective, workbook_task_contract or {})
+    target_ranges.extend(_semantic_contract_ranges(semantic_contract or {}))
+    target_ranges = _dedupe(target_ranges)
+    formula_target_ranges = _semantic_contract_ranges(
+        semantic_contract or {},
+        value_kinds={"formula"},
+    )
     if raw_workbook and target_ranges:
         target_ranges = _bind_unsheeted_ranges(raw_workbook, target_ranges)
     report: dict[str, Any] = {
@@ -46,12 +55,23 @@ def review_workbook_output_evidence(
     if not raw_workbook or not output_workbook:
         return report
 
+    semantic_check = _semantic_transaction_check(semantic_transaction_report or {})
+    if semantic_check.get("applies"):
+        report["public_semantic_checks"].append(semantic_check)
+        if semantic_check.get("valid") is False:
+            report["valid"] = False
+
+    semantic_scope = _semantic_mutation_scope(semantic_contract or {})
     mutation_report = review_workbook_mutation_evidence(
         task_objective=task_objective,
         raw_workbook=raw_workbook,
         output_workbook=output_workbook,
         target_ranges=target_ranges,
-        workbook_task_contract=workbook_task_contract or {},
+        workbook_task_contract=(
+            {"workbook_mutation_scope": semantic_scope}
+            if semantic_scope
+            else workbook_task_contract or {}
+        ),
         tabular_ir=tabular_ir or {},
     )
     report["public_semantic_checks"].append(mutation_report)
@@ -108,7 +128,7 @@ def review_workbook_output_evidence(
                 "evidence": missing,
             }
         )
-    if not changed:
+    if not changed and not _semantic_target_effect(report):
         report["valid"] = False
         report["blocking_issues"].append(
             {
@@ -129,13 +149,13 @@ def review_workbook_output_evidence(
             task_objective=task_objective,
             raw_workbook=raw_workbook,
             output_workbook=output_workbook,
-            target_ranges=target_ranges,
+            target_ranges=formula_target_ranges or target_ranges,
         ),
         _review_formula_guard_preservation(
             task_objective=task_objective,
             raw_workbook=raw_workbook,
             output_workbook=output_workbook,
-            target_ranges=target_ranges,
+            target_ranges=formula_target_ranges or target_ranges,
         ),
         _review_header_case_static_labels(
             task_objective=task_objective,
@@ -146,7 +166,7 @@ def review_workbook_output_evidence(
         _review_target_formula_errors(
             task_objective=task_objective,
             output_workbook=output_workbook,
-            target_ranges=target_ranges,
+            target_ranges=formula_target_ranges or target_ranges,
         ),
         _review_numeric_display_literals(
             task_objective=task_objective,
@@ -174,6 +194,126 @@ def review_workbook_output_evidence(
     return report
 
 
+def _semantic_contract_ranges(
+    contract: dict[str, Any],
+    *,
+    value_kinds: set[str] | None = None,
+) -> list[tuple[str, str]]:
+    """Use only binding or high-confidence ranges from the public compiler."""
+
+    ranges: list[tuple[str, str]] = []
+    for item in contract.get("write_set") or []:
+        if not isinstance(item, dict):
+            continue
+        if value_kinds is not None and str(item.get("value_kind") or "") not in value_kinds:
+            continue
+        if not item.get("binding") and str(item.get("confidence") or "") != "high":
+            continue
+        sheet = str(item.get("sheet") or "")
+        a1_range = str(item.get("a1_range") or "").replace("$", "").upper()
+        if sheet and re.fullmatch(r"[A-Z]{1,3}\d+(?::[A-Z]{1,3}\d+)?", a1_range):
+            ranges.append((sheet, a1_range))
+    return ranges
+
+
+def _semantic_mutation_scope(contract: dict[str, Any]) -> dict[str, Any]:
+    operation_family = str(contract.get("operation_family") or "")
+    operation_capabilities = {
+        str(item)
+        for item in contract.get("operation_capabilities") or []
+        if str(item)
+    }
+    write_set = [
+        item
+        for item in contract.get("write_set") or []
+        if isinstance(item, dict)
+        and (item.get("binding") or str(item.get("confidence") or "") == "high")
+    ]
+    requests_new_sheet = operation_family == "new_sheet" or "new_sheet" in operation_capabilities
+    if requests_new_sheet and not write_set:
+        return {
+            "mode": "new_sheet_only",
+            "source": "compiled_public_semantic_contract",
+            "allowed_facets": ["sheet_set"],
+        }
+    if not write_set:
+        return {}
+    facets = {
+        str(facet)
+        for item in write_set
+        for facet in item.get("allowed_facets") or []
+        if str(facet)
+    }
+    formatting = contract.get("formatting_contract")
+    if isinstance(formatting, dict) and formatting.get("mode") == "dynamic_conditional_formatting":
+        facets.add("conditional_formats")
+    if requests_new_sheet:
+        facets.update({"sheet_set", "sheet_order"})
+    return {
+        "mode": "local_ranges",
+        "source": "compiled_public_semantic_contract",
+        "allowed_facets": sorted(facets),
+    }
+
+
+def _semantic_target_effect(report: dict[str, Any]) -> bool:
+    for check in report.get("public_semantic_checks") or []:
+        if not isinstance(check, dict) or check.get("valid") is not True:
+            continue
+        evidence = check.get("evidence")
+        if isinstance(evidence, dict) and (
+            (evidence.get("dynamic_conditional_formatting") or {}).get("valid")
+            or (evidence.get("derived_column_contract") or {}).get("valid")
+        ):
+            return True
+    return False
+
+
+def _semantic_transaction_check(report: dict[str, Any]) -> dict[str, Any]:
+    if not report:
+        return {"applies": False, "valid": True, "blocking_issues": []}
+    if report.get("applicable") is False:
+        return {
+            "schema_version": "dataflow.sdk_workbook_semantic_transaction_check.v1",
+            "applies": False,
+            "valid": True,
+            "blocking_issues": [],
+            "warnings": list(report.get("warnings") or []),
+            "reason": str(report.get("commit_reason") or "not_applicable"),
+        }
+    final = report.get("final_validation")
+    if not isinstance(final, dict):
+        final = report.get("initial_validation")
+    if not isinstance(final, dict):
+        return {
+            "schema_version": "dataflow.sdk_workbook_semantic_transaction_check.v1",
+            "applies": True,
+            "valid": False,
+            "blocking_issues": [
+                {
+                    "code": "workbook_semantic_transaction_missing_validation",
+                    "message": "The semantic workbook transaction produced no validation report.",
+                }
+            ],
+        }
+    blockers = [
+        dict(item)
+        for key in ("hard_violations", "repairable_violations")
+        for item in final.get(key) or []
+        if isinstance(item, dict)
+    ]
+    return {
+        "schema_version": "dataflow.sdk_workbook_semantic_transaction_check.v1",
+        "applies": True,
+        "valid": not blockers,
+        "blocking_issues": blockers,
+        "warnings": list(final.get("warnings") or []),
+        "evidence": dict(final.get("evidence") or {}),
+        "committed_local_repair": bool(report.get("committed")),
+        "local_repair_action_count": len(report.get("actions") or []),
+    }
+
+
 def _review_continuation_target_preservation(
     *,
     task_objective: str,
@@ -182,7 +322,7 @@ def _review_continuation_target_preservation(
     target_ranges: list[tuple[str, str]],
 ) -> dict[str, Any]:
     check = _empty_semantic_check("workbook_continuation_target_preservation_evidence")
-    task_lower = (task_objective or "").lower()
+    task_lower = public_directive_text(task_objective).lower()
     if re.search(r"\b(?:overwrite|replace|recalculate|recompute|refresh|clear)\b[^.\n]{0,80}\b(?:existing|all|entire|target)\b", task_lower):
         return check
     try:
@@ -280,9 +420,10 @@ def _review_formula_static_targets(
     target_ranges: list[tuple[str, str]],
 ) -> dict[str, Any]:
     check = _empty_semantic_check("workbook_formula_static_target_evidence")
-    task_lower = (task_objective or "").lower()
+    task_lower = public_directive_text(task_objective).lower()
+    full_task_lower = (task_objective or "").lower()
     formula_requested = _task_requests_formula_output(task_lower)
-    if _task_requests_static_values(task_lower) or _task_allows_non_formula_route(task_lower):
+    if _task_requests_static_values(full_task_lower) or _task_allows_non_formula_route(full_task_lower):
         return check
     try:
         raw_wb = load_workbook(raw_workbook, data_only=False)
@@ -356,7 +497,7 @@ def _review_header_case_static_labels(
     target_ranges: list[tuple[str, str]],
 ) -> dict[str, Any]:
     check = _empty_semantic_check("workbook_header_label_case_evidence")
-    task_lower = (task_objective or "").lower()
+    task_lower = public_directive_text(task_objective).lower()
     if not _task_mentions_header_label_binding(task_lower) or _task_requests_case_normalization(task_lower):
         return check
     try:
@@ -506,7 +647,8 @@ def _first_workbook(paths: list[Path]) -> Path | None:
 
 def _target_ranges(task_objective: str, workbook_task_contract: dict[str, Any]) -> list[tuple[str, str]]:
     ranges: list[tuple[str, str]] = []
-    target_sheets = _target_sheet_names(task_objective, workbook_task_contract)
+    active_task = public_directive_text(task_objective)
+    target_sheets = _target_sheet_names(active_task, workbook_task_contract)
     constraints = (workbook_task_contract.get("task_contract") or {}).get("excel_range_constraints")
     if not isinstance(constraints, dict):
         constraints = workbook_task_contract.get("excel_range_constraints")
@@ -518,7 +660,7 @@ def _target_ranges(task_objective: str, workbook_task_contract: dict[str, Any]) 
                     ranges.append(parsed)
     for match in re.finditer(
         r"target\s+(?:range|cell)\s*:\s*(?P<range>(?:'[^']+'|[A-Za-z0-9_ .,\-'\u0600-\u06ff]+)!?\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?)",
-        task_objective or "",
+        active_task,
         flags=re.IGNORECASE,
     ):
         parsed = _parse_sheet_range(match.group("range"))
@@ -526,7 +668,7 @@ def _target_ranges(task_objective: str, workbook_task_contract: dict[str, Any]) 
             ranges.append(parsed)
     for match in re.finditer(
         r"\b(?:placed|put|write|written|enter|entered|fill|filled)\s+(?:into|in|at|to)?\s*(?:the\s+)?(?:target\s+)?(?:cell\s+|range\s+)?(?P<range>(?:(?:'[^']+'|[A-Za-z0-9_ .,\-'\u0600-\u06ff]+)!)?\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?)",
-        task_objective or "",
+        active_task,
         flags=re.IGNORECASE,
     ):
         parsed = _parse_sheet_range(match.group("range"))
@@ -670,7 +812,7 @@ def _review_target_formula_errors(
                         {
                             "code": "workbook_target_formula_unsupported_xludf",
                             "cell": coord,
-                            "message": "Target formula contains `_xludf`, which commonly recalculates to #NAME? in the benchmark Excel environment.",
+                            "message": "Target formula contains `_xludf`, which commonly recalculates to #NAME? in supported Excel environments.",
                             "repair_hint": "Use a simpler Excel-compatible formula or computed value based only on public workbook evidence.",
                         }
                     )
@@ -758,7 +900,7 @@ def _review_numeric_display_literals(
     target_ranges: list[tuple[str, str]],
 ) -> dict[str, Any]:
     check = _empty_semantic_check("workbook_numeric_display_literal_evidence")
-    task_lower = (task_objective or "").lower()
+    task_lower = public_directive_text(task_objective).lower()
     if not _task_mentions_numeric_display(task_lower):
         return check
     try:
@@ -826,7 +968,7 @@ def _review_date_text_cells(
     target_ranges: list[tuple[str, str]],
 ) -> dict[str, Any]:
     check = _empty_semantic_check("workbook_date_text_type_evidence")
-    task_lower = (task_objective or "").lower()
+    task_lower = public_directive_text(task_objective).lower()
     if not _task_mentions_date(task_lower) or _task_requests_text_dates(task_lower):
         return check
     try:
@@ -898,7 +1040,7 @@ def _review_whitespace_blank_cells(
     target_ranges: list[tuple[str, str]],
 ) -> dict[str, Any]:
     check = _empty_semantic_check("workbook_blank_text_evidence")
-    task_lower = (task_objective or "").lower()
+    task_lower = public_directive_text(task_objective).lower()
     if not _task_mentions_blank(task_lower):
         return check
     try:

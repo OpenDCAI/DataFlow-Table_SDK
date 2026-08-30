@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import inspect
 import json
 import re
 from dataclasses import asdict, dataclass, field
@@ -58,29 +57,16 @@ def build_guardrail_catalog() -> dict[str, Any]:
 
 
 def workbook_finalizer_guardrail_specs() -> list[GuardrailSpec]:
-    from ..finalizers.workbook import api as workbook_public_finalizer
+    """Keep legacy semantic mutators outside the production knowledge surface.
 
-    specs: list[GuardrailSpec] = []
-    for name, value in inspect.getmembers(workbook_public_finalizer, inspect.isfunction):
-        if not name.startswith("_apply_"):
-            continue
-        public_name = name.removeprefix("_apply_")
-        specs.append(
-            GuardrailSpec(
-                id=f"workbook_finalizer.{public_name}",
-                stage="deterministic_finalizer",
-                modality="xlsx",
-                family=_family_from_name(public_name),
-                source="workbook_public_finalizer",
-                description=_humanize_name(public_name),
-                mutation_scope=("workbook_output",),
-                metadata={
-                    "callable": name,
-                    "signature": str(inspect.signature(value)),
-                },
-            )
-        )
-    return sorted(specs, key=lambda item: item.id)
+    Historical finalizer modules remain importable for frozen experiment
+    reproduction, but they are neither production guardrails nor reusable
+    capabilities.  Advertising their task-shaped functions here previously
+    allowed diagnostics and memory snapshots to misrepresent them as active
+    SDK operators.
+    """
+
+    return []
 
 
 def hygiene_memory_guardrail_specs() -> list[GuardrailSpec]:

@@ -171,7 +171,7 @@ def decide_incremental_route(
     model: str,
     mode: str | None = None,
 ) -> IncrementalRouteDecision:
-    resolved_mode = str(mode or os.getenv("DF_PROCESSING_SDK_INCREMENTAL_EXECUTION", "auto")).strip().casefold()
+    resolved_mode = str(mode or os.getenv("DF_PROCESSING_SDK_INCREMENTAL_EXECUTION", "off")).strip().casefold()
     if resolved_mode not in {"off", "auto", "force"}:
         resolved_mode = "auto"
     modality = str(tabular_ir.get("modality") or "").casefold()
@@ -1609,7 +1609,10 @@ async def run_incremental_pipeline(
 ) -> IncrementalPipelineResult:
     started = time.perf_counter()
     route = decide_incremental_route(tabular_ir=tabular_ir, model=primary_model, mode=mode)
-    root = run_dir / "incremental_execution"
+    # Keep physical components short. The plan/report payloads retain node
+    # identifiers and attempt semantics, while bounded paths prevent Windows
+    # post-generation failures under descriptive service run roots.
+    root = run_dir / "i"
     root.mkdir(parents=True, exist_ok=True)
     if not route.enabled:
         report = {
@@ -1619,7 +1622,7 @@ async def run_incremental_pipeline(
             "fallback_recommended": True,
             "steps": [],
         }
-        (root / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        (root / "r.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
         return IncrementalPipelineResult(False, None, report)
     try:
         logical_steps = build_incremental_plan(
@@ -1653,9 +1656,9 @@ async def run_incremental_pipeline(
             "fallback_recommended": True,
             "steps": [],
         }
-        (root / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        (root / "r.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
         return IncrementalPipelineResult(False, None, report)
-    (root / "plan.json").write_text(
+    (root / "p.json").write_text(
         json.dumps(
             {
                 "schema_version": "dataflow.sdk_incremental_physical_plan.v1",
@@ -1699,7 +1702,7 @@ async def run_incremental_pipeline(
     provider_timeout = max(10, _env_int("DF_PROCESSING_SDK_INCREMENTAL_PROVIDER_TIMEOUT_SEC", 120))
     worker_timeout = max(10, _env_int("DF_PROCESSING_SDK_INCREMENTAL_STEP_TIMEOUT_SEC", 90))
     for step in steps:
-        step_dir = root / f"step_{step.index:02d}_{step.node_id}"
+        step_dir = root / f"s{step.index:02d}"
         step_dir.mkdir(parents=True, exist_ok=True)
         attempts: list[dict[str, Any]] = []
         feedback: dict[str, Any] | None = None
@@ -1725,7 +1728,7 @@ async def run_incremental_pipeline(
                     feedback=feedback,
                     previous_code=previous_code,
                 )
-            prompt_path = step_dir / f"attempt_{attempt_index}_prompt.json"
+            prompt_path = step_dir / f"a{attempt_index}.prompt.json"
             prompt_path.write_text(
                 json.dumps({"system": system_prompt, "user": user_prompt}, ensure_ascii=False, indent=2),
                 encoding="utf-8",
@@ -1770,10 +1773,10 @@ async def run_incremental_pipeline(
                     "model": attempt_model,
                     "error": f"{type(exc).__name__}:{exc}",
                 }
-            response_path = step_dir / f"attempt_{attempt_index}_response.txt"
+            response_path = step_dir / f"a{attempt_index}.response.txt"
             response_path.write_text(response_text, encoding="utf-8")
             code = _extract_code(response_text)
-            code_path = step_dir / f"attempt_{attempt_index}_step.py"
+            code_path = step_dir / f"a{attempt_index}.py"
             code_path.write_text(code, encoding="utf-8")
             required_side_inputs = [item for item in step.input_ids if item != step.state_id]
             original_value_required = requires_original_value_access(step.source_text)
@@ -1787,15 +1790,15 @@ async def run_incremental_pipeline(
             )
             execution_report: dict[str, Any] = {}
             validation_issues = list(static_issues)
-            checkpoint_path = step_dir / "checkpoint.pkl"
+            checkpoint_path = step_dir / "c.pkl"
             if not static_issues:
                 execution_report = await asyncio.to_thread(
                     _run_step_worker,
                     step=step,
                     code_path=code_path,
                     checkpoint_path=checkpoint_path,
-                    report_path=step_dir / f"attempt_{attempt_index}_execution.json",
-                    spec_path=step_dir / f"attempt_{attempt_index}_worker_spec.json",
+                    report_path=step_dir / f"a{attempt_index}.exec.json",
+                    spec_path=step_dir / f"a{attempt_index}.spec.json",
                     workspace_manifest=workspace_manifest,
                     dependency_checkpoints=dependency_checkpoints,
                     timeout_sec=worker_timeout,
@@ -1871,7 +1874,7 @@ async def run_incremental_pipeline(
                 "steps": step_reports,
                 "duration_ms": int((time.perf_counter() - started) * 1000),
             }
-            (root / "report.json").write_text(
+            (root / "r.json").write_text(
                 json.dumps(report, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
             )
             return IncrementalPipelineResult(
@@ -1891,7 +1894,7 @@ async def run_incremental_pipeline(
             {},
         ),
     )
-    final_script_path = root / "composed_solution.py"
+    final_script_path = root / "s.py"
     final_script_path.write_text(final_script, encoding="utf-8")
     payload = SDKProcessingPayload(
         summary="Compiled and checkpoint-validated a public Typed IR operation pipeline.",
@@ -1950,7 +1953,7 @@ async def run_incremental_pipeline(
         "duration_ms": int((time.perf_counter() - started) * 1000),
         "usage": usage,
     }
-    (root / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    (root / "r.json").write_text(json.dumps(report, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
     return IncrementalPipelineResult(
         True,
         payload,

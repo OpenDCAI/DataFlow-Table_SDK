@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -21,7 +22,7 @@ class PythonExecutionResult:
         return self.returncode == 0
 
     def to_dict(self) -> dict[str, object]:
-        return asdict(self)
+        return {**asdict(self), "ok": self.ok}
 
 
 def run_solution_script(
@@ -30,6 +31,7 @@ def run_solution_script(
     input_dir: str | Path,
     output_dir: str | Path,
     timeout_sec: int,
+    sandbox_enabled: bool = True,
 ) -> PythonExecutionResult:
     script = Path(script_path).resolve()
     input_root = Path(input_dir).resolve()
@@ -43,10 +45,12 @@ def run_solution_script(
         "--output_path_dir",
         str(output),
     ]
-    env = dict(os.environ)
-    env["PYTHONHASHSEED"] = "0"
-    env["PYTHONIOENCODING"] = "utf-8"
-    env["PYTHONUTF8"] = "1"
+    env = _execution_environment(
+        script=script,
+        input_root=input_root,
+        output_root=output,
+        sandbox_enabled=sandbox_enabled,
+    )
     completed = _run_command(
         command,
         cwd=script.parent,
@@ -76,17 +80,9 @@ def run_solution_script(
                 completed = legacy_completed
                 command = legacy_command
                 output_files = legacy_output_files
-            else:
-                completed.stderr = (
-                    completed.stderr[-10000:]
-                    + "\n\n[legacy multi-file --input retry stderr]\n"
-                    + legacy_completed.stderr[-10000:]
-                )
-                completed.stdout = (
-                    completed.stdout[-10000:]
-                    + "\n\n[legacy multi-file --input retry stdout]\n"
-                    + legacy_completed.stdout[-10000:]
-                )
+            # If compatibility execution also fails, keep the canonical
+            # directory-ABI result.  The second traceback is not the failure
+            # the model must repair and previously obscured the real error.
     return PythonExecutionResult(
         returncode=completed.returncode,
         stdout=completed.stdout[-20000:],
@@ -94,6 +90,83 @@ def run_solution_script(
         command=command,
         output_files=output_files,
     )
+
+
+def _execution_environment(
+    *,
+    script: Path,
+    input_root: Path,
+    output_root: Path,
+    sandbox_enabled: bool,
+) -> dict[str, str]:
+    """Return a deterministic, credential-free environment for generated code."""
+
+    passthrough = {
+        "COMSPEC",
+        "PATH",
+        "PATHEXT",
+        "SYSTEMDRIVE",
+        "SYSTEMROOT",
+        "WINDIR",
+        "LANG",
+        "LC_ALL",
+    }
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key.upper() in passthrough and isinstance(value, str)
+    }
+    env.update(
+        {
+            "PYTHONHASHSEED": "0",
+            "PYTHONIOENCODING": "utf-8",
+            "PYTHONUTF8": "1",
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+    )
+    if not sandbox_enabled:
+        return env
+
+    # Windows limits directory creation below the nominal 260-character file
+    # boundary. Benchmark/service run roots can already be deep, so keep this
+    # private component short instead of turning a completed generation into a
+    # post-generation WinError 206.
+    temporary_root = script.parent / ".t"
+    temporary_root.mkdir(parents=True, exist_ok=True)
+    bootstrap_root = Path(__file__).resolve().parent
+    import_roots = [
+        Path(item).resolve()
+        for item in sys.path
+        if item and Path(item).exists()
+    ]
+    read_roots = list(
+        dict.fromkeys(
+            [
+                script.parent,
+                input_root,
+                output_root,
+                temporary_root,
+                bootstrap_root,
+                Path(sys.executable).resolve().parent,
+                *import_roots,
+            ]
+        )
+    )
+    env.update(
+        {
+            "DF_PROCESSING_SANDBOX_ACTIVE": "1",
+            "DF_PROCESSING_SANDBOX_READ_ROOTS": json.dumps(
+                [str(path) for path in read_roots], ensure_ascii=False
+            ),
+            "DF_PROCESSING_SANDBOX_WRITE_ROOTS": json.dumps(
+                [str(output_root), str(temporary_root)], ensure_ascii=False
+            ),
+            "PYTHONPATH": str(bootstrap_root),
+            "TEMP": str(temporary_root),
+            "TMP": str(temporary_root),
+        }
+    )
+    return env
 
 
 def _run_command(

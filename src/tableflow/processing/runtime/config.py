@@ -9,6 +9,8 @@ from tableflow.core.config import get_model
 
 DEFAULT_ALLOWED_TOOLS = [
     "Task",
+    "mcp__table_processing__submit_operation_graph",
+    "mcp__table_processing__execute_candidate",
     "mcp__table_processing__list_input_files",
     "mcp__table_processing__describe_tabular_input",
     "mcp__table_processing__preview_rows",
@@ -34,15 +36,14 @@ DEFAULT_DISALLOWED_TOOLS = [
 class SDKProcessingConfig:
     model_name: str
     fallback_model: str | None = None
-    # Node routing keeps the main orchestrator fast while reserving a stronger
-    # model for semantic planning and optimizer decisions.  The feature is
-    # opt-out so historical single-model runs remain reproducible.
+    # One model/session owns task semantics by default. Optional node routing
+    # is explicit because a weaker planner must not outrank the main model.
     analysis_model: str | None = None
     fast_model: str | None = None
-    node_model_routing: bool = True
-    max_turns: int = 40  # Phase 4: increased from 24 for more reasoning time
-    subagent_max_turns: int = 16  # Phase 4: increased from 10 for better planning
-    repair_rounds: int = 3  # Phase 4: increased from 1 for more repair attempts
+    node_model_routing: bool = False
+    max_turns: int = 24
+    subagent_max_turns: int = 10
+    repair_rounds: int = 1
     max_budget_usd: float | None = None
     task_budget_tokens: int | None = None
     permission_mode: str = "bypassPermissions"
@@ -53,13 +54,21 @@ class SDKProcessingConfig:
     isolate_claude_config: bool = True
     short_context_mode: bool = False
     stable_python_sandbox: bool = True
+    candidate_probe_enabled: bool = True
+    candidate_probe_max_executions: int = 2
+    candidate_probe_timeout_sec: int = 180
     allowed_tools: list[str] = field(default_factory=lambda: list(DEFAULT_ALLOWED_TOOLS))
     disallowed_tools: list[str] = field(default_factory=lambda: list(DEFAULT_DISALLOWED_TOOLS))
     extra_env: dict[str, str] = field(default_factory=dict)
     workspace_copy_limit_mb: int = 25
     execution_timeout_sec: int = 600
-    max_repeated_semantic_blockers: int = 1
-    explicit_subagent_prepass: bool = True
+    # Historical rule/IR/memory diagnostics are offline observability only.
+    # Production defaults must not spend latency or fail a task by running them.
+    legacy_shadow_diagnostics: bool = False
+    # Optional cost guard. Disabled by default so it cannot reduce capability;
+    # deployments may enable it when repeated identical blockers are terminal.
+    max_repeated_semantic_blockers: int = 0
+    explicit_subagent_prepass: bool = False
     # Phase E: Best-of-N candidate generation (generates N scripts, scores, picks best)
     best_of_n: int = 1  # Default off for clean deterministic runs; set DF_PROCESSING_SDK_BEST_OF_N=2 to enable.
     candidate_temperature_diversity: float = 0.5  # Higher = more diverse candidates
@@ -149,11 +158,11 @@ class SDKProcessingConfig:
             fast_model=(
                 os.getenv("DF_PROCESSING_SDK_FAST_MODEL", "claude-sonnet-4-6").strip() or model_name
             ),
-            node_model_routing=os.getenv("DF_PROCESSING_SDK_NODE_MODEL_ROUTING", "1").strip().lower()
+            node_model_routing=os.getenv("DF_PROCESSING_SDK_NODE_MODEL_ROUTING", "0").strip().lower()
             not in {"0", "false", "no", "off"},
-            max_turns=int(os.getenv("DF_PROCESSING_SDK_MAX_TURNS", "40")),  # Phase 4: default 40
-            subagent_max_turns=int(os.getenv("DF_PROCESSING_SDK_SUBAGENT_MAX_TURNS", "16")),  # Phase 4: default 16
-            repair_rounds=int(os.getenv("DF_PROCESSING_SDK_REPAIR_ROUNDS", "3")),  # Phase 4: default 3
+            max_turns=int(os.getenv("DF_PROCESSING_SDK_MAX_TURNS", "24")),
+            subagent_max_turns=int(os.getenv("DF_PROCESSING_SDK_SUBAGENT_MAX_TURNS", "10")),
+            repair_rounds=int(os.getenv("DF_PROCESSING_SDK_REPAIR_ROUNDS", "1")),
             max_budget_usd=_optional_float_env("DF_PROCESSING_SDK_MAX_BUDGET_USD"),
             task_budget_tokens=_optional_int_env("DF_PROCESSING_SDK_TASK_BUDGET_TOKENS"),
             permission_mode=os.getenv("DF_PROCESSING_SDK_PERMISSION_MODE", "bypassPermissions"),
@@ -165,12 +174,26 @@ class SDKProcessingConfig:
             isolate_claude_config=os.getenv("DF_PROCESSING_SDK_ISOLATE_CONFIG", "1") not in {"0", "false", "False"},
             short_context_mode=short_context_mode,
             stable_python_sandbox=os.getenv("DF_PROCESSING_STABLE_SANDBOX", "1") not in {"0", "false", "False"},
+            candidate_probe_enabled=os.getenv("DF_PROCESSING_SDK_CANDIDATE_PROBE", "1")
+            not in {"0", "false", "False", "no", "off"},
+            candidate_probe_max_executions=max(
+                0, int(os.getenv("DF_PROCESSING_SDK_CANDIDATE_PROBE_MAX", "2"))
+            ),
+            candidate_probe_timeout_sec=max(
+                1, int(os.getenv("DF_PROCESSING_SDK_CANDIDATE_PROBE_TIMEOUT_SEC", "180"))
+            ),
             allowed_tools=allowed_tools,
             extra_env={},
             workspace_copy_limit_mb=int(os.getenv("DF_PROCESSING_SDK_COPY_LIMIT_MB", "25")),
             execution_timeout_sec=int(os.getenv("DF_PROCESSING_SDK_EXEC_TIMEOUT_SEC", "600")),
-            max_repeated_semantic_blockers=int(os.getenv("DF_PROCESSING_SDK_MAX_REPEATED_SEMANTIC_BLOCKERS", "1")),
-            explicit_subagent_prepass=os.getenv("DF_PROCESSING_SDK_EXPLICIT_SUBAGENT_PREPASS", "1") not in {"0", "false", "False"},
+            legacy_shadow_diagnostics=os.getenv(
+                "DF_PROCESSING_SDK_LEGACY_SHADOW_DIAGNOSTICS", "0"
+            )
+            .strip()
+            .lower()
+            in {"1", "true", "yes", "on", "enabled"},
+            max_repeated_semantic_blockers=int(os.getenv("DF_PROCESSING_SDK_MAX_REPEATED_SEMANTIC_BLOCKERS", "0")),
+            explicit_subagent_prepass=os.getenv("DF_PROCESSING_SDK_EXPLICIT_SUBAGENT_PREPASS", "0") not in {"0", "false", "False"},
             best_of_n=int(os.getenv("DF_PROCESSING_SDK_BEST_OF_N", "1")),
             candidate_temperature_diversity=float(os.getenv("DF_PROCESSING_SDK_CANDIDATE_TEMP_DIVERSITY", "0.5")),
             dual_candidate_mode=(

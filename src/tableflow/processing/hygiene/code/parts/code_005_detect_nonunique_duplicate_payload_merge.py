@@ -112,18 +112,28 @@ def _detect_nonunique_duplicate_payload_merge(
         )
     ]
 
-def _detect_categorical_unknown_missing_values_not_filled(
+def _detect_public_missing_literal_fill_absent(
     code: str,
     task_objective: str,
 ) -> list[CodeHygieneIssue]:
-    if "Unknown" not in task_objective or "Unknown" not in code or ".replace(" not in code:
+    task = str(task_objective or "")
+    literal_match = re.search(
+        r"\b(?:fill|replace|set)\b[^.\n]{0,100}"
+        r"\b(?:missing|null|blank|na|nan)\b[^.\n]{0,80}"
+        r"\b(?:with|as|to)\s+(?P<quote>['\"`])"
+        r"(?P<literal>[^'\"`\r\n]{1,40})(?P=quote)",
+        task,
+        flags=re.IGNORECASE,
+    )
+    if literal_match is None:
         return []
-    if not re.search(r"Unknown\s+(?:remains|remain|keeps|keep|stays|stay)\s+Unknown", task_objective, flags=re.IGNORECASE):
+    literal = literal_match.group("literal")
+    if literal not in code or ".replace(" not in code:
         return []
     columns: list[str] = []
     pattern = re.compile(
         r"\b(?P<frame>[A-Za-z_]\w*)\s*\[\s*['\"](?P<column>[^'\"]+)['\"]\s*\]\s*="
-        r"[^\n]*\.replace\([^\n]*['\"]Unknown['\"][^\n]*\)",
+        rf"[^\n]*\.replace\([^\n]*['\"]{re.escape(literal)}['\"][^\n]*\)",
         flags=re.MULTILINE,
     )
     for match in pattern.finditer(code):
@@ -132,7 +142,7 @@ def _detect_categorical_unknown_missing_values_not_filled(
         tail = code[match.end() : match.end() + 300]
         if re.search(
             rf"{re.escape(frame)}\s*\[\s*['\"]{re.escape(column)}['\"]\s*\]\s*="
-            rf"[^\n]*\.fillna\(\s*['\"]Unknown['\"]\s*\)",
+            rf"[^\n]*\.fillna\(\s*['\"]{re.escape(literal)}['\"]\s*\)",
             tail,
         ):
             continue
@@ -142,14 +152,17 @@ def _detect_categorical_unknown_missing_values_not_filled(
         return []
     return [
         CodeHygieneIssue(
-            code="categorical_unknown_missing_values_not_filled",
+            code="public_missing_literal_fill_absent",
             severity="warning",
             message=(
-                "The public task says Unknown remains Unknown, but the script standardizes the categorical "
-                "column without filling missing values introduced by joins."
+                "The public task explicitly names a missing-value literal, but the script standardizes "
+                "the categorical column without filling missing values."
             ),
-            evidence=json.dumps({"columns": columns}, ensure_ascii=False),
-            recommendation="After categorical standardization, fill missing values in that column with 'Unknown'.",
+            evidence=json.dumps(
+                {"columns": columns, "literal": literal},
+                ensure_ascii=False,
+            ),
+            recommendation="After categorical standardization, fill missing values with the exact public literal.",
         )
     ]
 

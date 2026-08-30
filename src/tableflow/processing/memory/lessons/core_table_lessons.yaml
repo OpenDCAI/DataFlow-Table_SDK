@@ -71,10 +71,10 @@ lessons:
       - also joining on
       - composite key
       - multiple key
-      - joining on country_code and processing_type
-      - join on country_code and processing_type
-      - merging on country_code and processing_type
-      - merge on country_code and processing_type
+      - two keys
+      - two fields
+      - joining on both
+      - merge on both
       - on both fields
     required_public_evidence: [left table, right table, candidate join keys]
     allowed_mutation_scope: [join_key_binding, join_cardinality]
@@ -221,14 +221,14 @@ lessons:
     title: CSV numbered column family pairwise transform
     modality: csv
     families: [schema_projection, string_formatting, column_transform]
-    trigger_terms: [vehicle_size, interior_space, numbered, column family]
-    static_code_signals: [str.split, vehicle_size, interior_space, size_space]
+    trigger_terms: [numbered, numeric suffix, matching suffix, column family, paired columns]
+    static_code_signals: [str.split, str.extract, suffix]
     public_report_signals: [OUTPUT_MISSING_COLUMNS, split_delete_source_retained, public_keep_only_columns_mismatch]
     required_public_evidence: [public transform rules, output schema]
     allowed_mutation_scope: [column_family_binding, final_projection, string_formatting]
     required_subagents: [csv_rule_binder, csv_schema_projector]
     prompt_lessons:
-      - If public text names base columns but the actual schema contains numbered families such as `vehicle_size1/2/3` and `interior_space1/2/3`, apply the operation pairwise by matching numeric suffix.
+      - If public text names conceptual base columns but the public schema contains repeated families distinguished by numeric suffixes, pair source and target members by the suffix discovered from the schema.
       - Do not collapse a numbered family into one unsuffixed column unless public text explicitly asks for a single output field.
       - Preserve the numbered output family through final projection when the final instruction says output all columns.
     preflight_checks:
@@ -249,15 +249,10 @@ lessons:
       - provided in input
       - merge rules provided
       - sorting rules provided
+      - formatting rules provided
       - according to the merge rules
       - according to the sorting rules
       - rule table
-      - source_columns
-      - target_column
-      - format_template
-      - sort_order
-      - sort_direction
-      - column_name
     static_code_signals: [read_csv, to_csv]
     public_report_signals:
       - public_merge_input_not_loaded
@@ -271,9 +266,9 @@ lessons:
     allowed_mutation_scope: [input_selection, rule_table_binding, final_projection, sort_key_binding, string_format_block]
     required_subagents: [csv_rule_binder, csv_schema_projector]
     prompt_lessons:
-      - When public task text says merge/sort/format rules are provided in an input table and the public profile exposes rule columns such as source_columns, target_column, format_template, column_name, sort_direction, or sort_order, read that rule table and derive the operation from its rows instead of hardcoding from task prose.
-      - For format_template rows, parse source_columns in row order, take the values from the current result before dropping source columns, and create exactly the target_column named by the rule table.
-      - For sort rule rows, build the sort key and ascending lists in the public rule-table row order; do not silently skip the rule table because the same sort keys are repeated in task prose.
+      - When public task text says merge, sort, or format rules are provided in an input table, infer each public header's semantic role from its name and row values, record that binding, and derive operations from the rows instead of hardcoding a known rule-table schema.
+      - For formatting rows, bind ordered source fields, output field, and template/pattern roles from public headers before consuming the current result or dropping source fields.
+      - For sorting rows, bind field, direction, and precedence roles from public headers and preserve public rule-row order; do not silently skip the table because the same keys are repeated in task prose.
     preflight_checks:
       - Build a rule-table ledger listing each rule input, loaded DataFrame variable, rule columns present, rows used, target column or sort key, and the code block that consumes it.
       - Before final_script, verify every input named as a merge/sort/format rule table is loaded, and either used to drive the operation or explicitly asserted consistent with the public task.
@@ -539,7 +534,7 @@ lessons:
     title: CSV outlier replacement reference population lifecycle
     modality: csv
     families: [numeric_transform, aggregation, groupby, row_filter]
-    trigger_terms: [outlier, anomalous, anomaly, replace, median, mean, group, district, reference population]
+    trigger_terms: [outlier, anomalous, anomaly, replace, median, mean, group, reference population]
     static_code_signals: [median, mean, quantile, groupby, transform, where, mask]
     public_report_signals:
       - public_semantic_outlier_replacement_stat_includes_anomalies
@@ -618,23 +613,23 @@ lessons:
     repair_bias:
       - For lookup failures, patch axis binding/fallback literal only.
 
-  - id: workbook_ordered_slot_inverse_lookup
-    title: Workbook ordered-slot inverse lookup
+  - id: workbook_example_grounded_relational_mapping
+    title: Workbook example-grounded relational mapping
     modality: xlsx
-    families: [lookup, positional_rank, target_range]
-    trigger_terms: [rank, result, results, position, columns, completed, sample, reference]
-    required_public_evidence: [target range]
+    families: [lookup, relational_mapping, target_range]
+    trigger_terms: [lookup, mapping, result, completed, sample, example, reference]
+    required_public_evidence: [target range, source table, completed example rows]
     allowed_mutation_scope: [lookup_logic, target_range]
     required_subagents: [workbook_editor]
     prompt_lessons:
-      - Treat completed target rows as demonstrations of the row-key-to-source-slot relation and validate the inferred binding on several examples.
-      - When ordered source columns hold item IDs by result position, find the target row item ID in those slots and write its one-based slot position.
-      - Never use a blank target output cell as the selector for the value written back to that same cell.
+      - Treat completed target rows as demonstrations only when the same input-output relation explains multiple visible rows and survives a held-out visible example.
+      - Bind source keys, lookup axes, output meaning, and unmatched behavior from public headers and examples; do not assume a positional, rank, or inverse mapping in advance.
+      - Never use a blank target output cell as an input selector for the value written back to that same cell.
     preflight_checks:
-      - Bind meet/group keys, row item ID, ordered source slots, target output column, and unmatched-item behavior separately.
-      - Verify several completed public rows and at least one blank row before filling the remaining target cells.
+      - Record the candidate relation, its public source columns, target column, validation examples, and unmatched behavior separately.
+      - Verify several completed public rows, reserve at least one visible completed row as a holdout, and inspect at least one blank target before extending the relation.
     repair_bias:
-      - For positional lookup failures, patch only row-key and ordered-slot binding while preserving completed target values.
+      - For example-grounded mapping failures, patch only the validated key/axis binding while preserving completed target values.
 
   - id: workbook_zero_display_semantics
     title: Workbook zero display semantics
