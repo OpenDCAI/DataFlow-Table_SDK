@@ -13,6 +13,13 @@ Our backend is evaluated at the public Processing module boundary instead: the a
 The runner also reads the released `agent.model.per_instance_call_limit` and
 enforces it at the provider transport boundary. In the released configs this is 50 model requests per task. Claude Code and Our use a loopback-only pass-through counter; Codex applies the same limit in its Responses-to-Chat bridge. A 51st request is rejected locally and never reaches the paid gateway. The actual call count, limit status, and transport-level usage are retained in each attempt.
 
+For Our, SDK traces and intermediate candidates stay in a private task-local
+runtime directory. The adapter publishes only the SDK's explicit
+`selected_artifacts` result, validates it as a workbook, and copies it to the
+official `<source_id>_output.xlsx` path. The legacy attempt-directory scan is a
+compatibility fallback, not the primary selection rule. This keeps candidate
+filenames and deep Windows paths from changing what the official scorer sees.
+
 ## Environment
 
 Fill the repository-root `config.local.py` file:

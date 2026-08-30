@@ -45,9 +45,16 @@ def main() -> int:
 
     try:
         from tableflow.processing.config import ProcessingClaudeSDKConfig
-        from tableflow.processing.entry import ProcessingClaudeSDKEntry, ProcessingTask
+        from tableflow.processing.entry import (
+            OutputArtifactContract,
+            ProcessingClaudeSDKEntry,
+            ProcessingTask,
+        )
 
-        runtime_root = args.result_json.parent / "sdk_runtime"
+        # SDK traces and intermediate candidates are private runtime state.
+        # Keep them separate from the public benchmark output and use a short
+        # directory name so deeply nested Windows runs do not hit MAX_PATH.
+        runtime_root = args.result_json.parent.parent / "r"
         config = ProcessingClaudeSDKConfig(
             model_name=args.model,
             fallback_model=None,
@@ -73,8 +80,9 @@ def main() -> int:
             task_id=args.task_key,
             task_objective=task_objective,
             input_paths=[args.input.resolve()],
-            output_dir=args.output.parent.resolve(),
+            output_dir=runtime_root.resolve(),
             default_output_name=args.output.name,
+            output_artifact_contract=OutputArtifactContract(kind="workbook"),
         )
         result = ProcessingClaudeSDKEntry(config).run_task(task)
         payload = result.to_dict()
@@ -106,6 +114,14 @@ def main() -> int:
 
 
 def _selected_output(payload: dict[str, Any]) -> Path | None:
+    # The current Processing result names the selected public artifacts
+    # explicitly.  Prefer that contract over scanning attempt directories so
+    # a valid but unselected candidate cannot be published by accident.
+    for raw in payload.get("selected_artifacts") or []:
+        candidate = Path(str(raw))
+        if _readable(candidate):
+            return candidate
+
     attempts = payload.get("attempts") if isinstance(payload.get("attempts"), list) else []
     selected = payload.get("selected_attempt")
     ordered: list[dict[str, Any]] = []
