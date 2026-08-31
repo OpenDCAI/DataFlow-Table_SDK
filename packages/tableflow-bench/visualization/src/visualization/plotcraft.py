@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
+import math
 import os
 import re
 import shutil
@@ -17,6 +19,7 @@ from typing import Any, Iterable
 
 import pandas as pd
 import requests
+from PIL import Image
 
 from tableflow_bench.analysis.common import classify_failure, first_text, usage_metrics
 from tableflow_bench.analysis.scorer import percentile
@@ -35,6 +38,46 @@ QUALITY_KEYS = (
     "text_clarity",
     "formatting_and_professional_standards",
 )
+
+JUDGE_IMAGE_MAX_SIDE = 4096
+JUDGE_IMAGE_MAX_PIXELS = 16_000_000
+
+
+def _judge_image_data_url(image_path: str | Path) -> tuple[str, dict[str, Any]]:
+    """Encode an image for the judge, bounding pathological canvas sizes."""
+    path = Path(image_path)
+    with Image.open(path) as source:
+        original_size = source.size
+        width, height = original_size
+        scale = min(
+            1.0,
+            JUDGE_IMAGE_MAX_SIDE / max(width, height),
+            math.sqrt(JUDGE_IMAGE_MAX_PIXELS / (width * height)),
+        )
+        if scale >= 1.0:
+            raw = path.read_bytes()
+            mime = "image/png"
+            transport_size = original_size
+        else:
+            transport_size = (max(1, round(width * scale)), max(1, round(height * scale)))
+            image = source.convert("RGBA")
+            image.thumbnail(transport_size, Image.Resampling.LANCZOS)
+            background = Image.new("RGB", image.size, "white")
+            background.paste(image, mask=image.getchannel("A"))
+            buffer = io.BytesIO()
+            background.save(buffer, format="JPEG", quality=90, optimize=True)
+            raw = buffer.getvalue()
+            mime = "image/jpeg"
+            transport_size = background.size
+    encoded = base64.b64encode(raw).decode("ascii")
+    return f"data:{mime};base64,{encoded}", {
+        "judge_image_original_width": original_size[0],
+        "judge_image_original_height": original_size[1],
+        "judge_image_width": transport_size[0],
+        "judge_image_height": transport_size[1],
+        "judge_image_resized": transport_size != original_size,
+        "judge_image_bytes": len(raw),
+    }
 
 
 def find_data_root(root: str | Path) -> Path:
@@ -145,21 +188,38 @@ def materialize_task(task: dict[str, Any], destination: str | Path) -> tuple[Pat
     return destination, paths
 
 
-def data_preview(path: str | Path, max_rows: int = 10) -> str:
+def data_preview(
+    path: str | Path,
+    max_rows: int = 5,
+    max_columns: int = 24,
+    max_chars: int = 8000,
+) -> str:
     path = Path(path)
     frame = pd.read_csv(path) if path.suffix.lower() == ".csv" else pd.read_excel(path)
+    columns = list(frame.columns)
+    visible_columns = columns[:max_columns]
+    omitted_columns = len(columns) - len(visible_columns)
+    visible_rows = 0 if len(columns) > 48 else min(max_rows, len(frame))
     lines = [
         f"Dataset: {path.name}",
         f"Shape: {frame.shape}",
-        f"Columns: {list(frame.columns)}",
+        f"Columns: {visible_columns}"
+        + (f" (+{omitted_columns} omitted; inspect the file for the complete schema)" if omitted_columns else ""),
         "",
         "Data types:",
-        *(f"  {column}: {dtype}" for column, dtype in frame.dtypes.items()),
+        *(f"  {column}: {frame.dtypes[column]}" for column in visible_columns),
         "",
-        f"First {min(max_rows, len(frame))} rows:",
-        frame.head(max_rows).to_string(index=False),
+        (
+            f"First {visible_rows} rows:"
+            if visible_rows
+            else "Rows omitted from inline preview for this wide table; inspect the complete file when needed."
+        ),
+        frame.loc[:, visible_columns].head(visible_rows).to_string(index=False) if visible_rows else "",
     ]
-    return "\n".join(lines)
+    preview = "\n".join(lines)
+    if len(preview) > max_chars:
+        preview = preview[:max_chars].rstrip() + "\n[preview truncated; inspect the complete file in the task directory]"
+    return preview
 
 
 def generation_prompt(task: dict[str, Any], paths: list[Path], experiment: str) -> str:
@@ -170,11 +230,14 @@ def generation_prompt(task: dict[str, Any], paths: list[Path], experiment: str) 
         "",
         "# Data",
     ]
+    per_file_budget = min(8000, max(1500, 24000 // max(1, len(paths))))
     for path in paths:
-        chunks.extend((f"## {path.name}", data_preview(path), ""))
+        chunks.extend((f"## {path.name}", data_preview(path, max_chars=per_file_budget), ""))
     chunks.extend(
         (
             "All data files are in the current task directory. Use relative filenames so the code is portable.",
+            "Do not execute the generated visualization or perform exhaustive data analysis during generation; "
+            "the benchmark harness will execute the returned code. Read files only when essential to produce valid code.",
             "Do not access the network. Produce only executable Python code in one fenced block.",
             f"Benchmark experiment: {experiment}",
         )
@@ -314,7 +377,7 @@ def judge_plot(
     prompt: str,
     timeout_s: int = 240,
 ) -> dict[str, Any]:
-    encoded = base64.b64encode(Path(image_path).read_bytes()).decode("ascii")
+    image_url, image_metrics = _judge_image_data_url(image_path)
     task_prompt = f"# Task\nCategory: {task.get('category', '')}\nInstruction: {task.get('instruction', '')}"
     body = {
         "model": model,
@@ -324,7 +387,7 @@ def judge_plot(
                 "role": "user",
                 "content": [
                     {"type": "text", "text": f"**Task Prompt**:\n{task_prompt}\n\n**Generated Chart**: Please evaluate the following chart image."},
-                    {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{encoded}", "detail": "high"}},
+                    {"type": "image_url", "image_url": {"url": image_url, "detail": "high"}},
                 ],
             },
         ],
@@ -341,11 +404,21 @@ def judge_plot(
         )
         if response.status_code >= 400:
             detail = f"HTTP {response.status_code}: {response.text[:500]}"
-            return {"failure_type": classify_failure(detail), "error": detail, "judge_ms": int((time.perf_counter() - started) * 1000)}
+            return {
+                "failure_type": classify_failure(detail),
+                "error": detail,
+                "judge_ms": int((time.perf_counter() - started) * 1000),
+                **image_metrics,
+            }
         payload = response.json()
     except Exception as exc:
         detail = f"{type(exc).__name__}: {exc}"
-        return {"failure_type": classify_failure(detail), "error": detail, "judge_ms": int((time.perf_counter() - started) * 1000)}
+        return {
+            "failure_type": classify_failure(detail),
+            "error": detail,
+            "judge_ms": int((time.perf_counter() - started) * 1000),
+            **image_metrics,
+        }
     message = ((payload.get("choices") or [{}])[0].get("message") or {})
     text = first_text(message.get("content"))
     evaluation = parse_evaluation(text)
@@ -366,6 +439,7 @@ def judge_plot(
         "judge_cost_usd": judge_usage["cost_usd"],
         "judge_gateway_cost_usd": judge_usage["gateway_cost_usd"],
         "judge_cost_rate_source": judge_usage["cost_rate_source"],
+        **image_metrics,
     }
 
 

@@ -3,13 +3,16 @@ import importlib.util
 import zipfile
 
 from tableflow_bench.visualization.plotcraft import (
+    _judge_image_data_url,
     calculate_scores,
+    data_preview,
     execute_plot_code,
     extract_python_code,
     load_plotcraft,
     parse_task_file,
     stratified_sample,
 )
+from PIL import Image
 
 
 def _task(path: Path, category: str = "Finance") -> None:
@@ -104,6 +107,37 @@ def test_generated_plot_code_is_captured_headlessly(tmp_path):
     assert output["execution_success"] is True
     assert output["plot_generated"] is True
     assert Path(output["image_path"]).stat().st_size > 0
+
+
+def test_oversized_judge_image_is_resized_without_changing_artifact(tmp_path):
+    source = tmp_path / "wide.png"
+    Image.new("RGBA", (5000, 20), "white").save(source)
+    original_bytes = source.read_bytes()
+
+    data_url, metrics = _judge_image_data_url(source)
+
+    assert data_url.startswith("data:image/jpeg;base64,")
+    assert metrics["judge_image_original_width"] == 5000
+    assert metrics["judge_image_width"] <= 4096
+    assert metrics["judge_image_height"] <= 4096
+    assert metrics["judge_image_resized"] is True
+    assert source.read_bytes() == original_bytes
+
+
+def test_data_preview_bounds_wide_tables(tmp_path):
+    source = tmp_path / "wide.csv"
+    columns = [f"column_{index}" for index in range(60)]
+    source.write_text(",".join(columns) + "\n" + ",".join("value" for _ in columns) + "\n", encoding="utf-8")
+
+    preview = data_preview(source, max_rows=1, max_columns=4, max_chars=500)
+
+    assert "column_0" in preview
+    assert "column_3" in preview
+    assert "column_4" not in preview
+    assert "+56 omitted" in preview
+    assert "Rows omitted from inline preview" in preview
+    assert "value" not in preview
+    assert len(preview) <= 570
 
 
 def test_kaggle_single_file_zip_is_unwrapped_but_xlsx_is_not(tmp_path):

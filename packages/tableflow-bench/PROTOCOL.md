@@ -37,6 +37,16 @@ downloads task-named files only from each official Kaggle URL and excludes
 dataset archives over 50 MB. This creates a reproducible runnable subset but
 is a disclosed availability/size bias relative to all 491 task files.
 
+PLOTCRAFT generation prompts include a bounded structural preview. Very wide
+tables omit inline rows and keep the complete files available in the isolated
+task directory. Generated chart artifacts are preserved byte-for-byte; only
+the copy transported to the visual judge is proportionally downscaled when a
+pathological canvas exceeds 4096 pixels on one side or 16 million pixels.
+
+The formal matrix started at task concurrency 4. Resumable long-tail retries
+used task concurrency 12 with the same samples and task/trial keys; completed
+results were retained rather than rerun.
+
 ## Accounting
 
 Every result row includes task id, trial index, model, prompt hash, latency,

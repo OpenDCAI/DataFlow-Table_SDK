@@ -41,13 +41,20 @@ def version(command: list[str]) -> str:
         return "unavailable"
 
 
+def summary_paths(root: Path) -> list[Path]:
+    """Find only matrix summaries, without traversing per-task artifacts."""
+    paths = list(root.glob("analysis/*/*/*/summary.json"))
+    paths.extend(root.glob("visualization/*/*/*/summary.json"))
+    return sorted(paths)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", required=True)
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
     root = Path(args.runs)
-    loaded = [load(path) for path in sorted(root.rglob("summary.json"))]
+    loaded = [load(path) for path in summary_paths(root)]
     loaded.sort(key=lambda item: (str(item.get("benchmark")), str(item.get("model")), str(item.get("agent"))))
     manifest_path = root / "matrix_manifest.json"
     manifest = load(manifest_path) if manifest_path.is_file() else {}
@@ -137,6 +144,8 @@ def main() -> None:
         f"- Sampling seeds：`{', '.join(seeds) or 'pending'}`",
         "- DABench：全部 257；T2RBench：从当前固定 release 中输入完整的 324 条任务按语言比例确定性采样 300；VisEval：single/multiple 各 150；PLOTCRAFT：simple/middle/hard 各 100。",
         "- PLOTCRAFT 裁判 prompt 固定到 Qwen3-Coder commit `33bc6aabd7791ad7b32f7e92104f11f2359ba890`，运行内容 SHA256 `89c00237387c2f42b24041f732957e602ec83a6cfd46ce1335a8d3b7524a3f27`。",
+        "- PLOTCRAFT 生成 prompt 对超宽表使用有界结构预览，完整数据文件仍保留在隔离任务目录；超大画布仅在发送视觉裁判时等比例缩放，原始评测产物不变。",
+        "- 正式矩阵以并发 4 启动；长尾恢复阶段按任务并发提高到 12。所有续跑均使用相同样本、task/trial 键和 `--resume`，已完成结果不重跑。",
         "- 每条结果保存 task、trial、model、prompt hash、延迟、token、成本、失败类型和产物路径；数据集目录与运行结果目录均被 Git 忽略，不进入代码 PR。",
         "- Codex 因当前内核禁用 user namespace，使用 `danger-full-access` 运行于每任务隔离目录；prompt 禁止写入和联网。Claude Code 使用 `--bare`、只读工具白名单并禁止写入/网络工具。",
         "- `src` 审计与核心改动说明见 `packages/tableflow-bench/SRC_AUDIT.md`，旧结果复用决策见 `packages/tableflow-bench/REUSE_MANIFEST.md`。",
