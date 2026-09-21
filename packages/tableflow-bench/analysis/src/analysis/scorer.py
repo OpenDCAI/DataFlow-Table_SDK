@@ -12,10 +12,13 @@ from typing import Any
 
 _NUMBER = re.compile(r"[-+]?\d[\d,]*(?:\.\d+)?(?:[eE][-+]?\d+)?")
 _TOKEN = re.compile(r"[a-z0-9]+|[\u4e00-\u9fff]")
+SCORING_VERSION = "analysis-v2-named-answers"
+_SCALAR_NUMBER = re.compile(r"[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+]?\d+)?|[-+]?\.\d+(?:[eE][-+]?\d+)?")
+_TAG = re.compile(r"@([A-Za-z_]\w*)\[")
 
 
 def normalize_text(value: Any) -> str:
-    text = str(value or "").strip().lower().replace("，", ",")
+    text = str(value if value is not None else "").strip().lower().replace("，", ",")
     text = re.sub(r"\s+", " ", text)
     return text.strip(" .。;；:：")
 
@@ -24,7 +27,7 @@ def answer_text(value: Any) -> Any:
     """Unwrap the strict JSON envelope requested by all three agents."""
     if isinstance(value, dict):
         return value.get("answer", value.get("response", value.get("text", value)))
-    text = str(value or "").strip()
+    text = str(value if value is not None else "").strip()
     try:
         payload = json.loads(text)
         if isinstance(payload, dict):
@@ -44,7 +47,7 @@ def answer_text(value: Any) -> Any:
 
 def numbers(value: Any) -> list[float]:
     result: list[float] = []
-    for match in _NUMBER.findall(str(value or "")):
+    for match in _NUMBER.findall(str(value if value is not None else "")):
         try:
             result.append(float(match.replace(",", "")))
         except ValueError:
@@ -53,18 +56,112 @@ def numbers(value: Any) -> list[float]:
 
 
 def exact_match(prediction: Any, gold: Any, tolerance: float = 1e-6) -> bool:
-    """DABench exact match with numeric formatting tolerance."""
+    """Compare an extracted value, never mine numbers from surrounding prose."""
     prediction = answer_text(prediction)
     gold = answer_text(gold)
-    pred_num, gold_num = numbers(prediction), numbers(gold)
-    if pred_num and gold_num:
-        # Structured envelopes are unwrapped above. SDK responses may be
-        # prose, in which case the requested answer is emitted first and
-        # supporting counts/ranges follow it.
-        if len(gold_num) == 1:
-            return math.isclose(pred_num[0], gold_num[0], rel_tol=tolerance, abs_tol=tolerance)
-        return len(pred_num) >= len(gold_num) and all(math.isclose(a, b, rel_tol=tolerance, abs_tol=tolerance) for a, b in zip(pred_num, gold_num))
+    def array_value(value: Any) -> Any:
+        if isinstance(value, str) and value.strip().startswith("["):
+            try:
+                decoded = json.loads(value)
+                if isinstance(decoded, list):
+                    return decoded
+            except ValueError:
+                pass
+        return value
+    prediction, gold = array_value(prediction), array_value(gold)
+    if isinstance(prediction, (list, tuple)) or isinstance(gold, (list, tuple)):
+        return (
+            isinstance(prediction, (list, tuple)) and isinstance(gold, (list, tuple))
+            and len(prediction) == len(gold)
+            and all(exact_match(a, b, tolerance) for a, b in zip(prediction, gold))
+        )
+    if isinstance(prediction, dict) or isinstance(gold, dict):
+        return (
+            isinstance(prediction, dict) and isinstance(gold, dict)
+            and prediction.keys() == gold.keys()
+            and all(exact_match(prediction[k], gold[k], tolerance) for k in gold)
+        )
+    if prediction is None or gold is None:
+        return prediction is gold
+    pred_text, gold_text = str(prediction).strip(), str(gold).strip()
+    if any(v.casefold() in {"nan", "inf", "+inf", "-inf", "infinity", "+infinity", "-infinity"} for v in (pred_text, gold_text)):
+        return False
+    if _SCALAR_NUMBER.fullmatch(pred_text) and _SCALAR_NUMBER.fullmatch(gold_text):
+        a, b = float(pred_text.replace(",", "")), float(gold_text.replace(",", ""))
+        return math.isfinite(a) and math.isfinite(b) and math.isclose(a, b, rel_tol=tolerance, abs_tol=tolerance)
     return normalize_text(prediction) == normalize_text(gold)
+
+
+def _tag_values(text: str) -> tuple[dict[str, list[Any]], bool]:
+    values: dict[str, list[Any]] = {}
+    malformed = False
+    position = 0
+    while match := _TAG.search(text, position):
+        start = end = match.end()
+        depth, quoted, escaped = 1, False, False
+        while end < len(text):
+            char = text[end]
+            if escaped:
+                escaped = False
+            elif quoted and char == "\\":
+                escaped = True
+            elif char == '"':
+                quoted = not quoted
+            elif not quoted:
+                depth += int(char == "[") - int(char == "]")
+                if depth == 0:
+                    break
+            end += 1
+        if depth:
+            malformed = True
+            break
+        value: Any = text[start:end].strip()
+        if value.startswith(("[", '"')):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                malformed = True
+        values.setdefault(match.group(1).casefold(), []).append(value)
+        position = end + 1
+    return values, malformed
+
+
+def extract_named_answers(prediction: Any) -> tuple[dict[str, list[Any]], str, bool]:
+    """Extract tags or a JSON map without seeing gold values or selecting a winner."""
+    duplicate_json_key = False
+
+    def object_pairs(pairs):
+        nonlocal duplicate_json_key
+        obj = {}
+        for name, value in pairs:
+            if name in obj:
+                duplicate_json_key = True
+            obj[name] = value
+        return obj
+
+    value = prediction
+    if isinstance(value, str):
+        text = value.strip()
+        fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.S)
+        candidate = fenced.group(1) if fenced else text
+        try:
+            value = json.loads(candidate, object_pairs_hook=object_pairs)
+        except ValueError:
+            value = text
+    if isinstance(value, dict):
+        for envelope in ("answer", "response", "text", "answers"):
+            if envelope in value:
+                values, method, malformed = extract_named_answers(value[envelope])
+                return values, method, malformed or duplicate_json_key
+        values = {}
+        for name, item in value.items():
+            values.setdefault(str(name).casefold(), []).append(item)
+        return values, "json_fields", duplicate_json_key
+    if isinstance(value, str):
+        values, malformed = _tag_values(value)
+        if values or malformed:
+            return values, "named_tags", malformed
+    return {"": [value]}, "bare_value", False
 
 
 def _label_value(label: dict[str, Any], *keys: str) -> Any:
@@ -82,10 +179,45 @@ def _label_value(label: dict[str, Any], *keys: str) -> Any:
 
 
 def score_dabench(prediction: Any, label: dict[str, Any]) -> dict[str, Any]:
-    gold = _label_value(label, "answer", "label", "ground_truth", "target")
-    if gold is None and len(label) == 1:
-        gold = next(iter(label.values()))
-    return {"exact_match": int(exact_match(prediction, gold)), "gold": gold, "predicted": prediction}
+    common = label.get("common_answers")
+    if isinstance(common, list) and common:
+        expected = {str(item[0]).casefold(): item[1] for item in common if isinstance(item, (list, tuple)) and len(item) == 2}
+        if len(expected) != len(common):
+            return {
+                "scoring_version": SCORING_VERSION, "score_status": "unscorable_label",
+                "label_issue": "invalid or repeated gold fields without group identifiers",
+                "exact_match": None, "answer_accuracy": None, "answer_count": 0,
+                "matched_answers": 0, "answer_matches": {}, "gold": common,
+                "predicted": prediction,
+            }
+    else:
+        gold = _label_value(label, "answer", "label", "ground_truth", "target")
+        if gold is None:
+            raise ValueError("DABench label has no answer")
+        expected = {"": gold}
+    extracted, method, malformed = extract_named_answers(prediction)
+    if method == "bare_value" and extracted[""][0] in (None, ""):
+        malformed = True
+    if method == "bare_value" and len(expected) == 1:
+        extracted = {next(iter(expected)): extracted[""]}
+    conflicts = [name for name, values in extracted.items() if any(not exact_match(values[0], v) for v in values[1:])]
+    matches = {
+        name: int(not malformed and name not in conflicts and name in extracted and exact_match(extracted[name][0], gold))
+        for name, gold in expected.items()
+    }
+    matched = sum(matches.values())
+    return {
+        "scoring_version": SCORING_VERSION,
+        "score_status": "scored",
+        "exact_match": int(matched == len(expected)),
+        "answer_accuracy": matched / len(expected),
+        "answer_count": len(expected), "matched_answers": matched,
+        "answer_matches": matches, "gold": expected,
+        "extracted_answers": extracted, "extraction_method": method,
+        "missing_answers": sorted(set(expected) - set(extracted)),
+        "conflicting_answers": conflicts, "malformed_answer": malformed,
+        "predicted": prediction,
+    }
 
 
 def score_t2rbench(prediction: Any, task: dict[str, Any]) -> dict[str, Any]:
@@ -111,7 +243,8 @@ def score_t2rbench(prediction: Any, task: dict[str, Any]) -> dict[str, Any]:
                 break
     nac = matched / len(gold_nums) if gold_nums else (1.0 if text.strip() else 0.0)
 
-    points = [part.strip() for part in re.split(r"\n\s*\n|(?=(?:Key Point|关键点)\s*\d+\s*[:：])", gold_text) if part.strip()]
+    points = [re.sub(r"^(?:Key Point|关键点)\s*\d+\s*[:：]", "", part.strip(), flags=re.I).strip()
+              for part in re.split(r"\n\s*\n|(?=(?:Key Point|关键点)\s*\d+\s*[:：])", str(reference or ""), flags=re.I) if part.strip()]
     pred_tokens = set(_TOKEN.findall(text.lower()))
     coverages = []
     for point in points:
@@ -119,13 +252,14 @@ def score_t2rbench(prediction: Any, task: dict[str, Any]) -> dict[str, Any]:
         coverages.append(len(tokens & pred_tokens) / len(tokens) if tokens else 0.0)
     icc = sum(coverages) / len(coverages) if coverages else (1.0 if text.strip() else 0.0)
 
-    sentences = [part.strip() for part in re.split(r"[。！？!?\\n]+", text) if part.strip()]
+    sentences = [part.strip() for part in re.split(r"[。！？!?\n]+", text) if part.strip()]
     connectors = sum(text.lower().count(token) for token in ("because", "therefore", "however", "indicating", "因此", "同时", "表明"))
     structure = min(len(sentences) / 5.0, 1.0)
     coherence = min(1.0, 0.5 * structure + 0.5 * min(connectors / 2.0, 1.0))
     style = 0.0 if not text.strip() else (0.7 if "```" in text or text.lstrip().startswith("{") else 1.0)
     gec = (nac + icc + coherence + style) / 4.0
-    return {"nac": nac, "icc": icc, "gec": gec, "avg": (nac + icc + gec) / 3.0, "gold": reference, "predicted": prediction}
+    return {"scoring_version": SCORING_VERSION, "metric_kind": "local_proxy_not_official",
+            "nac": nac, "icc": icc, "gec": gec, "avg": (nac + icc + gec) / 3.0, "gold": reference, "predicted": prediction}
 
 
 def aggregate(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -138,6 +272,9 @@ def aggregate(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "completed": len(completed),
         "failed": len(rows) - len(completed),
         "accuracy": mean("exact_match"),
+        "scorable_trials": sum(isinstance(r.get("exact_match", r.get("avg")), (int, float)) for r in rows),
+        "unscorable_trials": sum(r.get("score_status") == "unscorable_label" for r in rows),
+        "answer_accuracy": mean("answer_accuracy"),
         "nac": mean("nac"),
         "icc": mean("icc"),
         "gec": mean("gec"),

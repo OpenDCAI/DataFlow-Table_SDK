@@ -8,6 +8,7 @@ to a CLI agent with the same table folder and question.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import socket
@@ -22,7 +23,6 @@ from typing import Any
 
 from .common import (
     apply_proxy_usage,
-    classify_failure,
     experiment_key,
     extract_usage,
     first_text,
@@ -41,7 +41,11 @@ from .common import (
     write_jsonl,
 )
 from .preflight import api_config_from_env, load_dabench, load_t2rbench, stratified_t2r
-from .scorer import aggregate, score_dabench, score_t2rbench
+from .scorer import SCORING_VERSION, aggregate
+from .evaluation import (
+    EVALUATION_PROTOCOL, REPORT_SERIALIZER, exception_failure_type, report_text, require_matching_protocol,
+    score_outcome, sdk_failure_type,
+)
 
 
 DABENCH_PROMPT = """You are answering one tabular analysis benchmark task.
@@ -143,6 +147,10 @@ def _benchmark_question(benchmark: str, task: dict[str, Any]) -> str:
     return question
 
 
+def _sdk_failure_type(result: Any) -> str | None:
+    return sdk_failure_type(result)
+
+
 def _our(benchmark: str, task: dict[str, Any], folder: Path, model: str, output_root: Path) -> dict[str, Any]:
     from tableflow.analysis import InsightEntry
 
@@ -157,7 +165,20 @@ def _our(benchmark: str, task: dict[str, Any], folder: Path, model: str, output_
     duration_ms = int((time.perf_counter() - started) * 1000)
     meta = result.get("_meta") if isinstance(result, dict) else {}
     usage = extract_usage(meta or result)
-    return {"text": first_text(result), "raw": result, "usage": usage, "duration_ms": duration_ms, "returncode": 0}
+    raw_path = output_root / "raw_results" / f"{folder.name}.json"
+    raw_path.parent.mkdir(parents=True, exist_ok=True)
+    raw_path.write_text(json.dumps(result, ensure_ascii=False, default=str), encoding="utf-8")
+    return {
+        "text": report_text(result) if benchmark == "t2rbench" and isinstance(result, dict) else first_text(result),
+        "raw": result,
+        "raw_result_path": str(raw_path),
+        "output_serializer": REPORT_SERIALIZER if benchmark == "t2rbench" else "answer-v1",
+        "module_status": result.get("status") if isinstance(result, dict) else None,
+        "usage": usage,
+        "duration_ms": duration_ms,
+        "returncode": 0,
+        "failure_type": _sdk_failure_type(result),
+    }
 
 
 def _external(
@@ -218,7 +239,7 @@ def run_task(
             trial_root = output_root / "artifacts" / f"trial-{trial_index}"
             result = _our(benchmark, task, folder, model, trial_root) if agent == "our" else _external(agent, benchmark, task, folder, model, env, experiment)
             prediction = result.get("text", "")
-            scored = score_dabench(prediction, task.get("label", {})) if benchmark == "dabench" else score_t2rbench(prediction, task)
+            scored = score_outcome(benchmark, prediction, task, result.get("failure_type"))
             usage = result.get("usage", {})
             candidates, sources = _task_sources(data_root, task)
             source_bytes = sum(path.stat().st_size for path in sources if path.exists())
@@ -234,6 +255,9 @@ def run_task(
                 "duration_ms": int(result.get("duration_ms", (time.perf_counter() - started) * 1000)),
                 **usage_metrics(usage, model),
                 "failure_type": result.get("failure_type"),
+                "module_status": result.get("module_status"),
+                "raw_result_path": result.get("raw_result_path"),
+                "output_serializer": result.get("output_serializer", "answer-v1"),
                 "stderr": result.get("stderr", ""),
                 "input_candidates": len(candidates),
                 "input_files": len(sources),
@@ -243,7 +267,7 @@ def run_task(
             }
         except Exception as exc:  # one bad task must not abort a long run
             detail = f"{type(exc).__name__}: {exc}"
-            empty_scores = {"exact_match": 0} if benchmark == "dabench" else {"nac": 0.0, "icc": 0.0, "gec": 0.0, "avg": 0.0}
+            empty_scores = score_outcome(benchmark, "", task, "execution_error")
             row = {
                 "task_id": task_id,
                 "benchmark": benchmark,
@@ -256,7 +280,7 @@ def run_task(
                 "input_tokens": 0,
                 "output_tokens": 0,
                 "cost_usd": 0.0,
-                "failure_type": classify_failure(detail),
+                "failure_type": exception_failure_type(exc),
                 "error": detail,
                 **empty_scores,
             }
@@ -278,13 +302,50 @@ def _task_id(task: dict[str, Any], benchmark: str | None = None) -> str:
     return str(task.get("id", task.get("task_id", task.get("index"))))
 
 
+def filter_tasks_from_sample(
+    tasks: list[dict[str, Any]],
+    benchmark: str,
+    sample_path: str | Path | None,
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """Keep the intersection with a prior sample for controlled ablations."""
+    if not sample_path:
+        return tasks, None
+    source = Path(sample_path).resolve()
+    raw = source.read_bytes()
+    sample_rows = load_jsonl(source)
+    requested = {_task_id(row, benchmark) for row in sample_rows}
+    if not requested:
+        raise ValueError(f"task sample has no usable task ids: {source}")
+    selected = [task for task in tasks if _task_id(task, benchmark) in requested]
+    selected_ids = {_task_id(task, benchmark) for task in selected}
+    if not selected:
+        raise ValueError(f"task sample does not intersect the selected benchmark tasks: {source}")
+    return selected, {
+        "path": str(source),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "source_tasks": len(requested),
+        "matched_tasks": len(selected_ids),
+        "missing_tasks": len(requested - selected_ids),
+    }
+
+
 def run(args: argparse.Namespace) -> dict[str, Any]:
     api = api_config_from_env()
     model = args.model or api.model
     data_root = Path(args.data_root)
     output_root = Path(args.output_root) / args.benchmark / args.agent / model_slug(model)
     output_root.mkdir(parents=True, exist_ok=True)
+    for existing in (output_root / "results.jsonl", output_root / "attempts.jsonl"):
+        if existing.exists():
+            if not args.resume:
+                raise FileExistsError(f"run output already exists; pass --resume: {output_root}")
+            require_matching_protocol(load_jsonl(existing))
     tasks = load_tasks(args.benchmark, data_root, args.sample_size, args.seed)
+    tasks, task_filter = filter_tasks_from_sample(
+        tasks,
+        args.benchmark,
+        args.task_ids_from_sample,
+    )
     write_jsonl(output_root / "sample.jsonl", tasks)
     excluded_inputs: list[dict[str, Any]] = []
     release_task_count = len(tasks)
@@ -392,7 +453,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     rows.sort(key=lambda row: (str(row.get("task_id")), int(row.get("trial_index", 0) or 0)))
     usage_summary = apply_proxy_usage(rows, proxy_usage_path, model) if args.agent == "codex" else {}
     write_jsonl(results_path, rows)
-    metric_names = ("accuracy", "nac", "icc", "gec", "avg", "latency_ms_mean", "latency_ms_p50", "latency_ms_p95", "cost_usd")
+    metric_names = ("accuracy", "answer_accuracy", "nac", "icc", "gec", "avg", "latency_ms_mean", "latency_ms_p50", "latency_ms_p95", "cost_usd")
     trial_summaries, spreads = trial_aggregates(rows, args.trials, aggregate, metric_names)
     attempts = load_jsonl(attempts_path)
     completed_pairs = {(str(row.get("task_id")), int(row.get("trial_index", 0) or 0)) for row in rows}
@@ -405,11 +466,14 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     valid_trial_failed = int(aggregate_summary.pop("failed", 0) or 0)
     aggregate_summary.pop("tasks", None)
     summary = {
+        "scoring_version": SCORING_VERSION,
+        "evaluation_protocol": EVALUATION_PROTOCOL,
         "agent": args.agent,
         "benchmark": args.benchmark,
         "benchmark_revision": BENCHMARK_REVISIONS[args.benchmark],
         "model": model,
         "seed": args.seed,
+        "task_filter": task_filter,
         "sample_size": len(tasks),
         "release_tasks": release_task_count,
         "runnable_tasks": runnable_task_count,
@@ -447,6 +511,11 @@ def main() -> None:
     parser.add_argument("--output-root", default="runs/analysis")
     parser.add_argument("--model", default=None)
     parser.add_argument("--sample-size", type=int, default=None)
+    parser.add_argument(
+        "--task-ids-from-sample",
+        default=None,
+        help="restrict the selected tasks to ids present in an existing sample JSONL",
+    )
     parser.add_argument("--seed", type=int, default=20260813)
     parser.add_argument("--concurrency", type=int, default=16)
     parser.add_argument("--trials", type=int, default=3)

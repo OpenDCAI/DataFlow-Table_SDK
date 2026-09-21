@@ -61,10 +61,12 @@ def _serialize_artifacts(artifacts: RunArtifacts) -> Dict[str, Any]:
         "num_turns": int(artifacts.num_turns),
         "repaired": bool(artifacts.repaired),
         "parse_error": artifacts.parse_error,
+        "result_status": dict(artifacts.result_status),
         "final_text_chars": len(artifacts.final_text or ""),
         "route": dict(artifacts.route),
         "phase_timings": dict(artifacts.phase_timings),
         "tool_metrics": list(artifacts.tool_metrics),
+        "tool_errors": list(artifacts.tool_errors),
         "evidence_count": len(artifacts.evidence_ledger),
         "evidence_ledger": [
             {
@@ -100,6 +102,7 @@ def _merge_attempt_artifacts(
     current.transcript = [entry for item in all_attempts for entry in item.transcript]
     current.tool_calls = [call for item in all_attempts for call in item.tool_calls]
     current.tool_metrics = [metric for item in all_attempts for metric in item.tool_metrics]
+    current.tool_errors = [error for item in all_attempts for error in item.tool_errors]
     current.evidence_ledger = [entry for item in all_attempts for entry in item.evidence_ledger]
     current.cost_usd = sum(item.cost_usd for item in all_attempts)
     current.duration_ms = sum(item.duration_ms for item in all_attempts)

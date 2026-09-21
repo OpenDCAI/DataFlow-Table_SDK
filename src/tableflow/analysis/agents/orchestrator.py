@@ -227,10 +227,12 @@ class RunArtifacts:
     num_turns: int = 0
     repaired: bool = False
     parse_error: Optional[str] = None
+    result_status: Dict[str, Any] = field(default_factory=dict)
     route: Dict[str, Any] = field(default_factory=dict)
     events: List[Dict[str, Any]] = field(default_factory=list)
     phase_timings: Dict[str, int] = field(default_factory=dict)
     tool_metrics: List[Dict[str, Any]] = field(default_factory=list)
+    tool_errors: List[Dict[str, Any]] = field(default_factory=list)
     evidence_ledger: List[Dict[str, Any]] = field(default_factory=list)
     evidence_soft_limit_reached: bool = False
     evidence_hard_limit_reached: bool = False
@@ -418,20 +420,20 @@ def _tool_phase(name: str) -> str:
 def _tool_response_text(response: Any) -> str:
     if isinstance(response, str):
         return response
+    if isinstance(response, list):
+        return "\n".join(_tool_response_text(item) for item in response)
     if isinstance(response, dict):
+        if response.get("type") == "text" and isinstance(response.get("text"), str):
+            return response["text"]
         content = response.get("content")
         if isinstance(content, list):
-            texts = [
-                str(item.get("text"))
-                for item in content
-                if isinstance(item, dict) and item.get("text")
-            ]
-            if texts:
-                return "\n".join(texts)
+            return _tool_response_text(content)
         try:
             return json.dumps(response, ensure_ascii=False, default=str)
         except Exception:
             return str(response)
+    if isinstance(getattr(response, "text", None), str):
+        return response.text
     return str(response or "")
 
 
@@ -788,6 +790,24 @@ def _build_hooks(emitter: _ProgressEmitter, route: AnalysisRoute) -> Dict[str, L
             "agent_id": data.get("agent_id"),
         }
         emitter.artifacts.tool_metrics.append(metric)
+        response = data.get("tool_response")
+        response_text = _tool_response_text(response)
+        failed = (isinstance(response, dict) and bool(response.get("isError"))) or any(
+            line.lstrip().startswith("ERROR:") for line in response_text.splitlines()
+        )
+        metric["success"] = not failed
+        if failed:
+            emitter.artifacts.tool_errors.append({
+                "name": name, "tool_use_id": tool_use_id,
+                "error": response_text[:500], "duration_ms": duration_ms or 0,
+            })
+            emitter.emit(
+                phase=_tool_phase(name), status="failed",
+                title=_tool_label(name, _safe_tool_input(data.get("tool_input")), route.response_language),
+                detail=response_text[:240], tool_name=name, tool_use_id=tool_use_id,
+                duration_ms=duration_ms, agent_id=data.get("agent_id"),
+            )
+            return {}
         safe_input = _provenance_tool_input(data.get("tool_input"))
         evidence_id = (
             f"ev-a{emitter.attempt_id}-{len(emitter.artifacts.evidence_ledger) + 1:03d}"
@@ -944,6 +964,11 @@ async def _drain(
 def _merge_result(artifacts: RunArtifacts, result: Optional[ResultMessage]) -> None:
     if result is None:
         return
+    artifacts.result_status = {
+        "subtype": str(getattr(result, "subtype", "") or ""),
+        "is_error": bool(getattr(result, "is_error", False)),
+        "api_error_status": getattr(result, "api_error_status", None),
+    }
     artifacts.duration_ms += int(getattr(result, "duration_ms", 0) or 0)
     artifacts.duration_api_ms += int(getattr(result, "duration_api_ms", 0) or 0)
     artifacts.num_turns += int(getattr(result, "num_turns", 0) or 0)

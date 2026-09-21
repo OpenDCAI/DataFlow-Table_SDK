@@ -1,4 +1,5 @@
 import json
+import pytest
 
 from tableflow_bench.analysis.preflight import stratified_t2r
 from tableflow_bench.analysis import common
@@ -29,9 +30,73 @@ def test_stratified_t2r_uses_release_proportions_for_300_tasks():
 
 
 def test_numeric_exact_match_ignores_formatting():
-    assert exact_match("answer: 1,000.00", "1000")
-    assert exact_match("The answer is 1000 based on 715 rows.", "1000")
-    assert not exact_match("answer: 1001", "1000")
+    assert exact_match("1,000.00", "1000")
+    assert exact_match("1e3", "1000")
+    assert not exact_match("The answer is 1000 based on 715 rows.", "1000")
+    assert not exact_match("1001", "1000")
+    assert exact_match(0, "0")
+    assert exact_match(False, "false")
+    assert not exact_match(False, "0")
+    assert not exact_match("nonlinear 0.99", ["linear", "0.99"])
+
+
+@pytest.mark.parametrize("prediction", [
+    '@class1_mean[87.96] @is_normal[no]',
+    '@is_normal[no] @class1_mean[8.796e1]',
+    '{"answer":{"is_normal":"no","class1_mean":87.96}}',
+    '```json\n{"class1_mean":87.96,"is_normal":"no"}\n```',
+])
+def test_named_answers_ignore_order_and_digits_in_names(prediction):
+    scored = score_dabench(prediction, {"common_answers": [["class1_mean", "87.96"], ["is_normal", "no"]]})
+    assert scored["exact_match"] == 1
+    assert scored["answer_accuracy"] == 1
+
+
+@pytest.mark.parametrize("prediction", [
+    '@a[1] @a[2]', '{"a":1,"a":2}', '@a[1', '@other[1]',
+    'The answer may be 1 or 2.',
+])
+def test_ambiguous_or_missing_answers_are_not_mined_from_prose(prediction):
+    assert score_dabench(prediction, {"common_answers": [["a", "1"]]})["exact_match"] == 0
+
+
+def test_matching_duplicate_tags_partial_answers_and_empty_values():
+    assert score_dabench('@a[1] @a[1.0]', {"common_answers": [["a", "1"]]})["exact_match"] == 1
+    scored = score_dabench('@a[1]', {"common_answers": [["a", "1"], ["b", "yes"]]})
+    assert scored["answer_accuracy"] == 0.5
+    assert scored["missing_answers"] == ["b"]
+    assert score_dabench('@a[]', {"common_answers": [["a", ""]]})["exact_match"] == 1
+    assert score_dabench('', {"common_answers": [["a", ""]]})["exact_match"] == 0
+    assert score_dabench('@a[[1,2]]', {"common_answers": [["a", [1, 2]]]})["exact_match"] == 1
+    assert score_dabench('@a[[1,2]]', {"common_answers": [["a", "[1, 2]"]]})["exact_match"] == 1
+
+
+def test_wrong_text_is_not_ignored_when_numeric_value_matches():
+    scored = score_dabench('@relation[nonlinear] @r[0.99]', {"common_answers": [["relation", "linear"], ["r", "0.99"]]})
+    assert scored["exact_match"] == 0
+    assert scored["answer_accuracy"] == 0.5
+
+
+def test_invalid_gold_rejected():
+    with pytest.raises(ValueError):
+        score_dabench("1", {"id": 42})
+
+
+def test_repeated_unscoped_gold_is_reported_unscorable():
+    scored = score_dabench('@r[0.38] @r[0.78]', {"common_answers": [["r", "0.38"], ["r", "0.78"]]})
+    assert scored["score_status"] == "unscorable_label"
+    assert scored["exact_match"] is None
+
+
+def test_t2r_sentence_splitting_does_not_split_letter_n():
+    single = score_t2rbench("annual revenue", {"reference_key_points": "annual revenue"})
+    two = score_t2rbench("annual\nrevenue", {"reference_key_points": "annual revenue"})
+    assert two["gec"] - single["gec"] == pytest.approx(0.025)
+
+
+def test_t2r_keypoints_split_before_removing_labels():
+    scored = score_t2rbench("alpha", {"reference_key_points": "Key Point 1: alpha\nKey Point 2: beta gamma"})
+    assert scored["icc"] == 0.5
 
 
 def test_dabench_common_answers_label():

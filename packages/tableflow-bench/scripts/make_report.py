@@ -58,6 +58,10 @@ def main() -> None:
     loaded.sort(key=lambda item: (str(item.get("benchmark")), str(item.get("model")), str(item.get("agent"))))
     manifest_path = root / "matrix_manifest.json"
     manifest = load(manifest_path) if manifest_path.is_file() else {}
+    analysis_versions = sorted({
+        str(item.get("scoring_version") or "legacy-v1")
+        for item in loaded if item.get("benchmark") in {"dabench", "t2rbench"}
+    })
 
     lines = [
         "# DataFlow-Table Analysis / Visualization 模块测评报告",
@@ -66,6 +70,7 @@ def main() -> None:
         "",
         "## 指标定义",
         "",
+        f"- **Analysis 评分版本**：`{', '.join(analysis_versions)}`。v2 按答案字段名匹配，支持单字段裸值；歧义标签单独列为不可评分。不同版本的分数不直接比较，v2 不宣称等同于官方 reformatter。",
         "- **DABench Accuracy**：按 release 的 `common_answers` 评分；结构化答案先解包，数值使用 `1e-6` 绝对/相对容差进行 exact match。",
         "- **T2RBench NAC / ICC / GEC / AVG**：release 未附论文外部 coder、BERTScore 权重和 GEC judge 服务，因此采用代码中可复现的本地代理指标：数值证据召回、关键点 token 召回、报告覆盖/结构/连贯/风格代理及三者算术平均。不可与论文官方绝对分数直接比较。",
         "- **VisEval**：Validity、Legality、Readability 检查图表产物合同；Semantic 检查图表类型和 X/Y 编码与 release 标注的一致性。失败结果按 0 分进入分母。",
@@ -129,6 +134,7 @@ def main() -> None:
             f"- `{item.get('benchmark')}/{item.get('model')}/{item.get('agent')}`: "
             f"有效实验 `{item.get('valid_trials', 0)}/{item.get('expected_valid_trials', 0)}`，"
             f"完整任务 `{item.get('complete_tasks', 0)}/{item.get('sample_size', 0)}`，"
+            f"可评分实验 `{item.get('scorable_trials', item.get('valid_trials', 0))}`，"
             f"失败类型 `{json.dumps(item.get('failure_types', {}), ensure_ascii=False, sort_keys=True)}`。"
         )
 

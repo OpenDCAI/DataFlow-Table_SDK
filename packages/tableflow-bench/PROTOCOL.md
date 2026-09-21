@@ -1,5 +1,46 @@
 # Analysis and Visualization Evaluation Protocol
 
+## Analysis V2 Measurement Contract (2026-09-21)
+
+New analysis runs record `scoring_version=analysis-v2-named-answers` and
+`evaluation_protocol=analysis-module-v2`. Resume refuses legacy/mixed rows
+before overwriting samples or starting agents. Use a new output root.
+
+DABench compares named `@field[value]` tags or JSON fields against release
+field names, independent of ordering. A bare value is accepted only for a
+single-field label; numbers are not mined from narrative text. Conflicting
+duplicates fail. Per-question and per-answer mean accuracy are recorded.
+Repeated unscoped gold fields (task 734 in the pinned release) are retained
+as `unscorable_label`, with null scores and an explicit scorable denominator
+for every agent. This deterministic scorer is not claimed to be identical
+to the official reformatter/evaluation pipeline.
+
+T2R uses the SDK's generated report body: answer, findings, evidence and
+appendix content, excluding input questions, run metadata and duplicate
+paragraphs. The generation request is unchanged; forcing report delivery
+is a separate future experiment. NAC/ICC/GEC remain local proxies, not
+official metrics or factual accuracy. Keypoint and newline splitting are
+corrected in v2.
+
+Only structured transport evidence excludes SDK trials as API failures.
+`needs_input`, malformed final output and empty answers are failed valid
+trials, scored zero and not retried until successful. Generic fallback text
+mentioning authentication is not proof of an API failure. Original SDK JSON
+and runtime outcome metadata are preserved for audit.
+
+Offline rescore uses no API and never overwrites the source run:
+
+```bash
+python packages/tableflow-bench/scripts/rescore_analysis.py \
+  --runs runs/formal-20260829 \
+  --output runs/analysis-rescore-v2
+```
+
+The output includes source hashes, original scores, new scores, extraction
+diagnostics, exclusions, per-round statistics and a comparison report.
+Old predictions that need semantic reformatting remain unparsed under this
+conservative contract; extraction coverage must be considered with accuracy.
+
 ## Matrix
 
 - Agents: Our SDK, Claude Code, Codex.
