@@ -156,6 +156,49 @@ analysis/
 
 ## Configuration
 
+### Table Snapshots And Read Options
+
+Each analysis attempt owns an independent MCP dataset session. Call
+`list_sheets(path)` for Excel discovery, then `describe_table` with explicit
+`sheet`, `encoding`, `separator`, or zero-based `header_row` when needed.
+CSV/TSV defaults to strict UTF-8 with BOM support. Other encodings must be
+selected explicitly; malformed rows are never skipped to make a read succeed.
+Read failures include actionable diagnostics instead of a generic empty table.
+
+`describe_table`, `list_columns` and `pandas_query` return a `dataset_id`.
+Pass that string as `path` to subsequent tools. A handle pins the loaded
+table, worksheet and filter lineage for the current analysis attempt:
+
+```text
+describe_table(path="book.xlsx", sheet="Data") -> dataset://A
+pandas_query(path="dataset://A", expr="region == 'west'", limit=5) -> dataset://B
+groupby_agg(path="dataset://B", by="category", value="revenue", agg="sum")
+```
+
+The final aggregation uses every matching row, not the five preview rows.
+Aggregation outputs include `input_dataset_id` for provenance; this handle
+refers to their input, not to the aggregate output. Read options cannot be
+changed on a handle. Reopening the original filename does not implicitly
+inherit a previous filter or sheet choice.
+
+Tools accept `where` before query/aggregation. Projections reject unknown
+columns instead of silently falling back to all columns. Changed source files
+are detected using size/mtime; existing handles retain their loaded snapshots.
+Handles cannot cross analysis sessions, and file paths are resolved within
+the analysis folder, including symlink checks.
+
+Results are bounded to 32 KiB. Preview truncation is explicit and does not
+truncate the stored dataset. A session accounts for at most 64 handles and
+512 MiB of retained DataFrames; exceeding these limits returns an error.
+This is a retained-memory budget, not an operating-system RSS limit or a
+sandbox. A large file can still require substantial memory during parsing;
+out-of-core processing and generic code execution are separate work.
+
+The existing `core.load_table` interface used by other modules is unchanged;
+Analysis uses the new strict `core.read_table` interface. Legacy `.xls` support
+requires the declared `xlrd` dependency. No dataset-specific paths or aliases
+are embedded in the product code.
+
 | Environment variable | Purpose | Default |
 | --- | --- | --- |
 | `INSIGHT_SDK_MODEL` | model used across the whole analyze chain | `claude-sonnet-4-6` |

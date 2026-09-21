@@ -45,3 +45,26 @@ The global tool-attempt cap still counts unsuccessful attempts, preventing
 unbounded retries. No task IDs, benchmark labels or scoring logic are added
 to the core. The new behavior is covered by outcome propagation and real
 hook tests under `packages/tableflow-bench/analysis/tests`.
+
+## 2026-09-21 Analysis Data Session Follow-up
+
+- Added strict `core.read_table` with explicit encoding, delimiter, sheet and
+  header selection, source metadata, CSV record validation and no skipped
+  malformed rows. Legacy `load_table` consumers keep their existing behavior.
+- Added `core.list_sheets` and enabled its MCP tool in config, route and
+  source-agent tool lists. Declared `xlrd` for product `.xls` support.
+- Added per-MCP-server dataset snapshots and immutable filtered/projected
+  views. The orchestrator passes the analysis folder as the workspace root.
+- Tabular tools accept file paths or session-local dataset handles. They
+  aggregate the complete snapshot even when the displayed preview is bounded.
+  Unknown columns fail explicitly; read parameters/filter lineage are saved.
+- Tool error flags now include the SDK's `is_error` spelling, verified through
+  the actual MCP transport. Evidence truncation preserves structured source
+  and handle metadata instead of clipping JSON into an invalid string.
+- Kept full numeric precision in Analysis means/correlation results, corrected
+  string false sorting and same-column group counts, and added TSV discovery.
+
+All changes are general Analysis/data access corrections, not benchmark
+exceptions. No unrestricted Python execution was introduced. Container
+execution verification is blocked locally: Docker has no reachable daemon
+and creating user/mount/network namespaces is not permitted.

@@ -1,13 +1,14 @@
 """In-process MCP server exposing the insight tool whitelist.
 
-Tools are intentionally narrow: each one is a sandboxed read/compute primitive
-that the orchestrator and sub-agents can compose. No arbitrary code execution.
+Tools are intentionally narrow, in-process read/compute primitives.
+Dataset handles preserve explicitly selected read options and filters.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import sqlite3
 from pathlib import Path
@@ -32,40 +33,85 @@ from .vision import describe_image as _describe_image
 from .vision import extract_image_table_markdown as _extract_image_table
 from .chart_tools import CHART_TOOLS
 from .citation import cite_evidence_tool
-from tableflow.core.data_loader import load_table as _shared_load_table
+from tableflow.core.data_loader import TableReadError, list_sheets as _list_sheets
 from tableflow.core.dataframe_profiler import profile_dataframe as _shared_profile
+from tableflow.core.path_utils import resolve_path
+from .datasets import ACTIVE_DATASETS, DatasetSession, current_session
 
 logger = logging.getLogger(__name__)
+_RESULT_BYTES = 32 * 1024
+
+
+def _table_schema(fields: dict[str, type], required: tuple[str, ...] = ()) -> dict[str, Any]:
+    types = {str: "string", int: "integer", bool: "boolean"}
+    properties = {
+        "path": {"type": "string", "description": "File path or dataset:// handle returned by an earlier tool in this session."},
+        "sheet": {"type": ["string", "integer"], "description": "Excel sheet name (preferred) or zero-based index; omit for a dataset handle."},
+        "encoding": {"type": "string", "description": "Explicit CSV/TSV encoding; default utf-8-sig. Never guessed."},
+        "separator": {"type": "string", "description": "Single CSV/TSV delimiter character."},
+        "header_row": {"type": "integer", "minimum": 0, "description": "Zero-based header row; default 0."},
+        "where": {"type": "string", "description": "Optional pandas row filter applied before this operation."},
+    }
+    properties.update({name: {"type": types[kind]} for name, kind in fields.items()})
+    return {"type": "object", "properties": properties, "required": ["path", *required], "additionalProperties": False}
+
+
+def _records(frame: pd.DataFrame, limit: int) -> tuple[list[dict[str, Any]], bool]:
+    records: list[dict[str, Any]] = []
+    used = 0
+    for values in frame.head(max(0, limit)).itertuples(index=False, name=None):
+        record = {}
+        for column, value in zip(frame.columns, values):
+            if hasattr(value, "item"):
+                value = value.item()
+            if value is pd.NA or value is pd.NaT or isinstance(value, float) and not math.isfinite(value):
+                value = None
+            record[str(column)] = value
+        encoded = json.dumps(record, ensure_ascii=False, default=str)
+        size = len(encoded.encode("utf-8")) + 2
+        if used + size > _RESULT_BYTES - 8192:
+            break
+        used += size
+        records.append(record)
+    return records, len(records) < len(frame)
+
+
+def _input_metadata(dataset) -> dict[str, Any]:
+    metadata = dataset.metadata()
+    metadata["input_dataset_id"] = metadata.pop("dataset_id")
+    metadata.pop("rows")
+    return metadata
 
 
 def _ok(text: str) -> Dict[str, Any]:
+    if len(text.encode("utf-8")) > _RESULT_BYTES:
+        return _err("result exceeds 32 KiB; select fewer columns or aggregate; the dataset itself was not truncated")
     return {"content": [{"type": "text", "text": text}]}
 
 
 def _err(text: str) -> Dict[str, Any]:
-    return {"content": [{"type": "text", "text": f"ERROR: {text}"}], "isError": True}
+    return {"content": [{"type": "text", "text": f"ERROR: {text[:2000]}"}], "is_error": True, "isError": True}
 
 
 def _safe_path(path: str) -> Optional[Path]:
     """Resolve a path and return it only when it exists on disk."""
     try:
-        p = Path(str(path or "")).expanduser()
+        p = resolve_path(str(path or ""), workspace_root=current_session().workspace_root)
     except Exception:
         return None
-    return p if p.exists() else None
-
-
-def _load_table(path: str, sheet: Optional[str] = None) -> Optional[pd.DataFrame]:
-    return _shared_load_table(path, sheet=sheet)
+    return p if p is not None and p.exists() else None
 
 
 def _df_summary(df: pd.DataFrame) -> Dict[str, Any]:
-    result = _shared_profile(df, sample_rows=DESCRIBE_SAMPLE_ROWS, include_head=True)
+    result = _shared_profile(df.iloc[:, :40], sample_rows=DESCRIBE_SAMPLE_ROWS, include_head=True)
+    result.update(columns_total=len(df.columns), columns_truncated=len(df.columns) > 40)
     # Align output: numeric columns use sample_values from shared profiler;
     # non-numeric columns keep string-cast samples to match original behaviour.
     for col in result["columns"]:
+        series = df[col["name"]]
+        if "mean" in col:
+            col["mean"] = float(series.mean())
         if "sample_values" not in col:
-            series = df[col["name"]]
             try:
                 col["sample_values"] = series.dropna().astype(str).head(3).tolist()
             except Exception:
@@ -94,79 +140,82 @@ async def list_flag_inputs(args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 @tool(
+    "list_sheets",
+    "List worksheet names before selecting an Excel sheet.",
+    {"path": str},
+)
+async def list_sheets(args: Dict[str, Any]) -> Dict[str, Any]:
+    sheets = _list_sheets(args.get("path", ""), workspace_root=current_session().workspace_root)
+    return _ok(json.dumps({"sheets": sheets}, ensure_ascii=False))
+
+
+@tool(
     "describe_table",
-    "Return rows, dtypes, and a small head sample for a tabular file.",
-    {"path": str, "sheet": str},
+    "Open a table with explicit read options and return a dataset_id, schema and preview. Reuse the dataset_id as path in later tools.",
+    _table_schema({"columns": str}),
 )
 async def describe_table(args: Dict[str, Any]) -> Dict[str, Any]:
-    path = args.get("path", "")
-    sheet = args.get("sheet") or None
-    df = _load_table(path, sheet)
-    if df is None:
-        return _err(f"cannot load table: {path}")
-    return _ok(json.dumps(_df_summary(df), ensure_ascii=False, default=str))
+    session = current_session()
+    dataset = session.load(args)
+    columns = [name.strip() for name in str(args.get("columns") or "").split(",") if name.strip()]
+    if columns == ["*"]:
+        columns = []
+    dataset = session.view(dataset, columns=columns)
+    return _ok(json.dumps({**_df_summary(dataset.frame), **dataset.metadata()}, ensure_ascii=False, default=str))
 
 
 @tool(
     "list_columns",
     "Return only column names + dtypes for a tabular file.",
-    {"path": str, "sheet": str},
+    _table_schema({"columns": str}),
 )
 async def list_columns(args: Dict[str, Any]) -> Dict[str, Any]:
-    path = args.get("path", "")
-    sheet = args.get("sheet") or None
-    df = _load_table(path, sheet)
-    if df is None:
-        return _err(f"cannot load table: {path}")
+    session = current_session()
+    dataset = session.load(args)
+    columns = [name.strip() for name in str(args.get("columns") or "").split(",") if name.strip()]
+    if columns == ["*"]:
+        columns = []
+    dataset = session.view(dataset, columns=columns)
+    df = dataset.frame
     cols = [{"name": str(c), "dtype": str(df[c].dtype)} for c in df.columns]
-    return _ok(json.dumps({"columns": cols, "rows": int(len(df))}, ensure_ascii=False))
+    return _ok(json.dumps({"columns": cols, **dataset.metadata()}, ensure_ascii=False))
 
 
 @tool(
     "pandas_query",
-    "Run a pandas DataFrame.query expression on a tabular file. Returns up to "
-    f"{PANDAS_QUERY_ROW_CAP} matching rows.",
-    {"path": str, "expr": str, "columns": str, "limit": int},
+    "Filter/project rows (not arbitrary Python). Returns a bounded preview and a dataset_id for ALL matching rows; pass that handle to aggregation tools.",
+    _table_schema({"expr": str, "columns": str, "limit": int}),
 )
 async def pandas_query(args: Dict[str, Any]) -> Dict[str, Any]:
-    df = _load_table(args.get("path", ""))
-    if df is None:
-        return _err("cannot load table")
+    session = current_session()
+    dataset = session.load(args)
     expr = (args.get("expr") or "").strip()
-    try:
-        out = df.query(expr) if expr else df
-    except Exception as exc:
-        return _err(f"query failed: {exc}")
     cols_arg = (args.get("columns") or "").strip()
-    if cols_arg:
-        wanted = [c.strip() for c in cols_arg.split(",") if c.strip()]
-        keep = [c for c in wanted if c in out.columns]
-        if keep:
-            out = out[keep]
+    wanted = [c.strip() for c in cols_arg.split(",") if c.strip()] if cols_arg != "*" else []
+    dataset = session.view(dataset, where=expr, columns=wanted)
+    out = dataset.frame
     try:
         limit = int(args.get("limit") or PANDAS_QUERY_ROW_CAP)
     except Exception:
         limit = PANDAS_QUERY_ROW_CAP
     limit = max(1, min(limit, PANDAS_QUERY_ROW_CAP))
-    truncated = bool(len(out) > limit)
-    sample = out.head(limit).astype(str).to_dict(orient="records")
+    sample, truncated = _records(out, limit)
     return _ok(
         json.dumps(
-            {"rows_matched": int(len(out)), "truncated": truncated, "rows": sample},
-            ensure_ascii=False,
+            {**dataset.metadata(), "rows_matched": int(len(out)), "truncated": truncated, "rows": sample},
+            ensure_ascii=False, default=str,
         )
     )
 
 
 @tool(
     "groupby_agg",
-    "Group a tabular file by one or more keys and aggregate a numeric column.",
-    {"path": str, "by": str, "value": str, "agg": str, "limit": int},
+    "Aggregate ALL rows of the file or dataset_id, optionally filtered by where. by is comma-separated existing columns.",
+    _table_schema({"by": str, "value": str, "agg": str, "limit": int}, ("by", "value")),
 )
 async def groupby_agg(args: Dict[str, Any]) -> Dict[str, Any]:
-    df = _load_table(args.get("path", ""))
-    if df is None:
-        return _err("cannot load table")
+    dataset = current_session().load(args)
+    df = dataset.frame
     by_raw = (args.get("by") or "").strip()
     keys = [c.strip() for c in by_raw.split(",") if c.strip()]
     value = (args.get("value") or "").strip()
@@ -182,17 +231,17 @@ async def groupby_agg(args: Dict[str, Any]) -> Dict[str, Any]:
             grouped = df.groupby(keys, dropna=False)[value].nunique()
         else:
             grouped = df.groupby(keys, dropna=False)[value].agg(agg)
-        grouped = grouped.reset_index().rename(columns={value: f"{agg}_{value}"})
+        grouped = grouped.reset_index(name=f"{agg}_{value}")
     except Exception as exc:
         return _err(f"groupby failed: {exc}")
     try:
         limit = int(args.get("limit") or 200)
     except Exception:
         limit = 200
-    sample = grouped.head(limit).astype(str).to_dict(orient="records")
+    sample, truncated = _records(grouped, limit)
     return _ok(
         json.dumps(
-            {"groups": int(len(grouped)), "rows": sample}, ensure_ascii=False
+            {**_input_metadata(dataset), "rows_input": len(df), "groups": int(len(grouped)), "rows": sample, "truncated": truncated}, ensure_ascii=False, default=str,
         )
     )
 
@@ -200,12 +249,11 @@ async def groupby_agg(args: Dict[str, Any]) -> Dict[str, Any]:
 @tool(
     "value_counts",
     "Return value counts for a column.",
-    {"path": str, "column": str, "limit": int},
+    _table_schema({"column": str, "limit": int}, ("column",)),
 )
 async def value_counts(args: Dict[str, Any]) -> Dict[str, Any]:
-    df = _load_table(args.get("path", ""))
-    if df is None:
-        return _err("cannot load table")
+    dataset = current_session().load(args)
+    df = dataset.frame
     col = args.get("column") or ""
     if col not in df.columns:
         return _err(f"missing column: {col}")
@@ -213,20 +261,20 @@ async def value_counts(args: Dict[str, Any]) -> Dict[str, Any]:
         limit = int(args.get("limit") or 50)
     except Exception:
         limit = 50
-    vc = df[col].value_counts(dropna=False).head(limit)
-    rows = [{"value": str(k), "count": int(v)} for k, v in vc.items()]
-    return _ok(json.dumps({"rows": rows}, ensure_ascii=False))
+    vc = df[col].value_counts(dropna=False)
+    table = pd.DataFrame({"value": [str(k) for k in vc.index], "count": vc.values})
+    rows, truncated = _records(table, limit)
+    return _ok(json.dumps({**_input_metadata(dataset), "rows_input": len(df), "rows": rows, "truncated": truncated}, ensure_ascii=False, default=str))
 
 
 @tool(
     "topk",
     "Return top-k rows after sorting by a column.",
-    {"path": str, "column": str, "k": int, "ascending": bool},
+    _table_schema({"column": str, "k": int, "ascending": bool}, ("column",)),
 )
 async def topk(args: Dict[str, Any]) -> Dict[str, Any]:
-    df = _load_table(args.get("path", ""))
-    if df is None:
-        return _err("cannot load table")
+    dataset = current_session().load(args)
+    df = dataset.frame
     col = args.get("column") or ""
     if col not in df.columns:
         return _err(f"missing column: {col}")
@@ -234,40 +282,42 @@ async def topk(args: Dict[str, Any]) -> Dict[str, Any]:
         k = int(args.get("k") or 10)
     except Exception:
         k = 10
-    asc = bool(args.get("ascending"))
+    asc = args.get("ascending", False)
+    if isinstance(asc, str):
+        if asc.lower() not in {"true", "false"}:
+            return _err("ascending must be true or false")
+        asc = asc.lower() == "true"
     try:
         out = df.sort_values(col, ascending=asc).head(max(1, k))
     except Exception as exc:
         return _err(f"sort failed: {exc}")
-    rows = out.astype(str).to_dict(orient="records")
-    return _ok(json.dumps({"rows": rows}, ensure_ascii=False))
+    rows, truncated = _records(out, len(out))
+    return _ok(json.dumps({**_input_metadata(dataset), "rows_input": len(df), "rows": rows, "truncated": truncated}, ensure_ascii=False, default=str))
 
 
 @tool(
     "corr",
     "Pearson correlation matrix for numeric columns.",
-    {"path": str, "columns": str},
+    _table_schema({"columns": str}),
 )
 async def corr(args: Dict[str, Any]) -> Dict[str, Any]:
-    df = _load_table(args.get("path", ""))
-    if df is None:
-        return _err("cannot load table")
+    dataset = current_session().load(args)
+    df = dataset.frame
     cols_arg = (args.get("columns") or "").strip()
     sub = df
     if cols_arg:
         wanted = [c.strip() for c in cols_arg.split(",") if c.strip()]
-        keep = [c for c in wanted if c in df.columns]
-        if not keep:
-            return _err("no requested column exists")
-        sub = df[keep]
+        if any(c not in df.columns for c in wanted):
+            return _err("one or more requested columns do not exist")
+        sub = df[wanted]
     sub = sub.select_dtypes(include="number")
     if sub.empty:
         return _err("no numeric columns to correlate")
-    matrix = sub.corr(numeric_only=True).round(4)
+    matrix = sub.corr(numeric_only=True)
     return _ok(
         json.dumps(
-            {"columns": list(map(str, matrix.columns)),
-             "matrix": matrix.astype(float).values.tolist()},
+            {**_input_metadata(dataset), "rows_input": len(df), "columns": list(map(str, matrix.columns)),
+             "matrix": matrix.astype(object).where(pd.notna(matrix), None).values.tolist()},
             ensure_ascii=False,
         )
     )
@@ -276,12 +326,11 @@ async def corr(args: Dict[str, Any]) -> Dict[str, Any]:
 @tool(
     "time_series",
     "Aggregate a numeric column over time bins.",
-    {"path": str, "time_column": str, "value": str, "freq": str, "agg": str},
+    _table_schema({"time_column": str, "value": str, "freq": str, "agg": str}, ("time_column", "value")),
 )
 async def time_series(args: Dict[str, Any]) -> Dict[str, Any]:
-    df = _load_table(args.get("path", ""))
-    if df is None:
-        return _err("cannot load table")
+    dataset = current_session().load(args)
+    df = dataset.frame
     tcol = args.get("time_column") or ""
     vcol = args.get("value") or ""
     freq = (args.get("freq") or "M").strip() or "M"
@@ -294,8 +343,9 @@ async def time_series(args: Dict[str, Any]) -> Dict[str, Any]:
         series = sub[vcol].resample(freq).agg(agg).dropna()
     except Exception as exc:
         return _err(f"time series failed: {exc}")
-    rows = [{"period": str(idx), "value": float(v)} for idx, v in series.items()]
-    return _ok(json.dumps({"rows": rows, "freq": freq, "agg": agg}, ensure_ascii=False))
+    table = pd.DataFrame({"period": [str(idx) for idx in series.index], "value": series.values})
+    rows, truncated = _records(table, len(table))
+    return _ok(json.dumps({**_input_metadata(dataset), "rows_input": len(df), "invalid_time_rows": int(ts.isna().sum()), "rows": rows, "freq": freq, "agg": agg, "truncated": truncated}, ensure_ascii=False, default=str))
 
 
 @tool(
@@ -308,7 +358,7 @@ async def list_sqlite_tables(args: Dict[str, Any]) -> Dict[str, Any]:
     if p is None or classify_path(str(p)) != "sqlite":
         return _err(f"not a sqlite file: {args.get('path')}")
     try:
-        conn = sqlite3.connect(str(p))
+        conn = sqlite3.connect(p.as_uri() + "?mode=ro", uri=True)
         cur = conn.cursor()
         cur.execute("SELECT name FROM sqlite_master WHERE type='table'")
         tables = [row[0] for row in cur.fetchall()]
@@ -343,7 +393,7 @@ async def read_sqlite_table(args: Dict[str, Any]) -> Dict[str, Any]:
         limit = 200
     limit = max(1, min(limit, PANDAS_QUERY_ROW_CAP))
     try:
-        conn = sqlite3.connect(str(p))
+        conn = sqlite3.connect(p.as_uri() + "?mode=ro", uri=True)
         if query:
             if not query.lower().lstrip().startswith("select"):
                 conn.close()
@@ -444,7 +494,7 @@ async def image_metadata(args: Dict[str, Any]) -> Dict[str, Any]:
     return _ok(json.dumps(info, ensure_ascii=False))
 
 
-def build_insight_mcp_server(allowed_tools: Optional[List[str]] = None):
+def build_insight_mcp_server(allowed_tools: Optional[List[str]] = None, *, workspace_root: str | Path | None = None):
     """Construct an MCP server containing only route-relevant tools.
 
     Reducing the advertised tool menu improves selection accuracy and prompt
@@ -455,6 +505,7 @@ def build_insight_mcp_server(allowed_tools: Optional[List[str]] = None):
         "list_flag_inputs": list_flag_inputs,
         "describe_table": describe_table,
         "list_columns": list_columns,
+        "list_sheets": list_sheets,
         "pandas_query": pandas_query,
         "groupby_agg": groupby_agg,
         "value_counts": value_counts,
@@ -478,8 +529,21 @@ def build_insight_mcp_server(allowed_tools: Optional[List[str]] = None):
         }
         selected = [tool_obj for name, tool_obj in core_tools.items() if name in short_names]
 
+    session = DatasetSession(workspace_root)
+
+    def bind(definition):
+        async def handler(args):
+            token = ACTIVE_DATASETS.set(session)
+            try:
+                return await definition.handler(args)
+            except (TableReadError, ValueError, KeyError, TypeError) as exc:
+                return _err(f"{type(exc).__name__}: {exc}")
+            finally:
+                ACTIVE_DATASETS.reset(token)
+        return tool(definition.name, definition.description, definition.input_schema, annotations=definition.annotations)(handler)
+
     return create_sdk_mcp_server(
         name="insight",
         version="0.1.0",
-        tools=selected,
+        tools=[bind(definition) for definition in selected],
     )

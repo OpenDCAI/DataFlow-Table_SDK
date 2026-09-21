@@ -46,17 +46,46 @@ The offline report is a new measurement of historical generations, not an
 online run of the corrected product. Original generation errors remain;
 historical fallback text cannot prove whether an API failed.
 
+## Completed: Data Access And State Follow-up
+
+- Strict Analysis reader with explicit encoding/delimiter/header/sheet;
+  worksheet discovery, source metadata and no skipped malformed CSV records.
+- Session-local dataset handles carry selected sheets and full filtered data
+  between MCP calls. Separate sessions reject each other's handles.
+- Bounded row previews, explicit truncation and a retained-memory/handle
+  budget; full data remains available for subsequent aggregation.
+- Correct SDK error flags verified through an actual MCP tool call, structured
+  evidence preserved across truncation, and TSV inputs discovered correctly.
+- Analysis means/correlations preserve precision, string false sorting is
+  parsed correctly, and grouping/counting the same column works.
+
+Local validation (no API calls):
+
+| Input | Explicit selection | Read result |
+|---|---|---|
+| Quarterly GDP CSV | GB18030 | 10 rows, 18 columns |
+| Learning poverty XLS | WDI_indicators worksheet | 9,329 rows, 8 columns |
+| MTA operational CSV (45 MB) | CP1252 | 164,387 rows, 64 columns |
+
+All three reads report zero dropped rows. This validates data access, not a
+new model score. Complete analysis/visualization regression suite: 90 passed.
+
 ## Pending, In Order
 
-1. Data loading and dataset state: encoding/sheet discovery, explicit parse
-   policy, no silent row loss, state propagation across filter/aggregate calls.
-2. A constrained Python executor integrated into the existing Agent SDK/MCP
+1. A constrained Python executor integrated into the existing Agent SDK/MCP
    loop, with verified runtime isolation rather than unrestricted host Bash.
-3. Tool/budget factorial ablation and compact result schema, with a frozen
+2. Tool/budget factorial ablation and compact result schema, with a frozen
    evaluation contract and same-time baseline.
-4. Provider bridge tracing and targeted backend changes only after a
+3. Provider bridge tracing and targeted backend changes only after a
    reproducible protocol discrepancy has been isolated.
+4. Out-of-core execution for tables exceeding the current retained-memory
+   budget; complex merged/header structures need separate validation.
 
-No new paid generation, loader change, code executor or backend replacement
-has been run or claimed complete in this batch. Core changes are described
-in `SRC_AUDIT.md`; datasets and result artifacts stay out of the code PR.
+Runtime prerequisite check: Docker client exists but cannot connect to a
+daemon; `unshare --user --map-root-user --mount --net true` fails with
+Operation not permitted. A working isolated execution service is needed
+before generic Python can be integrated and validated safely.
+
+No new paid generation, code executor or backend replacement has been run
+or claimed complete. Core changes are described in `SRC_AUDIT.md`; datasets
+and result artifacts stay out of the code PR.

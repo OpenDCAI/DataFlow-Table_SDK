@@ -194,6 +194,18 @@ Answering principles:
 
 Output shape example (values are illustrative only):
 {json.dumps(OUTPUT_SCHEMA_EXAMPLE, ensure_ascii=False, indent=2)}
+
+Data access contract:
+- Enumerate Excel sheets with list_sheets before choosing one when the sheet is unknown.
+- Reuse a returned dataset_id as path to preserve the selected sheet, encoding,
+  and filters. Do not add file read options when using a dataset handle.
+- pandas_query is a row filter/projection, not a Python executor. Its preview
+  may be truncated; the returned dataset_id retains all matched rows. Aggregate
+  that handle instead of calculating from preview rows.
+- Aggregation results expose input_dataset_id for provenance; this references
+  the input table, not the displayed aggregate rows.
+- Decode or parse errors require explicit read options; never assume skipped
+  rows or a guessed encoding are equivalent to the original data.
 """
 
 

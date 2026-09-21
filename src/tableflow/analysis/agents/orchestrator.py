@@ -329,7 +329,7 @@ def _safe_tool_input(value: Any) -> Dict[str, Any]:
     safe: Dict[str, Any] = {}
     for key, item in value.items():
         if key in {"path", "folder"}:
-            safe[key] = Path(str(item)).name
+            safe[key] = str(item) if str(item).startswith("dataset://") else Path(str(item)).name
         elif isinstance(item, (str, int, float, bool)):
             text = str(item)
             safe[key] = text[:160] + ("…" if len(text) > 160 else "")
@@ -344,7 +344,7 @@ def _provenance_tool_input(value: Any) -> Dict[str, Any]:
     safe: Dict[str, Any] = {}
     for key, item in value.items():
         if key in {"path", "folder"}:
-            safe[key] = Path(str(item)).name
+            safe[key] = str(item) if str(item).startswith("dataset://") else Path(str(item)).name
         elif isinstance(item, str):
             safe[key] = item[:2_000] + ("…" if len(item) > 2_000 else "")
         elif isinstance(item, (int, float, bool)) or item is None:
@@ -359,6 +359,7 @@ def _tool_label(
     labels_zh = {
         "describe_table": "读取表格结构",
         "list_columns": "识别字段",
+        "list_sheets": "识别工作表",
         "pandas_query": "筛选并核对数据",
         "groupby_agg": "分组计算",
         "value_counts": "统计类别分布",
@@ -377,6 +378,7 @@ def _tool_label(
     labels_en = {
         "describe_table": "Inspect table structure",
         "list_columns": "Identify fields",
+        "list_sheets": "List worksheets",
         "pandas_query": "Filter and verify data",
         "groupby_agg": "Calculate grouped metrics",
         "value_counts": "Calculate category distribution",
@@ -404,6 +406,7 @@ def _tool_phase(name: str) -> str:
     if short in {
         "describe_table",
         "list_columns",
+        "list_sheets",
         "list_sqlite_tables",
         "read_sqlite_table",
         "read_text_file",
@@ -506,6 +509,12 @@ def _table_loader_code(filename: str) -> list[str]:
 
 def _reproducible_code(name: str, tool_input: Dict[str, Any]) -> str:
     """Render a compact, inspectable equivalent of a deterministic tool call."""
+    if str(tool_input.get("path") or "").startswith("dataset://") or any(
+        tool_input.get(key) not in (None, "", 0) for key in ("sheet", "encoding", "separator", "header_row", "where")
+    ):
+        # Stateful reads retain source/options/lineage in the result. Do not
+        # label a generic pd.read_csv snippet as a replay of that snapshot.
+        return ""
 
     short = name.rsplit("__", 1)[-1]
     filename = Path(str(tool_input.get("path") or "data.csv")).name
@@ -545,7 +554,7 @@ def _reproducible_code(name: str, tool_input: Dict[str, Any]) -> str:
     elif short == "corr":
         columns = [value.strip() for value in str(tool_input.get("columns") or "").split(",") if value.strip()]
         selection = f"df[{columns!r}]" if columns else "df"
-        lines.extend([f"result = {selection}.select_dtypes(include='number').corr().round(4)", "print(result)"])
+        lines.extend([f"result = {selection}.select_dtypes(include='number').corr()", "print(result)"])
     elif short == "time_series":
         time_column = str(tool_input.get("time_column") or "")
         value = str(tool_input.get("value") or "")
@@ -683,12 +692,22 @@ def _trace_explanation(
 
 def _provenance_result(response: Any) -> Any:
     text = _tool_response_text(response)
-    if len(text) > 8_000:
-        text = text[:8_000] + "\n…（结果已截断）"
     try:
-        return json.loads(text)
+        value = json.loads(text)
     except Exception:
-        return text
+        return text if len(text) <= 8_000 else text[:8_000] + "\n…（结果已截断）"
+    if len(text) <= 8_000:
+        return value
+    if isinstance(value, dict):
+        compact = {**value, "evidence_truncated": True}
+        for limit in (3, 0):
+            for key in ("rows", "head", "matrix", "columns", "sheets"):
+                if isinstance(value.get(key), list):
+                    compact[key] = value[key][:limit]
+                    compact[key + "_omitted"] = max(0, len(value[key]) - limit)
+            if len(json.dumps(compact, ensure_ascii=False, default=str)) <= 8_000:
+                return compact
+    return {"evidence_truncated": True, "preview": text[:4_000]}
 
 
 def _build_hooks(emitter: _ProgressEmitter, route: AnalysisRoute) -> Dict[str, List[HookMatcher]]:
@@ -792,7 +811,7 @@ def _build_hooks(emitter: _ProgressEmitter, route: AnalysisRoute) -> Dict[str, L
         emitter.artifacts.tool_metrics.append(metric)
         response = data.get("tool_response")
         response_text = _tool_response_text(response)
-        failed = (isinstance(response, dict) and bool(response.get("isError"))) or any(
+        failed = (isinstance(response, dict) and bool(response.get("isError") or response.get("is_error"))) or any(
             line.lstrip().startswith("ERROR:") for line in response_text.splitlines()
         )
         metric["success"] = not failed
@@ -849,6 +868,21 @@ def _build_hooks(emitter: _ProgressEmitter, route: AnalysisRoute) -> Dict[str, L
 
     async def tool_failure(data: Dict[str, Any], _tool_id: Any, _context: Any) -> Dict[str, Any]:
         name = str(data.get("tool_name") or "unknown")
+        tool_use_id = str(data.get("tool_use_id") or "")
+        if tool_use_id and any(item.get("tool_use_id") == tool_use_id for item in emitter.artifacts.tool_errors):
+            return {}
+        started = emitter.tool_started.pop(tool_use_id, None)
+        duration_ms = int((time.perf_counter() - started) * 1000) if started else 0
+        error = str(data.get("error") or "Tool execution failed")
+        emitter.artifacts.tool_errors.append({
+            "name": name, "tool_use_id": tool_use_id,
+            "error": error[:500], "duration_ms": duration_ms,
+        })
+        emitter.artifacts.tool_metrics.append({
+            "name": name, "phase": _tool_phase(name), "tool_use_id": tool_use_id,
+            "duration_ms": duration_ms, "success": False,
+            "ended_elapsed_ms": int((time.perf_counter() - emitter.started) * 1000),
+        })
         emitter.emit(
             phase=_tool_phase(name),
             status="failed",
@@ -1036,12 +1070,13 @@ def _build_options(
     cfg: RunConfig,
     route: AnalysisRoute,
     emitter: _ProgressEmitter,
+    workspace_root: str | Path | None = None,
 ) -> ClaudeAgentOptions:
     configured = set(cfg.allowed_tools or [])
     allowed_tools = [
         name for name in route.allowed_tools if not configured or name in configured
     ]
-    server = build_insight_mcp_server(allowed_tools)
+    server = build_insight_mcp_server(allowed_tools, workspace_root=workspace_root)
     agent_cfg = RunConfig(**cfg.__dict__)
     agent_cfg.subagent_max_turns = min(
         cfg.subagent_max_turns,
@@ -1262,7 +1297,7 @@ async def run_orchestrator(
             else f"Identified {len(inputs)} data sources"
         ),
     )
-    options = _build_options(cfg, route, emitter)
+    options = _build_options(cfg, route, emitter, workspace_root=folder)
     artifacts.phase_timings["prepare_ms"] = int((time.perf_counter() - started) * 1000)
     emitter.emit(
         phase="prepare",

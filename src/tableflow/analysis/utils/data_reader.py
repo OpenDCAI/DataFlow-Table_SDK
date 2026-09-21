@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from ..config import META_FILENAMES, OUTPUT_SUBDIR
 
-TABULAR_EXTS = {".csv", ".xlsx", ".xls", ".json", ".jsonl", ".ndjson", ".parquet"}
+TABULAR_EXTS = {".csv", ".tsv", ".xlsx", ".xls", ".json", ".jsonl", ".ndjson", ".parquet"}
 SQLITE_EXTS = {".db", ".sqlite", ".sqlite3"}
 TEXT_EXTS = {".txt", ".md"}
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}

@@ -34,6 +34,7 @@ ALLOWED_TOOLS_DEFAULT: List[str] = [
     "mcp__insight__list_flag_inputs",
     "mcp__insight__describe_table",
     "mcp__insight__list_columns",
+    "mcp__insight__list_sheets",
     "mcp__insight__pandas_query",
     "mcp__insight__groupby_agg",
     "mcp__insight__value_counts",

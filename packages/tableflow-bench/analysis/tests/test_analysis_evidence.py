@@ -20,8 +20,23 @@ def test_tool_content_shapes_preserve_structured_result(response):
     assert _provenance_result(response) == {"mean": 2.25}
 
 
+def test_large_preview_keeps_handle_and_lineage_as_structured_evidence():
+    payload = {"dataset_id": "dataset://view", "rows_matched": 500,
+               "source": {"sheet": "Data", "encoding": "utf-8"},
+               "lineage": [{"where": "region == 'west'"}],
+               "rows": [{"value": i, "text": "x" * 100} for i in range(500)]}
+    result = _provenance_result([{"type": "text", "text": json.dumps(payload)}])
+    assert result["dataset_id"] == "dataset://view"
+    assert result["source"]["sheet"] == "Data"
+    assert result["lineage"] == payload["lineage"]
+    assert result["rows_matched"] == 500
+    assert result["evidence_truncated"] is True
+    assert len(json.dumps(result)) < 8000
+
+
 @pytest.mark.parametrize("response", [
     {"isError": True, "content": [{"type": "text", "text": "unsupported aggregation"}]},
+    {"is_error": True, "content": [{"type": "text", "text": "unsupported aggregation"}]},
     [{"type": "text", "text": "ERROR: unsupported agg: std"}],
 ])
 def test_failed_tool_is_logged_without_becoming_evidence(response):
@@ -45,4 +60,23 @@ def test_failed_tool_is_logged_without_becoming_evidence(response):
         assert artifacts.tool_metrics[-1]["success"] is True
         merged = _merge_attempt_artifacts([artifacts], RunArtifacts(attempt_id=2))
         assert len(_serialize_artifacts(merged)["tool_errors"]) == 1
+    asyncio.run(run())
+
+
+def test_sdk_failure_hook_is_accounted_without_duplicate_evidence():
+    async def run():
+        artifacts = RunArtifacts()
+        emitter = _ProgressEmitter(artifacts, None)
+        route = plan_analysis("mean", [{"category": "tabular"}])
+        hooks = _build_hooks(emitter, route)
+        data = {"tool_name": "mcp__insight__describe_table", "tool_use_id": "failed-read", "error": "decode failed"}
+        await hooks["PreToolUse"][0].hooks[0](data, None, None)
+        await hooks["PostToolUseFailure"][0].hooks[0](data, None, None)
+        await hooks["PostToolUseFailure"][0].hooks[0](data, None, None)
+        assert len(artifacts.tool_errors) == 1
+        assert len(artifacts.tool_metrics) == 1
+        assert artifacts.tool_metrics[0]["success"] is False
+        assert not artifacts.evidence_ledger
+        assert not emitter.tool_started
+        assert emitter.tool_call_count == 1
     asyncio.run(run())

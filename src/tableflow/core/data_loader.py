@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import logging
 from pathlib import Path
@@ -14,6 +15,107 @@ from .path_utils import resolve_path
 logger = logging.getLogger(__name__)
 
 _TABULAR_SUFFIXES = {".csv", ".tsv", ".xlsx", ".xls", ".json", ".jsonl", ".ndjson", ".parquet"}
+
+
+class TableReadError(ValueError):
+    """A failed explicit read; no alternative encoding or dropped rows assumed."""
+
+
+def list_sheets(path: str | Path, workspace_root: Path | str | None = None) -> list[str]:
+    resolved = resolve_path(str(path), workspace_root=workspace_root)
+    if resolved is None or resolved.suffix.lower() not in {".xlsx", ".xls"}:
+        raise TableReadError("expected an accessible Excel workbook")
+    try:
+        with pd.ExcelFile(resolved) as workbook:
+            return list(workbook.sheet_names)
+    except Exception as exc:
+        raise TableReadError(f"cannot enumerate worksheets: {type(exc).__name__}: {exc}") from exc
+
+
+def read_table(
+    path: str | Path,
+    *,
+    workspace_root: Path | str | None = None,
+    sheet: str | int | None = None,
+    encoding: str | None = None,
+    separator: str | None = None,
+    header_row: int = 0,
+) -> pd.DataFrame:
+    """Strict, auditable analysis read; retain the legacy load_table API below."""
+    resolved = resolve_path(str(path), workspace_root=workspace_root)
+    if resolved is None or not resolved.is_file():
+        raise TableReadError("file is absent or outside the analysis workspace")
+    if not isinstance(header_row, int) or isinstance(header_row, bool) or header_row < 0:
+        raise TableReadError("header_row must be a nonnegative zero-based row index")
+    suffix = resolved.suffix.lower()
+    before = resolved.stat()
+    metadata: dict[str, Any] = {
+        "path": str(resolved), "size_bytes": before.st_size,
+        "mtime_ns": before.st_mtime_ns, "header_row": header_row,
+        "rows_dropped": 0,
+    }
+    try:
+        if suffix in {".csv", ".tsv"}:
+            delimiter = separator or ("\t" if suffix == ".tsv" else ",")
+            if len(delimiter) != 1:
+                raise TableReadError("separator must be exactly one character")
+            codec = encoding or "utf-8-sig"
+            # Validate record width before pandas can infer an index and silently
+            # reinterpret malformed rows. Quoted newlines remain one CSV record.
+            width, records = None, 0
+            with resolved.open(encoding=codec, errors="strict", newline="") as handle:
+                for record in csv.reader(handle, delimiter=delimiter, strict=True):
+                    if not record:
+                        continue
+                    if records == header_row:
+                        width = len(record)
+                        names = [name for name in record if name]
+                        if len(names) != len(set(names)):
+                            raise TableReadError("duplicate CSV header names; choose an unambiguous header_row")
+                    elif records > header_row and len(record) != width:
+                        raise TableReadError(f"record {records + 1} has {len(record)} fields; expected {width}; no rows were skipped")
+                    records += 1
+            frame = pd.read_csv(resolved, encoding=codec, encoding_errors="strict", sep=delimiter, header=header_row, on_bad_lines="error")
+            if len(frame) != max(0, records - header_row - 1):
+                raise TableReadError("CSV parser row count differs from validated records; choose explicit read options")
+            metadata.update(encoding=codec, separator=delimiter, parser="pandas_csv", sheet=None)
+        elif suffix in {".xlsx", ".xls"}:
+            if encoding or separator:
+                raise TableReadError("encoding and separator apply only to CSV/TSV")
+            with pd.ExcelFile(resolved) as workbook:
+                selected: str | int = 0 if sheet is None or sheet == "" else sheet
+                if isinstance(selected, str) and selected not in workbook.sheet_names and selected.isdigit():
+                    selected = int(selected)
+                if isinstance(selected, int):
+                    if isinstance(selected, bool) or not 0 <= selected < len(workbook.sheet_names):
+                        raise TableReadError("sheet index out of range; use list_sheets")
+                    selected = workbook.sheet_names[selected]
+                if selected not in workbook.sheet_names:
+                    raise TableReadError(f"worksheet {selected!r} not found; use list_sheets")
+                frame = pd.read_excel(workbook, sheet_name=selected, header=header_row)
+            metadata.update(sheet=selected, parser="pandas_excel")
+        else:
+            if encoding or separator or sheet not in (None, "") or header_row:
+                raise TableReadError("read options are only supported for CSV/TSV/Excel")
+            frame = load_table(resolved)
+            if frame is None:
+                raise TableReadError("cannot read table")
+            metadata.update(parser=suffix.lstrip("."), sheet=None)
+    except UnicodeError as exc:
+        raise TableReadError(f"decode failed with {encoding or 'utf-8-sig'}; specify encoding explicitly (for example gb18030 or cp1252)") from exc
+    except TableReadError:
+        raise
+    except Exception as exc:
+        raise TableReadError(f"{type(exc).__name__}: {exc}") from exc
+    after = resolved.stat()
+    if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+        raise TableReadError("source changed while reading; retry from a stable snapshot")
+    frame.columns = frame.columns.map(str)
+    if not frame.columns.is_unique:
+        raise TableReadError("duplicate columns must be disambiguated before analysis")
+    metadata.update(rows_read=len(frame), columns_read=len(frame.columns))
+    frame.attrs["tableflow_source"] = metadata
+    return frame
 
 
 def load_table(
