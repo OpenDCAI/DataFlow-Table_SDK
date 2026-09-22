@@ -2,6 +2,38 @@
 
 Updated: 2026-09-22. This records implementation status, not promised model gains.
 
+## Full DABench Completion
+
+Reused exactly the 100 optimized v3 trials above and ran every remaining
+release task, regardless of historical correctness. No core/scorer changes
+were made. Source/code hashes stayed identical to the preceding 100-task run.
+Sonnet/ONEAPI, one trial per task, concurrency 50. The new 157 tasks completed
+with no runtime or API failures: 140 correct, 16 incorrect, 1 unscorable label.
+Task 734 has repeated gold fields without group identifiers; all agents exclude
+it from accuracy but retain its runtime/cost and coverage.
+
+| Full 257 Tasks | Accuracy (256 Scorable) | Mean Time | Estimated USD / Trial |
+| --- | ---: | ---: | ---: |
+| Historical Our (3 trials) | 35.55% | 74.57s | 0.142798 |
+| Historical CC (3 trials) | 70.96% | 29.87s | 0.150827 |
+| Historical Codex (3 trials) | 79.30% | 30.36s | 0.092399 |
+| Optimized Our (1 trial) | 85.94% (220/256) | 42.27s | 0.208365 |
+
+New 157-task standardized cost estimate: USD 30.888783; complete 257-task
+estimate including reused trials: USD 53.549757. The new batch took 169.80s
+wall time; all three batches total 482.25s excluding preflight/inter-batch work.
+Actual gateway billing is not established by these standardized estimates.
+Observed accuracy exceeds the historical means, but latency and per-trial cost
+remain higher than CC/Codex. Historical trials are non-contemporaneous and use
+a different gateway; the optimized result has one trial, not a stability study.
+The 50 development tasks remain part of this full release score, so the release
+is not a completely unseen test set.
+
+Report: `runs/dabench-full-v3-sonnet-20260922/report.md`.
+Runner: `scripts/dabench_full_probe.py` (rejects duplicate, incomplete or changed
+reuse sources; freezes the exact complement and refuses paid duplicate runs).
+Validation: 149 passed, 1 Docker-only test skipped.
+
 ## Answer Format Follow-up (100 New Trials)
 
 Completed two frozen, disjoint Sonnet cohorts with one trial per task and
