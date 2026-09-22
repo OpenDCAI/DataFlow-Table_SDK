@@ -64,6 +64,7 @@ def _serialize_artifacts(artifacts: RunArtifacts) -> Dict[str, Any]:
         "result_status": dict(artifacts.result_status),
         "final_text_chars": len(artifacts.final_text or ""),
         "route": dict(artifacts.route),
+        "runtime_config": dict(artifacts.runtime_config),
         "phase_timings": dict(artifacts.phase_timings),
         "tool_metrics": list(artifacts.tool_metrics),
         "tool_errors": list(artifacts.tool_errors),
@@ -752,6 +753,7 @@ class InsightEntry:
         allowed_tools: Optional[List[str]] = None,
         disallowed_tools: Optional[List[str]] = None,
         extra_env: Optional[Dict[str, str]] = None,
+        sandbox_image: Optional[str] = None,
     ) -> None:
         setup_logging()
         cfg_kwargs: Dict[str, Any] = {
@@ -766,6 +768,8 @@ class InsightEntry:
         }
         if allowed_tools is not None:
             cfg_kwargs["allowed_tools"] = list(allowed_tools)
+        if sandbox_image is not None:
+            cfg_kwargs["sandbox_image"] = sandbox_image or None
         if disallowed_tools is not None:
             cfg_kwargs["disallowed_tools"] = list(disallowed_tools)
         self.config = RunConfig(**cfg_kwargs)

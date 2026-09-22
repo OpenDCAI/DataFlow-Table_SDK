@@ -1,6 +1,6 @@
 # Analysis Repair Progress
 
-Updated: 2026-09-21. This records implementation status, not promised model gains.
+Updated: 2026-09-22. This records implementation status, not promised model gains.
 
 ## Completed In This Batch
 
@@ -72,8 +72,9 @@ new model score. Complete analysis/visualization regression suite: 90 passed.
 
 ## Pending, In Order
 
-1. A constrained Python executor integrated into the existing Agent SDK/MCP
-   loop, with verified runtime isolation rather than unrestricted host Bash.
+1. Validate the implemented Docker Python executor on a working isolated
+   execution host. The implementation and offline tests are complete; real
+   container isolation and model end-to-end execution remain unverified.
 2. Tool/budget factorial ablation and compact result schema, with a frozen
    evaluation contract and same-time baseline.
 3. Provider bridge tracing and targeted backend changes only after a
@@ -86,6 +87,30 @@ daemon; `unshare --user --map-root-user --mount --net true` fails with
 Operation not permitted. A working isolated execution service is needed
 before generic Python can be integrated and validated safely.
 
-No new paid generation, code executor or backend replacement has been run
-or claimed complete. Core changes are described in `SRC_AUDIT.md`; datasets
-and result artifacts stay out of the code PR.
+## Implemented: Opt-in Python Execution (2026-09-22)
+
+- `execute_analysis` integrates with the existing Claude Agent SDK/MCP loop.
+  It takes only session-local dataset handles and generated code, preserving
+  full filtered input snapshots for pandas/scipy/sklearn computations.
+- Default off. An explicit immutable Docker image enables the tool only after
+  daemon/image/resource checks. No host-Python fallback is implemented.
+- Enforces container resource controls, non-root execution, read-only inputs,
+  no network and bounded output, timeout, concurrency and per-attempt calls.
+- Saves code, selected snapshots, image/hash metadata and outcomes; code
+  errors return tracebacks for the next bounded correction call. Execution
+  success is explicitly not independent analytical verification.
+- Includes image recipe, setup/limits documentation and a no-model acceptance
+  command in `scripts/check_analysis_sandbox.py` and `sandbox/README.md`.
+
+Offline tests cover generated container commands, failed preflight, lifecycle
+cleanup, timeout/output handling, call budgets, SDK tool gating, real MCP
+transport integration (with mocked Docker), and fixed trusted worker code
+for derived columns, sample standard deviation, Shapiro and linear regression.
+Untrusted isolation tests execute only with `TABLEFLOW_TEST_SANDBOX_IMAGE` set
+and a functioning local Docker daemon. They are skipped on this machine.
+Full local regression suite: 111 passed, 1 real-container test skipped.
+
+No new paid generation or live container benchmark has been run. The image
+recipe has not been built here. Runtime readiness is recorded as false in
+`runs/analysis-sandbox-check-20260922/preflight.json`. Core changes are described
+in `SRC_AUDIT.md`; datasets and result artifacts stay out of the code PR.

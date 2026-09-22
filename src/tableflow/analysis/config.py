@@ -35,6 +35,7 @@ ALLOWED_TOOLS_DEFAULT: List[str] = [
     "mcp__insight__describe_table",
     "mcp__insight__list_columns",
     "mcp__insight__list_sheets",
+    "mcp__insight__execute_analysis",
     "mcp__insight__pandas_query",
     "mcp__insight__groupby_agg",
     "mcp__insight__value_counts",
@@ -94,6 +95,9 @@ class RunConfig:
     )
     output_mode: str = "auto"
     extra_env: Dict[str, str] = field(default_factory=dict)
+    sandbox_image: str | None = field(default_factory=lambda: os.environ.get("INSIGHT_SANDBOX_IMAGE") or None)
+    sandbox_timeout_s: int = 60
+    sandbox_max_calls: int = 3
 
     def __post_init__(self) -> None:
         # Keep the public field for backwards-compatible construction while

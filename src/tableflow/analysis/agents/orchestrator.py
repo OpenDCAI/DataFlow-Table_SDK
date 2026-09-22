@@ -38,6 +38,7 @@ from ..prompts.system_prompts import (
 )
 from ..routing import AnalysisRoute
 from ..tools.insight_tools import build_insight_mcp_server
+from ..tools.executor import DockerAnalysisExecutor
 from .subagents import build_subagents
 
 logger = logging.getLogger(__name__)
@@ -229,6 +230,7 @@ class RunArtifacts:
     parse_error: Optional[str] = None
     result_status: Dict[str, Any] = field(default_factory=dict)
     route: Dict[str, Any] = field(default_factory=dict)
+    runtime_config: Dict[str, Any] = field(default_factory=dict)
     events: List[Dict[str, Any]] = field(default_factory=list)
     phase_timings: Dict[str, int] = field(default_factory=dict)
     tool_metrics: List[Dict[str, Any]] = field(default_factory=list)
@@ -1076,8 +1078,31 @@ def _build_options(
     allowed_tools = [
         name for name in route.allowed_tools if not configured or name in configured
     ]
-    server = build_insight_mcp_server(allowed_tools, workspace_root=workspace_root)
+    executor = None
+    execution_tool = "mcp__insight__execute_analysis"
+    if cfg.sandbox_image and "tabular" in route.categories and (not configured or execution_tool in configured):
+        if workspace_root is None:
+            raise ValueError("sandbox execution requires an analysis workspace")
+        executor = DockerAnalysisExecutor(
+            cfg.sandbox_image,
+            cfg.savedir_for_flag(Path(workspace_root).name) / "executions" / emitter.analysis_id / f"attempt-{emitter.attempt_id}",
+            timeout=cfg.sandbox_timeout_s, max_calls=cfg.sandbox_max_calls,
+        )
+        executor.preflight()
+        allowed_tools.append(execution_tool)
+    emitter.artifacts.runtime_config = {
+        "effective_allowed_tools": list(allowed_tools),
+        "sandbox": {
+            "enabled": executor is not None,
+            "image": cfg.sandbox_image if executor is not None else None,
+            "timeout_s": cfg.sandbox_timeout_s if executor is not None else None,
+            "max_calls": cfg.sandbox_max_calls if executor is not None else None,
+        },
+    }
+    server = build_insight_mcp_server(allowed_tools, workspace_root=workspace_root, executor=executor)
     agent_cfg = RunConfig(**cfg.__dict__)
+    if executor is None:
+        agent_cfg.sandbox_image = None
     agent_cfg.subagent_max_turns = min(
         cfg.subagent_max_turns,
         route.subagent_max_turns or cfg.subagent_max_turns,
@@ -1088,8 +1113,18 @@ def _build_options(
         else None
     )
     env = claude_sdk_env(cfg.extra_env)
+    system_prompt = build_orchestrator_system(route)
+    if executor is not None:
+        system_prompt += (
+            "\nA configured container runtime is available through execute_analysis. "
+            "Open/select data with the table tools, then pass their dataset_id handles. "
+            "Compute derived columns, statistical tests and models in Python instead of "
+            "inferring results from previews. Assign compact JSON-compatible metrics to result. "
+            "Use the requested null policy, ddof, seed and methods. Execution success alone "
+            "does not verify correctness. Use traceback feedback for bounded corrections."
+        )
     option_kwargs: Dict[str, Any] = dict(
-        system_prompt=build_orchestrator_system(route),
+        system_prompt=system_prompt,
         model=cfg.model_name,
         fallback_model=None,
         tools=["Agent"] if route.execution_mode == "expanded" else [],

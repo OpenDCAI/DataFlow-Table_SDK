@@ -39,6 +39,9 @@ _CROSSOVER_TOOLS = list(_DATASOURCE_TOOLS)
 def build_subagents(
     cfg: RunConfig, route: AnalysisRoute | None = None
 ) -> Dict[str, AgentDefinition]:
+    tools = [*_DATASOURCE_TOOLS]
+    if cfg.sandbox_image:
+        tools.append("mcp__insight__execute_analysis")
     language_rule = ""
     if route is not None:
         language_rule = (
@@ -54,7 +57,7 @@ def build_subagents(
                 "Use for independent source work that can run in parallel."
             ),
             prompt=DATASOURCE_AGENT_SYSTEM + language_rule,
-            tools=_DATASOURCE_TOOLS,
+            tools=tools,
             model="inherit",
             maxTurns=cfg.subagent_max_turns,
         ),
@@ -64,7 +67,7 @@ def build_subagents(
                 "reports disagreements, confidence, and caveats."
             ),
             prompt=CROSSOVER_AGENT_SYSTEM + language_rule,
-            tools=_CROSSOVER_TOOLS,
+            tools=list(tools),
             model="inherit",
             maxTurns=cfg.subagent_max_turns,
         ),

@@ -7,6 +7,7 @@ Dataset handles preserve explicitly selected read options and filters.
 from __future__ import annotations
 
 import json
+import asyncio
 import logging
 import math
 import os
@@ -37,6 +38,7 @@ from tableflow.core.data_loader import TableReadError, list_sheets as _list_shee
 from tableflow.core.dataframe_profiler import profile_dataframe as _shared_profile
 from tableflow.core.path_utils import resolve_path
 from .datasets import ACTIVE_DATASETS, DatasetSession, current_session
+from .executor import DockerAnalysisExecutor, ExecutionLimit, SandboxUnavailable
 
 logger = logging.getLogger(__name__)
 _RESULT_BYTES = 32 * 1024
@@ -494,7 +496,10 @@ async def image_metadata(args: Dict[str, Any]) -> Dict[str, Any]:
     return _ok(json.dumps(info, ensure_ascii=False))
 
 
-def build_insight_mcp_server(allowed_tools: Optional[List[str]] = None, *, workspace_root: str | Path | None = None):
+def build_insight_mcp_server(
+    allowed_tools: Optional[List[str]] = None, *, workspace_root: str | Path | None = None,
+    executor: DockerAnalysisExecutor | None = None,
+):
     """Construct an MCP server containing only route-relevant tools.
 
     Reducing the advertised tool menu improves selection accuracy and prompt
@@ -519,6 +524,30 @@ def build_insight_mcp_server(allowed_tools: Optional[List[str]] = None, *, works
         "extract_image_table": extract_image_table_tool,
         "image_metadata": image_metadata,
     }
+    if executor is not None:
+        @tool(
+            "execute_analysis",
+            "Execute Python on selected dataset snapshots in an isolated container. "
+            "tables[name] is a full pandas DataFrame; df is available for a single input. "
+            "Use pandas/numpy/scipy/sklearn and assign JSON-compatible metrics to result. "
+            "Source files are not writable. No network or host paths. On code errors use "
+            "the returned traceback to correct the next call within the configured call budget.",
+            {"type": "object", "properties": {
+                "code": {"type": "string", "minLength": 1, "maxLength": 32768},
+                "datasets": {"type": "object", "minProperties": 1, "maxProperties": 8,
+                             "additionalProperties": {"type": "string", "pattern": "^dataset://"}},
+            }, "required": ["code", "datasets"], "additionalProperties": False},
+        )
+        async def execute_analysis(args):
+            try:
+                result = await asyncio.to_thread(executor.execute, current_session(), args["code"], args["datasets"])
+            except (ExecutionLimit, SandboxUnavailable) as exc:
+                return _err(f"{type(exc).__name__}: {exc}")
+            if not result["ok"]:
+                return {"content": [{"type": "text", "text": "ERROR: analysis execution failed\n" + json.dumps(result, ensure_ascii=False)}],
+                        "is_error": True, "isError": True}
+            return _ok(json.dumps(result, ensure_ascii=False))
+        core_tools["execute_analysis"] = execute_analysis
     if allowed_tools is None:
         selected = [*core_tools.values(), *CHART_TOOLS, cite_evidence_tool]
     else:

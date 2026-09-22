@@ -156,6 +156,25 @@ analysis/
 
 ## Configuration
 
+### Optional Python Execution
+
+`InsightEntry(sandbox_image="sha256:<installed-image-id>")` or the environment
+variable `INSIGHT_SANDBOX_IMAGE` enables `execute_analysis` after Docker
+preflight. Passing an empty string explicitly disables the tool. The model
+opens table snapshots first, then submits handles and Python code that assigns
+compact JSON metrics to `result`. pandas/scipy/sklearn run inside the container;
+only selected snapshots are mounted. Input source files remain unchanged.
+
+The backend defaults to off and requires a locally installed immutable image
+and a working local Docker daemon with resource controls. A configured but
+unavailable backend fails before the agent query; no host execution fallback
+is available. Call count, execution time and returned output are bounded.
+
+Setup, acceptance checks and limitations are documented in
+[`packages/tableflow-bench/sandbox/README.md`](../../../packages/tableflow-bench/sandbox/README.md).
+Real container acceptance is still pending on the evaluation host; offline
+unit tests do not establish isolation or model accuracy improvements.
+
 ### Table Snapshots And Read Options
 
 Each analysis attempt owns an independent MCP dataset session. Call

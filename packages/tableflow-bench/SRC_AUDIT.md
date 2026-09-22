@@ -68,3 +68,22 @@ All changes are general Analysis/data access corrections, not benchmark
 exceptions. No unrestricted Python execution was introduced. Container
 execution verification is blocked locally: Docker has no reachable daemon
 and creating user/mount/network namespaces is not permitted.
+
+## 2026-09-22 Opt-in Analysis Execution
+
+- Added `analysis/tools/executor.py` and container-only `sandbox_worker.py`.
+  The runtime consumes only selected session dataset snapshots, creates a
+  resource-constrained Docker container and records code/input hashes and
+  outputs. Generated code is never executed by a host fallback.
+- Added explicit image configuration to `RunConfig`/`InsightEntry`; the
+  orchestrator verifies readiness before advertising the execution tool.
+  Source subagents receive the tool only when enabled. Default behavior is
+  unchanged without an image configuration.
+- MCP execution returns compact metrics and traceback failures; existing
+  evidence hooks and global tool-attempt limits still apply.
+- Local tests verify policy construction and controller behavior. Actual
+  container isolation/end-to-end model validation remains pending because
+  this host has no reachable Docker daemon; see `sandbox/README.md`.
+
+These are product capabilities, not benchmark-specific instructions. No
+benchmark questions, labels or dataset-specific rules enter the core.
