@@ -87,3 +87,24 @@ and creating user/mount/network namespaces is not permitted.
 
 These are product capabilities, not benchmark-specific instructions. No
 benchmark questions, labels or dataset-specific rules enter the core.
+
+## 2026-09-22 Explicit Local Execution Probe
+
+- Added `local_executor.py`, selected only by explicit `execution_backend="local"`
+  or `INSIGHT_EXECUTION_BACKEND=local`. Docker never falls back to host execution.
+  Default execution remains disabled when neither image nor backend is configured.
+- The shared worker can run in a fresh local process with resource limits and a
+  credential-free environment. This is not filesystem/network isolation and is
+  explicitly documented as unsuitable for untrusted multi-tenant execution.
+- Updated effective orchestrator/subagent tool configuration and runtime
+  provenance to distinguish disabled/local/Docker. Existing route, evidence,
+  turn and execution-call budgets remain unchanged.
+- Process cleanup now kills the started process group, including ordinary
+  descendant processes, rather than just its immediate leader.
+- All DABench sampling, historical comparison and model selection stay in
+  `packages/tableflow-bench/scripts/dabench_execution_probe.py`, not core code.
+  Initial API work was blocked by a 401 response. The user subsequently
+  authorized ZCLOUD-first/ONEAPI-fallback selection in the benchmark script;
+  gateway identity is pinned per run and secrets are not written to manifests.
+  The completed ONEAPI probe has 50 valid trials and 54% strict accuracy;
+  historical comparator means remain higher (see ANALYSIS_REPAIR_PROGRESS.md).

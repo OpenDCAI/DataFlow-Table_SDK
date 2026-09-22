@@ -39,6 +39,7 @@ from ..prompts.system_prompts import (
 from ..routing import AnalysisRoute
 from ..tools.insight_tools import build_insight_mcp_server
 from ..tools.executor import DockerAnalysisExecutor
+from ..tools.local_executor import LocalAnalysisExecutor
 from .subagents import build_subagents
 
 logger = logging.getLogger(__name__)
@@ -1080,21 +1081,27 @@ def _build_options(
     ]
     executor = None
     execution_tool = "mcp__insight__execute_analysis"
-    if cfg.sandbox_image and "tabular" in route.categories and (not configured or execution_tool in configured):
+    backend = cfg.effective_execution_backend
+    if backend != "disabled" and "tabular" in route.categories and (not configured or execution_tool in configured):
         if workspace_root is None:
             raise ValueError("sandbox execution requires an analysis workspace")
-        executor = DockerAnalysisExecutor(
-            cfg.sandbox_image,
-            cfg.savedir_for_flag(Path(workspace_root).name) / "executions" / emitter.analysis_id / f"attempt-{emitter.attempt_id}",
-            timeout=cfg.sandbox_timeout_s, max_calls=cfg.sandbox_max_calls,
-        )
+        artifact_root = cfg.savedir_for_flag(Path(workspace_root).name) / "executions" / emitter.analysis_id / f"attempt-{emitter.attempt_id}"
+        if backend == "local":
+            executor = LocalAnalysisExecutor(artifact_root, timeout=cfg.sandbox_timeout_s, max_calls=cfg.sandbox_max_calls)
+        else:
+            if not cfg.sandbox_image:
+                raise ValueError("docker execution requires sandbox_image")
+            executor = DockerAnalysisExecutor(cfg.sandbox_image, artifact_root,
+                                              timeout=cfg.sandbox_timeout_s, max_calls=cfg.sandbox_max_calls)
         executor.preflight()
         allowed_tools.append(execution_tool)
     emitter.artifacts.runtime_config = {
         "effective_allowed_tools": list(allowed_tools),
         "sandbox": {
             "enabled": executor is not None,
-            "image": cfg.sandbox_image if executor is not None else None,
+            "backend": backend if executor is not None else "disabled",
+            "security_isolation": executor is not None and backend == "docker",
+            "image": cfg.sandbox_image if executor is not None and backend == "docker" else None,
             "timeout_s": cfg.sandbox_timeout_s if executor is not None else None,
             "max_calls": cfg.sandbox_max_calls if executor is not None else None,
         },
@@ -1103,6 +1110,7 @@ def _build_options(
     agent_cfg = RunConfig(**cfg.__dict__)
     if executor is None:
         agent_cfg.sandbox_image = None
+        agent_cfg.execution_backend = "disabled"
     agent_cfg.subagent_max_turns = min(
         cfg.subagent_max_turns,
         route.subagent_max_turns or cfg.subagent_max_turns,
@@ -1116,7 +1124,7 @@ def _build_options(
     system_prompt = build_orchestrator_system(route)
     if executor is not None:
         system_prompt += (
-            "\nA configured container runtime is available through execute_analysis. "
+            "\nA configured Python runtime is available through execute_analysis. "
             "Open/select data with the table tools, then pass their dataset_id handles. "
             "Compute derived columns, statistical tests and models in Python instead of "
             "inferring results from previews. Assign compact JSON-compatible metrics to result. "

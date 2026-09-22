@@ -2,6 +2,64 @@
 
 Updated: 2026-09-22. This records implementation status, not promised model gains.
 
+## Local Execution Follow-up
+
+User requested one Sonnet trial on 50 historical DABench errors, concurrency 50.
+Implemented explicit non-isolated local Python execution using the existing
+MCP interface, with no changes to route/evidence/turn budgets. Docker remains
+optional; no automatic security downgrade occurs.
+
+Real local-process tests cover pandas derived statistics, SciPy, sklearn,
+traceback correction, timeout, credential environment filtering and full
+filtered snapshots through MCP. Container isolation is a separate pending test.
+
+The frozen sample is in `runs/dabench-local-exec-50-sonnet-20260922` (not uploaded).
+143 tasks were wrong in all three historical Sonnet trials, excluding runtime
+failures and ambiguous labels; SHA256 ranking with seed 20260922 selects 50.
+Competitor outcomes do not influence selection. On those exact tasks, historical
+three-trial exact accuracy is Our 0%, Claude Code 68.67%, Codex 74.00%.
+These are selected-error-subset scores, not full-benchmark rankings.
+
+The initial `TABLE_API_URL`/`TABLE_API_KEY` preflight returned HTTP 401.
+After the user authorized alternate gateways, ZCLOUD generation preflight
+failed with `URLError` (its model catalog was reachable). ONEAPI succeeded using
+the API alias `Claude Sonnet 5`, returning model label `claude-sonnet-5`.
+The complete 50-task run finished on ONEAPI, with 50 valid trials and no API
+failure attempts. Do not rerun the completed directory. Launch command used:
+
+```bash
+python packages/tableflow-bench/scripts/dabench_execution_probe.py \
+  --output runs/dabench-local-exec-50-sonnet-20260922 --gateway auto --run
+```
+
+Use `--resume` only for interrupted runs; the script checks frozen sample and
+code identity. A single new trial cannot establish repeatability, and comparing
+to old generations does not isolate code execution from the other SDK repairs.
+
+Results on this fixed subset:
+
+| Metric | New Our | Historical Our | Historical CC | Historical Codex |
+| --- | ---: | ---: | ---: | ---: |
+| Exact accuracy | 54.00% (27/50) | 0.00% | 68.67% | 74.00% |
+| Field accuracy | 55.00% | 8.78% | 71.78% | 78.22% |
+| Mean task latency | 51.63s | 81.44s | 27.19s | 28.54s |
+
+Historical columns aggregate three trials per task; new Our has one trial.
+45 tasks used Python; 55 code executions produced 50 successful outputs and
+5 code errors. There were no final runtime/parse errors and no evidence hard
+limit hits. Of 23 strict failures, 18 used untagged/free-form answers that the
+frozen scorer did not extract; this does not prove all 18 were analytically
+correct. Remaining cases include real numeric differences and quote/dictionary
+format normalization issues. Scores were not changed after observing results.
+
+New-run standardized token-cost estimate is USD 10.80816 (excluding preflight),
+not verified ONEAPI billing. SDK-derived `gateway_cost_usd` must not be treated
+as a measured gateway charge. Gateway/model routing and time differ from the
+historical baselines, so no pure causal or full-benchmark superiority claim is
+made. Detailed artifacts and report remain local under the run directory.
+
+Validation after gateway selection support: 121 passed, 1 Docker-only test skipped.
+
 ## Completed In This Batch
 
 - Versioned DABench named-answer scoring, order-independent field mapping,

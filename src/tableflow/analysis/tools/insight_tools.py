@@ -39,6 +39,7 @@ from tableflow.core.dataframe_profiler import profile_dataframe as _shared_profi
 from tableflow.core.path_utils import resolve_path
 from .datasets import ACTIVE_DATASETS, DatasetSession, current_session
 from .executor import DockerAnalysisExecutor, ExecutionLimit, SandboxUnavailable
+from .local_executor import LocalAnalysisExecutor
 
 logger = logging.getLogger(__name__)
 _RESULT_BYTES = 32 * 1024
@@ -498,7 +499,7 @@ async def image_metadata(args: Dict[str, Any]) -> Dict[str, Any]:
 
 def build_insight_mcp_server(
     allowed_tools: Optional[List[str]] = None, *, workspace_root: str | Path | None = None,
-    executor: DockerAnalysisExecutor | None = None,
+    executor: DockerAnalysisExecutor | LocalAnalysisExecutor | None = None,
 ):
     """Construct an MCP server containing only route-relevant tools.
 
@@ -527,10 +528,10 @@ def build_insight_mcp_server(
     if executor is not None:
         @tool(
             "execute_analysis",
-            "Execute Python on selected dataset snapshots in an isolated container. "
+            "Execute Python on selected dataset snapshots. "
             "tables[name] is a full pandas DataFrame; df is available for a single input. "
             "Use pandas/numpy/scipy/sklearn and assign JSON-compatible metrics to result. "
-            "Source files are not writable. No network or host paths. On code errors use "
+            "Only use the supplied tables; do not access network or other host files. On code errors use "
             "the returned traceback to correct the next call within the configured call budget.",
             {"type": "object", "properties": {
                 "code": {"type": "string", "minLength": 1, "maxLength": 32768},

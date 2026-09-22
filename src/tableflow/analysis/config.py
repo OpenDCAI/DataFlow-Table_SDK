@@ -96,13 +96,22 @@ class RunConfig:
     output_mode: str = "auto"
     extra_env: Dict[str, str] = field(default_factory=dict)
     sandbox_image: str | None = field(default_factory=lambda: os.environ.get("INSIGHT_SANDBOX_IMAGE") or None)
+    execution_backend: str = field(default_factory=lambda: os.environ.get("INSIGHT_EXECUTION_BACKEND", "auto"))
     sandbox_timeout_s: int = 60
     sandbox_max_calls: int = 3
 
     def __post_init__(self) -> None:
+        if self.execution_backend not in {"auto", "disabled", "docker", "local"}:
+            raise ValueError("execution_backend must be auto, disabled, docker or local")
         # Keep the public field for backwards-compatible construction while
         # enforcing the single-model analysis policy.
         self.fallback_model = None
+
+    @property
+    def effective_execution_backend(self) -> str:
+        if self.execution_backend == "auto":
+            return "docker" if self.sandbox_image else "disabled"
+        return self.execution_backend
 
     def savedir_for_flag(self, flag_name: str) -> Path:
         return Path(self.base_savedir) / flag_name

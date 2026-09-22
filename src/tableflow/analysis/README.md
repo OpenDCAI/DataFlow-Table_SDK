@@ -230,6 +230,13 @@ quality and latency consistent across a single model.
 
 ## Usage
 
+Generated Python execution is opt-in. Use `InsightEntry(execution_backend="local")`
+or `INSIGHT_EXECUTION_BACKEND=local` only for explicitly authorized host execution.
+This backend does not isolate host files or networking; it is not a security
+sandbox. `execution_backend="disabled"` overrides environment configuration.
+Docker remains available via a pinned `sandbox_image`. See the
+[execution setup](../../../packages/tableflow-bench/sandbox/README.md) for limits.
+
 ```python
 from tableflow.analysis import InsightEntry
 

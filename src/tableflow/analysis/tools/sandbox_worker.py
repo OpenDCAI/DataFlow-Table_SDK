@@ -1,4 +1,4 @@
-"""Container-only worker. The host must never execute this on generated code."""
+"""Execution worker for Docker or explicitly opted-in, non-isolated local runs."""
 
 from __future__ import annotations
 
@@ -50,6 +50,16 @@ def evaluate(request, root):
 
 def main():
     root = Path("/inputs")
+    if len(sys.argv) > 1:
+        import resource
+
+        root = Path(sys.argv[1])
+        cpu_seconds = int(sys.argv[2])
+        resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
+        resource.setrlimit(resource.RLIMIT_AS, (4 * 1024**3, 4 * 1024**3))
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        resource.setrlimit(resource.RLIMIT_NOFILE, (128, 128))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (64 * 1024**2, 64 * 1024**2))
     response = evaluate(json.loads((root / "request.json").read_text()), root)
     sys.stdout.write(json.dumps(response, ensure_ascii=False, allow_nan=False))
 

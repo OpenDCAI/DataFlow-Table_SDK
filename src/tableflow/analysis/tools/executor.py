@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import selectors
+import signal
 import shutil
 import subprocess
 import tempfile
@@ -30,9 +31,10 @@ _SLOTS = threading.BoundedSemaphore(2)
 _IMAGE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._/:-]*@sha256:[a-f0-9]{64}\Z|sha256:[a-f0-9]{64}\Z")
 
 
-def run_bounded(argv: list[str], *, timeout: float, output_limit: int = 65536, env: dict[str, str]) -> tuple[int, bytes, bytes]:
+def run_bounded(argv: list[str], *, timeout: float, output_limit: int = 65536, env: dict[str, str], cwd: Path | None = None) -> tuple[int, bytes, bytes]:
     """Read pipes incrementally so a noisy process cannot exhaust host memory."""
-    process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               env=env, cwd=cwd, start_new_session=True)
     buffers = [bytearray(), bytearray()]
     deadline = time.monotonic() + timeout
     try:
@@ -54,8 +56,10 @@ def run_bounded(argv: list[str], *, timeout: float, output_limit: int = 65536, e
             process.wait(timeout=max(0.01, deadline - time.monotonic()))
         return process.returncode, bytes(buffers[0]), bytes(buffers[1])
     finally:
-        if process.poll() is None:
-            process.kill()
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
         process.wait()
         process.stdout.close()
         process.stderr.close()

@@ -40,7 +40,7 @@ def build_subagents(
     cfg: RunConfig, route: AnalysisRoute | None = None
 ) -> Dict[str, AgentDefinition]:
     tools = [*_DATASOURCE_TOOLS]
-    if cfg.sandbox_image:
+    if cfg.effective_execution_backend != "disabled":
         tools.append("mcp__insight__execute_analysis")
     language_rule = ""
     if route is not None:

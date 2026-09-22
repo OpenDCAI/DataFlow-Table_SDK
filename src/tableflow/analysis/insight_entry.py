@@ -754,6 +754,7 @@ class InsightEntry:
         disallowed_tools: Optional[List[str]] = None,
         extra_env: Optional[Dict[str, str]] = None,
         sandbox_image: Optional[str] = None,
+        execution_backend: Optional[str] = None,
     ) -> None:
         setup_logging()
         cfg_kwargs: Dict[str, Any] = {
@@ -770,6 +771,8 @@ class InsightEntry:
             cfg_kwargs["allowed_tools"] = list(allowed_tools)
         if sandbox_image is not None:
             cfg_kwargs["sandbox_image"] = sandbox_image or None
+        if execution_backend is not None:
+            cfg_kwargs["execution_backend"] = execution_backend
         if disallowed_tools is not None:
             cfg_kwargs["disallowed_tools"] = list(disallowed_tools)
         self.config = RunConfig(**cfg_kwargs)

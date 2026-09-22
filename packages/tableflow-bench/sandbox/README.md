@@ -1,5 +1,30 @@
 # Analysis Python Sandbox
 
+For explicitly authorized, trusted evaluation on a host without Docker, an
+alternative local-process backend is now available:
+
+```python
+entry = InsightEntry(execution_backend="local")
+```
+
+Or set `INSIGHT_EXECUTION_BACKEND=local`. This is NOT a security sandbox:
+generated code can access host files and the network under the current user's
+permissions. Do not use it for untrusted multi-tenant workloads. It has no
+automatic fallback from Docker; use `execution_backend="disabled"` to force
+execution off regardless of environment configuration.
+
+The local backend keeps the same MCP tool, dataset snapshots, compact results,
+traceback feedback and per-attempt call budget. It uses a fresh Python process,
+temporary working directory, a credential-free environment allowlist, single
+BLAS thread, 4 GiB virtual-address-space limit, CPU/wall-clock deadlines and
+bounded output. Process groups are killed on exit/timeout to clean up ordinary
+child processes; adversarial code can escape these safeguards. File permissions
+on snapshots and environment filtering are not security boundaries. Local
+execution does not use Docker's two-slot semaphore: concurrent execution is
+bounded by the caller's evaluation worker pool (50 in the current probe).
+
+The Docker-specific contract and its pending acceptance status follow.
+
 This backend is implemented but has not passed real-container acceptance on
 the current evaluation machine: its Docker daemon is unavailable and user
 namespaces are disabled. Do not interpret offline/mocked tests as isolation
