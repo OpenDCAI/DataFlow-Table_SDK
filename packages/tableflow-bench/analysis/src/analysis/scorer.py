@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import math
 import re
@@ -12,9 +13,49 @@ from typing import Any
 
 _NUMBER = re.compile(r"[-+]?\d[\d,]*(?:\.\d+)?(?:[eE][-+]?\d+)?")
 _TOKEN = re.compile(r"[a-z0-9]+|[\u4e00-\u9fff]")
-SCORING_VERSION = "analysis-v2-named-answers"
+SCORING_VERSION = "analysis-v3-structured-values"
 _SCALAR_NUMBER = re.compile(r"[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+]?\d+)?|[-+]?\.\d+(?:[eE][-+]?\d+)?")
-_TAG = re.compile(r"@([A-Za-z_]\w*)\[")
+_TAG = re.compile(r"@(?P<tag>[A-Za-z_]\w*)\[|(?m:^[ \t]*(?:[-*][ \t]+)?(?:\*\*|`)?(?P<line>[A-Za-z_]\w*)\[)")
+_ASSIGNMENT = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(?:\*\*|`)?([A-Za-z_]\w*)(?:\*\*|`)?[ \t]*[:=][ \t]*(.+?)[ \t]*$")
+_INVALID_LITERAL = object()
+
+
+def structured_value(value: Any) -> Any:
+    """Symmetric, bounded literal decoding, without guessing values from prose."""
+    if not isinstance(value, str):
+        return value
+    text = value.strip()
+    if not text or text[0] not in "{[\"'" or len(text) > 16384:
+        return value
+    duplicate = False
+    def object_pairs(pairs):
+        nonlocal duplicate
+        obj = {}
+        for key, item in pairs:
+            if key in obj:
+                duplicate = True
+            obj[key] = item
+        return obj
+    try:
+        parsed = json.loads(text, object_pairs_hook=object_pairs)
+        if duplicate:
+            return _INVALID_LITERAL
+        return parsed
+    except (ValueError, RecursionError):
+        pass
+    try:
+        tree = ast.parse(text, mode="eval")
+        if sum(1 for _ in ast.walk(tree)) > 2000:
+            return _INVALID_LITERAL
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Dict):
+                keys = [ast.literal_eval(key) for key in node.keys]
+                if len(set(keys)) != len(keys):
+                    return _INVALID_LITERAL
+        parsed = ast.literal_eval(tree)
+        return parsed if isinstance(parsed, (dict, list, str)) else value
+    except (ValueError, TypeError, SyntaxError, RecursionError):
+        return value
 
 
 def normalize_text(value: Any) -> str:
@@ -57,18 +98,9 @@ def numbers(value: Any) -> list[float]:
 
 def exact_match(prediction: Any, gold: Any, tolerance: float = 1e-6) -> bool:
     """Compare an extracted value, never mine numbers from surrounding prose."""
-    prediction = answer_text(prediction)
-    gold = answer_text(gold)
-    def array_value(value: Any) -> Any:
-        if isinstance(value, str) and value.strip().startswith("["):
-            try:
-                decoded = json.loads(value)
-                if isinstance(decoded, list):
-                    return decoded
-            except ValueError:
-                pass
-        return value
-    prediction, gold = array_value(prediction), array_value(gold)
+    prediction, gold = structured_value(prediction), structured_value(gold)
+    if prediction is _INVALID_LITERAL or gold is _INVALID_LITERAL:
+        return False
     if isinstance(prediction, (list, tuple)) or isinstance(gold, (list, tuple)):
         return (
             isinstance(prediction, (list, tuple)) and isinstance(gold, (list, tuple))
@@ -98,15 +130,17 @@ def _tag_values(text: str) -> tuple[dict[str, list[Any]], bool]:
     position = 0
     while match := _TAG.search(text, position):
         start = end = match.end()
-        depth, quoted, escaped = 1, False, False
+        depth, quoted, escaped = 1, None, False
         while end < len(text):
             char = text[end]
             if escaped:
                 escaped = False
             elif quoted and char == "\\":
                 escaped = True
-            elif char == '"':
-                quoted = not quoted
+            elif quoted and char == quoted:
+                quoted = None
+            elif not quoted and char in {'"', "'"} and (end == start or text[end - 1] in "[{,: \t"):
+                quoted = char
             elif not quoted:
                 depth += int(char == "[") - int(char == "]")
                 if depth == 0:
@@ -121,7 +155,7 @@ def _tag_values(text: str) -> tuple[dict[str, list[Any]], bool]:
                 value = json.loads(value)
             except ValueError:
                 malformed = True
-        values.setdefault(match.group(1).casefold(), []).append(value)
+        values.setdefault((match.group("tag") or match.group("line")).casefold(), []).append(value)
         position = end + 1
     return values, malformed
 
@@ -158,9 +192,43 @@ def extract_named_answers(prediction: Any) -> tuple[dict[str, list[Any]], str, b
             values.setdefault(str(name).casefold(), []).append(item)
         return values, "json_fields", duplicate_json_key
     if isinstance(value, str):
-        values, malformed = _tag_values(value)
+        values = {}
+        malformed = False
+        def fenced_object(match):
+            nonlocal malformed
+            try:
+                decoded = json.loads(match.group(1), object_pairs_hook=object_pairs)
+            except ValueError:
+                return match.group(0)
+            if not isinstance(decoded, dict):
+                return match.group(0)
+            fields, _, invalid = extract_named_answers(decoded)
+            malformed |= invalid or duplicate_json_key
+            for name, items in fields.items():
+                values.setdefault(name, []).extend(items)
+            return ""
+        remaining = re.sub(r"```json\s*(.*?)\s*```", fenced_object, value, flags=re.S)
+        tags, invalid = _tag_values(remaining)
+        malformed |= invalid
+        for name, items in tags.items():
+            values.setdefault(name, []).extend(items)
+        for line in remaining.splitlines():
+            line = line.strip()
+            if line.startswith("**") and line.endswith("**"):
+                line = line[2:-2]
+            elif line.startswith("`") and line.endswith("`"):
+                line = line[1:-1]
+            match = _ASSIGNMENT.fullmatch(line)
+            if match:
+                candidate = match.group(2).strip()
+                decoded = structured_value(candidate)
+                if decoded is _INVALID_LITERAL:
+                    malformed = True
+                elif (_SCALAR_NUMBER.fullmatch(candidate) or re.fullmatch(r"[A-Za-z_][\w.-]*", candidate)
+                      or isinstance(decoded, (dict, list)) or decoded != candidate):
+                    values.setdefault(match.group(1).casefold(), []).append(decoded)
         if values or malformed:
-            return values, "named_tags", malformed
+            return values, "named_fields", malformed
     return {"": [value]}, "bare_value", False
 
 
@@ -198,8 +266,8 @@ def score_dabench(prediction: Any, label: dict[str, Any]) -> dict[str, Any]:
     extracted, method, malformed = extract_named_answers(prediction)
     if method == "bare_value" and extracted[""][0] in (None, ""):
         malformed = True
-    if method == "bare_value" and len(expected) == 1:
-        extracted = {next(iter(expected)): extracted[""]}
+    if "" in extracted and len(expected) == 1 and next(iter(expected)) != "":
+        extracted.setdefault(next(iter(expected)), []).extend(extracted.pop(""))
     conflicts = [name for name, values in extracted.items() if any(not exact_match(values[0], v) for v in values[1:])]
     matches = {
         name: int(not malformed and name not in conflicts and name in extracted and exact_match(extracted[name][0], gold))

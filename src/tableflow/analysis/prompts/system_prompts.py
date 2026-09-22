@@ -9,7 +9,7 @@ from ..routing import AnalysisRoute
 
 OUTPUT_SCHEMA_EXAMPLE = {
     "response_type": "direct_answer | brief_analysis | analysis_report",
-    "answer": "A user-facing Markdown answer that starts with the conclusion.",
+    "answer": "The complete answer in the user's requested output syntax; otherwise concise Markdown.",
     "summary": "A short synopsis of the answer.",
     "follow_up_suggestions": [
         {
@@ -77,7 +77,15 @@ ANALYSIS_OUTPUT_JSON_SCHEMA = {
             "type": "string",
             "enum": ["direct_answer", "brief_analysis", "analysis_report"],
         },
-        "answer": {"type": "string"},
+        "answer": {
+            "type": "string",
+            "description": (
+                "Complete final answer. If the user specifies an output format, preserve it exactly "
+                "inside this string, including every named field, delimiter, quote, value order "
+                "and requested precision. Do not replace it with prose or Markdown. Put optional "
+                "explanations in supporting_details, not in a format-constrained answer."
+            ),
+        },
         "summary": {"type": "string"},
         "question_answers": {
             "type": "array",
@@ -178,8 +186,18 @@ Answering principles:
    correlation or group differences alone.
 5. Mention limitations only when they materially affect interpretation. Give
    recommendations only when requested or clearly supported by the evidence.
-6. `answer` is user-facing Markdown. Keep internal planning and raw JSON out of
-   it. The other fields provide structured evidence and compatibility metadata.
+6. USER OUTPUT FORMAT TAKES PRIORITY over default Markdown, report style and
+   explanatory prose. When the user supplies an output syntax or named fields,
+   put the complete response in exactly that syntax inside `answer`. Preserve
+   all field names, delimiters, punctuation, quotes, positional order, units
+   and requested precision. Include every requested result, not just a synopsis.
+   Do not translate literal labels or omit punctuation as decoration. The
+   enforced outer JSON schema is an envelope, not a replacement for the user's
+   answer format. Use the other fields for evidence and explanations. Before
+   submitting, check `answer` against the user's requested format and verify
+   that every value agrees with the computed evidence. Never invent a value
+   merely to fill a required field. Without an explicit format, use concise
+   user-facing Markdown and keep internal planning out of the answer.
 7. Return the response using the enforced JSON schema. Set `response_type`
    exactly to the route requested below.
 8. Answer every supplied subquestion in `question_answers`. If the data cannot

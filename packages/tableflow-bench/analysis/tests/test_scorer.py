@@ -77,6 +77,70 @@ def test_wrong_text_is_not_ignored_when_numeric_value_matches():
     assert scored["answer_accuracy"] == 0.5
 
 
+@pytest.mark.parametrize("prediction,gold", [
+    ('Yes', '"Yes"'), ('"Yes"', 'Yes'),
+    ("{'A':0,'B':3}", "{'A': 0, 'B': 3}"),
+    ('{"B":3,"A":0}', "{'A': 0, 'B': 3}"),
+    ('["a", 2]', "['a', 2.0]"),
+])
+def test_symmetric_structured_value_normalization(prediction, gold):
+    assert exact_match(prediction, gold)
+    assert exact_match(gold, prediction)
+
+
+@pytest.mark.parametrize("prediction,gold", [
+    ('{"A":0,"A":3}', '{"A":3}'),
+    ("{'A':0,'A':3}", "{'A':3}"),
+    ('{"a":false,"a":true}', '{"a":true}'),
+    ('[1,2]', '[2,1]'),
+    ("['b', 'a']", "['a', 'b']"),
+    ('month=1, year=2020, price=3', '1, 2020, 3'),
+    ('A is 1 and B is 3', '3'),
+    ("__import__('os').system('true')", '0'),
+])
+def test_literal_normalization_does_not_guess_or_accept_duplicates(prediction, gold):
+    assert not exact_match(prediction, gold)
+
+
+@pytest.mark.parametrize("prediction", [
+    '**amount[42]**', 'amount = 42', '**amount = 42**',
+    '- **amount**: 42', '`amount: 42`', '@amount[42]\namount=42',
+])
+def test_explicit_standalone_fields_without_at_sign(prediction):
+    assert score_dabench(prediction, {"common_answers": [["amount", "42"]]})["exact_match"] == 1
+
+
+def test_contradictions_across_tags_and_assignments_are_not_ignored():
+    scored = score_dabench('@a[1]\na=2', {"common_answers": [["a", "1"]]})
+    assert scored["exact_match"] == 0 and scored["conflicting_answers"] == ["a"]
+    assert score_dabench('Maybe a[1] or a[2].', {"common_answers": [["a", "1"]]})["exact_match"] == 0
+    assert score_dabench('@a[1]\n- `a` = 1, another statistic = 2', {"common_answers": [["a", "1"]]})["exact_match"] == 1
+
+
+def test_dictionary_keys_with_brackets_and_quoted_labels():
+    label = {"common_answers": [["counts", "{'x]': 2}"], ["kind", '"Non-Normal"']]}
+    scored = score_dabench("@counts[{'x]':2}] @kind[\"Non-Normal\"]", label)
+    assert scored["exact_match"] == 1
+
+
+def test_explicit_json_envelope_in_prose_and_conflicting_blocks():
+    label = {"common_answers": [["rate", "6.25"]]}
+    text = 'Calculated on 16 rows.\n```json\n{"answer":"6.25","explanation":"1 of 16"}\n```'
+    assert score_dabench(text, label)["exact_match"] == 1
+    scored = score_dabench(text + '\n@rate[7]', label)
+    assert scored["exact_match"] == 0 and scored["conflicting_answers"] == ["rate"]
+    assert score_dabench(text + '\n```json\n{"answer":"7"}\n```', label)["exact_match"] == 0
+    assert score_dabench('```json\n{"answer":"6.25","answer":"7"}\n```', label)["exact_match"] == 0
+
+
+def test_user_format_overrides_default_markdown_in_all_routes():
+    from tableflow.analysis.prompts.system_prompts import ANALYSIS_OUTPUT_JSON_SCHEMA, build_orchestrator_system
+    from tableflow.analysis.routing import plan_analysis
+    prompt = build_orchestrator_system(plan_analysis("mean", [{"category": "tabular"}]))
+    assert "USER OUTPUT FORMAT TAKES PRIORITY" in prompt
+    assert "preserve it exactly" in ANALYSIS_OUTPUT_JSON_SCHEMA["properties"]["answer"]["description"]
+
+
 def test_invalid_gold_rejected():
     with pytest.raises(ValueError):
         score_dabench("1", {"id": 42})

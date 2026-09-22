@@ -2,6 +2,54 @@
 
 Updated: 2026-09-22. This records implementation status, not promised model gains.
 
+## Answer Format Follow-up (100 New Trials)
+
+Completed two frozen, disjoint Sonnet cohorts with one trial per task and
+concurrency 50 on ONEAPI. The first repeats the prior 50 errors; the second
+selects 50 of 93 remaining all-three-wrong historical tasks under v3 scoring,
+without using competitor scores. All 100 trials completed; no API-failed attempts.
+
+Core change: the user's requested answer syntax takes precedence over default
+Markdown, with matching guidance in the output schema. No benchmark labels,
+task IDs, or benchmark-specific rules were added to src. Tool/turn budgets and
+the local Python backend remain unchanged.
+
+Evaluation change: `analysis-v3-structured-values` symmetrically normalizes
+quoted values, dictionaries and arrays, accepts explicit standalone fields
+and JSON answer blocks, and rejects conflicting values. All historical agents
+and the previous Python run are rescored identically, preserving v2 scores.
+
+| Cohort / Agent | v3 Accuracy | Mean Latency | Estimated USD / Trial |
+| --- | ---: | ---: | ---: |
+| Repeat 50 / Previous Python Our | 68.00% | 51.63s | 0.216163 |
+| Repeat 50 / Optimized Our | 88.00% | 45.09s | 0.204952 |
+| Repeat 50 / Historical CC | 68.67% | 27.19s | 0.135040 |
+| Repeat 50 / Historical Codex | 74.67% | 28.54s | 0.092174 |
+| Other 50 / Optimized Our | 72.00% | 51.91s | 0.248268 |
+| Other 50 / Historical CC | 58.67% | 42.74s | 0.163907 |
+| Other 50 / Historical Codex | 62.67% | 37.41s | 0.106620 |
+
+The previous Our run is 54% under v2 and 68% under v3 on the SAME saved outputs;
+the new run is 80% under v2 and 88% under v3. Thus scoring fixes and generation
+changes are reported separately. New-run cost estimates total USD 22.660974,
+excluding preflight. Batch wall times are 122.09s and 190.36s. These standardized
+token costs are not verified gateway charges; raw gateway usage.cost is logged
+separately without claiming a currency. Our still costs more and takes longer
+than the historical CC/Codex baselines despite better observed accuracy.
+
+Full report: `runs/dabench-format-v3-100-sonnet-20260922-final/report.md`.
+Reproduction script: `scripts/dabench_format_probe.py`; do not rerun completed
+output directories. Code/source hashes and samples were frozen before model
+calls, and a post-run audit found no code changes during execution.
+
+Remaining errors include placeholders copied as values, output-contract
+violations, numerical-method/row-selection differences and label/representation
+issues. No post-hoc score relaxation or retry-until-correct was performed.
+These are single-trial historical-error subsets, not a full-benchmark ranking
+or a controlled proof of each change's independent effect.
+
+Validation: 147 passed, 1 Docker-only test skipped.
+
 ## Local Execution Follow-up
 
 User requested one Sonnet trial on 50 historical DABench errors, concurrency 50.

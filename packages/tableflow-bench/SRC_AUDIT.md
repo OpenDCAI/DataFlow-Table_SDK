@@ -108,3 +108,19 @@ benchmark questions, labels or dataset-specific rules enter the core.
   gateway identity is pinned per run and secrets are not written to manifests.
   The completed ONEAPI probe has 50 valid trials and 54% strict accuracy;
   historical comparator means remain higher (see ANALYSIS_REPAIR_PROGRESS.md).
+
+## 2026-09-22 Answer Format Contract
+
+- The only new src change is in `analysis/prompts/system_prompts.py`: explicit
+  user output syntax takes precedence over default Markdown, and the `answer`
+  schema describes complete literal output with explanations in other fields.
+  This resolves a general product instruction conflict, not a benchmark-specific
+  prompt. No tasks, expected values, or label extraction enter product code.
+- Versioned scoring normalization, regression tests, frozen two-cohort sampling,
+  historical rescoring and cost/time accounting remain under packages.
+- New runtime requests are logged by a scoped benchmark observer with only
+  selected usage fields/status/timing/model. Prompts, headers and secrets are
+  not logged. The SDK gateway/proxy implementation is unchanged.
+- 100 new trials completed; observed v3 accuracies are 88% on the repeated 50
+  and 72% on a disjoint 50, with historical comparators rescored identically.
+  All efficiency and billing limitations are recorded in the report.
