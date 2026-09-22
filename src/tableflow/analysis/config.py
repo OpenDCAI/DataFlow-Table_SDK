@@ -97,10 +97,13 @@ class RunConfig:
     extra_env: Dict[str, str] = field(default_factory=dict)
     sandbox_image: str | None = field(default_factory=lambda: os.environ.get("INSIGHT_SANDBOX_IMAGE") or None)
     execution_backend: str = field(default_factory=lambda: os.environ.get("INSIGHT_EXECUTION_BACKEND", "auto"))
+    execution_budget: str = field(default_factory=lambda: os.environ.get("INSIGHT_EXECUTION_BUDGET", "balanced"))
     sandbox_timeout_s: int = 60
     sandbox_max_calls: int = 3
 
     def __post_init__(self) -> None:
+        if self.execution_budget not in {"balanced", "extended"}:
+            raise ValueError("execution_budget must be balanced or extended")
         if self.execution_backend not in {"auto", "disabled", "docker", "local"}:
             raise ValueError("execution_backend must be auto, disabled, docker or local")
         # Keep the public field for backwards-compatible construction while
@@ -115,3 +118,7 @@ class RunConfig:
 
     def savedir_for_flag(self, flag_name: str) -> Path:
         return Path(self.base_savedir) / flag_name
+
+    @property
+    def execution_max_calls(self) -> int:
+        return max(self.sandbox_max_calls, 6) if self.execution_budget == "extended" else self.sandbox_max_calls

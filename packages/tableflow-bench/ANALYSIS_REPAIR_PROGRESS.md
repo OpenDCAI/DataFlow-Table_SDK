@@ -2,6 +2,50 @@
 
 Updated: 2026-09-22. This records implementation status, not promised model gains.
 
+## Same-50 T2R Execution Reliability Rerun
+
+Implemented three generic product changes and reran the EXACT preceding 50
+tasks (sample bytes identical), Sonnet/ONEAPI, one trial each, concurrency 50.
+Scorer unchanged. The intervention is bundled, not a separate ablation of each
+change. Default budgets remain balanced; this run explicitly enables extended.
+
+- Normalize NumPy results; preserve nonfinite values as null with warnings,
+  not zero. Preserve tuple/numeric keys in typed key/value entry lists.
+- Compress full local snapshots (256 MiB decoded / 64 MiB compressed), with
+  source/view/hash/row provenance. Offline checks verified all 275,644 and
+  220,225 rows of the previously oversized tables survived a real process run.
+- Bounded extended tools/turns and six Python calls per analysis attempt.
+  Single execution wall limit remains 60s and outer turns are capped at 40.
+
+| Same 50 Tasks | AVG Proxy | Completion | Mean Time | Estimated USD / Trial |
+| --- | ---: | ---: | ---: | ---: |
+| Previous optimized Our | 62.70% | 98.00% | 134.12s | 0.527075 |
+| Reliability-optimized Our | 64.88% | 100.00% | 125.19s | 0.457902 |
+| Historical CC | 68.69% | 100.00% | 133.47s | 0.325708 |
+| Historical Codex | 68.37% | 100.00% | 162.49s | 0.507747 |
+
+AVG improves 2.18pp, with 29 task scores improving and 21 declining. Estimated
+cost is USD 22.895124 (-13.12%); normal-completion mean latency -6.66%; wall time
+268.44s. Zero API-failed attempts. Observed AVG still trails CC/Codex and is not
+official factual accuracy. Prior en-38 needs_input recovered to completed.
+
+Python: 100 calls, 95 successes, 5 failures (3 KeyErrors, 1 missing result,
+1 decoded snapshot size limit). Previous run had 95 calls/66 successes/29
+failures. NaN/Infinity serialization failures fell from 20 to 0; metadata
+records 85 nonfinite values, 571 NumPy scalars and 55 typed-key mappings.
+Evidence hard-limit tasks fell from 9 to 0, soft-limit tasks from 18 to 1.
+All three previously blocked large-table tasks now execute successfully;
+en-113 still exceeds 256 MiB on one attempt. Do not claim all size limits solved.
+
+Report: `runs/t2r-reliability50-sonnet-20260922/report.md`.
+Runner: `scripts/t2r_reliability_probe.py`. Frozen code hashes matched at run
+completion. Afterward, a defensive duplicate-Series-index rejection was added
+to prevent to_dict from silently dropping values; it has unit coverage but is
+not included in the measured model-run gains. No paid rerun was performed for
+this guard; execution provenance retains the evaluated worker hash.
+
+Final offline regression: 161 passed, 1 Docker-only test skipped.
+
 ## T2RBench Low-score Probe
 
 Ran 50 frozen tasks on optimized Our Analysis, Sonnet/ONEAPI, one trial each,

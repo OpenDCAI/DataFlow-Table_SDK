@@ -23,6 +23,37 @@ on snapshots and environment filtering are not security boundaries. Local
 execution does not use Docker's two-slot semaphore: concurrent execution is
 bounded by the caller's evaluation worker pool (50 in the current probe).
 
+### Local Reliability Options
+
+Local snapshots now use gzip-compressed pandas table JSON, with a 64 MiB total
+compressed limit and 256 MiB decoded serialization limit. Full rows, selected
+views, source metadata and snapshot hashes are retained; no truncation/sampling
+is used to fit the budget. Session memory limits still apply. The two large
+T2R tables (275,644 and 220,225 rows) passed real-process roundtrip checks.
+Docker still uses its existing uncompressed 64 MiB snapshot contract below.
+
+The worker normalizes NumPy scalars/arrays and pandas Series to JSON data.
+NaN/Infinity become null with counters and example paths in `normalization`;
+missing values are never replaced with zero. Non-string-key mappings become
+`{"__type__":"keyed_entries","entries":[{"key":...,"value":...}]}` so tuple
+keys and integer/string keys remain distinguishable. Arbitrary objects,
+DataFrames, cycles, excessive nesting and oversized output remain errors.
+
+`InsightEntry(execution_budget="extended", max_turns=40)` or
+`INSIGHT_EXECUTION_BUDGET=extended` enables bounded extra attempts. The default
+is still `balanced`. Extended route limits are:
+
+| Route | Soft Tool Limit | Hard Tool Limit | Route Turn Limit |
+| --- | ---: | ---: | ---: |
+| quick | 6 | 10 | 14 |
+| standard | 16 | 24 | 30 |
+| expanded | 28 | 40 | 40 |
+
+The outer `max_turns` still caps route turns. Python receives at least six calls
+per analysis attempt in extended mode; the default balanced budget remains
+three. CPU/wall limits and recovery-attempt rules remain active. Extended is a
+cost/latency tradeoff, not unlimited execution or a guarantee of correctness.
+
 The Docker-specific contract and its pending acceptance status follow.
 
 This backend is implemented but has not passed real-container acceptance on

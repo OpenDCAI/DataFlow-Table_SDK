@@ -237,6 +237,12 @@ sandbox. `execution_backend="disabled"` overrides environment configuration.
 Docker remains available via a pinned `sandbox_image`. See the
 [execution setup](../../../packages/tableflow-bench/sandbox/README.md) for limits.
 
+For multi-step analysis, `execution_budget="extended"` explicitly raises bounded
+tool/Python budgets; pass `max_turns=40` to allow the larger route turn limits.
+The default `balanced` budget is unchanged. Local snapshots are compressed and
+bounded. NumPy and missing/nonfinite results are normalized with explicit
+metadata; null metrics are unavailable values, not verified zeros.
+
 ```python
 from tableflow.analysis import InsightEntry
 

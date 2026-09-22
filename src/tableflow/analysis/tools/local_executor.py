@@ -17,6 +17,7 @@ import uuid
 
 from .datasets import DatasetSession
 from .executor import ExecutionLimit, SandboxUnavailable, run_bounded
+from .snapshots import write_snapshots
 
 
 class LocalAnalysisExecutor:
@@ -59,7 +60,8 @@ class LocalAnalysisExecutor:
         record = {
             "execution_id": execution_id, "backend": "local", "security_isolation": False,
             "python": sys.executable, "timeout_s": self.timeout, "memory_bytes": 4 * 1024**3,
-            "snapshot_format": "pandas-table-json", "float_decimal_places": 15,
+            "snapshot_format": "pandas-table-json-gzip", "float_decimal_places": 15,
+            "decoded_snapshot_limit_bytes": 256 * 1024**2, "compressed_snapshot_limit_bytes": 64 * 1024**2,
             "code_sha256": hashlib.sha256(code.encode()).hexdigest(), "datasets": {},
         }
         (artifact / "code.py").write_text(code, encoding="utf-8")
@@ -67,20 +69,7 @@ class LocalAnalysisExecutor:
             with tempfile.TemporaryDirectory(prefix="tableflow-local-exec-") as staging:
                 root = Path(staging)
                 request = {"code": code, "datasets": []}
-                size = 0
-                for index, (name, dataset) in enumerate(datasets.items()):
-                    filename = f"dataset-{index}.json"
-                    payload = dataset.frame.to_json(orient="table", index=False, date_format="iso", double_precision=15)
-                    size += len(payload.encode())
-                    if size > 64 * 1024**2:
-                        raise ExecutionLimit("serialized input exceeds 64 MiB")
-                    (root / filename).write_text(payload, encoding="utf-8")
-                    (root / filename).chmod(0o400)
-                    (artifact / filename).write_text(payload, encoding="utf-8")
-                    request["datasets"].append({"name": name, "file": filename})
-                    record["datasets"][name] = {
-                        **dataset.metadata(), "snapshot_sha256": hashlib.sha256(payload.encode()).hexdigest(),
-                    }
+                request["datasets"], record["datasets"] = write_snapshots(datasets, root, artifact)
                 encoded = json.dumps(request, ensure_ascii=False)
                 (root / "request.json").write_text(encoded, encoding="utf-8")
                 (artifact / "request.json").write_text(encoded, encoding="utf-8")
@@ -115,6 +104,7 @@ class LocalAnalysisExecutor:
         (artifact / "outcome.json").write_text(json.dumps(outcome, ensure_ascii=False, indent=2), encoding="utf-8")
         result = {
             "ok": outcome["ok"], "result": outcome.get("result"), "error": outcome.get("error"),
+            "normalization": outcome.get("normalization", {}),
             "stdout": str(outcome.get("stdout", ""))[:8192], "execution_id": execution_id,
             "artifact_path": str(artifact), "backend": "local", "security_isolation": False,
             "code_sha256": record["code_sha256"], "duration_ms": int((time.monotonic() - started) * 1000),

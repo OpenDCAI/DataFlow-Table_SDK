@@ -1087,15 +1087,16 @@ def _build_options(
             raise ValueError("sandbox execution requires an analysis workspace")
         artifact_root = cfg.savedir_for_flag(Path(workspace_root).name) / "executions" / emitter.analysis_id / f"attempt-{emitter.attempt_id}"
         if backend == "local":
-            executor = LocalAnalysisExecutor(artifact_root, timeout=cfg.sandbox_timeout_s, max_calls=cfg.sandbox_max_calls)
+            executor = LocalAnalysisExecutor(artifact_root, timeout=cfg.sandbox_timeout_s, max_calls=cfg.execution_max_calls)
         else:
             if not cfg.sandbox_image:
                 raise ValueError("docker execution requires sandbox_image")
             executor = DockerAnalysisExecutor(cfg.sandbox_image, artifact_root,
-                                              timeout=cfg.sandbox_timeout_s, max_calls=cfg.sandbox_max_calls)
+                                              timeout=cfg.sandbox_timeout_s, max_calls=cfg.execution_max_calls)
         executor.preflight()
         allowed_tools.append(execution_tool)
     emitter.artifacts.runtime_config = {
+        "execution_budget": cfg.execution_budget,
         "effective_allowed_tools": list(allowed_tools),
         "sandbox": {
             "enabled": executor is not None,
@@ -1103,7 +1104,7 @@ def _build_options(
             "security_isolation": executor is not None and backend == "docker",
             "image": cfg.sandbox_image if executor is not None and backend == "docker" else None,
             "timeout_s": cfg.sandbox_timeout_s if executor is not None else None,
-            "max_calls": cfg.sandbox_max_calls if executor is not None else None,
+            "max_calls": cfg.execution_max_calls if executor is not None else None,
         },
     }
     server = build_insight_mcp_server(allowed_tools, workspace_root=workspace_root, executor=executor)
@@ -1130,6 +1131,9 @@ def _build_options(
             "inferring results from previews. Assign compact JSON-compatible metrics to result. "
             "Use the requested null policy, ddof, seed and methods. Execution success alone "
             "does not verify correctness. Use traceback feedback for bounded corrections."
+            " Missing/nonfinite metrics become null with normalization warnings, never zero. "
+            "Mappings with non-string keys are returned as typed key/value entries. "
+            "Do not describe null values as measured results."
         )
     option_kwargs: Dict[str, Any] = dict(
         system_prompt=system_prompt,

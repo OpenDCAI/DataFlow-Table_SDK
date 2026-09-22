@@ -290,6 +290,17 @@ def plan_analysis(
     )
 
 
+def apply_execution_budget(route: AnalysisRoute, profile: str) -> AnalysisRoute:
+    if profile == "balanced":
+        return route
+    if profile != "extended":
+        raise ValueError("unknown execution budget profile")
+    soft, hard, turns = {"quick": (6, 10, 14), "standard": (16, 24, 30), "expanded": (28, 40, 40)}[route.execution_mode]
+    return replace(route, evidence_soft_limit=max(soft, route.evidence_soft_limit),
+                   evidence_hard_limit=max(hard, route.evidence_hard_limit),
+                   max_turns=max(turns, route.max_turns))
+
+
 def upgrade_execution(route: AnalysisRoute, inputs: list[dict[str, Any]]) -> AnalysisRoute | None:
     """Return the next execution plan while preserving language and delivery."""
 

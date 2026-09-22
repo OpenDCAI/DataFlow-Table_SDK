@@ -184,7 +184,7 @@ def test_fixed_trusted_worker_programs_compute_statistics_and_recover(tmp_path):
 
 
 def test_worker_rejects_non_json_and_missing_metrics(tmp_path):
-    for code in ("print('no metrics')", "result = float('nan')", "result = {'a': float('nan')}", "result = {'a': 'x' * 20000}"):
+    for code in ("print('no metrics')", "result = float('nan')", "result = {'a': 'x' * 20000}"):
         assert evaluate({"code": code, "datasets": []}, tmp_path)["ok"] is False
 
 

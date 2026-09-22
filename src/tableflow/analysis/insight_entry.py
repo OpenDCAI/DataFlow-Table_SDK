@@ -40,7 +40,7 @@ from .config import (
     RunConfig,
 )
 from .utils.data_reader import folder_signature, list_inputs, resolve_flag_dir
-from .routing import AnalysisRoute, plan_analysis, upgrade_execution
+from .routing import AnalysisRoute, apply_execution_budget, plan_analysis, upgrade_execution
 from tableflow.core.logging_setup import setup_logging
 
 logger = logging.getLogger(__name__)
@@ -755,6 +755,7 @@ class InsightEntry:
         extra_env: Optional[Dict[str, str]] = None,
         sandbox_image: Optional[str] = None,
         execution_backend: Optional[str] = None,
+        execution_budget: Optional[str] = None,
     ) -> None:
         setup_logging()
         cfg_kwargs: Dict[str, Any] = {
@@ -773,6 +774,8 @@ class InsightEntry:
             cfg_kwargs["sandbox_image"] = sandbox_image or None
         if execution_backend is not None:
             cfg_kwargs["execution_backend"] = execution_backend
+        if execution_budget is not None:
+            cfg_kwargs["execution_budget"] = execution_budget
         if disallowed_tools is not None:
             cfg_kwargs["disallowed_tools"] = list(disallowed_tools)
         self.config = RunConfig(**cfg_kwargs)
@@ -813,6 +816,7 @@ class InsightEntry:
         route = plan_analysis(
             question_text, inputs, output_mode=cfg.output_mode
         ).with_attempt(analysis_id=analysis_id, attempt_id=1)
+        route = apply_execution_budget(route, cfg.execution_budget)
         route_ms = int((time.perf_counter() - route_started) * 1000)
         logger.info(
             "analysis start: model=%s, execution=%s, delivery=%s, folder=%s, inputs=%d, types=%s",
@@ -899,6 +903,7 @@ class InsightEntry:
                 if not upgraded and _should_upgrade(route, exc.kind):
                     next_route = upgrade_execution(route, inputs)
                     if next_route is not None:
+                        next_route = apply_execution_budget(next_route, cfg.execution_budget)
                         _emit_control(
                             failure_artifacts,
                             phase="recover",

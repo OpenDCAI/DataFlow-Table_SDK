@@ -229,6 +229,7 @@ class DockerAnalysisExecutor:
             (artifact / "outcome.json").write_text(json.dumps(outcome, ensure_ascii=False, indent=2), encoding="utf-8")
             result = {
                 "ok": outcome["ok"], "result": outcome.get("result"), "error": outcome.get("error"),
+                "normalization": outcome.get("normalization", {}),
                 "stdout": str(outcome.get("stdout", ""))[:8192],
                 "execution_id": execution_id, "artifact_path": str(artifact),
                 "code_sha256": record["code_sha256"], "image": self.image,

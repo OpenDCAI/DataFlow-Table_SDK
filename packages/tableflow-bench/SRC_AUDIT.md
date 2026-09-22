@@ -124,3 +124,21 @@ benchmark questions, labels or dataset-specific rules enter the core.
 - 100 new trials completed; observed v3 accuracies are 88% on the repeated 50
   and 72% on a disjoint 50, with historical comparators rescored identically.
   All efficiency and billing limitations are recorded in the report.
+
+## 2026-09-22 Execution Reliability
+
+- `sandbox_worker.py` normalizes NumPy scalar/array and pandas Series results.
+  Nonfinite/missing values become null with warning metadata; typed entry lists
+  preserve non-string dictionary keys without collisions. Unsupported objects,
+  cycles, depth/item and output limits still fail explicitly. Both executors
+  propagate normalization metadata to the model.
+- `snapshots.py` and local executor use full gzip table-JSON snapshots, bounded
+  at 256 MiB decoded/64 MiB compressed. Full source/view lineage, hashes, byte
+  counts and rows are recorded. Docker snapshot limits are unchanged.
+- Added explicit balanced/extended execution profiles to public entry/config,
+  applied to both initial and upgraded routes. Extended permits more bounded
+  tools/turns and six Python calls per attempt. Defaults, core task semantics,
+  single-call time limits and outer max_turns enforcement remain unchanged.
+- The frozen same-50 T2R rerun and report stay under packages; no benchmark
+  questions/answers or dataset-specific rules enter the product code. Offline
+  tests cover actual compressed large-table roundtrips before model calls.
