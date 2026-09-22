@@ -2,6 +2,44 @@
 
 Updated: 2026-09-22. This records implementation status, not promised model gains.
 
+## T2RBench Low-score Probe
+
+Ran 50 frozen tasks on optimized Our Analysis, Sonnet/ONEAPI, one trial each,
+concurrency 50. No product/scoring changes in this batch. T2R's current local
+proxy has no binary correctness labels: selection is historical Our three-trial
+mean AVG < 0.60, then SHA256(seed:task_id) sampling, seed 20260924. There were
+64 eligible tasks; selected 26 English and 24 Chinese without competitor-based
+selection. The selected historical Our trials had 40 runtime failures out of 150.
+
+| Same 50 Tasks | AVG Proxy | Completion | Mean Time | Estimated USD / Trial |
+| --- | ---: | ---: | ---: | ---: |
+| Historical Our (3 trials) | 40.88% | 73.33% | 233.92s | 0.434830 |
+| Historical CC (3 trials) | 68.69% | 100.00% | 133.47s | 0.325708 |
+| Historical Codex (3 trials) | 68.37% | 100.00% | 162.49s | 0.507747 |
+| Optimized Our (1 trial) | 62.70% | 98.00% | 134.12s | 0.527075 |
+
+50 valid trials completed; en-38 ended needs_input and remains a zero-score
+valid failure, not retried. No API-failed attempts. AVG improves by 21.82pp
+relative to historical Our but remains below both competitors. Per-task change:
+34 improve and 16 decline. Standardized estimated cost USD 26.353737; wall time
+325.84s. Gateway usage.cost is recorded separately with unverified currency.
+
+48 tasks used Python: 95 executions, 66 success, 29 errors. Errors include
+NaN/Infinity (20), numpy/tuple JSON types (3), missing result assignment (3),
+and 64 MiB input snapshot limits (3, not timeouts). Nine tasks hit evidence hard
+limits. These are diagnostic signals, not proven causes of every score loss.
+
+Fixed-first-three sample audit finds both proxy limitations (percent vs fraction,
+precision and keypoint coverage) and real report contradictions despite high
+scores. AVG/NAC/ICC/GEC are local proxy metrics, NOT official factual accuracy.
+The selected-error sample, regression to the mean, different gateway/time, and
+single new trial limit causal/generalization claims. No post-hoc score change.
+
+Report: `runs/t2r-low50-sonnet-20260922/report.md`.
+Runner: `scripts/t2r_recovery_probe.py`.
+Validation: 151 passed, 1 Docker-only test skipped; frozen code/source hashes
+unchanged throughout model execution.
+
 ## Full DABench Completion
 
 Reused exactly the 100 optimized v3 trials above and ran every remaining
