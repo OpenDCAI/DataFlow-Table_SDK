@@ -258,6 +258,20 @@ normalization warnings are retained. Tool/turn and Python resource budgets are
 not changed by this mode. This branch is based on `a688667` and does not include
 the later effect-round coverage/claim checks or synthesis-only quality repair.
 
+`scope_mode="declared"` (or `INSIGHT_SCOPE_MODE=declared`) optionally adds
+`prepare_analysis` when Python execution is enabled. Open tables first, then
+declare the requested population, question facets, actual row filters and
+category dimensions. The tool returns full filtered handles, before/after row
+counts and bounded inventories of original levels. Python execution in this
+mode rejects handles without a declaration. Scope metadata propagates to
+derived filtered/projected views and execution snapshots.
+
+This is a data-scope aid, not independent interpretation of the user request:
+the agent chooses filters and may still choose incorrectly. No question-specific
+geographic/category rules exist in the core. Descriptive/inspection tools stay
+available before scope declaration; defaults remain off. The final output still
+has only answer/summary in compact mode, with no effect-round audit schema.
+
 ```python
 from tableflow.analysis import InsightEntry
 

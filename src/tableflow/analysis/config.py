@@ -99,10 +99,13 @@ class RunConfig:
     execution_backend: str = field(default_factory=lambda: os.environ.get("INSIGHT_EXECUTION_BACKEND", "auto"))
     execution_budget: str = field(default_factory=lambda: os.environ.get("INSIGHT_EXECUTION_BUDGET", "balanced"))
     efficiency_mode: str = field(default_factory=lambda: os.environ.get("INSIGHT_EFFICIENCY_MODE", "off"))
+    scope_mode: str = field(default_factory=lambda: os.environ.get("INSIGHT_SCOPE_MODE", "off"))
     sandbox_timeout_s: int = 60
     sandbox_max_calls: int = 3
 
     def __post_init__(self) -> None:
+        if self.scope_mode not in {"off", "declared"}:
+            raise ValueError("scope_mode must be off or declared")
         if self.efficiency_mode not in {"off", "compact"}:
             raise ValueError("efficiency_mode must be off or compact")
         if self.execution_budget not in {"balanced", "extended"}:

@@ -20,7 +20,7 @@ from tableflow_bench.analysis.preflight import api_config_from_env
 from tableflow_bench.analysis.runner import run
 
 
-def prepare(previous, output, *, baseline_kind="reliability"):
+def prepare(previous, output, *, baseline_kind="reliability", scope_mode="off"):
     old = json.loads((previous / "experiment_manifest.json").read_text())
     sample = load_jsonl(previous / "selected_tasks.jsonl")
     ids = [f"{t['language']}-{t['index']}" for t in sample]
@@ -37,8 +37,10 @@ def prepare(previous, output, *, baseline_kind="reliability"):
             raise ValueError("scorer/serializer changed")
     if (REPO / "src/tableflow/analysis/quality.py").exists():
         raise ValueError("efficiency branch must not include effect-round quality module")
+    prior_launch = previous / "launch.json"
+    baseline_commit = json.loads(prior_launch.read_text())["code_commit"] if prior_launch.exists() else "a688667"
     manifest = {**old, "code_hashes": code, "phase": "compact_refinement" if baseline_kind == "efficiency" else "efficiency_only",
-                "baseline_commit": "5e62d55" if baseline_kind == "efficiency" else "a688667", "baseline_kind": baseline_kind,
+                "baseline_commit": baseline_commit, "baseline_kind": baseline_kind, "scope_mode": scope_mode,
                 "previous_probe": str(previous.resolve()), "previous_results_sha256": digest(previous_results),
                 "sample_sha256": digest(previous / "selected_tasks.jsonl"), "efficiency_mode": "compact",
                 "quality_mode": "not_present_on_this_branch", "execution_budget": "extended", "max_turns_outer": 40,
@@ -49,6 +51,9 @@ def prepare(previous, output, *, baseline_kind="reliability"):
     if baseline_kind == "efficiency":
         manifest.update(changes=["compact-prompt scope coverage, row grain/denominators, computed comparisons and no unsolicited composite indices"],
                         caveat="same TABLE base URL and model label as efficiency baseline; single repeat trial on a reused development subset, no generalization claim")
+    if scope_mode == "declared":
+        manifest.update(phase="scoped_compact", changes=["full-frame category inventory", "explicit applied scope filters and question facets",
+                                                       "Python execution requires scoped input handles", "coverage reminder in computed results"])
     path = output / "experiment_manifest.json"
     if path.exists():
         if json.loads(path.read_text()) != manifest or (output / "selected_tasks.jsonl").read_bytes() != (previous / "selected_tasks.jsonl").read_bytes():
@@ -62,6 +67,40 @@ def prepare(previous, output, *, baseline_kind="reliability"):
         for agent in ("our", "claude", "codex"):
             (output / f"historical_{agent}.jsonl").write_bytes((previous / f"historical_{agent}.jsonl").read_bytes())
     return manifest
+
+
+def check_scope_regressions(output):
+    from tableflow.analysis.tools.datasets import DatasetSession
+    from tableflow.analysis.tools.local_executor import LocalAnalysisExecutor
+    from tableflow.analysis.tools.scope import prepare_scope, require_scoped_inputs
+    from tableflow_bench.analysis.runner import _task_sources
+    samples = {f"{t['language']}-{t['index']}":t for t in load_jsonl(output / "selected_tasks.jsonl")}
+    results = []
+    for task_id, population, where, dimensions, code in (
+        ("en-73", "Washington State EVs", "State == 'WA'", ["State", "Make"],
+         "result = {'rows': len(df), 'counties': int(df.County.nunique()), 'tesla': int((df.Make == 'TESLA').sum())}"),
+        ("en-59", "All original diet categories by region", "", ["Region", "Diet_Type"],
+         "result = {'rows': len(df), 'diet_groups': sorted(df.Diet_Type.dropna().unique().tolist())}"),
+    ):
+        source = _task_sources(REPO / "packages/tableflow-bench/analysis/data/raw", samples[task_id])[1][0]
+        session = DatasetSession(source.parent)
+        data = session.load({"path": source.name})
+        response = prepare_scope(session, {"population": population, "questions": ["Compare original categories within requested geography"],
+                                          "datasets": [{"path": data.handle, "where": where, "dimensions": dimensions}]})
+        selected = response["datasets"][0]
+        require_scoped_inputs(session, {"data": selected["dataset_id"]})
+        executor = LocalAnalysisExecutor(output / "offline_scope_checks" / task_id)
+        result = executor.execute(session, code, {"data": selected["dataset_id"]})
+        if not result["ok"]:
+            raise ValueError(f"scope regression failed: {task_id}: {result.get('error')}")
+        if task_id == "en-73" and result["result"] != {"rows": 219762, "counties": 39, "tesla": 95150}:
+            raise ValueError("geographical filter regression")
+        if task_id == "en-59" and result["result"]["diet_groups"] != ["Non-Vegetarian", "Vegan", "Vegetarian"]:
+            raise ValueError("original categories were merged")
+        results.append({"task_id": task_id, "source_rows": len(data.frame), "selected_rows": selected["rows"],
+                        "result": result["result"], "artifact_path": result["artifact_path"]})
+    (output / "scope_preflight.json").write_text(json.dumps({"ready": True, "checks": results}, indent=2), encoding="utf-8")
+    print(json.dumps({"scope_preflight": results}), flush=True)
 
 
 def configure_gateway(output, env_file, *, require_same_base=False):
@@ -114,6 +153,12 @@ def summarize(output, manifest):
     for req in usage:
         stops[str(req.get('status') or req.get('error_type') or 'unknown')] += 1
     summary['runtime_modes'] = dict(modes)
+    scope_declarations = []
+    for p in root.glob('artifacts/trial-1/sdk_runs/*/executions/**/manifest.json'):
+        record = json.loads(p.read_text())
+        scope_declarations.extend(value.get('analysis_scope') for value in record.get('datasets', {}).values() if value.get('analysis_scope'))
+    summary['executed_scopes'] = len(scope_declarations)
+    summary['unique_scope_plans'] = len({x['scope_id'] for x in scope_declarations})
     summary['result_statuses'] = dict(result_status)
     summary['gateway_statuses'] = dict(stops)
     summary['gateway_input_tokens'] = sum((r.get('usage') or {}).get('prompt_tokens', 0) for r in usage)
@@ -160,6 +205,14 @@ def summarize(output, manifest):
                  '- 排名、差值、百分比和极值在Python中计算，保留符号、单位和并列项，不在正文重新心算。\n'
                  '- 不生成用户未要求的综合评分或权重；核对摘要与表格一致，不新增审核schema或二次模型校验。\n'
                  '- 未改变空返回判定或API重试规则。en-64独立请求已复现上游HTTP200但空内容和无工具调用，不按题号绕过或改问法。\n')
+    if manifest.get('scope_mode') == 'declared':
+        text = text.replace('本轮在紧凑效率版上改进分析范围和计算口径提示', '本轮在紧凑版上增加显式数据范围准备工具')
+        text += ('\n## 显式范围与问题覆盖\n\n'
+                 '- describe_table增加全量类别计数的有限预览，不将头几行当作全表人口/地域范围。\n'
+                 '- prepare_analysis按真实数据应用where，记录筛选前后行数、原始类别、目标总体及问题清单；执行器在此模式下拒绝未声明范围的句柄。\n'
+                 '- 范围声明由模型选择，工具只保证过滤实际执行，不能保证模型理解用户意图正确。任意Python仍可在作用域内合并类别，故不能声称完全禁止错误分组。\n'
+                 '- 保持answer/summary两字段，不加入效果轮审查schema或固定第二模型；缺失比较在原预算内按需补算。\n'
+                 f"- 执行快照记录的scope引用数：{len(scope_declarations)}；唯一范围计划数：{summary['unique_scope_plans']}。\n")
     report.write_text(text, encoding='utf-8')
     (output/'summary.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2),encoding='utf-8')
     return summary
@@ -172,22 +225,30 @@ def main():
     parser.add_argument('--env-file',type=Path,default=REPO.parent/'.table_api_env')
     parser.add_argument('--run',action='store_true')
     parser.add_argument('--baseline-kind',choices=('reliability','efficiency'),default='reliability')
+    parser.add_argument('--scope-mode',choices=('off','declared'),default='off')
+    parser.add_argument('--check-scope',action='store_true')
     args = parser.parse_args(); args.output=args.output.resolve()
-    manifest=prepare(args.previous,args.output,baseline_kind=args.baseline_kind)
+    manifest=prepare(args.previous,args.output,baseline_kind=args.baseline_kind,scope_mode=args.scope_mode)
     summary=summarize(args.output,manifest)
+    if args.check_scope:
+        if (args.output/'scope_preflight.json').exists():
+            raise ValueError('scope preflight already exists')
+        check_scope_regressions(args.output)
     if not args.run:
         print(json.dumps({'prepared':True,'sample_size':50,'baseline':manifest['baseline_commit']})); return
     if (args.output/'timing.json').exists():
         raise ValueError('already started; do not duplicate paid trials')
     if subprocess.check_output(['git','status','--porcelain','--untracked-files=no'],cwd=REPO,text=True):
         raise ValueError('commit code before launching frozen evaluation')
+    if args.scope_mode == 'declared' and not json.loads((args.output/'scope_preflight.json').read_text()).get('ready'):
+        raise ValueError('offline scope regression checks required before model run')
     configure_gateway(args.output,args.env_file,require_same_base=args.baseline_kind=='efficiency')
     commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=REPO,text=True).strip()
     (args.output/'launch.json').write_text(json.dumps({'code_commit':commit,'baseline':manifest['baseline_commit'],'effect_round_disabled':True},indent=2))
     subprocess.run(['git','archive','--format=tar.gz',f"--output={args.output/'evaluated-code.tar.gz'}",commit,
                     'src/tableflow/analysis','src/tableflow/core','packages/tableflow-bench'],cwd=REPO,check=True)
     os.environ.update({'INSIGHT_EXECUTION_BACKEND':'local','INSIGHT_EXECUTION_BUDGET':'extended',
-                       'INSIGHT_EFFICIENCY_MODE':'compact','TABLE_ANALYSIS_MAX_TURNS':'40'})
+                       'INSIGHT_EFFICIENCY_MODE':'compact','INSIGHT_SCOPE_MODE':args.scope_mode,'TABLE_ANALYSIS_MAX_TURNS':'40'})
     os.environ.pop('INSIGHT_QUALITY_MODE',None);os.environ.pop('TABLE_PRICE_JSON',None)
     start=time.monotonic();timing={'started_utc':datetime.now(timezone.utc).isoformat(),'wall_seconds':0,'finished':False}
     (args.output/'timing.json').write_text(json.dumps(timing))

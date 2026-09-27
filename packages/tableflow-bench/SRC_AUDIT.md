@@ -158,3 +158,18 @@ benchmark questions, labels or dataset-specific rules enter the core.
 - Agent and recovery paths share the compact contract. Route, execution, error
   budgets and T2R scoring/serializer remain unchanged. TABLE-vs-ONEAPI gateway
   differences are recorded by the independent fixed-sample benchmark script.
+
+## 2026-09-27 Scoped Compact Execution
+
+- Adds a generic optional prepare_analysis MCP tool that applies explicit
+  filters to actual full frames, records declared population/question facets,
+  and returns exact retained rows plus bounded category inventories.
+- Adds scope metadata to session datasets and propagates it to derived views;
+  scoped Python runs require declared inputs. Scope is agent-declared, NOT a
+  claim that user intent or category semantics were independently verified.
+- The opt-in mode is exposed through config/public entry and effective
+  orchestrator/subagent tool menus. Compact final schema, execution budgets,
+  scoring and serializer remain unchanged; default scope mode is off.
+- Product code has no benchmark-specific geography, category labels or task
+  IDs. Known EV/diet regression checks live only in the benchmark runner under
+  packages and are performed offline before the same-50 paid run.

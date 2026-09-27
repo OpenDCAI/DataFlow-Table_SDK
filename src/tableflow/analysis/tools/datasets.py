@@ -21,12 +21,16 @@ class Dataset:
     frame: pd.DataFrame
     source: dict[str, Any]
     lineage: list[dict[str, Any]]
+    analysis_scope: dict[str, Any] | None = None
 
     def metadata(self) -> dict[str, Any]:
-        return {
+        metadata = {
             "dataset_id": self.handle, "rows": len(self.frame),
             "source": deepcopy(self.source), "lineage": deepcopy(self.lineage),
         }
+        if self.analysis_scope is not None:
+            metadata["analysis_scope"] = deepcopy(self.analysis_scope)
+        return metadata
 
 
 class DatasetSession:
@@ -95,6 +99,9 @@ class DatasetSession:
             frame = frame.loc[:, columns]
         operation = {"parent_dataset_id": dataset.handle, "where": where, "columns": columns or [], "rows_input": len(dataset.frame), "rows_output": len(frame)}
         view = self._store(frame.copy(deep=True), dataset.source, [*dataset.lineage, operation])
+        if dataset.analysis_scope is not None:
+            view.analysis_scope = deepcopy(dataset.analysis_scope)
+            view.analysis_scope["derived_view"] = operation
         self._views[key] = view.handle
         return view
 

@@ -1096,8 +1096,11 @@ def _build_options(
                                               timeout=cfg.sandbox_timeout_s, max_calls=cfg.execution_max_calls)
         executor.preflight()
         allowed_tools.append(execution_tool)
+        if cfg.scope_mode == "declared":
+            allowed_tools.append("mcp__insight__prepare_analysis")
     emitter.artifacts.runtime_config = {
         "efficiency_mode": cfg.efficiency_mode,
+        "scope_mode": cfg.scope_mode,
         "model_output_contract": "answer-summary-v1" if cfg.efficiency_mode == "compact" else "full-v1",
         "execution_budget": cfg.execution_budget,
         "effective_allowed_tools": list(allowed_tools),
@@ -1111,11 +1114,13 @@ def _build_options(
         },
     }
     server = build_insight_mcp_server(allowed_tools, workspace_root=workspace_root, executor=executor,
-                                    compact=cfg.efficiency_mode == "compact")
+                                    compact=cfg.efficiency_mode == "compact",
+                                    scope_required=cfg.scope_mode == "declared" and executor is not None)
     agent_cfg = RunConfig(**cfg.__dict__)
     if executor is None:
         agent_cfg.sandbox_image = None
         agent_cfg.execution_backend = "disabled"
+        agent_cfg.scope_mode = "off"
     agent_cfg.subagent_max_turns = min(
         cfg.subagent_max_turns,
         route.subagent_max_turns or cfg.subagent_max_turns,
@@ -1139,6 +1144,20 @@ def _build_options(
             "Mappings with non-string keys are returned as typed key/value entries. "
             "Do not describe null values as measured results."
         )
+        if cfg.scope_mode == "declared":
+            system_prompt += (
+                "\nBefore execute_analysis, use prepare_analysis to declare the intended population/time window, "
+                "actual row filter, category dimensions and 2-6 question-specific analysis facets. "
+                "Use the category inventory: the table may include places or periods outside the request. "
+                "Compare original category levels separately before any justified pooled comparison. "
+                "The tool applies filters and returns full scoped handles: bind those handles in Python. "
+                "For wide spreadsheets, explicitly select the requested rows/columns in code. "
+                "Bundle related calculations and preserve counts/denominators, comparisons and exceptions. "
+                "For each requested dimension include overall context and relevant subgroup/cross-group results, "
+                "not only a top-N list. Before final output cover each planned facet or explain absent data; "
+                "if a material comparison is missing, make one targeted supplemental calculation within the same budget. "
+                "Organize the report around those findings and explain supported relationships, not unmeasured causes."
+            )
     option_kwargs: Dict[str, Any] = dict(
         system_prompt=system_prompt,
         model=cfg.model_name,

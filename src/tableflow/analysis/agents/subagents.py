@@ -42,6 +42,8 @@ def build_subagents(
     tools = [*_DATASOURCE_TOOLS]
     if cfg.effective_execution_backend != "disabled":
         tools.append("mcp__insight__execute_analysis")
+        if cfg.scope_mode == "declared":
+            tools.append("mcp__insight__prepare_analysis")
     language_rule = ""
     if route is not None:
         language_rule = (

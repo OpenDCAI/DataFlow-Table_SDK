@@ -40,6 +40,7 @@ from tableflow.core.path_utils import resolve_path
 from .datasets import ACTIVE_DATASETS, DatasetSession, current_session
 from .executor import DockerAnalysisExecutor, ExecutionLimit, SandboxUnavailable
 from .local_executor import LocalAnalysisExecutor
+from .scope import category_inventory, prepare_scope, require_scoped_inputs
 
 logger = logging.getLogger(__name__)
 _RESULT_BYTES = 32 * 1024
@@ -501,6 +502,7 @@ def build_insight_mcp_server(
     allowed_tools: Optional[List[str]] = None, *, workspace_root: str | Path | None = None,
     executor: DockerAnalysisExecutor | LocalAnalysisExecutor | None = None,
     compact: bool = False,
+    scope_required: bool = False,
 ):
     """Construct an MCP server containing only route-relevant tools.
 
@@ -542,12 +544,16 @@ def build_insight_mcp_server(
         )
         async def execute_analysis(args):
             try:
+                scopes = require_scoped_inputs(current_session(), args["datasets"]) if scope_required else None
                 result = await asyncio.to_thread(executor.execute, current_session(), args["code"], args["datasets"])
             except (ExecutionLimit, SandboxUnavailable) as exc:
                 return _err(f"{type(exc).__name__}: {exc}")
             if not result["ok"]:
                 return {"content": [{"type": "text", "text": "ERROR: analysis execution failed\n" + json.dumps(result, ensure_ascii=False)}],
                         "is_error": True, "isError": True}
+            if scopes is not None:
+                result = {**result, "analysis_scopes": scopes,
+                          "coverage_reminder": "Before finalizing, cover the planned questions using these computed results. Missing comparisons need one targeted calculation, not a generic second report or invented interpretation."}
             if compact and result.get("stdout"):
                 try:
                     duplicate = json.dumps(json.loads(result["stdout"]), sort_keys=True) == json.dumps(result.get("result"), sort_keys=True)
@@ -559,6 +565,19 @@ def build_insight_mcp_server(
                     result = {**result, "stdout": "", "stdout_in_artifact": True}
             return _ok(json.dumps(result, ensure_ascii=False))
         core_tools["execute_analysis"] = execute_analysis
+    if scope_required:
+        @tool("prepare_analysis",
+              "Declare user-question facets and population BEFORE execute_analysis. Applies filters to full dataset handles and reports actual retained rows/categories. Use one call for related tables; an empty where explicitly keeps the full table. This declaration does not independently verify question semantics.",
+              {"type": "object", "additionalProperties": False, "required": ["population", "questions", "datasets"], "properties": {
+                  "population": {"type": "string", "minLength": 1, "maxLength": 600},
+                  "questions": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "string", "minLength": 1, "maxLength": 600}},
+                  "datasets": {"type": "array", "minItems": 1, "maxItems": 8, "items": {
+                      "type": "object", "additionalProperties": False, "required": ["path", "where", "dimensions"], "properties": {
+                          "path": {"type": "string", "pattern": "^dataset://"}, "where": {"type": "string", "maxLength": 2000},
+                          "dimensions": {"type": "array", "maxItems": 6, "items": {"type": "string"}}}}}}})
+        async def prepare_analysis(args):
+            return _ok(json.dumps(prepare_scope(current_session(), args), ensure_ascii=False, default=str))
+        core_tools["prepare_analysis"] = prepare_analysis
     if allowed_tools is None:
         selected = [*core_tools.values(), *CHART_TOOLS, cite_evidence_tool]
     else:
@@ -579,7 +598,16 @@ def build_insight_mcp_server(
                     args = {**args}
                     if args.get("limit") is None:
                         args["limit"] = 10 if definition.name == "pandas_query" else 30
-                return await definition.handler(args)
+                response = await definition.handler(args)
+                if scope_required and definition.name == "describe_table" and not response.get("isError"):
+                    value = json.loads(response["content"][0]["text"])
+                    dataset = session.load({"path": value["dataset_id"]})
+                    value["category_inventory"] = category_inventory(dataset.frame)
+                    value["scope_next_step"] = "Match user geography/time/population to actual columns and levels, then call prepare_analysis. A sample row is not proof the whole table has that scope."
+                    candidate = _ok(json.dumps(value, ensure_ascii=False, default=str))
+                    if not candidate.get("isError"):
+                        response = candidate
+                return response
             except (TableReadError, ValueError, KeyError, TypeError) as exc:
                 return _err(f"{type(exc).__name__}: {exc}")
             finally:
