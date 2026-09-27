@@ -32,6 +32,7 @@ from tableflow.core.config import (
 )
 
 from ..config import RunConfig
+from ..prompts.system_prompts import analysis_output_schema
 from ..prompts.system_prompts import (
     ANALYSIS_OUTPUT_JSON_SCHEMA,
     build_orchestrator_system,
@@ -1096,6 +1097,8 @@ def _build_options(
         executor.preflight()
         allowed_tools.append(execution_tool)
     emitter.artifacts.runtime_config = {
+        "efficiency_mode": cfg.efficiency_mode,
+        "model_output_contract": "answer-summary-v1" if cfg.efficiency_mode == "compact" else "full-v1",
         "execution_budget": cfg.execution_budget,
         "effective_allowed_tools": list(allowed_tools),
         "sandbox": {
@@ -1107,7 +1110,8 @@ def _build_options(
             "max_calls": cfg.execution_max_calls if executor is not None else None,
         },
     }
-    server = build_insight_mcp_server(allowed_tools, workspace_root=workspace_root, executor=executor)
+    server = build_insight_mcp_server(allowed_tools, workspace_root=workspace_root, executor=executor,
+                                    compact=cfg.efficiency_mode == "compact")
     agent_cfg = RunConfig(**cfg.__dict__)
     if executor is None:
         agent_cfg.sandbox_image = None
@@ -1122,7 +1126,7 @@ def _build_options(
         else None
     )
     env = claude_sdk_env(cfg.extra_env)
-    system_prompt = build_orchestrator_system(route)
+    system_prompt = build_orchestrator_system(route, compact=cfg.efficiency_mode == "compact")
     if executor is not None:
         system_prompt += (
             "\nA configured Python runtime is available through execute_analysis. "
@@ -1151,7 +1155,7 @@ def _build_options(
         setting_sources=claude_setting_sources("ANALYSIS"),
         include_partial_messages=True,
         hooks=_build_hooks(emitter, route),
-        output_format={"type": "json_schema", "schema": ANALYSIS_OUTPUT_JSON_SCHEMA},
+        output_format={"type": "json_schema", "schema": analysis_output_schema(cfg.efficiency_mode == "compact")},
         effort=route.effort,
     )
     settings_path = find_claude_settings_path("ANALYSIS")
@@ -1210,7 +1214,7 @@ def _build_no_tool_options(
 ) -> ClaudeAgentOptions:
     option_kwargs: Dict[str, Any] = dict(
         system_prompt=(
-            build_orchestrator_system(route)
+            build_orchestrator_system(route, compact=cfg.efficiency_mode == "compact")
             + "\nThis is a synthesis-only recovery. Do not request or call any tool. "
             "Use only the supplied evidence and return the required structured answer."
         ),
@@ -1224,7 +1228,7 @@ def _build_no_tool_options(
         env=claude_sdk_env(cfg.extra_env),
         setting_sources=claude_setting_sources("ANALYSIS"),
         include_partial_messages=True,
-        output_format={"type": "json_schema", "schema": ANALYSIS_OUTPUT_JSON_SCHEMA},
+        output_format={"type": "json_schema", "schema": analysis_output_schema(cfg.efficiency_mode == "compact")},
         effort="low",
     )
     settings_path = find_claude_settings_path("ANALYSIS")

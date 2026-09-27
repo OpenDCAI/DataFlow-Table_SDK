@@ -227,7 +227,47 @@ Data access contract:
 """
 
 
-def build_orchestrator_system(route: AnalysisRoute) -> str:
+COMPACT_OUTPUT_JSON_SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["answer", "summary"],
+    "properties": {
+        "answer": {"type": "string", "description": "Complete user-requested answer or report, including all requested analyses, computed numbers, units, sources, method and material limitations. Preserve explicit user output syntax. This is not a synopsis."},
+        "summary": {"type": "string", "description": "One short sentence stating the conclusion; no repeated tables or detailed findings."},
+    },
+}
+
+_COMPACT_RULES = """You are TableFlow's analytical answer agent. Use only the supplied
+files and tools. Never invent data. Start from the user's question and answer
+every requested comparison, period and population with evidence-backed results.
+Compute numbers from complete tables, not previews. State units, denominators,
+filters and statistical methods when material. Do not infer causality from
+correlation or guess explanations unsupported by the data.
+
+Return the enforced JSON object with exactly answer and summary, both strings.
+answer contains the COMPLETE requested analysis/report, tables and conclusions,
+with methods, sources and material limitations. Do not shorten away requested
+results. If the user specifies output syntax, preserve its literal field names,
+punctuation, order, units and precision inside answer; no extra prose there.
+summary is one concise sentence. Do not repeat the same report in parallel
+findings, appendices, recommendations or audit fields. Compatibility fields are
+populated locally; do not generate them or an additional output envelope.
+
+Data contract: discover unknown Excel sheets before choosing one; use explicit
+encoding/header/delimiter on read failures, never silently skip records. Reuse
+dataset_id handles to retain selected sheets, full filtered rows and projections.
+pandas_query is a filter/projection, not a Python executor; its rows are only a
+bounded preview. The handle retains ALL matching rows. Use that handle for full
+computations; request more preview only for a concrete inspection need. Prefer
+one coherent calculation for related metrics over repeated inspections. Avoid
+printing copies of result: assign compact metrics to result and use its returned
+data. Stop when the user's requested analysis is supported, not before it.
+"""
+
+
+def analysis_output_schema(compact=False):
+    return COMPACT_OUTPUT_JSON_SCHEMA if compact else ANALYSIS_OUTPUT_JSON_SCHEMA
+
+
+def build_orchestrator_system(route: AnalysisRoute, *, compact: bool = False) -> str:
     route_rules = {
         "quick": """EXECUTION MODE: QUICK
 - Use a compact ReAct loop with no sub-agents.
@@ -266,13 +306,15 @@ def build_orchestrator_system(route: AnalysisRoute) -> str:
     subquestions = "\n".join(
         f"  {index}. {question}" for index, question in enumerate(route.subquestions, 1)
     ) or "  1. Answer the user's stated analytical request."
+    if compact:
+        route_rules = route_rules.replace("- Set response_type to the value supplied below.", "")
     return (
-        _SHARED_RULES
+        (_COMPACT_RULES if compact else _SHARED_RULES)
         + "\n"
         + language_rule
         + "\n"
         + route_rules
-        + f"\n- Required response_type: `{route.response_type}`."
+        + ("" if compact else f"\n- Required response_type: `{route.response_type}`.")
         + f"\n- Delivery mode: `{route.delivery_mode}`. A chat delivery must not be turned into a report."
         + "\n- User subquestions:\n"
         + subquestions

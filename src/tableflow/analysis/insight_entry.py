@@ -756,6 +756,7 @@ class InsightEntry:
         sandbox_image: Optional[str] = None,
         execution_backend: Optional[str] = None,
         execution_budget: Optional[str] = None,
+        efficiency_mode: Optional[str] = None,
     ) -> None:
         setup_logging()
         cfg_kwargs: Dict[str, Any] = {
@@ -776,6 +777,8 @@ class InsightEntry:
             cfg_kwargs["execution_backend"] = execution_backend
         if execution_budget is not None:
             cfg_kwargs["execution_budget"] = execution_budget
+        if efficiency_mode is not None:
+            cfg_kwargs["efficiency_mode"] = efficiency_mode
         if disallowed_tools is not None:
             cfg_kwargs["disallowed_tools"] = list(disallowed_tools)
         self.config = RunConfig(**cfg_kwargs)

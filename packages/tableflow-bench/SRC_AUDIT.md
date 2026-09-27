@@ -142,3 +142,19 @@ benchmark questions, labels or dataset-specific rules enter the core.
 - The frozen same-50 T2R rerun and report stay under packages; no benchmark
   questions/answers or dataset-specific rules enter the product code. Offline
   tests cover actual compressed large-table roundtrips before model calls.
+
+## 2026-09-27 Efficiency-only Branch
+
+- Branch `eval/t2r-efficiency-20260927` starts from reliability commit `a688667`.
+  The user stopped the effect-round run; its branch and partial artifacts remain
+  available. This branch excludes the effect-round quality module and checks.
+- Explicit compact efficiency mode uses a two-string model output, a shorter
+  non-redundant system prompt, and the existing local public-result normalizer.
+  No question/label/task-specific core rules are introduced. All requested
+  analytical content is required in the full answer, not removed to reduce cost.
+- Compact MCP defaults have smaller previews while retaining full dataset
+  handles, explicit user limits and all computed result data. Only exact JSON
+  stdout duplicates are suppressed from model feedback; artifacts keep them.
+- Agent and recovery paths share the compact contract. Route, execution, error
+  budgets and T2R scoring/serializer remain unchanged. TABLE-vs-ONEAPI gateway
+  differences are recorded by the independent fixed-sample benchmark script.

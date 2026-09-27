@@ -243,6 +243,21 @@ The default `balanced` budget is unchanged. Local snapshots are compressed and
 bounded. NumPy and missing/nonfinite results are normalized with explicit
 metadata; null metrics are unavailable values, not verified zeros.
 
+`efficiency_mode="compact"` (or `INSIGHT_EFFICIENCY_MODE=compact`) is an opt-in
+model-facing contract with two string fields: full `answer` and one-sentence
+`summary`. The public result keeps the usual keys via local normalization;
+unused findings/appendix fields are empty, not fabricated. Put every requested
+analysis, method, source and material limitation in the answer. Default `off`
+preserves the original schema and prompt.
+
+Compact mode defaults row previews to 10 and selected aggregate previews to 30;
+explicit limits and complete dataset handles remain unchanged. An execution's
+stdout is suppressed only if it is an exact structured JSON duplicate of result;
+the full stdout stays in the execution artifact. Extra observations, errors and
+normalization warnings are retained. Tool/turn and Python resource budgets are
+not changed by this mode. This branch is based on `a688667` and does not include
+the later effect-round coverage/claim checks or synthesis-only quality repair.
+
 ```python
 from tableflow.analysis import InsightEntry
 

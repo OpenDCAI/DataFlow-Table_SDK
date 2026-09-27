@@ -500,6 +500,7 @@ async def image_metadata(args: Dict[str, Any]) -> Dict[str, Any]:
 def build_insight_mcp_server(
     allowed_tools: Optional[List[str]] = None, *, workspace_root: str | Path | None = None,
     executor: DockerAnalysisExecutor | LocalAnalysisExecutor | None = None,
+    compact: bool = False,
 ):
     """Construct an MCP server containing only route-relevant tools.
 
@@ -547,6 +548,15 @@ def build_insight_mcp_server(
             if not result["ok"]:
                 return {"content": [{"type": "text", "text": "ERROR: analysis execution failed\n" + json.dumps(result, ensure_ascii=False)}],
                         "is_error": True, "isError": True}
+            if compact and result.get("stdout"):
+                try:
+                    duplicate = json.dumps(json.loads(result["stdout"]), sort_keys=True) == json.dumps(result.get("result"), sort_keys=True)
+                except (ValueError, TypeError):
+                    duplicate = False
+                if duplicate:
+                    # Suppress only an exact structured duplicate. Additional
+                    # stdout evidence and all normalization warnings are kept.
+                    result = {**result, "stdout": "", "stdout_in_artifact": True}
             return _ok(json.dumps(result, ensure_ascii=False))
         core_tools["execute_analysis"] = execute_analysis
     if allowed_tools is None:
@@ -565,6 +575,10 @@ def build_insight_mcp_server(
         async def handler(args):
             token = ACTIVE_DATASETS.set(session)
             try:
+                if compact and definition.name in {"pandas_query", "groupby_agg", "value_counts", "time_series"}:
+                    args = {**args}
+                    if args.get("limit") is None:
+                        args["limit"] = 10 if definition.name == "pandas_query" else 30
                 return await definition.handler(args)
             except (TableReadError, ValueError, KeyError, TypeError) as exc:
                 return _err(f"{type(exc).__name__}: {exc}")
