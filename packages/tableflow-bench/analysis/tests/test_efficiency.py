@@ -1,5 +1,7 @@
 import asyncio
 import json
+import importlib.util
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -33,11 +35,38 @@ def test_compact_prompt_is_smaller_and_preserves_data_and_answer_requirements():
     route = plan_analysis("compare yearly rates", [{"category": "tabular"}])
     full = build_orchestrator_system(route)
     compact = build_orchestrator_system(route, compact=True)
-    assert len(compact) < len(full) * .65
+    assert len(compact) < len(full) * .7
     assert "COMPLETE requested analysis/report" in compact
     assert "ALL matching rows" in compact
     assert "question_answers" not in compact and "follow_up_suggestions" not in compact
     assert len(json.dumps(analysis_output_schema(True))) < len(json.dumps(analysis_output_schema())) * .3
+
+
+def test_compact_refinement_keeps_two_fields_and_generic_scope_rules():
+    route = plan_analysis("compare groups", [{"category": "tabular"}])
+    prompt = build_orchestrator_system(route, compact=True)
+    assert "do not substitute a parent" in prompt
+    assert "Identify row grain and denominators" in prompt
+    assert "Do not invent composite scores" in prompt
+    assert "Compute ranks, differences" in prompt
+    assert set(analysis_output_schema(True)["properties"]) == {"answer", "summary"}
+    assert all(task not in prompt for task in ("en-64", "zh-137", "DABench", "T2RBench", "gold"))
+
+
+def test_refinement_refuses_gateway_change(monkeypatch, tmp_path):
+    import dotenv
+    scripts = Path(__file__).resolve().parents[2] / "scripts"
+    monkeypatch.syspath_prepend(str(scripts))
+    spec = importlib.util.spec_from_file_location("efficiency_probe", scripts / "t2r_efficiency_probe.py")
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    for name in ("TABLE_API_URL", "TABLE_API_KEY", "TABLEFLOW_PROXY_OPENAI_API_BASE", "TABLEFLOW_PROXY_OPENAI_API_KEY", "OPENAI_TARGET_MODEL"):
+        monkeypatch.setenv(name, "test-fixture")
+    monkeypatch.setattr(dotenv, "dotenv_values", lambda *a, **k: {"TABLE_API_URL": "https://example.invalid/v1", "TABLE_API_KEY": "test-key"})
+    monkeypatch.setattr(module, "preflight", lambda *a: {"ready": True, "status": 200})
+    (tmp_path / "previous_gateway_manifest.json").write_text(json.dumps({"base_url_sha256": "different"}))
+    with pytest.raises(ValueError, match="same TABLE endpoint"):
+        module.configure_gateway(tmp_path, tmp_path / "unused", require_same_base=True)
+    assert not (tmp_path / "gateway_manifest.json").exists()
 
 
 def test_compact_options_used_in_agent_and_recovery_without_quality_mode(tmp_path):

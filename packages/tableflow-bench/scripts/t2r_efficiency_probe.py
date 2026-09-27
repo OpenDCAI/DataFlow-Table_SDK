@@ -20,7 +20,7 @@ from tableflow_bench.analysis.preflight import api_config_from_env
 from tableflow_bench.analysis.runner import run
 
 
-def prepare(previous, output):
+def prepare(previous, output, *, baseline_kind="reliability"):
     old = json.loads((previous / "experiment_manifest.json").read_text())
     sample = load_jsonl(previous / "selected_tasks.jsonl")
     ids = [f"{t['language']}-{t['index']}" for t in sample]
@@ -37,7 +37,8 @@ def prepare(previous, output):
             raise ValueError("scorer/serializer changed")
     if (REPO / "src/tableflow/analysis/quality.py").exists():
         raise ValueError("efficiency branch must not include effect-round quality module")
-    manifest = {**old, "code_hashes": code, "phase": "efficiency_only", "baseline_commit": "a688667",
+    manifest = {**old, "code_hashes": code, "phase": "compact_refinement" if baseline_kind == "efficiency" else "efficiency_only",
+                "baseline_commit": "5e62d55" if baseline_kind == "efficiency" else "a688667", "baseline_kind": baseline_kind,
                 "previous_probe": str(previous.resolve()), "previous_results_sha256": digest(previous_results),
                 "sample_sha256": digest(previous / "selected_tasks.jsonl"), "efficiency_mode": "compact",
                 "quality_mode": "not_present_on_this_branch", "execution_budget": "extended", "max_turns_outer": 40,
@@ -45,6 +46,9 @@ def prepare(previous, output):
                     "shorter system prompt", "bounded default previews with full dataset handles", "remove only exact duplicate JSON stdout"],
                 "unchanged": ["execution backend/limits", "route budgets", "scorer", "report serializer", "all 50 task IDs"],
                 "caveat": "TABLE gateway differs from historical ONEAPI; costs/timing and model differences confound attribution"}
+    if baseline_kind == "efficiency":
+        manifest.update(changes=["compact-prompt scope coverage, row grain/denominators, computed comparisons and no unsolicited composite indices"],
+                        caveat="same TABLE base URL and model label as efficiency baseline; single repeat trial on a reused development subset, no generalization claim")
     path = output / "experiment_manifest.json"
     if path.exists():
         if json.loads(path.read_text()) != manifest or (output / "selected_tasks.jsonl").read_bytes() != (previous / "selected_tasks.jsonl").read_bytes():
@@ -60,7 +64,7 @@ def prepare(previous, output):
     return manifest
 
 
-def configure_gateway(output, env_file):
+def configure_gateway(output, env_file, *, require_same_base=False):
     from dotenv import dotenv_values
     values = dotenv_values(env_file, interpolate=False)
     for name in ("TABLE_API_URL", "TABLE_API_KEY"):
@@ -77,6 +81,8 @@ def configure_gateway(output, env_file):
                 "base_url_sha256": hashlib.sha256(api.openai_base_url.encode()).hexdigest(), "wire_model": MODEL}
     previous = json.loads((output / "previous_gateway_manifest.json").read_text())
     identity['same_base_url_as_previous'] = identity['base_url_sha256'] == previous['base_url_sha256']
+    if require_same_base and not identity['same_base_url_as_previous']:
+        raise ValueError("refinement requires the same TABLE endpoint as the efficiency baseline")
     path = output / "gateway_manifest.json"
     if path.exists() and json.loads(path.read_text()) != identity:
         raise ValueError("gateway changed")
@@ -90,7 +96,7 @@ def summarize(output, manifest):
     summary = base_summarize(output, manifest)
     previous = load_jsonl(output / "previous_our.jsonl")
     old = metrics(previous)
-    summary['previous_reliability_our'] = old
+    summary['previous_reliability_our' if manifest['baseline_kind'] == 'reliability' else 'previous_efficiency_our'] = old
     root = output / "analysis/t2rbench/our" / MODEL
     rows = load_jsonl(root / "results.jsonl")
     modes, result_status, stops = Counter(), Counter(), Counter()
@@ -101,6 +107,10 @@ def summarize(output, manifest):
         if art.get('quality_audit'):
             raise ValueError("unexpected effect-round audit")
     usage = load_jsonl(output / 'gateway_usage.jsonl')
+    costs = [(r.get('usage') or {}).get('cost') for r in usage]
+    costs = [value for value in costs if isinstance(value, (float, int))]
+    summary['gateway_reported_cost_raw'] = sum(costs) if costs else None
+    summary['gateway_cost_field_present_requests'] = len(costs)
     for req in usage:
         stops[str(req.get('status') or req.get('error_type') or 'unknown')] += 1
     summary['runtime_modes'] = dict(modes)
@@ -111,8 +121,15 @@ def summarize(output, manifest):
     report = output / 'report.md'
     text = report.read_text().replace('沿用 ONEAPI', '本轮使用 TABLE（上一轮为 ONEAPI）').replace(
         '本轮不修改产品核心、工具预算或评分算法。', '本轮只做效率优化，工具预算和评分算法不变，不含效果轮检查。')
+    if not costs:
+        text = text.replace('网关 usage.cost 原始累计 0.00000000，单位未确认，不作为美元扣款。',
+                            '网关未返回 usage.cost，实际扣款未知，不能把缺失字段当成零成本。')
+    if manifest['baseline_kind'] == 'efficiency':
+        text = text.replace('本轮使用 TABLE（上一轮为 ONEAPI）', '沿用效率版相同 TABLE 地址和模型标签')
+        text = text.replace('本轮只做效率优化', '本轮在紧凑效率版上改进分析范围和计算口径提示')
     text += '\n## 效率轮与上一轮可靠性版本\n\n| 方案 | AVG代理分 | 完成率 | 平均时间/题 | P95 | 估算USD/题 | 总估算USD |\n|---|---:|---:|---:|---:|---:|---:|\n'
-    for label, m in [('上一轮可靠性优化', old)] + ([('本轮效率优化', summary['results']['optimized_our'])] if rows else []):
+    old_label = '上一轮效率版' if manifest['baseline_kind'] == 'efficiency' else '上一轮可靠性优化'
+    for label, m in [(old_label, old)] + ([('本轮候选版', summary['results']['optimized_our'])] if rows else []):
         text += f"| {label} | {m['avg']:.2%} | {m['completion_rate']:.2%} | {(m['latency_ms_mean'] or 0)/1000:.2f}s | {(m['latency_ms_p95'] or 0)/1000:.2f}s | ${m['mean_cost_usd_estimate']:.6f} | ${m['cost_usd']:.6f} |\n"
     if summary['complete']:
         new = summary['results']['optimized_our']
@@ -133,6 +150,16 @@ def summarize(output, manifest):
         '- 新旧使用不同网关，不能将所有效果、耗时或用量差异归因于效率优化。代理分可能受到文字覆盖/长度变化影响，不等于事实准确率。\n'
         f"- 运行模式统计：{dict(modes)}；SDK结束状态：{dict(result_status)}；上游HTTP/连接状态：{dict(stops)}。\n"
         '- cost为统一费率估算，不是实际扣款；SDK记录可能遗漏无完整结果的重试用量，请同时查看gateway_usage.jsonl。\n')
+    if manifest['baseline_kind'] == 'efficiency':
+        text = text.replace('## 效率轮与上一轮可靠性版本', '## 效率版上的效果改进')
+        text = text.replace('新旧使用不同网关，不能将所有效果、耗时或用量差异归因于效率优化。',
+                            '与效率版对比已固定相同TABLE地址与模型标签，但底层路由/随机性仍可能变化；CC/Codex历史基线仍非同期且不同网关。')
+        text += ('\n## 本轮针对的bad case\n\n'
+                 '- 显式匹配用户要求的细分类别，不能用母类别总量替代；歧义须区分说明。\n'
+                 '- 对比使用一致时间、筛选和缺失值口径，区分行/人/事件和分子分母。\n'
+                 '- 排名、差值、百分比和极值在Python中计算，保留符号、单位和并列项，不在正文重新心算。\n'
+                 '- 不生成用户未要求的综合评分或权重；核对摘要与表格一致，不新增审核schema或二次模型校验。\n'
+                 '- 未改变空返回判定或API重试规则。en-64独立请求已复现上游HTTP200但空内容和无工具调用，不按题号绕过或改问法。\n')
     report.write_text(text, encoding='utf-8')
     (output/'summary.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2),encoding='utf-8')
     return summary
@@ -144,18 +171,19 @@ def main():
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--env-file',type=Path,default=REPO.parent/'.table_api_env')
     parser.add_argument('--run',action='store_true')
+    parser.add_argument('--baseline-kind',choices=('reliability','efficiency'),default='reliability')
     args = parser.parse_args(); args.output=args.output.resolve()
-    manifest=prepare(args.previous,args.output)
+    manifest=prepare(args.previous,args.output,baseline_kind=args.baseline_kind)
     summary=summarize(args.output,manifest)
     if not args.run:
-        print(json.dumps({'prepared':True,'sample_size':50,'baseline':'a688667'})); return
+        print(json.dumps({'prepared':True,'sample_size':50,'baseline':manifest['baseline_commit']})); return
     if (args.output/'timing.json').exists():
         raise ValueError('already started; do not duplicate paid trials')
     if subprocess.check_output(['git','status','--porcelain','--untracked-files=no'],cwd=REPO,text=True):
         raise ValueError('commit code before launching frozen evaluation')
-    configure_gateway(args.output,args.env_file)
+    configure_gateway(args.output,args.env_file,require_same_base=args.baseline_kind=='efficiency')
     commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=REPO,text=True).strip()
-    (args.output/'launch.json').write_text(json.dumps({'code_commit':commit,'baseline':'a688667','effect_round_disabled':True},indent=2))
+    (args.output/'launch.json').write_text(json.dumps({'code_commit':commit,'baseline':manifest['baseline_commit'],'effect_round_disabled':True},indent=2))
     subprocess.run(['git','archive','--format=tar.gz',f"--output={args.output/'evaluated-code.tar.gz'}",commit,
                     'src/tableflow/analysis','src/tableflow/core','packages/tableflow-bench'],cwd=REPO,check=True)
     os.environ.update({'INSIGHT_EXECUTION_BACKEND':'local','INSIGHT_EXECUTION_BUDGET':'extended',

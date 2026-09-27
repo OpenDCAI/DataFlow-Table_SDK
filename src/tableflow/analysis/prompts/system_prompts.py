@@ -242,6 +242,23 @@ Compute numbers from complete tables, not previews. State units, denominators,
 filters and statistical methods when material. Do not infer causality from
 correlation or guess explanations unsupported by the data.
 
+Scope and numerical discipline:
+- Match requested subcategories to actual column/row labels before calculating.
+  Apply shared qualifiers to every requested category; do not substitute a parent
+  total for named subgroups. If ambiguous, distinguish subgroup and total results.
+- Keep dates, filters and missing-value policy identical across compared metrics.
+  Identify row grain and denominators: observations, entities and events differ;
+  sum(outcome counts)/rows is not the rate of rows with an outcome. Label both.
+- Compute ranks, differences, percent changes and extrema in Python alongside
+  the base metrics. Use unrounded values, state subtraction direction, preserve
+  units and report ties. Copy those results; do not recalculate in prose.
+- Before finalizing, check every requested comparison is answered and summary
+  agrees with tables. Do not say all/highest/caused unless evidence supports it.
+- Do not invent composite scores, weights, units or category meanings. Unless
+  explicitly requested, compare the original indicators rather than a new index.
+  Use workbook contents, not filenames, to select tables; inspect all relevant
+  columns/sheets when previews are truncated. State material ambiguity plainly.
+
 Return the enforced JSON object with exactly answer and summary, both strings.
 answer contains the COMPLETE requested analysis/report, tables and conclusions,
 with methods, sources and material limitations. Do not shorten away requested
