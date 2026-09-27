@@ -2,6 +2,37 @@
 
 Updated: 2026-09-22. This records implementation status, not promised model gains.
 
+## 2026-09-27 Compact Bad-case Refinement
+
+On the efficiency branch, reviewed actual report/execution errors: missing
+subcategories, fabricated composite weights, row/entity/event denominator
+confusion, inconsistent difference signs and prose arithmetic. A direct gateway
+diagnostic reproduced en-64 HTTP200 with empty content and no tools; no
+task-specific workaround or extra retry was implemented.
+
+Only compact prompt guidance changed in the product. Kept answer/summary,
+execution limits, extended budget, scorer and same TABLE endpoint. Commit
+`0e446c1` ran the exact efficiency50 sample, Sonnet once, concurrency50.
+
+| Metric | Efficiency Baseline | Refined Compact |
+| --- | ---: | ---: |
+| AVG proxy | 63.09% | 64.81% |
+| Module completion | 49/50 | 50/50 |
+| Mean latency | 90.16s | 93.49s |
+| Standardized cost | USD10.145115 | USD10.888317 |
+
+24 scores rose and26 fell. en-64 recovery contributes1.43pp of the total1.72pp
+improvement; the other49 paired tasks improve only0.30pp on average. Subcategory
+coverage improved in zh-137, while zh-159 still invents an index. Do not infer
+robust gains or complete remediation from this one reused development subset.
+New cost/trial USD0.217766 is33.14% below historical CC and57.11% below Codex,
+but proxy score remains3.88pp/3.56pp lower. Costs are estimates, not bills.
+
+Report/checkpoint: `runs/t2r-compact-refine50-sonnet-20260927`.
+234 upstream requests (233 HTTP200,1 HTTP503), zero task-level API exclusions;
+actual gateway cost field absent. Regression167 passed,1 Docker-only skipped.
+Code hashes and sample identity verified unchanged during execution.
+
 ## 2026-09-27 Efficiency Round On Reliability Baseline
 
 At the user's request, stopped the effect-round process group and all active
