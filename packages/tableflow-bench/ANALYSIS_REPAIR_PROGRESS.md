@@ -2,6 +2,44 @@
 
 Updated: 2026-09-22. This records implementation status, not promised model gains.
 
+## 2026-09-27 Explicit Scope / Coverage Experiment
+
+Added opt-in scope_mode=declared, category inventories and prepare_analysis.
+The tool applies real filters and records before/after rows, original levels,
+population and question facets. Python requires declared input handles; derived
+views inherit metadata. Scope semantics are still agent-selected, not verified.
+Compact final output, code-execution/route budgets and scorer remain unchanged.
+
+Offline release-table checks correctly produce WA219,762 rows/39 counties/
+95,150 Tesla records and retain all three diet categories. Product core has no
+task-specific labels; these fixture checks live only in packages.
+
+Actual model run at d43bd3b: same50 tasks, Sonnet once, concurrency50, same TABLE
+endpoint as0e446c1. AVG64.81%→66.91% (+2.10pp), 32 improvements/18 regressions.
+Completion50/50→49/50 (en-64 blank response remains a valid zero-score failure).
+Excluding en-64, paired49 mean delta+3.60pp; main score still includes all50.
+
+| Version | AVG Proxy | Mean Latency | Estimate USD/Trial |
+| --- | ---: | ---: | ---: |
+| Previous compact refinement | 64.81% | 93.49s | 0.217766 |
+| Scoped compact | 66.91% | 122.37s | 0.314911 |
+| Historical CC | 68.69% | 133.47s | 0.325708 |
+| Historical Codex | 68.37% | 162.49s | 0.507747 |
+
+Cost rose44.61% toUSD15.745557; mean latency+30.88%; input tokens+58.48%.
+306 upstream HTTP200 responses, zero API-excluded trials. No actual cost field.
+53 Python processes/48 successful,48 unique scope plans in execution snapshots.
+11 dimension-name validation errors,5 undeclared-input denials; one task hit the
+tool hard limit. Added friction matters even when final execution succeeds.
+
+Critical caveat: en-73 score57.72%→79.01% but still failed to filter State==WA;
+en-59 no longer merged Vegan into Vegetarian but still omitted Vegan in report.
+Do not claim the headline bad cases are solved. en-73 demonstrates proxy score
+can rise despite a persistent factual-scope error. Keep mode off by default.
+
+Report/checkpoint: `runs/t2r-scope50-sonnet-20260927`.
+Source/sample hashes verified;174 tests passed,1 Docker-only skipped.
+
 ## 2026-09-27 Compact Bad-case Refinement
 
 On the efficiency branch, reviewed actual report/execution errors: missing
