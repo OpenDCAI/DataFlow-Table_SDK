@@ -2,6 +2,46 @@
 
 Updated: 2026-09-22. This records implementation status, not promised model gains.
 
+## 2026-09-27 Efficiency Round On Reliability Baseline
+
+At the user's request, stopped the effect-round process group and all active
+children. Retained 40 valid effect trials (30 complete, 10 needs_input); 10
+unfinished tasks are cancelled/unobserved, not scored zero. Partial effect AVG
+46.52% and recorded cost USD26.661219 are NOT a full 50-task result. Source and
+partial artifacts remain in `runs/t2r-effect50-sonnet-20260927-table`.
+
+Created branch `eval/t2r-efficiency-20260927` directly from `a688667`, excluding
+effect-round code. New opt-in compact mode asks the model for full answer plus
+one-sentence summary, using a shorter prompt and smaller default previews;
+the local normalizer preserves public compatibility fields. Full datasets,
+explicit limits, execution budgets and scorer remain unchanged. Only exact
+structured duplicate stdout is removed from model feedback, not execution logs.
+
+Evaluated source `5e62d55`; frozen same 50 tasks, Sonnet, one trial, concurrency
+50, new TABLE gateway. Code/sample hashes unchanged throughout the run.
+
+| Metric | Previous Reliability | Efficiency Round |
+| --- | ---: | ---: |
+| AVG local proxy | 64.88% | 63.09% |
+| Module completion | 50/50 | 49/50 |
+| Mean successful-task latency | 125.19s | 90.16s |
+| P95 latency | 189.48s | 158.80s |
+| Standardized cost estimate | USD22.895124 | USD10.145115 |
+| Input tokens | 5,987,978 | 2,329,350 |
+| Output tokens | 328,746 | 210,471 |
+
+Cost -55.69%, mean latency -27.98%, AVG -1.79pp. On the same 49 successful
+tasks, old/new AVG is 65.33%/64.38%, so the decline is not only the en-64 zero.
+The en-64 result had no usable structured answer and is counted as a valid
+needs_input failure, despite SDK status success. 19 task scores rose, 31 fell.
+221 upstream requests: 218 HTTP200 and 3 HTTP503, no task-level API-excluded
+attempts. All requests lacked usage.cost; platform billing is unknown, not zero.
+Different gateways and non-contemporaneous trials limit causal attribution.
+This is a promising efficiency tradeoff, NOT verified quality-neutral savings.
+
+Report/checkpoint: `runs/t2r-efficiency50-sonnet-20260927/report.md` and
+`CHECKPOINT.md`. Regression: 165 passed, 1 Docker-only test skipped.
+
 ## Same-50 T2R Execution Reliability Rerun
 
 Implemented three generic product changes and reran the EXACT preceding 50
