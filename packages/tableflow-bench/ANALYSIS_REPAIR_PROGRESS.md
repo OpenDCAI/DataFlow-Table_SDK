@@ -2,6 +2,26 @@
 
 Updated: 2026-09-22. This records implementation status, not promised model gains.
 
+## 2026-09-27 Effect Round Prepared (Not Yet Evaluated)
+
+Code `f43470a` adds optional `quality_mode=checked`: session-scoped references
+to real successful tool outputs, question coverage and arithmetic claim metadata,
+local deterministic validation, and at most one no-data-tool repair per analysis
+attempt. Default mode remains off. No efficiency-round work or scorer changes.
+Internal checks are excluded from report scoring; they do not certify semantic
+coverage, unit interpretation, causal claims or unregistered prose.
+
+Offline regression: 188 passed, 1 Docker-only test skipped. Sample and source
+hashes prepared under `runs/t2r-effect50-sonnet-20260927`, with a code archive.
+The attempted launch stopped at preflight BEFORE any model evaluation: this
+session has no ONEAPI_API_URL/OPENAI_API_KEY (nor TABLE/ZCLOUD credentials).
+The previously supplied .table_api_env has TABLE-only settings, not the pinned
+ONEAPI pair. Valid new trials: 0/50; do not report this as an evaluated gain.
+
+Restore the ONEAPI environment and run `scripts/t2r_quality_probe.py --run` with
+the frozen output directory. After the 50 tasks finish, review results, create
+the hash-inventory archive, and STOP before efficiency optimization as requested.
+
 ## Same-50 T2R Execution Reliability Rerun
 
 Implemented three generic product changes and reran the EXACT preceding 50
