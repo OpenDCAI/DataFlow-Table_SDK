@@ -142,3 +142,23 @@ benchmark questions, labels or dataset-specific rules enter the core.
 - The frozen same-50 T2R rerun and report stay under packages; no benchmark
   questions/answers or dataset-specific rules enter the product code. Offline
   tests cover actual compressed large-table roundtrips before model calls.
+
+## 2026-09-27 Effect-only Report Checks
+
+- Added optional `quality_mode=checked` to public Analysis configuration, default
+  off. Product code contains no benchmark questions, gold values or task IDs.
+- Added a bounded, session-local ledger of actual successful structured tool
+  outputs with input/output hashes, and JSON-pointer evidence references.
+- Added coverage/claim metadata to the quality-mode schema. Registered mean,
+  difference, ratio, percent-change, extrema and monotonic-sequence claims are
+  deterministically checked against tool values, with bounded rounding tolerance.
+  References, verbatim quote presence and disclosure of unavailable items are
+  checked; whole-report factuality and semantic coverage are NOT asserted.
+- One synthesis-only repair is allowed on audit issues per analysis attempt.
+  Before/candidate/after and evidence are archived. Empty/degraded repairs are
+  rejected; review usage is counted even if it fails, while the primary result
+  status is retained so an optional review error does not induce free retries.
+- Tool budgets, data execution, T2R scorer and report serializer are unchanged.
+  No efficiency-round caching/schema compaction work is included. Evaluation
+  script freezes the preceding 50 tasks and an exact code archive, then creates
+  a hash inventory and pauses before the efficiency phase.

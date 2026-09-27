@@ -98,10 +98,13 @@ class RunConfig:
     sandbox_image: str | None = field(default_factory=lambda: os.environ.get("INSIGHT_SANDBOX_IMAGE") or None)
     execution_backend: str = field(default_factory=lambda: os.environ.get("INSIGHT_EXECUTION_BACKEND", "auto"))
     execution_budget: str = field(default_factory=lambda: os.environ.get("INSIGHT_EXECUTION_BUDGET", "balanced"))
+    quality_mode: str = field(default_factory=lambda: os.environ.get("INSIGHT_QUALITY_MODE", "off"))
     sandbox_timeout_s: int = 60
     sandbox_max_calls: int = 3
 
     def __post_init__(self) -> None:
+        if self.quality_mode not in {"off", "checked"}:
+            raise ValueError("quality_mode must be off or checked")
         if self.execution_budget not in {"balanced", "extended"}:
             raise ValueError("execution_budget must be balanced or extended")
         if self.execution_backend not in {"auto", "disabled", "docker", "local"}:

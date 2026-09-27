@@ -32,6 +32,7 @@ from tableflow.core.config import (
 )
 
 from ..config import RunConfig
+from ..quality import QUALITY_PROMPT, QualityLedger, output_schema
 from ..prompts.system_prompts import (
     ANALYSIS_OUTPUT_JSON_SCHEMA,
     build_orchestrator_system,
@@ -93,6 +94,8 @@ def _normalize_payload(payload: Dict[str, Any], route: AnalysisRoute) -> Dict[st
         answer = "\n\n".join(piece for piece in pieces if piece)
 
     out["answer"] = answer
+    if isinstance(payload.get("analysis_checks"), dict):
+        out["analysis_checks"] = payload["analysis_checks"]
     out["summary"] = summary or (answer[:240] if answer else "")
     out["response_type"] = route.response_type
     question_answers: List[Dict[str, Any]] = []
@@ -232,6 +235,7 @@ class RunArtifacts:
     result_status: Dict[str, Any] = field(default_factory=dict)
     route: Dict[str, Any] = field(default_factory=dict)
     runtime_config: Dict[str, Any] = field(default_factory=dict)
+    quality_audit: Dict[str, Any] = field(default_factory=dict)
     events: List[Dict[str, Any]] = field(default_factory=list)
     phase_timings: Dict[str, int] = field(default_factory=dict)
     tool_metrics: List[Dict[str, Any]] = field(default_factory=list)
@@ -255,6 +259,7 @@ class _ProgressEmitter:
         response_language: str = "zh-CN",
     ) -> None:
         self.artifacts = artifacts
+        self.quality_ledger = None
         self.callback = callback
         self.started = time.perf_counter()
         self.analysis_id = analysis_id or uuid.uuid4().hex[:12]
@@ -1096,6 +1101,7 @@ def _build_options(
         executor.preflight()
         allowed_tools.append(execution_tool)
     emitter.artifacts.runtime_config = {
+        "quality_mode": cfg.quality_mode,
         "execution_budget": cfg.execution_budget,
         "effective_allowed_tools": list(allowed_tools),
         "sandbox": {
@@ -1107,7 +1113,10 @@ def _build_options(
             "max_calls": cfg.execution_max_calls if executor is not None else None,
         },
     }
-    server = build_insight_mcp_server(allowed_tools, workspace_root=workspace_root, executor=executor)
+    if cfg.quality_mode == "checked":
+        emitter.quality_ledger = QualityLedger()
+    server = build_insight_mcp_server(allowed_tools, workspace_root=workspace_root, executor=executor,
+                                      quality_ledger=emitter.quality_ledger)
     agent_cfg = RunConfig(**cfg.__dict__)
     if executor is None:
         agent_cfg.sandbox_image = None
@@ -1123,6 +1132,8 @@ def _build_options(
     )
     env = claude_sdk_env(cfg.extra_env)
     system_prompt = build_orchestrator_system(route)
+    if cfg.quality_mode == "checked":
+        system_prompt += QUALITY_PROMPT
     if executor is not None:
         system_prompt += (
             "\nA configured Python runtime is available through execute_analysis. "
@@ -1151,7 +1162,7 @@ def _build_options(
         setting_sources=claude_setting_sources("ANALYSIS"),
         include_partial_messages=True,
         hooks=_build_hooks(emitter, route),
-        output_format={"type": "json_schema", "schema": ANALYSIS_OUTPUT_JSON_SCHEMA},
+        output_format={"type": "json_schema", "schema": output_schema(ANALYSIS_OUTPUT_JSON_SCHEMA, cfg.quality_mode == "checked")},
         effort=route.effort,
     )
     settings_path = find_claude_settings_path("ANALYSIS")
@@ -1211,6 +1222,7 @@ def _build_no_tool_options(
     option_kwargs: Dict[str, Any] = dict(
         system_prompt=(
             build_orchestrator_system(route)
+            + (QUALITY_PROMPT if cfg.quality_mode == "checked" else "")
             + "\nThis is a synthesis-only recovery. Do not request or call any tool. "
             "Use only the supplied evidence and return the required structured answer."
         ),
@@ -1224,7 +1236,7 @@ def _build_no_tool_options(
         env=claude_sdk_env(cfg.extra_env),
         setting_sources=claude_setting_sources("ANALYSIS"),
         include_partial_messages=True,
-        output_format={"type": "json_schema", "schema": ANALYSIS_OUTPUT_JSON_SCHEMA},
+        output_format={"type": "json_schema", "schema": output_schema(ANALYSIS_OUTPUT_JSON_SCHEMA, cfg.quality_mode == "checked")},
         effort="low",
     )
     settings_path = find_claude_settings_path("ANALYSIS")
@@ -1288,6 +1300,56 @@ def _language_rewrite_prompt(payload: Dict[str, Any], route: AnalysisRoute) -> s
         "new claims and do not call tools. Return the complete schema object.\n\n"
         + json.dumps(payload, ensure_ascii=False, default=str)
     )
+
+
+async def _apply_quality_review(payload, question, folder, cfg, route, artifacts, emitter):
+    ledger = emitter.quality_ledger
+    if ledger is None:
+        return payload
+    audit = ledger.audit(payload)
+    quality_dir = cfg.savedir_for_flag(Path(folder).name) / "quality" / emitter.analysis_id / f"attempt-{emitter.attempt_id}"
+    quality_dir.mkdir(parents=True, exist_ok=True)
+    (quality_dir / "evidence.json").write_text(json.dumps(ledger.records, ensure_ascii=False), encoding="utf-8")
+    (quality_dir / "before.json").write_text(json.dumps({"payload": payload, "audit": audit}, ensure_ascii=False), encoding="utf-8")
+    repair_status, repair_result_status = "not_needed", None
+    if audit["issues"]:
+        primary_status = dict(artifacts.result_status)
+        repair_status = "attempted"
+        prompt = ("Repair only the identified report/check inconsistencies using the supplied evidence. "
+                  "Do not call tools, invent evidence, delete substantive findings to evade checks, "
+                  "or change scope to make a value fit. Keep the user's requested coverage. "
+                  "Unavailable claims must be disclosed as limitations. Return the full output schema.\n"
+                  + "User question: " + question + "\n"
+                  + json.dumps(ledger.repair_context(payload, audit), ensure_ascii=False, default=str))
+        try:
+            repaired = await _run_no_tool_structured(prompt=prompt, cfg=cfg, route=route, artifacts=artifacts, emitter=emitter)
+            repair_result_status = dict(artifacts.result_status)
+            repair_status = "no_valid_output"
+            if repaired is not None and str(repaired.get("answer") or "").strip():
+                candidate = ledger.audit(repaired)
+                before_checks, after_checks = payload.get("analysis_checks") or {}, repaired.get("analysis_checks") or {}
+                keeps_checks = all(len(after_checks.get(k, [])) >= len(before_checks.get(k, [])) for k in ("claims", "coverage"))
+                if keeps_checks and len(candidate["issues"]) <= len(audit["issues"]):
+                    payload = repaired
+                    artifacts.repaired = True
+                    repair_status = "returned"
+                else:
+                    repair_status = "rejected_regression"
+                (quality_dir / "repair_candidate.json").write_text(json.dumps({"payload": repaired, "audit": candidate}, ensure_ascii=False), encoding="utf-8")
+        except Exception as exc:
+            repair_result_status = dict(artifacts.result_status)
+            repair_status = f"failed:{type(exc).__name__}"
+        finally:
+            # Optional review failure must not cause the primary valid trial to
+            # be discarded/retried; usage from the review remains accumulated.
+            artifacts.result_status = primary_status
+    final_audit = ledger.audit(payload)
+    artifacts.quality_audit = {"mode": "checked", "before": audit, "after": final_audit,
+                               "repair_status": repair_status, "repair_result_status": repair_result_status,
+                               "artifact_path": str(quality_dir)}
+    (quality_dir / "after.json").write_text(json.dumps({"payload": payload, "audit": final_audit,
+                                                        "repair_status": repair_status}, ensure_ascii=False), encoding="utf-8")
+    return payload
 
 
 async def run_orchestrator(
@@ -1501,6 +1563,8 @@ async def run_orchestrator(
         if rewritten is not None:
             payload = rewritten
             artifacts.repaired = True
+
+    payload = await _apply_quality_review(payload, question, folder, cfg, route, artifacts, emitter)
 
     emitter.emit(
         phase="synthesize",

@@ -500,6 +500,7 @@ async def image_metadata(args: Dict[str, Any]) -> Dict[str, Any]:
 def build_insight_mcp_server(
     allowed_tools: Optional[List[str]] = None, *, workspace_root: str | Path | None = None,
     executor: DockerAnalysisExecutor | LocalAnalysisExecutor | None = None,
+    quality_ledger=None,
 ):
     """Construct an MCP server containing only route-relevant tools.
 
@@ -565,7 +566,20 @@ def build_insight_mcp_server(
         async def handler(args):
             token = ACTIVE_DATASETS.set(session)
             try:
-                return await definition.handler(args)
+                response = await definition.handler(args)
+                if quality_ledger is not None and not (response.get("isError") or response.get("is_error")):
+                    blocks = response.get("content") or []
+                    if len(blocks) == 1 and blocks[0].get("type") == "text":
+                        try:
+                            value = json.loads(blocks[0]["text"])
+                            if isinstance(value, dict) and value.get("ok") is not False:
+                                root = quality_ledger.register(definition.name, value, args)
+                                if root:
+                                    value["evidence_root"] = root
+                                    response = _ok(json.dumps(value, ensure_ascii=False))
+                        except (ValueError, TypeError):
+                            pass
+                return response
             except (TableReadError, ValueError, KeyError, TypeError) as exc:
                 return _err(f"{type(exc).__name__}: {exc}")
             finally:

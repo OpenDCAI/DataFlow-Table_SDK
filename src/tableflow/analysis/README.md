@@ -243,6 +243,23 @@ The default `balanced` budget is unchanged. Local snapshots are compressed and
 bounded. NumPy and missing/nonfinite results are normalized with explicit
 metadata; null metrics are unavailable values, not verified zeros.
 
+`quality_mode="checked"` (or `INSIGHT_QUALITY_MODE=checked`) enables the optional
+effect-round report checks. Successful structured tool outputs receive a
+session-local `evidence_root`; the final `analysis_checks` contains user-question
+coverage and evidence-referenced arithmetic claims. The controller recomputes
+registered arithmetic and validates references/quote presence. On detected
+issues it permits one synthesis-only repair per analysis attempt, preserves both
+versions, and records remaining issues in `_meta.artifacts.quality_audit`.
+All review usage remains in task accounting. Optional repair failure does not
+discard a valid primary result. Default quality mode is `off`.
+
+This is not whole-report verification: semantic scope/units, unregistered prose,
+causal interpretations and whether every user requirement was identified still
+need independent review. `registered_checks_passed` must not be displayed as
+"factually verified". The full evidence/audit files contain private task data.
+The effect round does not change context caching, output size policies, tool
+budgets, the evaluator, or the execution backend.
+
 ```python
 from tableflow.analysis import InsightEntry
 
