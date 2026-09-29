@@ -2,6 +2,39 @@
 
 Updated: 2026-09-22. This records implementation status, not promised model gains.
 
+## 2026-09-29 Pure Efficiency DABench Full Run
+
+User requested the exact pure efficiency version, not the later scope/refinement
+versions. Evaluated product commit5e62d55 from a separate clean detached worktree;
+the driver6906f60 explicitly loads both SDK and benchmark modules from there.
+No compatible DABench trials existed, so all257 were run once. Existing older
+results are comparison-only. No T2R evaluation was started.
+
+| Same257 Tasks | Accuracy | Mean Time | Estimated USD/Trial |
+| --- | ---: | ---: | ---: |
+| Prior full-output optimized Our | 85.94% | 42.27s | 0.208365 |
+| Pure efficiency5e62d55 | 73.44% | 32.35s | 0.101903 |
+| Historical CC (3 trials) | 70.96% | 29.87s | 0.150827 |
+| Historical Codex (3 trials) | 79.30% | 30.36s | 0.092399 |
+
+Sonnet, TABLE, compact/extended/local, max_turns40, concurrency50. All257 module
+runs completed;188/256 scorable correct, one ambiguous label734 retained but
+excluded from accuracy consistently for all agents.35 previously correct tasks
+regressed and3 recovered. Multiple regression samples compute the right values
+but retain label placeholders or use the wrong output syntax; no post-hoc score
+fix or retry was applied. Not all failures are proven formatting-only.
+
+Compared to full-output optimized Our: -12.50pp accuracy, -51.09% estimated cost,
+-23.47% mean latency. Total estimateUSD26.189079; wall237.49s. Against historical
+CC: +2.47pp and32.44% cheaper/trial but8.32% slower. Against Codex: -5.86pp,
+10.29% more expensive and6.55% slower. Different gateways/epochs/configurations
+mean these are observed tradeoffs, not a pure schema-only causal experiment.
+
+846 upstream records were HTTP200; no API-failed task attempts. Actual gateway
+billing absent. Evaluated source/import paths and historical data hashes checked
+unchanged.62 frozen-version tests plus2 new driver tests passed.
+Report/checkpoint: `runs/dabench-pure-efficiency-full-sonnet-20260929`.
+
 ## 2026-09-29 Another Disjoint Historical Low-score 50
 
 Kept scoped product core d43bd3b unchanged. Excluded both previous cohorts
