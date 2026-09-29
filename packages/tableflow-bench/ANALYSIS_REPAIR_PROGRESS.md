@@ -2,6 +2,37 @@
 
 Updated: 2026-09-22. This records implementation status, not promised model gains.
 
+## 2026-09-29 Another Disjoint Historical Low-score 50
+
+Kept scoped product core d43bd3b unchanged. Excluded both previous cohorts
+(100 unique IDs), leaving200 historical tasks. Only13 had meanAVG<0.60;
+disclosed a<0.70 threshold (51 eligible), then hash-sampled50 with seed20260929,
+without competitor-based selection.26 English/24 Chinese,24 share prior source
+tables. Evaluated script commit a2d78e9, Sonnet once, concurrency50, same TABLE.
+
+| Same 50 Tasks | AVG Proxy | Completion | Mean Latency | Estimate USD/Trial |
+| --- | ---: | ---: | ---: | ---: |
+| Historical Our (3 trials) | 58.80% | 87.33% | 164.78s | 0.369815 |
+| Historical CC (3 trials) | 72.79% | 100% | 122.81s | 0.379395 |
+| Historical Codex (3 trials) | 73.20% | 100% | 157.31s | 0.541595 |
+| Current scoped Our (1 trial) | 69.77% | 98% | 144.78s | 0.568933 |
+
+Improves10.98pp vs historical Our but trails CC3.01pp/Codex3.43pp. Cost is now
+49.96% above CC and5.05% above Codex on these tasks; do not transfer lower-cost
+claims from other cohorts. Total estimateUSD28.446636, wall370.67s. Actual gateway
+billing unavailable. Input7,809,402/output334,562 tokens.374 upstream responses
+(345 HTTP200,29 HTTP503), zero task-level API exclusions. No hard-limit hits.
+
+Final failure en-89 exhausted structured-output retries and remains a valid
+zero score. Recorded errors include29 missing-summary/2 missing-answer schema
+errors,16 unprepared-scope execution denials and7 dimension-validation errors;
+these are error events, not unique failed tasks. No valid trials retried to win.
+
+Report/checkpoint: `runs/t2r-scope-low-new50-sonnet-20260929`.
+177 tests passed,1 Docker-only skipped; code hashes unchanged during evaluation.
+Low-score selection, shared tables, single trial and historical different-gateway
+baselines limit causal/generalization claims. Product default scope mode stays off.
+
 ## 2026-09-27 Explicit Scope / Coverage Experiment
 
 Added opt-in scope_mode=declared, category inventories and prepare_analysis.
