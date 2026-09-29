@@ -1,0 +1,15 @@
+﻿{
+    "run_label":  "bird_zcloud_deepseek_v4_flash_fair_r3_20260927",
+    "start_at":  181,
+    "end_at":  195,
+    "completed_at_utc":  "2026-09-28T16:29:29.0896805Z",
+    "pending_infrastructure_failures":  [
+                                            "our/deepseek-v4-flash task 193 remains pending after 1 infrastructure retries: infra_failure: RuntimeError: Interactive SQL model error 503: {\"error\":{\"code\":\"model_not_found\",\"message\":\"No available channel for model deepseek-v4-flash under group GPT Pro-Plus 混池 (distributor) (request id: 202609281629251634316948268d9d6SMcGRNNr)\",\"type\":\"new_api_error\"}}"
+                                        ],
+    "our_structured_output_mode":  "prompt",
+    "our_timeout_seconds":  90,
+    "cli_agent_mode":  "action-json",
+    "our_join_evidence_repair":  true,
+    "our_direct_debug_repair":  true,
+    "our_grounded_query_spec":  true
+}

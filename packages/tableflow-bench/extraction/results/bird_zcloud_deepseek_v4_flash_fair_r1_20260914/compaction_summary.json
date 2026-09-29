@@ -1,0 +1,29 @@
+{
+  "output": "D:\\projects\\Dataflow-Table\\DataFlow-Table_SDK-bird-eval\\packages\\tableflow-bench\\extraction\\results\\bird_zcloud_deepseek_v4_flash_fair_r1_20260914\\_compaction_tmp_20260917-091731",
+  "backends": {
+    "our": {
+      "source_files": 14,
+      "parsed_records": 15923,
+      "bad_lines": 0,
+      "valid_tasks": 105,
+      "selected_tasks": 188,
+      "output_bytes": 239847093
+    },
+    "claude-code": {
+      "source_files": 14,
+      "parsed_records": 10983,
+      "bad_lines": 0,
+      "valid_tasks": 119,
+      "selected_tasks": 188,
+      "output_bytes": 36633616
+    },
+    "codex": {
+      "source_files": 14,
+      "parsed_records": 9497,
+      "bad_lines": 0,
+      "valid_tasks": 129,
+      "selected_tasks": 188,
+      "output_bytes": 7815546
+    }
+  }
+}

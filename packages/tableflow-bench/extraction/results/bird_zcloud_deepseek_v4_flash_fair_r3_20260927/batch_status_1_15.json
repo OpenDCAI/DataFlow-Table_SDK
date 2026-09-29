@@ -1,0 +1,15 @@
+﻿{
+    "run_label":  "bird_zcloud_deepseek_v4_flash_fair_r3_20260927",
+    "start_at":  1,
+    "end_at":  15,
+    "completed_at_utc":  "2026-09-28T16:24:46.4840630Z",
+    "pending_infrastructure_failures":  [
+
+                                        ],
+    "our_structured_output_mode":  "prompt",
+    "our_timeout_seconds":  90,
+    "cli_agent_mode":  "action-json",
+    "our_join_evidence_repair":  true,
+    "our_direct_debug_repair":  true,
+    "our_grounded_query_spec":  true
+}
