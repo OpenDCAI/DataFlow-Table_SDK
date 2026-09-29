@@ -24,13 +24,14 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def bootstrap(frozen):
+def bootstrap(frozen, *, expected_commit=COMMIT, config_kwargs=None,
+              forbidden_fields=("scope_mode", "quality_mode")):
     """Override editable-install mappings without changing the shared environment."""
     frozen = frozen.resolve()
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=frozen, text=True).strip()
     dirty = subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"], cwd=frozen, text=True)
-    if head != COMMIT or dirty:
-        raise ValueError("frozen worktree must be clean and at exactly 5e62d55")
+    if head != expected_commit or dirty:
+        raise ValueError(f"frozen worktree must be clean and at exactly {expected_commit}")
     if any(name == "tableflow" or name.startswith("tableflow.") or name == "tableflow_bench.analysis"
            or name.startswith("tableflow_bench.analysis.") for name in sys.modules):
         raise ValueError("bootstrap must happen before SDK/benchmark imports")
@@ -50,12 +51,15 @@ def bootstrap(frozen):
     from tableflow.analysis.config import RunConfig
     if not Path(tableflow.__file__).resolve().is_relative_to(frozen) or not Path(runner.__file__).resolve().is_relative_to(frozen):
         raise ValueError("SDK or runner imported outside the frozen worktree")
-    cfg = RunConfig(efficiency_mode="compact", execution_budget="extended", execution_backend="local")
-    if hasattr(cfg, "scope_mode") or hasattr(cfg, "quality_mode"):
+    cfg = RunConfig(**(config_kwargs if config_kwargs is not None else {
+        "efficiency_mode": "compact", "execution_budget": "extended", "execution_backend": "local"}))
+    if any(hasattr(cfg, name) for name in forbidden_fields):
         raise ValueError("newer quality/scope configuration leaked into frozen runtime")
     return {"tableflow": str(Path(tableflow.__file__).resolve()), "runner": str(Path(runner.__file__).resolve()),
-            "commit": head, "config": {"efficiency_mode": cfg.efficiency_mode, "execution_budget": cfg.execution_budget,
-                                       "execution_backend": cfg.effective_execution_backend, "python_max_calls": cfg.execution_max_calls}}
+            "commit": head, "config": {"efficiency_mode": getattr(cfg, "efficiency_mode", "not_implemented"),
+                                       "execution_budget": getattr(cfg, "execution_budget", "original_route_limits"),
+                                       "execution_backend": cfg.effective_execution_backend,
+                                       "python_max_calls": getattr(cfg, "execution_max_calls", cfg.sandbox_max_calls)}}
 
 
 def strict_rows(path):
