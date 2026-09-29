@@ -33,6 +33,7 @@ _charts/
 
 # External benchmark datasets live under packages/tableflow-bench/<module>/data/,
 # one per module. Keep each module's placeholder README tracked.
+packages/
 /packages/tableflow-bench/*/data/*
 !/packages/tableflow-bench/*/data/README.md
 
@@ -43,6 +44,7 @@ _charts/
 
 # Tool-specific local state
 .claude/
+.deploy/
 
 # Web frontend generated dependencies/build output
 webapp/frontend/node_modules/
