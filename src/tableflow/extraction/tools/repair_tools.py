@@ -586,6 +586,7 @@ class RepairPacket:
     result_metadata: Dict[str, Any]
     attempted_sql_fingerprints: List[str]
     allowed_evidence_tools: List[str]
+    semantic_context: str = ""
     mechanical_changes: List[Dict[str, str]] = field(default_factory=list)
 
     def payload(self) -> Dict[str, Any]:
@@ -653,6 +654,7 @@ def build_repair_packet(
         },
         attempted_sql_fingerprints=fingerprints,
         allowed_evidence_tools=_allowed_evidence_tools(failure_class),
+        semantic_context=str(core.semantic_context or ""),
         mechanical_changes=mechanical_changes,
     )
 
@@ -665,6 +667,7 @@ class RepairToolContext:
     fast_result: Dict[str, Any]
     escalation_reasons: Sequence[str]
     config: ExtractionConfig
+    semantic_context: str = ""
 
     core: CoreToolContext = field(init=False)
     packet: RepairPacket = field(init=False)
@@ -699,6 +702,7 @@ class RepairToolContext:
             question=self.question,
             datasource_specs=self.datasource_specs,
             required_columns=list(self.required_columns),
+            semantic_context=str(self.semantic_context or ""),
             preview_rows=self.config.preview_rows,
             sample_values=self.config.sample_values,
         )

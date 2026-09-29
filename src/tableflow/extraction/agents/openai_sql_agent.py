@@ -72,22 +72,37 @@ class OpenAISQLAgent:
         self,
         *,
         question: str,
-        datasource_specs: Sequence[Dict[str, Any]],
+        datasource_specs: Optional[Sequence[Dict[str, Any]]] = None,
         required_columns: Optional[Sequence[str]] = None,
+        semantic_context: str = "",
+        runtime: Optional[CoreToolContext] = None,
     ) -> Dict[str, Any]:
-        ctx = CoreToolContext(
-            question=question,
-            datasource_specs=datasource_specs,
-            required_columns=list(required_columns or []),
-            preview_rows=self.config.preview_rows,
-            sample_values=self.config.sample_values,
-        )
+        if runtime is None:
+            if datasource_specs is None:
+                raise ValueError(
+                    "datasource_specs are required when no SQL runtime is supplied."
+                )
+            ctx: CoreToolContext = CoreToolContext(
+                question=question,
+                datasource_specs=datasource_specs,
+                required_columns=list(required_columns or []),
+                semantic_context=str(semantic_context or ""),
+                preview_rows=self.config.preview_rows,
+                sample_values=self.config.sample_values,
+            )
+        else:
+            ctx = runtime
         ctx.resolved_tool_policy = "direct_fast"
         schema_context = self._schema_context(ctx)
         planning_evidence = self._planning_evidence(ctx)
         usage_history: List[Dict[str, Any]] = []
         messages = [
-            {"role": "system", "content": self._system_prompt()},
+            {
+                "role": "system",
+                "content": self._system_prompt(
+                    str(schema_context.get("sql_dialect") or "duckdb")
+                ),
+            },
             {
                 "role": "user",
                 "content": (
@@ -193,11 +208,14 @@ class OpenAISQLAgent:
             "required_columns": list(ctx.required_columns),
             "tables": list(schema.get("tables") or []),
             "join_hints": list(schema.get("join_hints") or [])[:16],
+            "semantic_context": str(schema.get("semantic_context") or ""),
+            "sql_dialect": str(schema.get("sql_dialect") or "duckdb"),
             "instructions": [
                 "Required columns are output aliases, not necessarily physical columns.",
                 "Use only physical table and column names listed in tables.",
                 "Infer dirty physical columns from dtype, sample values, and planning evidence.",
                 "Prefer joins supported by value overlap; do not join merely similar-looking names.",
+                "When semantic_context is supplied, treat it as user-provided data documentation; do not invent rules beyond it.",
             ],
         }
 
@@ -206,9 +224,10 @@ class OpenAISQLAgent:
         if mode == "off":
             return {}
 
+        schema_payload = ctx.schema_payload()
         tables = [
             table
-            for table in (ctx.schema_context.get("tables") or [])
+            for table in (schema_payload.get("tables") or [])
             if isinstance(table, dict)
         ]
         physical_columns = [
@@ -369,7 +388,12 @@ class OpenAISQLAgent:
         return ""
 
     @staticmethod
-    def _system_prompt() -> str:
+    def _system_prompt(sql_dialect: str = "duckdb") -> str:
+        dialect = (
+            "PostgreSQL"
+            if str(sql_dialect).strip().lower() == "postgres"
+            else "DuckDB"
+        )
         return (
             "You are the fast SQL generation stage of a data extraction system. "
             "Use only physical table and column names in the provided schema JSON. "
@@ -377,7 +401,7 @@ class OpenAISQLAgent:
             "For dirty names such as k0, col_12, field_7, or extra_9, infer bindings from "
             "dtype, sample values, and deterministic planning evidence. "
             "Prefer value-backed join evidence over natural-looking names. "
-            "Generate one read-only DuckDB-compatible SELECT or WITH query. "
+            f"Generate one read-only {dialect}-compatible SELECT or WITH query. "
             "The final SELECT must expose every required column using AS; quote aliases "
             "that are not simple SQL identifiers. "
             "Return JSON only with keys success, selected_tables, column_bindings, "

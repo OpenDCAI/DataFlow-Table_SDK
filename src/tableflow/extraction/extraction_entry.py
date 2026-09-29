@@ -126,6 +126,7 @@ class ExtractionEntry:
         question: str,
         datasource_specs: Sequence[Dict[str, Any]],
         required_columns: Optional[Sequence[str]] = None,
+        semantic_context: str = "",
     ) -> Dict[str, Any]:
         logger.info(
             "extraction start: model=%s, datasources=%d, types=%s, question=%r",
@@ -141,6 +142,7 @@ class ExtractionEntry:
                     question=question,
                     datasource_specs=datasource_specs,
                     required_columns=required_columns,
+                    semantic_context=semantic_context,
                 )
             )
         except RuntimeError as exc:
@@ -153,6 +155,7 @@ class ExtractionEntry:
                         question=question,
                         datasource_specs=datasource_specs,
                         required_columns=required_columns,
+                        semantic_context=semantic_context,
                     )
                 )
             finally:

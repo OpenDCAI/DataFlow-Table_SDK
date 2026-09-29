@@ -1,0 +1,155 @@
+{
+  "worker_count": 12,
+  "failed_workers": [],
+  "start_at": 1,
+  "workers": [
+    {
+      "process_id": null,
+      "task_ids": [
+        "playbook001",
+        "pendo001",
+        "mrr001",
+        "hubspot001",
+        "shopify_holistic_reporting001",
+        "tickit001"
+      ],
+      "label": "worker-01"
+    },
+    {
+      "process_id": null,
+      "task_ids": [
+        "provider001",
+        "synthea001",
+        "xero001",
+        "shopify002",
+        "hive001",
+        "reddit001"
+      ],
+      "label": "worker-02"
+    },
+    {
+      "process_id": null,
+      "task_ids": [
+        "asana001",
+        "inzight001",
+        "movie_recomm001",
+        "social_media001",
+        "workday001",
+        "recharge001"
+      ],
+      "label": "worker-03"
+    },
+    {
+      "process_id": null,
+      "task_ids": [
+        "shopify001",
+        "google_play001",
+        "quickbooks003",
+        "xero_new002",
+        "f1003",
+        "maturity001"
+      ],
+      "label": "worker-04"
+    },
+    {
+      "process_id": null,
+      "task_ids": [
+        "asset001",
+        "airbnb002",
+        "qualtrics001",
+        "divvy001",
+        "retail001",
+        "tpch002"
+      ],
+      "label": "worker-05"
+    },
+    {
+      "process_id": null,
+      "task_ids": [
+        "flicks001",
+        "biketheft001",
+        "recharge002",
+        "playbook002",
+        "google_play002",
+        "nba001"
+      ],
+      "label": "worker-06"
+    },
+    {
+      "process_id": null,
+      "task_ids": [
+        "analytics_engineering001",
+        "tickit002",
+        "atp_tour001",
+        "apple_store001",
+        "sap001",
+        "quickbooks001"
+      ],
+      "label": "worker-07"
+    },
+    {
+      "process_id": null,
+      "task_ids": [
+        "xero_new001",
+        "activity001",
+        "quickbooks002",
+        "jira001",
+        "airbnb001"
+      ],
+      "label": "worker-08"
+    },
+    {
+      "process_id": null,
+      "task_ids": [
+        "chinook001",
+        "scd001",
+        "google_ads001",
+        "zuora001",
+        "app_reporting001"
+      ],
+      "label": "worker-09"
+    },
+    {
+      "process_id": null,
+      "task_ids": [
+        "f1001",
+        "lever001",
+        "airport001",
+        "superstore001",
+        "mrr002"
+      ],
+      "label": "worker-10"
+    },
+    {
+      "process_id": null,
+      "task_ids": [
+        "netflix001",
+        "greenhouse001",
+        "tpch001",
+        "marketo001",
+        "twilio001"
+      ],
+      "label": "worker-11"
+    },
+    {
+      "process_id": null,
+      "task_ids": [
+        "workday002",
+        "app_reporting002",
+        "salesforce001",
+        "f1002",
+        "intercom001"
+      ],
+      "label": "worker-12"
+    }
+  ],
+  "recovery_missing": [],
+  "model_step_limit": 20,
+  "agent_concurrency_limit": 12,
+  "consecutive_infra_failure_limit": 3,
+  "status": "complete",
+  "end_at": 67,
+  "completed_at_utc": "2026-09-27T13:41:34.2888248Z",
+  "recovery_infra": [],
+  "process_watchdog_seconds": 1800
+}

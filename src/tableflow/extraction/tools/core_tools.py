@@ -16,7 +16,10 @@ from claude_agent_sdk import create_sdk_mcp_server, tool
 
 from tableflow.extraction.config import IMAGE_EXTS
 from tableflow.extraction.core.error_utils import classify_error
-from tableflow.extraction.core.native_engine import load_native_tables
+from tableflow.extraction.core.native_engine import (
+    load_native_tables,
+    sql_dialect_for_datasources,
+)
 from tableflow.extraction.core.planning import analyze_question
 from tableflow.extraction.core.retrieval import build_retrieval_context
 from tableflow.extraction.core.routing import route_query
@@ -1499,6 +1502,7 @@ class CoreToolContext:
     question: str
     datasource_specs: Sequence[Dict[str, Any]]
     required_columns: Sequence[str] = field(default_factory=list)
+    semantic_context: str = ""
     preview_rows: int = 3
     sample_values: int = 2
     semantic_judge_mode: str = "off"
@@ -1588,6 +1592,8 @@ class CoreToolContext:
             "tables": list(self.schema_context.get("tables", []) or []),
             "required_columns": list(self.required_columns),
             "instructions": list(self.schema_context.get("instructions", []) or []),
+            "semantic_context": self.semantic_context,
+            "sql_dialect": sql_dialect_for_datasources(self.datasource_specs),
         }
 
     def semantic_payload(self) -> Dict[str, Any]:
