@@ -53,6 +53,15 @@ foreach ($run in $obsoleteRuns) {
     Add-Target -Targets $targets -Path (Join-Path $resultsRoot $run) -Root $resultsRoot
 }
 
+# BIRD r2/r3 worker folders are duplicate chunk streams. The compacted
+# canonical streams in their sibling run directories are retained instead.
+foreach ($workerRoot in @(
+    "bird_zcloud_deepseek_v4_flash_fair_r2_20260927_workers",
+    "bird_zcloud_deepseek_v4_flash_fair_r3_20260927_workers"
+)) {
+    Add-Target -Targets $targets -Path (Join-Path $resultsRoot $workerRoot) -Root $resultsRoot
+}
+
 # Task workspaces are disposable after their terminal JSONL records have been
 # merged. Skip workspaces touched in the last two hours in case a run is active.
 Get-ChildItem -LiteralPath $tempRoot -Directory -ErrorAction SilentlyContinue |
