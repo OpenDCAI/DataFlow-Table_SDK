@@ -283,11 +283,6 @@ def _merge_result_usage(artifacts: SDKProcessingArtifacts, result: ResultMessage
             artifacts.usage[key] = artifacts.usage.get(key, 0) + value
 
 
-def _try_parse_payload(text: str) -> SDKProcessingPayload | None:
-    parsed, _report = _try_parse_payload_with_report(text)
-    return parsed
-
-
 def _try_parse_payload_with_report(text: str) -> tuple[SDKProcessingPayload | None, dict[str, Any]]:
     report: dict[str, Any] = {
         "schema_version": "dataflow.sdk_payload_parse_report.v1",

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Iterable
@@ -134,13 +133,6 @@ def internalized_principles_manifest() -> dict[str, object]:
         "principle_count": len(CORE_INTERNALIZED_PRINCIPLES),
         "principles": [principle.to_dict() for principle in CORE_INTERNALIZED_PRINCIPLES],
     }
-
-
-def write_internalized_principles_manifest(path: str | Path) -> None:
-    Path(path).write_text(
-        json.dumps(internalized_principles_manifest(), ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
 
 
 def principle_ids(principles: Iterable[InternalizedPrinciple] = CORE_INTERNALIZED_PRINCIPLES) -> set[str]:

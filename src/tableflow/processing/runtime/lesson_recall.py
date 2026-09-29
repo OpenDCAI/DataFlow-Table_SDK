@@ -333,10 +333,6 @@ def _overall_decision(*, phase: str, problem: str, apply_now: list[dict[str, Any
     return "inspect_more_or_block_repair"
 
 
-def _family_compatible(operation_family: str, lesson_families: Iterable[str]) -> bool:
-    return bool(_matched_operation_family([operation_family], lesson_families))
-
-
 def _matched_operation_family(operation_families: Iterable[str], lesson_families: Iterable[str]) -> str:
     families = [_canonical_operation_family(item) for item in operation_families]
     if not families:
@@ -417,15 +413,6 @@ def _ordered_operation_families(values: Iterable[str]) -> list[str]:
         seen.add(family)
         result.append(family)
     return result or ["other"]
-
-
-def _family_compatible_legacy(operation_family: str, lesson_families: Iterable[str]) -> bool:
-    family = _canonical_operation_family(operation_family)
-    if family in {"other", "semantic_unknown"}:
-        return True
-    allowed = {_normalize(item) for item in _FAMILY_ALIASES.get(family, {family})}
-    lesson = {_normalize(item) for item in lesson_families}
-    return bool(allowed & lesson)
 
 
 def _canonical_operation_family(family: str) -> str:

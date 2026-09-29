@@ -159,10 +159,6 @@ _PUBLIC_EVIDENCE_ALIAS_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
 )
 
-def normalize_public_evidence(text: str) -> str:
-    return _normalize(text)
-
-
 def expand_public_evidence(items: Iterable[str]) -> set[str]:
     expanded: set[str] = set()
     for item in items:
@@ -208,14 +204,6 @@ def public_evidence_alias_manifest() -> dict[str, object]:
             "lesson and skill evidence gates share this alias table",
         ],
     }
-
-
-def is_known_public_evidence(text: str) -> bool:
-    normalized = _normalize(text)
-    if not normalized:
-        return False
-    canonical_items = {_normalize(canonical) for canonical, _ in _PUBLIC_EVIDENCE_ALIAS_GROUPS}
-    return normalized in canonical_items or normalized in _ALIAS_TO_CANONICAL
 
 
 def _normalize(text: str) -> str:

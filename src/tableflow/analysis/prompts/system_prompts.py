@@ -359,7 +359,3 @@ important number with read-only tools and report disagreements explicitly.
 
 Return a compact JSON object with: question, conclusion, sources, calculations,
 confidence, and caveats. Do not broaden the task. Never call Bash/Edit/Write."""
-
-
-REPAIR_PROMPT = """Return only a valid JSON object matching the required schema.
-Do not call more tools and do not add prose outside the JSON object."""

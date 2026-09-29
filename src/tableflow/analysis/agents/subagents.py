@@ -33,9 +33,6 @@ _DATASOURCE_TOOLS = [
     "mcp__insight__read_text_file",
 ]
 
-_CROSSOVER_TOOLS = list(_DATASOURCE_TOOLS)
-
-
 def build_subagents(
     cfg: RunConfig, route: AnalysisRoute | None = None
 ) -> Dict[str, AgentDefinition]:

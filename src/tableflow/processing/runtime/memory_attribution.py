@@ -81,20 +81,6 @@ def build_runtime_memory_attribution(
     }
 
 
-def attribution_has_forbidden_payload_text(attribution: dict[str, Any]) -> bool:
-    """Conservative schema guard: attribution should contain ids/counts/hashes only."""
-    forbidden_keys = {
-        "lessons",
-        "prompt_lessons",
-        "preflight_checklist",
-        "repair_bias",
-        "expected_values",
-        "gold",
-        "evaluator",
-    }
-    return _contains_forbidden_key(attribution, forbidden_keys)
-
-
 def _contains_forbidden_key(value: Any, forbidden_keys: set[str]) -> bool:
     if isinstance(value, dict):
         for key, child in value.items():

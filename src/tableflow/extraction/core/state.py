@@ -1,19 +1,6 @@
 ﻿from __future__ import annotations
 
-from enum import Enum
 from typing import Any, Dict, List, Optional, TypedDict
-
-
-class OutputMode(str, Enum):
-    QA = "qa"
-    DATA = "data"
-
-
-class DataFormat(str, Enum):
-    JSON = "json"
-    MARKDOWN = "markdown"
-    CSV = "csv"
-    DICT = "dict"
 
 
 class InternalAgentState(TypedDict):

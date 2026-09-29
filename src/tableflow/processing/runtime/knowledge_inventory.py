@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from typing import Any
 
 from .guardrail_registry import build_guardrail_catalog
@@ -64,10 +62,3 @@ def build_knowledge_inventory() -> dict[str, Any]:
             "retire rules that cannot be expressed without task-id or expected-value dependence",
         ],
     }
-
-
-def write_knowledge_inventory(path: str | Path) -> None:
-    Path(path).write_text(
-        json.dumps(build_knowledge_inventory(), ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )

@@ -12,7 +12,6 @@ from typing import Any
 
 
 _INPUT_RE = re.compile(r"\binput(?P<index>\d+)\b", re.IGNORECASE)
-_COLUMN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*$")
 
 
 def _profiles(data_profiling: dict[str, Any] | None) -> dict[str, dict[str, Any]]:

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import math
 import os
 import re
@@ -454,13 +453,6 @@ def lesson_bank_manifest() -> dict[str, Any]:
         },
         "lessons": [lesson.to_dict() for lesson in lessons],
     }
-
-
-def write_lesson_bank_manifest(path: str | Path) -> None:
-    Path(path).write_text(
-        json.dumps(lesson_bank_manifest(), ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
 
 
 def _load_lesson_file(path: Path) -> list[BankLesson]:

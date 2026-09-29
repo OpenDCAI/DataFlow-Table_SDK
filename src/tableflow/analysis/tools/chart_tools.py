@@ -42,7 +42,6 @@ PALETTE_WARM = "#f59e0b"
 PALETTE_DANGER = "#ef4444"
 PALETTE_VIOLET = "#8b5cf6"
 PALETTE_SEQUENCE = sns.color_palette("Set2", 10).as_hex()
-PALETTE_DIVERGING = sns.color_palette("RdBu_r", 11).as_hex()
 
 
 @dataclass

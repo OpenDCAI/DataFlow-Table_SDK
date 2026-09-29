@@ -160,11 +160,6 @@ def is_hygiene_memory_rule_enabled(code: str) -> bool:
     return code in enabled_hygiene_memory_rule_codes()
 
 
-def hygiene_memory_rule_metadata(code: str) -> dict[str, Any]:
-    rule = HYGIENE_MEMORY_RULES.get(code)
-    return rule.to_dict() if rule else {}
-
-
 def enabled_hygiene_memory_manifest() -> dict[str, Any]:
     enabled = enabled_hygiene_memory_rule_codes()
     return {
@@ -176,10 +171,3 @@ def enabled_hygiene_memory_manifest() -> dict[str, Any]:
             for code in sorted(enabled)
         ],
     }
-
-
-def write_enabled_hygiene_memory_manifest(path: str | Path) -> None:
-    Path(path).write_text(
-        json.dumps(enabled_hygiene_memory_manifest(), ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )

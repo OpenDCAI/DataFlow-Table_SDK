@@ -495,6 +495,11 @@ def _setup_matplotlib() -> None:
         "Microsoft YaHei",
         "SimHei",
         "Noto Sans CJK SC",
+        # matplotlib reads only the FIRST face of a .ttc, which on Ubuntu
+        # registers as "Noto Sans CJK JP"; it still has all SC glyphs.
+        "Noto Sans CJK JP",
+        # Ubuntu/Debian servers: fonts-wqy-zenhei registers under this name.
+        "WenQuanYi Zen Hei",
         "Arial Unicode MS",
         "Inter",
         "Helvetica Neue",

@@ -849,31 +849,6 @@ def infer_column_semantics(
     return chosen
 
 
-def _join_candidates_for_frames(frames: Dict[str, pd.DataFrame]) -> List[Dict[str, Any]]:
-    candidates: List[Dict[str, Any]] = []
-    names = list(frames.keys())
-    for i, left_name in enumerate(names):
-        left = frames[left_name]
-        for right_name in names[i + 1 :]:
-            right = frames[right_name]
-            for left_col in left.columns:
-                left_tokens = _meaning_tokens(str(left_col))
-                for right_col in right.columns:
-                    right_tokens = _meaning_tokens(str(right_col))
-                    overlap = left_tokens & right_tokens
-                    if str(left_col).lower() == str(right_col).lower() or overlap:
-                        candidates.append(
-                            {
-                                "left": str(left_name),
-                                "left_column": str(left_col),
-                                "right": str(right_name),
-                                "right_column": str(right_col),
-                                "evidence": "name_overlap=" + ",".join(sorted(overlap)) if overlap else "exact_name",
-                            }
-                        )
-    return candidates[:12]
-
-
 def _sample_set(series: pd.Series, limit: int) -> set[str]:
     return {
         str(value).strip().lower()

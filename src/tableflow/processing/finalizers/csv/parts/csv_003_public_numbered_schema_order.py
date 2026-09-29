@@ -169,10 +169,6 @@ def _mentions_average(task_lower: str, source: str) -> bool:
     source_l = source.lower().replace("_", "[ _]")
     return re.search(rf"\b(?:average|avg|mean)\s+(?:of\s+)?{source_l}\b", task_lower) is not None
 
-def _mentions_sum(task_lower: str, source: str) -> bool:
-    source_l = source.lower().replace("_", "[ _]")
-    return re.search(rf"\b(?:sum|total)\s+(?:of\s+)?{source_l}\b", task_lower) is not None
-
 def _boolean_pivot_renames(columns: Any, task_lower: str) -> dict[str, str]:
     pivot_column = _pivot_column_index(task_lower)
     if not pivot_column:

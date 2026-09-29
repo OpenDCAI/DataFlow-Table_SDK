@@ -213,56 +213,6 @@ def _merge_output_columns(
             output.add(column)
     return output
 
-def _symbol_columns_with_script_assignments(code: str, raw_paths: list[str | Path] | None) -> dict[str, set[str]]:
-    columns = {name: set(values) for name, values in _input_columns_by_symbol(raw_paths).items()}
-    raw_columns: dict[str, set[str]] = {}
-    for path_like in raw_paths or []:
-        path = Path(path_like)
-        header = set(_read_csv_header(path))
-        if not header:
-            continue
-        raw_columns[path.name] = set(header)
-        raw_columns[path.stem] = set(header)
-    try:
-        tree = ast.parse(code)
-    except SyntaxError:
-        return columns
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Assign):
-            continue
-        target_names = [target.id for target in node.targets if isinstance(target, ast.Name)]
-        input_name = _read_csv_input_name(node.value)
-        if input_name and target_names:
-            header = raw_columns.get(Path(input_name).name) or raw_columns.get(Path(input_name).stem)
-            if header:
-                for target_name in target_names:
-                    columns[target_name] = set(header)
-            continue
-        merge = _merge_call_parts(node.value)
-        if merge and target_names:
-            left_cols = columns.get(merge["left"], set())
-            right_cols = set(merge.get("right_columns") or columns.get(merge["right"], set()))
-            if left_cols and right_cols:
-                merged = _merge_output_columns(
-                    left_cols,
-                    right_cols,
-                    keys=set(merge["keys"]),
-                    suffixes=merge["suffixes"],
-                )
-                for target_name in target_names:
-                    columns[target_name] = set(merged)
-            continue
-        source = _copy_source_name(node.value)
-        if source and source in columns and target_names:
-            for target_name in target_names:
-                columns[target_name] = set(columns[source])
-        for target in node.targets:
-            subscript = _subscript_string_key(target)
-            if subscript:
-                frame, key = subscript
-                columns.setdefault(frame, set()).add(key)
-    return columns
-
 def _detect_invalid_openpyxl_styles_copy_import(code: str) -> list[CodeHygieneIssue]:
     pattern = re.compile(
         r"^\s*from\s+openpyxl\.styles\s+import\s+copy(?:\s+as\s+[A-Za-z_]\w*)?\s*$",

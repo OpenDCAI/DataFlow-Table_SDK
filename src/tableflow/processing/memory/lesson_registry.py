@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
 from typing import Any
 
 
@@ -186,13 +184,6 @@ def lesson_registry_manifest() -> dict[str, Any]:
         "lesson_count": len(BUILTIN_LESSONS),
         "lessons": [lesson.to_dict() for lesson in BUILTIN_LESSONS],
     }
-
-
-def write_lesson_registry_manifest(path: str | Path) -> None:
-    Path(path).write_text(
-        json.dumps(lesson_registry_manifest(), ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
 
 
 def _contains_term(text: str, term: str) -> bool:

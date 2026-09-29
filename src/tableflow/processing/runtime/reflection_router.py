@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
 from typing import Any, Iterable
 
 from .lesson_bank import match_bank_lessons
@@ -290,13 +289,6 @@ def reflection_manifest() -> dict[str, Any]:
     }
 
 
-def write_reflection_manifest(path: str | Path) -> None:
-    Path(path).write_text(
-        json.dumps(reflection_manifest(), ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-
-
 def _repair_scopes(
     *,
     failure_families: list[str],
@@ -488,18 +480,6 @@ def _stop_reasons(evidence: ReflectionEvidence, failure_families: list[str], rep
 def _is_provider_timeout(evidence: ReflectionEvidence) -> bool:
     text = _failure_evidence_text(evidence)
     return "provider query timed out" in text or "timed out after" in text or "timeout" in text
-
-
-def _all_public_failure_text(evidence: ReflectionEvidence) -> str:
-    chunks = [
-        evidence.task_objective,
-        evidence.generated_code,
-        evidence.execution_error,
-        json.dumps(evidence.hygiene_report, ensure_ascii=False, default=str),
-        json.dumps(evidence.finalizer_reports, ensure_ascii=False, default=str),
-        json.dumps(evidence.public_validation_report, ensure_ascii=False, default=str),
-    ]
-    return "\n".join(chunks).lower()
 
 
 def _failure_evidence_text(evidence: ReflectionEvidence) -> str:

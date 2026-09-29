@@ -42,7 +42,7 @@ from .memory_snapshot import build_memory_snapshot
 from ..agents.orchestrator import SDKProcessingArtifacts, _provider_runtime_budget_snapshot, run_processing_orchestrator
 from .pre_final_lesson_guard import review_pre_final_lesson_guard
 from .plan_guard import review_plan_conformance
-from .public_profile import build_public_profile, profile_csv
+from .public_profile import build_public_profile
 from .reflection_router import build_reflection_context
 from .script_output_guard import data_only_workbook_save_issues, looks_like_future_intent_output
 from ..memory.script_replay import find_script_replay
@@ -193,10 +193,6 @@ def _copy_inputs(
             },
         )
     return manifest
-
-
-def _profile_csv(path: Path) -> dict[str, Any]:
-    return profile_csv(path)
 
 
 def _build_public_profile(

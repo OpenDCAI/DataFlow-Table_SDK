@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import inspect
-import json
 import re
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
 from typing import Any
 
 from .hygiene_memory import HYGIENE_MEMORY_RULES
@@ -195,13 +193,6 @@ def build_compact_guardrail_context(
             "preserve already-correct artifacts unless a localized public failure is explicit",
         ],
     }
-
-
-def write_guardrail_catalog(path: str | Path) -> None:
-    Path(path).write_text(
-        json.dumps(build_guardrail_catalog(), ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
 
 
 def _lesson_match_to_prompt_item(match: LessonMatch) -> dict[str, Any]:

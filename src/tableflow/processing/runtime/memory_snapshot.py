@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
 
 from .evidence_normalization import public_evidence_alias_manifest
@@ -106,14 +105,6 @@ def build_memory_snapshot(*, reload_lessons: bool = False) -> dict[str, Any]:
             "record this snapshot in benchmark summaries so result changes can be attributed to memory/config changes",
         ],
     }
-
-
-def write_memory_snapshot(path: str | Path, *, reload_lessons: bool = False) -> dict[str, Any]:
-    snapshot = build_memory_snapshot(reload_lessons=reload_lessons)
-    output = Path(path)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
-    return snapshot
 
 
 def _hash_payload(payload: Any) -> str:

@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import asdict, dataclass
-from pathlib import Path
 from typing import Any, Iterable
 
 from .evidence_normalization import expand_public_evidence, missing_public_evidence
@@ -258,13 +256,6 @@ def skill_registry_manifest() -> dict[str, Any]:
         "skill_count": len(CORE_SKILLS),
         "skills": [skill.to_dict() for skill in CORE_SKILLS],
     }
-
-
-def write_skill_registry_manifest(path: str | Path) -> None:
-    Path(path).write_text(
-        json.dumps(skill_registry_manifest(), ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
 
 
 def _contains_term(text: str, term: str) -> bool:

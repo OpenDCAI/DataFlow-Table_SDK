@@ -1273,17 +1273,6 @@ def _public_sequential_sort_segments(task_objective: str) -> list[list[tuple[str
             sort_segments.append(entries)
     return sort_segments
 
-def _public_sequential_sort_spec(task_objective: str) -> list[tuple[str, bool]]:
-    sort_segments = _public_sequential_sort_segments(task_objective)
-    if len(sort_segments) < 2:
-        return []
-    ordered: list[tuple[str, bool]] = []
-    for entries in reversed(sort_segments):
-        for column, ascending in entries:
-            if column and column not in {existing for existing, _ in ordered}:
-                ordered.append((column, ascending))
-    return ordered
-
 def _fill_public_identifier_aliases_from_match_contract(
     df: pd.DataFrame,
     task_objective: str,

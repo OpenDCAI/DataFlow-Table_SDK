@@ -5,9 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import time
 from dataclasses import asdict, dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 import pandas as pd
 import sqlglot
@@ -18,19 +17,6 @@ from tableflow.extraction.config import ExtractionConfig
 from tableflow.extraction.core.native_engine import load_native_tables
 from tableflow.extraction.core.tooling import execute_sql_payload
 from tableflow.extraction.tools.core_tools import CoreToolContext
-
-
-FAILURE_CLASSES = {
-    "syntax_or_binding",
-    "column_provider_mismatch",
-    "missing_output_contract",
-    "empty_result",
-    "ambiguous_column_binding",
-    "weak_join_path",
-    "type_mismatch",
-    "aggregation_or_order",
-    "high_semantic_risk",
-}
 
 
 def _ok(payload: Dict[str, Any]) -> Dict[str, Any]:
