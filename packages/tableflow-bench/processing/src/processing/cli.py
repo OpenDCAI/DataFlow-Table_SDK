@@ -97,6 +97,8 @@ def main(argv: list[str] | None = None) -> int:
                 max_infra_attempts=args.max_infra_attempts,
                 context_window=args.context_window,
                 resume=not args.no_resume,
+                cost_cap=args.cost_cap,
+                cost_reserve=args.cost_reserve,
             )
             for backend in backends
         ]
@@ -113,8 +115,9 @@ def main(argv: list[str] | None = None) -> int:
                 run_root=args.run_root,
                 backend=backend,
                 workers=args.workers,
+                refresh_formula_cache=not args.no_refresh_formulas,
                 task_uids=set(args.task) if args.task else None,
-                visual_api_key=_vlm_api_key(),
+                visual_api_key=None if args.skip_visual else _vlm_api_key(),
                 visual_base_url=args.visual_base_url,
                 visual_model=args.visual_model,
                 visual_sleep_sec=args.visual_sleep_sec,
@@ -181,6 +184,17 @@ def _parser() -> argparse.ArgumentParser:
         help="Skip separate paid provider probes; the first pending task is the health check",
     )
     run.add_argument("--no-resume", action="store_true")
+    run.add_argument(
+        "--cost-cap",
+        type=float,
+        help="Stop after persisted CC-Kiro token cost reaches cap minus reserve",
+    )
+    run.add_argument(
+        "--cost-reserve",
+        type=float,
+        default=0.0,
+        help="Keep this amount below --cost-cap for in-flight attempts",
+    )
 
     score = commands.add_parser(
         "score",
@@ -192,6 +206,16 @@ def _parser() -> argparse.ArgumentParser:
     score.add_argument("--backend", choices=(*BACKENDS, "all"), default="all")
     score.add_argument("--workers", type=int, default=4)
     score.add_argument("--task", action="append", help="Category/id; repeatable")
+    score.add_argument(
+        "--no-refresh-formulas",
+        action="store_true",
+        help="Debug only: official value scores may be invalid",
+    )
+    score.add_argument(
+        "--skip-visual",
+        action="store_true",
+        help="Skip the official Visualization VLM evaluator",
+    )
     score.add_argument(
         "--visual-base-url",
         default=os.getenv("TABLEFLOW_BENCH_VLM_BASE_URL", OFFICIAL_VISUAL_BASE_URL),

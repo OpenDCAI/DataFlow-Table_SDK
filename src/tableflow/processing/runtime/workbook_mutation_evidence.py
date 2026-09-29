@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import os
 import tempfile
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -11,6 +12,7 @@ from openpyxl.formula.tokenizer import TokenizerError
 from openpyxl.utils import range_boundaries
 
 from .intent_classification import extract_workbook_intent
+from .context_lifecycle_r2.scope_policy import advisory_scope
 
 _ALL_FACETS = {
     "cell_values",
@@ -200,20 +202,20 @@ def _mutation_scope(
             "target_sheets": sorted({sheet for sheet, _ in target_ranges}),
             "target_ranges": _format_ranges(target_ranges),
         }
-    if _task_requests_new_sheet_only(task_objective):
-        return {
-            "mode": "new_sheet_only",
-            "source": "public_task_new_sheet_request",
-            "allowed_facets": ["sheet_set"],
-            "target_sheets": [],
-            "target_ranges": [],
-        }
+    # A phrase such as "create a new worksheet" is useful as a hint for the
+    # model, but it is not a trustworthy write-set declaration.  Older code
+    # promoted the heuristic to an authoritative ``new_sheet_only`` gate,
+    # which could reject a valid script or hide a mixed existing-sheet edit.
+    # Keep the hint for audit/debugging and require a public target range or an
+    # explicit contract/IR scope before applying mutation evidence.
+    advisory = advisory_scope(task_objective)
     return {
         "mode": "unresolved",
         "source": "missing_public_write_set",
         "allowed_facets": [],
         "target_sheets": [],
         "target_ranges": [],
+        "scope_advisory": asdict(advisory),
     }
 
 

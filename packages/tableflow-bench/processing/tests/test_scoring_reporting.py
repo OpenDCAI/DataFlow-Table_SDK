@@ -1,19 +1,136 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import tempfile
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
+from unittest.mock import patch
+from types import SimpleNamespace
 
 from tableflow_bench.processing.reporting import _overall_accuracy, build_report
 from tableflow_bench.processing.scoring import (
     _assert_generation_ready_for_scoring,
     _manifest_task_uids,
+    _refresh_with_isolated_benchmark_excel,
     _summarize,
+    prepare_scoring_outputs_with_excel,
+    refresh_with_excel,
+    _open_private_scoring_excel,
 )
 
 
 class ScoringReportingTests(unittest.TestCase):
+    def test_private_scoring_delegates_to_verified_runtime_and_records_ownership(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            app = object()
+            calls = []
+            def open_owned(client, executable, *, owned_pid_file):
+                calls.append((client, executable))
+                owned_pid_file.write_text(json.dumps({'pids': [456]}))
+                return app, 'verified_private_com_dispatch'
+            runtime = SimpleNamespace(_open_excel_application=open_owned)
+            client = object()
+            with patch('tableflow_bench.processing.scoring._load_verified_excel_runtime', return_value=runtime):
+                actual = _open_private_scoring_excel(client, root / 'EXCEL.EXE',
+                                                     owned_pid_file=root / 'private' / 'pid.json')
+            self.assertEqual(actual, (app, [456], 'verified_private_com_dispatch'))
+            self.assertEqual(len(calls), 1)
+            self.assertIs(calls[0][0], client)
+
+    def test_required_excel_failure_cannot_silently_switch_official_backend(self):
+        from tableflow_bench.processing.sheetcopilot_scoring import _ComparatorContext, SheetCopilotRunError
+        with tempfile.TemporaryDirectory() as temporary:
+            context = _ComparatorContext(Path(temporary), None, True)
+            with (
+                patch.dict('os.environ', {'TABLEFLOW_SCORER_REQUIRE_EXCEL': '1'}),
+                patch('tableflow_bench.processing.sheetcopilot_scoring.os.name', 'nt'),
+                patch.object(context, '_enter_windows', side_effect=RuntimeError('unverified WPS')),
+                patch.object(context, '_enter_ubuntu') as fallback,
+            ):
+                with self.assertRaisesRegex(SheetCopilotRunError, 'Required Microsoft Excel'):
+                    context.__enter__()
+                self.assertEqual(fallback.call_count, 0)
+
+    def test_formula_refresh_prefers_the_isolated_benchmark_excel_worker(self) -> None:
+        expected = {
+            "ok": True,
+            "processed": 1,
+            "failures": [],
+            "startup_method": "isolated_benchmark_excel_worker",
+        }
+        with (
+            patch(
+                "tableflow_bench.processing.scoring._refresh_with_isolated_benchmark_excel",
+                return_value=expected,
+            ) as isolated,
+            patch(
+                "tableflow_bench.processing.scoring._refresh_with_excel_in_process"
+            ) as fallback,
+        ):
+            actual = refresh_with_excel([Path("candidate.xlsx")])
+        self.assertEqual(actual, expected)
+        isolated.assert_called_once()
+        fallback.assert_not_called()
+
+    def test_formula_refresh_uses_a_copy_and_keeps_raw_artifact_immutable(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            raw = root / "our" / "outputs" / "Template" / "01_01_output.xlsx"
+            raw.parent.mkdir(parents=True)
+            raw.write_bytes(b"raw-generation-artifact")
+            derived_root = root / "our" / "scores" / "scoring_inputs" / "outputs"
+
+            def fake_refresh(paths: list[Path]) -> dict[str, object]:
+                self.assertEqual(len(paths), 1)
+                paths[0].write_bytes(b"recalculated-scoring-copy")
+                return {"ok": True, "processed": 1, "failures": []}
+
+            with patch(
+                "tableflow_bench.processing.scoring.refresh_with_excel",
+                side_effect=fake_refresh,
+            ):
+                report = prepare_scoring_outputs_with_excel(
+                    source_output_root=root / "our" / "outputs",
+                    derived_output_root=derived_root,
+                )
+
+            self.assertEqual(raw.read_bytes(), b"raw-generation-artifact")
+            self.assertEqual(
+                (derived_root / "Template" / "01_01_output.xlsx").read_bytes(),
+                b"recalculated-scoring-copy",
+            )
+            self.assertTrue(report["raw_artifacts_unchanged"])
+
+    def test_isolated_excel_refresh_uses_the_owned_single_calculation_worker(self) -> None:
+        # The entry point delegates to the shared worker, rather than launch a
+        # second implementation. Real Excel coverage is checked by verify_excel.
+        from unittest.mock import Mock
+        from openpyxl import Workbook
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            workbook = root / "candidate.xlsx"
+            book = Workbook()
+            book.active["A1"] = 1
+            book.save(workbook)
+            book.close()
+            runtime = SimpleNamespace(
+                find_microsoft_excel=lambda *args: root / "EXCEL.EXE",
+                recalculate_workbook_copies=Mock(return_value={
+                    "status": "available", "cleanup": {"confirmed": True},
+                    "items": [{"file": workbook.name, "ok": True}],
+                }),
+            )
+            with patch("tableflow_bench.processing.scoring._load_verified_excel_runtime", return_value=runtime):
+                report = _refresh_with_isolated_benchmark_excel([workbook])
+            self.assertTrue(report["ok"])
+            self.assertEqual(report["processed"], 1)
+            self.assertEqual(runtime.recalculate_workbook_copies.call_count, 1)
+            self.assertEqual(runtime.recalculate_workbook_copies.call_args.kwargs["calculation_method"], "automatic")
+            self.assertIn("derived_sha256", report["items"][0])
+
     def test_scoring_gate_retries_provider_interruptions_but_keeps_agent_failures(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             backend_root = Path(temporary) / "our"

@@ -1,4 +1,10 @@
-"""Monotonic candidate ledger for all executed Processing attempts."""
+"""Deterministic recovery ledger for completed Processing attempts.
+
+The active model owns normal submission.  This outer ledger only resolves a
+run containing several completed attempts: the latest eligible model
+completion wins, while an earlier eligible attempt is retained solely when a
+later attempt failed objectively.  It never ranks business semantics.
+"""
 
 from __future__ import annotations
 
@@ -29,57 +35,18 @@ class CandidateLedgerDecision:
     events: tuple[CandidateLedgerEvent, ...] = field(default_factory=tuple)
 
 
-def _scores(evaluation: CandidateEvaluation) -> dict[str, float]:
-    return {item.dimension.value: evaluation.dimension_score(item.dimension) for item in evaluation.dimensions}
-
-
-def _can_monotonically_replace(
-    incumbent: CandidateEvaluation,
-    challenger: CandidateEvaluation,
-) -> tuple[bool, str]:
-    if not challenger.eligible:
-        return False, "challenger_has_hard_failure"
-    if not incumbent.eligible:
-        return True, "challenger_removes_hard_failure"
-    incumbent_scores = _scores(incumbent)
-    challenger_scores = _scores(challenger)
-    dimensions = set(incumbent_scores) | set(challenger_scores)
-    already_satisfied = {
-        dimension for dimension in dimensions if incumbent_scores.get(dimension, 0.0) > 0.0
-    }
-    regressed = [
-        dimension
-        for dimension in already_satisfied
-        if challenger_scores.get(dimension, 0.0) < incumbent_scores.get(dimension, 0.0)
-    ]
-    if regressed:
-        return False, "would_regress_satisfied_evidence:" + ",".join(sorted(regressed))
-    improved_dimensions = [
-        dimension
-        for dimension in dimensions
-        if challenger_scores.get(dimension, 0.0) > incumbent_scores.get(dimension, 0.0)
-    ]
-    if improved_dimensions:
-        return True, "improves_evidence:" + ",".join(sorted(improved_dimensions))
-    if challenger.selectable and not incumbent.selectable:
-        return True, "resolves_required_evidence"
-    if challenger.coverage > incumbent.coverage and challenger.support_score >= incumbent.support_score:
-        return True, "improves_coverage_without_regression"
-    return False, "no_proven_improvement"
-
-
 def select_candidate_ledger(
     candidates: Iterable[PublicCandidate],
     task: PublicTaskEvidence,
     *,
     minimum_coverage: float = 0.0,
 ) -> CandidateLedgerDecision:
-    """Select across every attempt while preserving proven earlier success.
+    """Choose the latest objectively eligible model completion.
 
-    Candidate order is attempt order. A later repair replaces the incumbent
-    only when it does not weaken any already-passing evidence dimension and
-    adds concrete support. This prevents a repair from destroying a good first
-    artifact merely because it is newer.
+    A later eligible attempt represents the model's newer explicit completion
+    and therefore replaces the earlier attempt without a semantic score.  A
+    later objectively failed attempt cannot erase the last eligible artifact;
+    retaining it is interruption/failure recovery, not answer selection.
     """
 
     candidate_tuple = tuple(candidates)
@@ -103,39 +70,27 @@ def select_candidate_ledger(
                 )
             )
             continue
-        if incumbent is None:
-            incumbent = evaluation
-            events.append(
-                CandidateLedgerEvent(
-                    candidate_id=evaluation.candidate_id,
-                    action="select",
-                    reason="first_eligible_executed_candidate",
-                )
+        previous = incumbent
+        incumbent = evaluation
+        events.append(
+            CandidateLedgerEvent(
+                candidate_id=evaluation.candidate_id,
+                action="select" if previous is None else "replace",
+                reason=(
+                    "first_eligible_model_completion"
+                    if previous is None
+                    else "later_eligible_model_completion"
+                ),
+                incumbent_id=previous.candidate_id if previous else None,
             )
-            continue
-        replace, reason = _can_monotonically_replace(incumbent, evaluation)
-        if replace:
-            events.append(
-                CandidateLedgerEvent(
-                    candidate_id=evaluation.candidate_id,
-                    action="replace",
-                    reason=reason,
-                    incumbent_id=incumbent.candidate_id,
-                )
-            )
-            incumbent = evaluation
-        else:
-            events.append(
-                CandidateLedgerEvent(
-                    candidate_id=evaluation.candidate_id,
-                    action="retain_incumbent",
-                    reason=reason,
-                    incumbent_id=incumbent.candidate_id,
-                )
-            )
+        )
     return CandidateLedgerDecision(
         selected_candidate_id=incumbent.candidate_id if incumbent else None,
-        reason=("monotonic_public_evidence_selection" if incumbent else "no_eligible_executed_candidate"),
+        reason=(
+            "model_completion_priority_with_objective_recovery"
+            if incumbent
+            else "no_eligible_executed_candidate"
+        ),
         evaluations=evaluations,
         events=tuple(events),
     )

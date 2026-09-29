@@ -111,6 +111,22 @@ def build_report(
     lines.extend(
         [
             "",
+            "## 统一适配器计时分解",
+            "",
+            "| 系统 | Provider wait 墙钟均值(s) | Adapter 非请求残差均值(s) | Excel 排队均值(s) | 完整计时覆盖率 |",
+            "|---|---:|---:|---:|---:|",
+        ]
+    )
+    for summary in summaries:
+        lines.append(
+            f"| {summary['backend']} | {summary['provider_wait_mean']} | "
+            f"{summary['adapter_non_request_mean']} | {summary['excel_queue_mean']} | "
+            f"{summary['timing_coverage']} |"
+        )
+
+    lines.extend(
+        [
+            "",
             "## 分类别准确率",
             "",
             "| 系统 | Debugging Acc / Modif. | Financial Model Acc / Modif. | Template Acc / Modif. | Visualization rubric |",
@@ -136,6 +152,7 @@ def build_report(
             "- 原内容保持：官方 regression_accuracy 的诊断性任务均值，不是论文主表中的主指标。",
             "- 官方公开代码会从 Modification 聚合中排除缺失产物；该原始值保留在评分 JSON，报告主表按论文定义将缺失产物计 0。",
             "- P50/P95：每个任务最终一次尝试的端到端墙钟耗时分位数。",
+            "- 统一适配器计时：Provider wait 使用已完成请求时间区间的并集；Adapter 非请求残差是适配器墙钟减该并集，包含本地 IPC、退避和 Excel 等非请求时间。只有完整遥测任务进入均值，覆盖率单独报告。",
             "- 总 tokens 与成本：包含基础设施重试的所有尝试，不只统计成功任务。",
             "",
             "```text",
@@ -178,6 +195,26 @@ def _backend_summary(
         latest[str(row.get("task_uid") or "")] = row
     statuses = Counter(str(row.get("status") or "") for row in latest.values())
     durations = sorted(float(row.get("duration_sec") or 0) for row in latest.values())
+    timing_rows = []
+    for row in latest.values():
+        metadata = row.get("metadata")
+        timing = metadata.get("timing") if isinstance(metadata, dict) else None
+        if (
+            isinstance(timing, dict)
+            and timing.get("provider_timing_complete") is True
+            and timing.get("provider_window_known") is True
+            and timing.get("adapter_non_request_seconds") is not None
+        ):
+            timing_rows.append(timing)
+
+    def _timing_mean(name: str) -> str:
+        values = [
+            float(item[name])
+            for item in timing_rows
+            if item.get(name) is not None
+        ]
+        return f"{sum(values) / len(values):.3f}" if values else "N/A"
+
     usages = [row.get("usage") if isinstance(row.get("usage"), dict) else {} for row in records]
     input_tokens = sum(int(item.get("input_tokens") or 0) for item in usages)
     output_tokens = sum(int(item.get("output_tokens") or 0) for item in usages)
@@ -230,6 +267,10 @@ def _backend_summary(
         "overall_accuracy": _overall_accuracy(overall, visual_summary, visual_selected),
         "p50": f"{_percentile(durations, 0.50):.1f}" if durations else "N/A",
         "p95": f"{_percentile(durations, 0.95):.1f}" if durations else "N/A",
+        "provider_wait_mean": _timing_mean("provider_wait_wall_seconds"),
+        "adapter_non_request_mean": _timing_mean("adapter_non_request_seconds"),
+        "excel_queue_mean": _timing_mean("excel_queue_seconds"),
+        "timing_coverage": f"{len(timing_rows)}/{len(latest)}" if latest else "0/0",
         "tokens": str(total_tokens) if total_tokens else "N/A",
         "cost": cost,
         **{

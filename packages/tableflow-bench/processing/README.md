@@ -1,6 +1,7 @@
-# Processing SpreadsheetBench 2 Evaluation
+# Processing benchmark evaluation
 
-This directory contains an independent module-level evaluation for:
+This directory contains benchmark adapters for SpreadsheetBench 2,
+SheetCopilot, and CITBench. The SpreadsheetBench 2 comparison covers:
 
 - Our Processing SDK
 - Claude Code headless mode
@@ -14,10 +15,9 @@ The runner also reads the released `agent.model.per_instance_call_limit` and
 enforces it at the provider transport boundary. In the released configs this is 50 model requests per task. Claude Code and Our use a loopback-only pass-through counter; Codex applies the same limit in its Responses-to-Chat bridge. A 51st request is rejected locally and never reaches the paid gateway. The actual call count, limit status, and transport-level usage are retained in each attempt.
 
 For Our, SDK traces and intermediate candidates stay in a private task-local
-runtime directory. The adapter publishes only the SDK's explicit
-`selected_artifacts` result, validates it as a workbook, and copies it to the
-official `<source_id>_output.xlsx` path. The legacy attempt-directory scan is a
-compatibility fallback, not the primary selection rule. This keeps candidate
+runtime directory. The adapter publishes only the SDK's accepted
+`selected_artifacts` from a successful, explicitly selected run, validates the
+artifact, and copies it to the official `<source_id>_output.xlsx` path. This keeps candidate
 filenames and deep Windows paths from changing what the official scorer sees.
 
 ## Environment
@@ -138,7 +138,7 @@ tableflow-processing-bench run `
   --backend all `
   --model claude-sonnet-5 `
   --all-tasks `
-  --run-id formal-processing-v1
+  --run-id processing-comparison
 ```
 
 Authentication and quota failures trip a backend-wide circuit breaker instead
@@ -152,7 +152,7 @@ tableflow-processing-bench run `
   --backend all `
   --model claude-sonnet-5 `
   --all-tasks `
-  --run-id formal-processing-v1
+  --run-id processing-comparison
 ```
 
 Use `--no-resume` when an existing backend directory should be rejected rather
@@ -183,8 +183,5 @@ keys, and `runs/` are not part of the code submission.
 From the repository root:
 
 ```powershell
-python -m unittest discover `
-  -s packages/tableflow-bench/processing/tests `
-  -p "test_*.py" `
-  -v
+pytest packages/tableflow-bench/processing/tests -q
 ```

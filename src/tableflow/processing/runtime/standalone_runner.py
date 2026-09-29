@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import sys
 import time
@@ -14,6 +15,7 @@ from typing import Any
 
 import pandas as pd
 from openpyxl import load_workbook
+from .ooxml_preflight import validate_workbook_package
 
 from ..config import ProcessingClaudeSDKConfig, normalize_public_finalizer_mode
 from ..sandbox.python_runner import PythonExecutionResult, run_solution_script
@@ -23,6 +25,7 @@ from .candidate_selector import select_best_candidate, candidate_diversity_param
 from .candidate_ledger import select_candidate_ledger
 from .evidence_policy import EvidenceSource as AuthoritySource
 from .evidence_repair import build_evidence_repair_context, build_evidence_repair_preview
+from .execution_events import dispatch_execution_event, normalize_execution_event, make_execution_event
 from .formula_semantics import (
     FormulaBindingGraph,
     FormulaValidationReport,
@@ -46,12 +49,19 @@ from .public_candidate_selector import (
 )
 from .execution_tracer import locate_failure_block, analyze_script_structure
 from ..memory.experience_replay import build_experience_replay, summarize_experience_replay
-from .models import SDKProcessingPayload
+from .models import SDKCompletionAction, SDKProcessingPayload
 from .incremental_execution import run_incremental_pipeline
 from ..prompts.system_prompts import detect_task_features
 from .memory_attribution import build_runtime_memory_attribution
 from .memory_snapshot import build_memory_snapshot
-from ..agents.orchestrator import SDKProcessingArtifacts, _provider_runtime_budget_snapshot, run_processing_orchestrator
+from ..agents.orchestrator import (
+    ProcessingRuntimePause,
+    SDKProcessingArtifacts,
+    _candidate_probe_root,
+    _is_transient_provider_exception,
+    run_processing_orchestrator,
+)
+from .candidate_probe import CandidateProbeSession
 from .pre_final_lesson_guard import review_pre_final_lesson_guard
 from .plan_guard import review_plan_conformance
 from .public_profile import build_public_profile, profile_csv
@@ -68,6 +78,7 @@ from .workbook_artifact_diff import (
     review_workbook_artifact_diff,
 )
 from .workbook_local_repair import run_bounded_local_repair
+from .workbook_evidence_store import WorkbookEvidenceStore
 from .workbook_semantic_compiler import (
     WorkbookSemanticContract,
     compile_workbook_semantics,
@@ -80,6 +91,21 @@ from .ooxml_preflight import stage_public_input
 
 
 logger = logging.getLogger(__name__)
+
+
+def _is_linklike(path: Path) -> bool:
+    """Check the user-visible path before resolving it.
+
+    ``Path.resolve()`` follows a link, so checking ``is_symlink`` only after
+    resolving loses the very signal the publication boundary is meant to
+    enforce.  ``is_junction`` is available on newer Windows Python builds;
+    keep the fallback for the supported older runtimes.
+    """
+
+    if path.is_symlink():
+        return True
+    checker = getattr(path, "is_junction", None)
+    return bool(checker()) if callable(checker) else False
 
 
 # Physical names inside a run are deliberately short. Service and benchmark
@@ -120,10 +146,15 @@ class AttemptResult:
     operation_graph_validation: dict[str, Any] = field(default_factory=dict)
     artifact_hashes: dict[str, str] = field(default_factory=dict)
     next_repair_context_preview: dict[str, Any] = field(default_factory=dict)
+    completion_origin: str = ""
+    runtime_safety_accepted: bool = False
+    model_confirmed_submission: bool = False
     accepted_for_runtime: bool = False
     candidate_origin: str = ""
     candidate_output_dir: str = ""
     input_unchanged: bool = True
+    completion_action: dict[str, Any] = field(default_factory=dict)
+    candidate_publication: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -137,6 +168,7 @@ class StandaloneRunResult:
     transcript_path: str
     selected_output_dir: str = ""
     selected_artifacts: list[str] = field(default_factory=list)
+    artifact_recovery: dict[str, Any] = field(default_factory=dict)
     memory_snapshot: dict[str, Any] = field(default_factory=dict)
     experience_replay_summary: dict[str, Any] = field(default_factory=dict)
     memory_attribution: dict[str, Any] = field(default_factory=dict)
@@ -154,6 +186,7 @@ class StandaloneRunResult:
     candidate_ledger: dict[str, Any] = field(default_factory=dict)
     latency_breakdown: dict[str, Any] = field(default_factory=dict)
     termination_report: dict[str, Any] = field(default_factory=dict)
+    request_events: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -164,6 +197,7 @@ class StandaloneRunResult:
             "selected_attempt": self.selected_attempt,
             "selected_output_dir": self.selected_output_dir,
             "selected_artifacts": list(self.selected_artifacts),
+            "artifact_recovery": dict(self.artifact_recovery),
             "sdk_usage": self.sdk_usage,
             "transcript_path": self.transcript_path,
             "memory_snapshot": self.memory_snapshot,
@@ -183,6 +217,7 @@ class StandaloneRunResult:
             "candidate_ledger": self.candidate_ledger,
             "latency_breakdown": self.latency_breakdown,
             "termination_report": self.termination_report,
+            "request_events": list(self.request_events),
         }
 
 
@@ -326,12 +361,10 @@ def _copy_inputs(
     workspace_dir.mkdir(parents=True, exist_ok=False)
     manifest: list[dict[str, Any]] = []
     reports: list[dict[str, Any]] = []
-    used_names: set[str] = set()
+    multiple_inputs = len(sources) > 1
     for index, source_path in enumerate(sources, start=1):
-        local_name = source_path.name
-        if local_name.casefold() in used_names:
-            local_name = f"input{index}{source_path.suffix}"
-        used_names.add(local_name.casefold())
+        suffix = source_path.suffix.lower()
+        local_name = f"input{index if multiple_inputs else ''}{suffix}"
         target = workspace_dir / local_name
         workbook_runtime_v2 = _workbook_runtime_v2_enabled()
         preflight_report: dict[str, object] | None = None
@@ -359,21 +392,25 @@ def _copy_inputs(
         report_item = {
             "input_index": index,
             "local_name": local_name,
+            "source_name": source_path.name,
             **role_report,
         }
         if preflight_report is not None:
             report_item["workbook_preflight"] = preflight_report
         reports.append(report_item)
+        source_sha256 = _sha256_file(source_path)
+        staged_sha256 = _sha256_file(target)
         manifest_item = {
             "input_index": index,
             "source_path": str(source_path),
             "workspace_path": str(target),
             "local_name": local_name,
-            "suffix": source_path.suffix.lower(),
-            "source_sha256": _sha256_file(source_path),
+            "source_name": source_path.name,
+            "suffix": suffix,
+            "source_sha256": source_sha256,
             "source_size_bytes": source_path.stat().st_size,
-            "sha256": _sha256_file(target),
-            "staged_sha256": _sha256_file(target),
+            "sha256": staged_sha256,
+            "staged_sha256": staged_sha256,
             "sheet_role_policy": compact_role_report,
         }
         if preflight_report is not None:
@@ -507,51 +544,72 @@ def _validate_attempt_formulas(
     public_task: str,
     output_dir: Path,
     input_formula_graphs: list[WorkbookFormulaGraph],
+    evidence_store: WorkbookEvidenceStore | None = None,
 ) -> dict[str, Any]:
+    workbook_outputs = [
+        path
+        for path in _find_artifacts(output_dir)
+        if path.suffix.casefold() in {".xlsx", ".xlsm", ".xltx", ".xltm"}
+    ]
+    topology_report = _validate_attempt_formula_topology(
+        workbook_outputs=workbook_outputs,
+        input_formula_graphs=input_formula_graphs,
+        evidence_store=evidence_store,
+    )
+    topology_hard_issues = list(topology_report.get("hard_issues") or [])
+    topology_advisories = list(topology_report.get("advisories") or [])
     if payload.task_formula_graph is None:
         return {
             "schema_version": "dataflow.processing.formula_validation.v1",
-            "applicable": False,
-            "valid": True,
-            "hard_issues": [],
+            "applicable": bool(topology_report.get("applicable")),
+            "valid": not topology_hard_issues,
+            "hard_issues": topology_hard_issues,
             "repair_issues": [],
             "advisories": [
                 {
                     "code": "task_formula_graph_not_submitted",
                     "runtime_disposition": "shadow",
                     "message": "No model-grounded task formula graph was submitted for this attempt.",
-                }
+                },
+                *topology_advisories,
             ],
+            "formula_topology_delta": topology_report.get("formula_topology_delta"),
         }
-    workbook_outputs = [
-        path
-        for path in _find_artifacts(output_dir)
-        if path.suffix.casefold() in {".xlsx", ".xlsm", ".xltx", ".xltm"}
-    ]
     if len(workbook_outputs) != 1:
-        return FormulaValidationReport(
+        report = FormulaValidationReport(
             valid=True,
-            repair_issues=[
+            hard_issues=topology_hard_issues,
+            advisories=[
                 {
                     "code": "formula_candidate_workbook_ambiguous",
-                    "runtime_disposition": "repair",
+                    "runtime_disposition": "shadow",
                     "workbook_count": len(workbook_outputs),
                     "message": "Formula validation requires exactly one candidate workbook.",
-                }
+                },
+                *topology_advisories,
             ],
         ).model_dump(mode="json") | {"applicable": True}
+        report["formula_topology_delta"] = topology_report.get("formula_topology_delta")
+        return report
     targets = _operation_graph_targets(payload)
     if not targets:
-        return FormulaValidationReport(
+        report = FormulaValidationReport(
             valid=True,
-            repair_issues=[
+            hard_issues=topology_hard_issues,
+            advisories=[
                 {
                     "code": "formula_graph_missing_target_bindings",
-                    "runtime_disposition": "repair",
-                    "message": "Task formula requirements need targets from the grounded operation graph.",
-                }
+                    "runtime_disposition": "shadow",
+                    "message": (
+                        "The optional model-authored formula graph cannot be bound "
+                        "without operation targets; candidate acceptance is unchanged."
+                    ),
+                },
+                *topology_advisories,
             ],
         ).model_dump(mode="json") | {"applicable": True}
+        report["formula_topology_delta"] = topology_report.get("formula_topology_delta")
+        return report
     try:
         candidate_graph = build_workbook_formula_graph(workbook_outputs[0])
         source_graph = input_formula_graphs[0] if input_formula_graphs else candidate_graph
@@ -569,10 +627,21 @@ def _validate_attempt_formulas(
         report["applicable"] = True
         report["binding_graph"] = binding_graph.model_dump(mode="json")
         report["candidate_formula_graph"] = candidate_graph.model_dump(mode="json")
+        report["hard_issues"] = [
+            *topology_hard_issues,
+            *list(report.get("hard_issues") or []),
+        ]
+        report["advisories"] = [
+            *list(report.get("advisories") or []),
+            *topology_advisories,
+        ]
+        report["formula_topology_delta"] = topology_report.get("formula_topology_delta")
+        report["valid"] = bool(report.get("valid") and not topology_hard_issues)
         return report
     except Exception as exc:
-        return FormulaValidationReport(
+        report = FormulaValidationReport(
             valid=True,
+            hard_issues=topology_hard_issues,
             repair_issues=[
                 {
                     "code": "formula_validation_runtime_error",
@@ -580,7 +649,102 @@ def _validate_attempt_formulas(
                     "message": f"{type(exc).__name__}: {exc}",
                 }
             ],
+            advisories=topology_advisories,
         ).model_dump(mode="json") | {"applicable": True}
+        report["formula_topology_delta"] = topology_report.get("formula_topology_delta")
+        return report
+
+
+def _validate_attempt_formula_topology(
+    *,
+    workbook_outputs: list[Path],
+    input_formula_graphs: list[WorkbookFormulaGraph],
+    evidence_store: WorkbookEvidenceStore | None = None,
+) -> dict[str, Any]:
+    """Apply the same objective cycle policy at the direct-final boundary."""
+
+    source_workbooks = [
+        Path(graph.workbook_path)
+        for graph in input_formula_graphs
+        if Path(graph.workbook_path).is_file()
+    ]
+    if len(workbook_outputs) != 1:
+        return {
+            "applicable": False,
+            "hard_issues": [],
+            "advisories": [],
+            "formula_topology_delta": None,
+        }
+    candidate = workbook_outputs[0]
+    exact_sources = [
+        source
+        for source in source_workbooks
+        if source.name.casefold() == candidate.name.casefold()
+    ]
+    source = (
+        exact_sources[0]
+        if len(exact_sources) == 1
+        else source_workbooks[0]
+        if len(source_workbooks) == 1
+        else None
+    )
+    if source is None:
+        return {
+            "applicable": False,
+            "hard_issues": [],
+            "advisories": [
+                {
+                    "code": "formula_topology_source_ambiguous",
+                    "runtime_disposition": "shadow",
+                    "message": "No unique source workbook could be paired with the candidate.",
+                }
+            ],
+            "formula_topology_delta": None,
+        }
+
+    delta = (evidence_store or WorkbookEvidenceStore()).compare_formula_topology(source, candidate)
+    hard_issues: list[dict[str, Any]] = []
+    if delta.get("hard_blocking_new_cycles"):
+        for component in delta.get("new_cycle_components") or []:
+            cells = [str(cell) for cell in component]
+            hard_issues.append(
+                {
+                    "code": "new_static_formula_cycle",
+                    "runtime_disposition": "hard_block",
+                    "cells": cells,
+                    "message": (
+                        "Candidate introduced a static formula cycle into an acyclic "
+                        "source workbook, or while iterative calculation is disabled."
+                    ),
+                    "authority": "exact_source_candidate_formula_topology",
+                }
+            )
+    advisories: list[dict[str, Any]] = []
+    if not delta.get("applicable"):
+        advisories.append(
+            {
+                "code": "formula_topology_comparison_unknown",
+                "runtime_disposition": "shadow",
+                "message": str(delta.get("reason") or "formula topology unavailable")[:500],
+            }
+        )
+    elif delta.get("new_cycle_count") and not hard_issues:
+        advisories.append(
+            {
+                "code": "new_static_formula_cycle_nonblocking",
+                "runtime_disposition": "shadow",
+                "message": (
+                    "A new static cycle was observed inside a source workbook that was "
+                    "already circular and remains explicitly iterative."
+                ),
+            }
+        )
+    return {
+        "applicable": bool(delta.get("applicable")),
+        "hard_issues": hard_issues,
+        "advisories": advisories,
+        "formula_topology_delta": delta,
+    }
 
 
 def _validate_attempt_workbook_artifact_diff(
@@ -670,6 +834,270 @@ def _authorized_validation_valid(report: dict[str, Any]) -> bool:
         elif isinstance(value, list):
             stack.extend(value)
     return True
+
+
+def _candidate_execution_evidence_valid(
+    candidate_probe_validation: dict[str, Any],
+    *,
+    outer_execution_ok: bool,
+    output_contract_passed: bool,
+    input_unchanged: bool,
+) -> bool:
+    """Accept either inner-probe or final-runtime proof of the same submitted script.
+
+    The candidate probe is an optional observation loop. A missing inner match
+    must not veto a script that the final runtime itself executed successfully
+    and whose output/input contracts passed. Semantic correctness remains out
+    of scope; the other deterministic workbook gates still apply separately.
+    """
+
+    return bool(
+        not candidate_probe_validation.get("probe_used")
+        or candidate_probe_validation.get("execution_verified")
+        or (
+            outer_execution_ok
+            and output_contract_passed
+            and input_unchanged
+        )
+    )
+
+
+def _publish_selected_candidate(
+    submission: dict[str, Any],
+    *,
+    attempt_dir: Path,
+    output_dir: Path,
+) -> PythonExecutionResult:
+    """Publish an already executed candidate without running its script.
+
+    Candidate output is copied through a private staging directory and only
+    moved into the attempt output after every file has passed the identity
+    recorded by ``CandidateProbeSession``.  A publication failure is a
+    runtime failure, not a reason to call the model or execute the candidate
+    again.
+    """
+
+    if not submission.get("valid"):
+        return PythonExecutionResult(1, "", "candidate submission is not valid", [], [])
+    refs = [item for item in submission.get("artifact_refs") or [] if isinstance(item, dict)]
+    if not refs:
+        return PythonExecutionResult(1, "", "candidate submission has no artifacts", [], [])
+    staging_raw = attempt_dir / ".stg"
+    target_raw = output_dir
+    attempt_raw = attempt_dir
+    if any(_is_linklike(path) for path in (attempt_raw, target_raw, staging_raw) if path.exists()):
+        return PythonExecutionResult(1, "", "candidate publication path is a link", [], [])
+    staging = staging_raw.resolve()
+    target = target_raw.resolve()
+    attempt_root = attempt_raw.resolve()
+    if attempt_root not in staging.parents or attempt_root not in target.parents:
+        return PythonExecutionResult(1, "", "candidate publication path escaped attempt", [], [])
+    source_root_raw = Path(str(submission.get("output_dir") or ""))
+    if _is_linklike(source_root_raw) or not source_root_raw.is_dir():
+        return PythonExecutionResult(1, "", "candidate source output directory is unavailable", [], [])
+    source_root = source_root_raw.resolve()
+
+    # A worker may be interrupted after the directory replacement but before
+    # the caller records the completion.  If the same candidate is recovered,
+    # verify the marker and target bytes and return the existing publication
+    # without deleting/re-copying it.  This is an idempotent publication fast
+    # path, not a new execution or a semantic choice.
+    marker = attempt_dir / "publication.complete"
+    if marker.is_file() and target_raw.is_dir() and not _is_linklike(target_raw):
+        try:
+            marker_payload = json.loads(marker.read_text(encoding="utf-8"))
+            expected_names = [str(ref.get("name") or "") for ref in refs]
+            if (
+                marker_payload.get("candidate_id")
+                == str(submission.get("candidate_id") or "")
+                and marker_payload.get("artifact_names") == expected_names
+            ):
+                existing: list[str] = []
+                for ref in refs:
+                    name = str(ref.get("name") or "")
+                    target_file_raw = target_raw / name
+                    if _is_linklike(target_file_raw):
+                        raise ValueError("published artifact path is a link")
+                    target_file = target_file_raw.resolve()
+                    if target not in target_file.parents or not target_file.is_file():
+                        raise FileNotFoundError(target_file)
+                    expected = str(ref.get("sha256") or "")
+                    with target_file.open("rb") as stream:
+                        actual = hashlib.file_digest(stream, "sha256").hexdigest()
+                    if expected and actual != expected:
+                        raise ValueError("published artifact identity changed")
+                    existing.append(str(target_file))
+                return PythonExecutionResult(
+                    0,
+                    "candidate publication already complete; reused existing bytes\n",
+                    "",
+                    [],
+                    existing,
+                )
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            # A stale/incomplete marker is not evidence of a valid publication;
+            # continue through the normal verified staging path below.
+            pass
+    if staging.exists():
+        if _is_linklike(staging_raw) or attempt_root not in staging.resolve().parents:
+            return PythonExecutionResult(1, "", "unsafe publication staging path", [], [])
+        shutil.rmtree(staging)
+    staging.mkdir(parents=True, exist_ok=False)
+    published: list[str] = []
+    try:
+        for ref in refs:
+            name = str(ref.get("name") or "")
+            source_raw = Path(str(ref.get("path") or ""))
+            if not name or Path(name).name != name or any(part in name for part in ("/", "\\")):
+                raise ValueError(f"invalid candidate artifact name: {name!r}")
+            if _is_linklike(source_raw):
+                raise ValueError(f"candidate artifact path is a link: {name}")
+            source = source_raw.resolve()
+            if not source.is_file():
+                raise FileNotFoundError(source)
+            if source_root not in source.parents:
+                raise ValueError(f"candidate artifact path escaped source output: {name}")
+            expected = str(ref.get("sha256") or "")
+            with source.open("rb") as stream:
+                actual = hashlib.file_digest(stream, "sha256").hexdigest()
+            if expected and actual != expected:
+                raise ValueError(f"candidate artifact identity changed: {name}")
+            destination_raw = staging / name
+            if _is_linklike(destination_raw):
+                raise ValueError(f"candidate staging path is a link: {name}")
+            destination = destination_raw.resolve()
+            if staging not in destination.parents:
+                raise ValueError(f"candidate artifact path escaped staging: {name}")
+            shutil.copy2(source, destination)
+            with destination.open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != actual:
+                    raise ValueError(f"published artifact verification failed: {name}")
+            published.append(str((target / name).resolve()))
+        if target.exists():
+            if _is_linklike(target_raw) or attempt_root not in target.parents:
+                raise ValueError("unsafe candidate output directory")
+            shutil.rmtree(target)
+        os.replace(staging, target)
+        marker = attempt_dir / "publication.complete"
+        marker.write_text(
+            json.dumps(
+                {
+                    "schema_version": "dataflow.processing.candidate_publication.v1",
+                    "candidate_id": str(submission.get("candidate_id") or ""),
+                    "artifact_names": [Path(path).name for path in published],
+                    "execution_origin": "candidate_reuse",
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+    except Exception as exc:
+        if staging.exists():
+            try:
+                shutil.rmtree(staging)
+            except OSError:
+                pass  # The primary publication error owns the failure.
+        return PythonExecutionResult(
+            1,
+            "",
+            f"candidate publication failed: {type(exc).__name__}: {exc}",
+            [],
+            [],
+            execution_event=(make_execution_event(
+                stage="publication", code="candidate_publication_io_failed", state="failed",
+                origin="external_infrastructure", model_actionable=False,
+                effects={"request": "unknown", "session": "durable_candidate", "script": "durable_candidate"},
+                recovery_action="resume_publication",
+                cause_evidence={"exception_type": type(exc).__name__, "candidate_id": submission.get("candidate_id")},
+                safe_to_retry=not staging.exists(),
+            ) if isinstance(exc, OSError) else {}),
+        )
+    return PythonExecutionResult(
+        0,
+        "candidate publication reused the model-selected executed artifact\n",
+        "",
+        [],
+        published,
+    )
+
+
+def _model_confirmed_submission(
+    payload: SDKProcessingPayload,
+    candidate_probe_report: dict[str, Any],
+    *,
+    completion_origin: str,
+) -> bool:
+    """Distinguish explicit model completion from runtime artifact recovery.
+
+    A complete ``final_script`` is an explicit model submission even when it
+    does not consume an inner candidate slot.  A valid ``selected_candidate_id``
+    is recorded by the candidate session as ``model_submission``.  Generic
+    runtime recovery remains excluded.  The one exception is a persisted
+    ``run_python.finish`` terminal event: that is already model intent even
+    when publication resumes after a provider interruption.
+    """
+
+    terminal_event = candidate_probe_report.get("submission_event")
+    if isinstance(terminal_event, dict):
+        terminal_source = str(terminal_event.get("source") or "")
+        terminal_status = str(terminal_event.get("status") or "")
+        terminal_candidate = str(terminal_event.get("candidate_id") or "")
+        if (
+            terminal_source.startswith("run_python.finish")
+            and terminal_status in {"ready", "consumed"}
+            and terminal_candidate
+        ):
+            # A provider interruption after a validated finish event does not
+            # erase the model's own terminal action.  This branch is narrower
+            # than generic artifact recovery and never promotes edit-only
+            # files or an arbitrary last candidate.
+            return True
+    if completion_origin != "primary_model":
+        return False
+    selection_source = str(candidate_probe_report.get("selection_source") or "")
+    if selection_source == "runtime_recovery" or candidate_probe_report.get(
+        "recovery_selected_candidate_id"
+    ):
+        return False
+    if selection_source == "model_submission" or candidate_probe_report.get(
+        "model_selected_candidate_id"
+    ):
+        return True
+    return bool(str(payload.final_script or "").strip())
+
+
+def _should_repair_attempt(
+    *,
+    accepted: bool,
+    candidate_infrastructure_unknown: bool,
+    dual_initial_origin: str,
+    dual_abstain_repair_in_flight: bool,
+) -> bool:
+    """Retry only when the runtime has rejected the candidate.
+
+    Semantic reports may describe unresolved business meaning or missing optional
+    model-grounded structure.  They remain useful diagnostics, but an already
+    executed, readable, input-preserving candidate must not be regenerated merely
+    because one of those reports contains a ``repair`` advisory.
+    """
+
+    return bool(
+        not accepted
+        and not candidate_infrastructure_unknown
+        and not dual_initial_origin
+        and not dual_abstain_repair_in_flight
+    )
+
+
+def _should_continue_outer_attempt(
+    *,
+    accepted: bool,
+    repair_authorized: bool,
+) -> bool:
+    """Continue only after an objective runtime rejection."""
+
+    return bool(not accepted and repair_authorized)
 
 
 def _shadow_hygiene_report(report: dict[str, Any]) -> dict[str, Any]:
@@ -940,6 +1368,7 @@ def _output_artifact_contract_report(
                 if len(frame.columns) == 0:
                     raise ValueError("CSV has no columns")
             elif suffix in {".xlsx", ".xlsm", ".xltx", ".xltm"}:
+                validate_workbook_package(path)
                 workbook = load_workbook(path, read_only=True, data_only=False, keep_links=False)
                 try:
                     if not workbook.sheetnames:
@@ -981,6 +1410,30 @@ def _output_artifact_contract_report(
         else ["*.csv"]
     )
     if not execution.ok:
+        recoverable_artifacts = [
+            str(path.resolve())
+            for path in relevant
+            if path.name in valid_names
+        ]
+        if output_readable and not missing_required:
+            return {
+                "schema_version": "dataflow.sdk_output_artifact_contract.v1",
+                "status": "recoverable",
+                "reason": "readable_artifact_preserved_after_nonzero_exit",
+                "execution_returncode": execution.returncode,
+                "expected_primary": expected_primary,
+                "observed_artifacts": artifact_names,
+                "output_present": True,
+                "output_readable": True,
+                "modality_matches": modality_matches,
+                "required_names": list(required),
+                "artifact_validations": validations,
+                "accepted_artifacts": recoverable_artifacts,
+                "acceptance_policy": (
+                    "retained for explicit fallback and local repair; process failure remains "
+                    "blocking and this report does not mark the attempt successful"
+                ),
+            }
         return {
             "schema_version": "dataflow.sdk_output_artifact_contract.v1",
             "status": "skipped",
@@ -989,7 +1442,7 @@ def _output_artifact_contract_report(
             "expected_primary": expected_primary,
             "observed_artifacts": artifact_names,
             "output_present": bool(artifacts),
-            "output_readable": False,
+            "output_readable": output_readable,
             "modality_matches": modality_matches,
             "artifact_validations": validations,
             "accepted_artifacts": [],
@@ -1195,6 +1648,86 @@ def _blocked_execution_result(
     )
 
 
+def _execution_gate_guard_report(
+    guard_report: dict[str, Any],
+    gate: dict[str, Any],
+) -> dict[str, Any]:
+    """Add a physical cleanup admission fact without judging the script.
+
+    Candidate/repair execution and direct ``final_script`` execution share
+    one physical Excel safety gate.  A blocked gate is not a semantic script
+    failure and must not be fed back as a model repair error; it simply keeps
+    the process from starting until the lifecycle owner confirms cleanup.
+    """
+
+    result = dict(guard_report or {})
+    issues = list(result.get("issues") or [])
+    issues.append(
+        {
+            "code": "physical_execution_blocked_until_cleanup",
+            "message": (
+                "Execution was not started because the previous physical workbook "
+                "attempt has no confirmed cleanup proof."
+            ),
+            "severity": "blocking",
+            "repair_scope": "runtime_cleanup_confirmation",
+            "source": "execution_gate",
+            "model_actionable": False,
+            "execution_gate": dict(gate),
+        }
+    )
+    result["issues"] = issues
+    result["valid"] = False
+    result["execution_gate"] = dict(gate)
+    result["policy"] = (
+        str(result.get("policy") or "")
+        + " Physical execution also requires an explicit cleanup admission."
+    ).strip()
+    return result
+
+
+def _candidate_submission_guard_report(
+    *,
+    candidate_id: str,
+    failure: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Represent an invalid publication action without pretending it was code.
+
+    A selected candidate is an already executed artifact, not a new script.
+    Therefore the ordinary script guard must not turn an invalid selection
+    into ``empty_solution_script``.  The action remains a blocking runtime
+    fact, while its candidate-local details stay available to the repair path.
+    """
+
+    details = dict(failure) if isinstance(failure, dict) else {}
+    message = str(
+        details.get("message")
+        or "the model-selected candidate failed publication validation; no script was executed"
+    )[:800]
+    issue = {
+        "code": "candidate_submission_rejected",
+        "message": message,
+        "severity": "blocking",
+        "repair_scope": "completion_action",
+        "source": "candidate_submission",
+    }
+    return {
+        "schema_version": "dataflow.sdk_pre_execution_script_guard.v1",
+        "valid": False,
+        "issues": [issue],
+        "shadow_diagnostics": [],
+        "candidate_submission": {
+            "candidate_id": str(candidate_id or ""),
+            "failure": details,
+            "script_guard_applied": False,
+        },
+        "policy": (
+            "invalid candidate publication is recorded as a completion-action failure; "
+            "no empty script is synthesized and no candidate is reexecuted"
+        ),
+    }
+
+
 def _reflection_broadness_report(reflection_report: dict[str, Any]) -> dict[str, Any]:
     selected_skills = ((reflection_report.get("selected_skills") or {}).get("selected_skills") or [])
     selected_lessons = reflection_report.get("selected_lessons") or []
@@ -1330,6 +1863,83 @@ def _permanent_provider_error_attempt(attempt: AttemptResult) -> bool:
         "task budget accounting unavailable",
     )
     return any(pattern in text for pattern in patterns)
+
+
+def _permanent_provider_error_text(text: str) -> bool:
+    """Classify a provider exception without constructing a fake attempt."""
+
+    lowered = str(text or "").casefold()
+    return any(
+        pattern in lowered
+        for pattern in (
+            "401 unauthorized",
+            "403 forbidden",
+            "authentication failed",
+            "failed to authenticate",
+            "invalid api key",
+            "token revoked",
+            "token has been invalidated",
+            "insufficient quota",
+            "quota exhausted",
+            "quota is not enough",
+            "token quota",
+            "no available accounts",
+            "model not found",
+            "unsupported model",
+            "pricing restriction",
+            "task budget exhausted",
+            "task budget accounting unavailable",
+        )
+    )
+
+
+def _provider_request_event(
+    *,
+    task_id: Any,
+    ordinal: int,
+    elapsed_ms: int,
+    started_at_unix_ms: int,
+    ended_at_unix_ms: int,
+    error: BaseException,
+    action: str,
+    recovery_used: int,
+    recovery_budget: int,
+    consecutive_failures: int,
+) -> dict[str, Any]:
+    """Return a bounded provider-boundary diagnostic, never a fake attempt.
+
+    The event deliberately records usage as unknown when the provider did not
+    return a complete usage object.  It contains no prompt, manifest, API key,
+    or raw streamed output, so persistence is safe for an audit directory.
+    """
+
+    text = f"{type(error).__name__}: {error}".replace("\r", " ").replace("\n", " ")
+    text = re.sub(r"(?i)sk-[A-Za-z0-9_-]+", "<redacted-key>", text)
+    text = re.sub(r"(?i)(authorization|api[_ -]?key)\s*[:=]\s*[^ ,;]+", r"\1=<redacted>", text)
+    text = text[:600]
+    return {
+        "schema_version": "dataflow.processing.provider_request_event.v1",
+        "event_id": f"provider-request-{ordinal:03d}",
+        "task_id": str(task_id),
+        "request_id": None,
+        "session_id": None,
+        "recovery_ordinal": ordinal,
+        "stage": "provider_query",
+        "status": action,
+        "started_at_unix_ms": int(started_at_unix_ms),
+        "ended_at_unix_ms": int(ended_at_unix_ms),
+        "elapsed_ms": max(0, int(elapsed_ms)),
+        "exception_type": type(error).__name__,
+        "error": text,
+        "partial_output": None,
+        "tool_side_effects_observed": None,
+        "usage_complete": False,
+        "cost_status": "unknown",
+        "recovery_used": int(recovery_used),
+        "recovery_budget": int(recovery_budget),
+        "consecutive_failures": int(consecutive_failures),
+        "accounting_policy": "provider did not return complete usage; no zero-cost claim",
+    }
 
 
 def _transient_provider_error_attempt(attempt: AttemptResult) -> bool:
@@ -1511,8 +2121,11 @@ def _sdk_config(config: ProcessingClaudeSDKConfig) -> SDKProcessingConfig:
         candidate_probe_enabled=config.candidate_probe_enabled,
         candidate_probe_max_executions=config.candidate_probe_max_executions,
         candidate_probe_timeout_sec=config.candidate_probe_timeout_sec,
+        excel_recalculation_mode=config.excel_recalculation_mode,
+        excel_executable=config.excel_executable,
         workspace_copy_limit_mb=config.workspace_copy_limit_mb,
         execution_timeout_sec=config.execution_timeout_sec,
+        task_total_timeout_sec=config.task_total_timeout_sec,
         legacy_shadow_diagnostics=config.legacy_shadow_diagnostics,
         max_repeated_semantic_blockers=max(
             0,
@@ -1725,6 +2338,31 @@ def _attempt_output_fingerprint(attempt: AttemptResult) -> str:
     if not hashes:
         return ""
     return hashlib.sha256("|".join(hashes).encode("utf-8")).hexdigest()
+
+
+def _verified_finish_submission_event(attempt: AttemptResult) -> bool:
+    """Return whether this attempt has durable model ``run_python.finish`` intent.
+
+    The candidate ledger must not mistake an arbitrary readable file for a
+    submitted answer.  A finish event is the narrow exception: it is written
+    by the shared candidate owner only after the exact candidate passed the
+    same deterministic execution/artifact checks used by ``submit_candidate``.
+    """
+
+    event = (attempt.candidate_probe_report or {}).get("submission_event")
+    if not isinstance(event, dict):
+        return False
+    source = str(event.get("source") or "")
+    status = str(event.get("status") or "")
+    candidate_id = str(event.get("candidate_id") or "")
+    validation = attempt.candidate_probe_validation or {}
+    return bool(
+        source.startswith("run_python.finish")
+        and status in {"ready", "consumed"}
+        and candidate_id
+        and validation.get("execution_verified") is True
+        and validation.get("safe_to_submit") is True
+    )
 
 
 def _attempt_public_candidate(
@@ -1953,7 +2591,13 @@ def _attempt_public_candidate(
         candidate_id=candidate_id,
         origin=origin,
         execution=PublicExecutionEvidence(
-            execution_ok=execution_result.get("returncode") == 0,
+            execution_ok=bool(
+                execution_result.get("returncode") == 0
+                and (
+                    attempt.accepted_for_runtime
+                    or _verified_finish_submission_event(attempt)
+                )
+            ),
             output_present=output_present,
             output_readable=output_readable,
             output_within_directory=output_within_directory,
@@ -2621,13 +3265,62 @@ def _repair_context_public_preview(repair_context: dict[str, Any]) -> dict[str, 
 
 
 async def _run_processing_orchestrator_with_task_timeout(**kwargs: Any) -> tuple[SDKProcessingPayload, SDKProcessingArtifacts]:
-    timeout_sec = max(0.0, float(os.getenv("DF_PROCESSING_SDK_PROVIDER_TASK_TIMEOUT_SEC", "0") or 0))
+    task_deadline = kwargs.get("task_deadline_monotonic")
+    remaining = (
+        max(0.0, float(task_deadline) - time.monotonic())
+        if task_deadline is not None
+        else 0.0
+    )
+    configured = max(0.0, float(os.getenv("DF_PROCESSING_SDK_PROVIDER_TASK_TIMEOUT_SEC", "0") or 0))
+    timeout_sec = (
+        min(configured, remaining) if configured else remaining
+    ) if task_deadline is not None else configured
+    if task_deadline is not None and timeout_sec <= 0:
+        raise ProcessingRuntimePause(
+            {
+                "decision": "pause_diagnosis",
+                "schema_version": "tableflow.processing.execution-event.v2",
+                "stage": "task",
+                "code": "task_total_timeout",
+                "state": "interrupted",
+                "origin": "none",  # Budget exhaustion is not proof of an actor fault.
+                "model_actionable": False,
+                "termination_kind": "resource_limit",
+                "cause_evidence": {
+                    "task_wall_clock_limit_seconds": 0,
+                    "completion_observed": False,
+                },
+                "effects": {"request": "unknown", "session": "unknown", "script": "unknown"},
+                "recovery_action": "wait_operator",
+            }
+        )
     if timeout_sec <= 0:
         return await run_processing_orchestrator(**kwargs)
     try:
         return await asyncio.wait_for(run_processing_orchestrator(**kwargs), timeout=timeout_sec)
     except asyncio.TimeoutError as exc:
-        raise RuntimeError(f"provider task timed out after {timeout_sec:g} seconds before final script") from exc
+        raise ProcessingRuntimePause(
+            {
+                "decision": "pause_diagnosis",
+                "schema_version": "tableflow.processing.execution-event.v2",
+                "stage": "task",
+                "code": "task_total_timeout",
+                "state": "interrupted",
+                "origin": "none",
+                "model_actionable": False,
+                "termination_kind": "resource_limit",
+                "cause_evidence": {
+                    "task_wall_clock_limit_seconds": timeout_sec,
+                    "completion_observed": False,
+                },
+                "effects": {
+                    "request": "unknown",
+                    "session": "unknown",
+                    "script": "unknown",
+                },
+                "recovery_action": "wait_operator",
+            }
+        ) from exc
 
 
 def _public_finalizer_mode(config: ProcessingClaudeSDKConfig) -> str:
@@ -2698,6 +3391,22 @@ def _incremental_latency_metrics(report: dict[str, Any] | None) -> dict[str, Any
 
 async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -> StandaloneRunResult:
     run_started = time.perf_counter()
+    # Host admission is independent of generated-code permissions. Fail before
+    # spending provider calls, not after a valid script has been generated.
+    if any(Path(path).suffix.casefold() in {".xlsx", ".xlsm"} for path in task.input_paths):
+        from .excel_recalculation import preflight_excel_host
+        preflight_excel_host(getattr(config, "excel_executable", ""))
+    total_timeout_sec = max(0, int(getattr(config, "task_total_timeout_sec", 0) or 0))
+    task_deadline_monotonic = time.monotonic() + total_timeout_sec if total_timeout_sec > 0 else None
+    inherited_deadline = os.getenv("DF_PROCESSING_SDK_TASK_DEADLINE_MONOTONIC", "").strip()
+    if inherited_deadline:
+        import math
+        owner_deadline = float(inherited_deadline)
+        if not math.isfinite(owner_deadline):
+            raise ValueError("Task owner deadline must be finite")
+        task_deadline_monotonic = min(task_deadline_monotonic, owner_deadline) if task_deadline_monotonic is not None else owner_deadline
+        if task_deadline_monotonic <= time.monotonic():
+            raise TimeoutError("Task owner deadline exhausted before SDK preparation")
     _public_finalizer_mode(config)
     preparation_started = time.perf_counter()
     run_dir = Path(task.output_dir).resolve()
@@ -2726,30 +3435,27 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         profile["workbook_formula_evidence"] = _compact_input_formula_graphs(input_formula_graphs)
     preparation_ms = int((time.perf_counter() - preparation_started) * 1000)
     planning_started = time.perf_counter()
-    semantic_contracts, semantic_compilation_report = _compile_workbook_semantic_contracts(
-        manifest=manifest,
-        task_objective=task.task_objective,
-        workbook_task_contract=task.workbook_task_contract,
-        public_profile=profile,
-    )
+    # The deterministic workbook semantic compiler is retained only for offline
+    # migration experiments.  It guessed task intent, write sets, and formulas;
+    # placing those guesses in the prompt or using them to rewrite a candidate
+    # gave a weaker parser more semantic authority than the primary model.
+    # Production now relies on objective workbook facts, model-owned bindings,
+    # and post-execution facts only.
+    semantic_contracts: list[WorkbookSemanticContract] = []
+    semantic_compilation_report: dict[str, Any] = {
+        "schema_version": "dataflow.sdk_workbook_semantic_compilation.v1",
+        "enabled": False,
+        "status": "retired_from_production_hot_path",
+        "contracts": [],
+        "errors": [],
+        "policy": (
+            "heuristic task interpretation cannot enter the model prompt, mutate "
+            "an artifact, or influence candidate acceptance"
+        ),
+    }
     semantic_contract_path = run_dir / "workbook_semantic_contract.json"
     _write_json(semantic_contract_path, semantic_compilation_report)
-    if semantic_contracts:
-        profile = dict(profile)
-        profile["workbook_semantic_contracts"] = [
-            contract.prompt_summary() for contract in semantic_contracts
-        ]
-    model_grounded_workbook_intent_required = _semantic_contracts_require_model_grounding(
-        semantic_contracts
-    )
-    if model_grounded_workbook_intent_required:
-        profile = dict(profile)
-        profile["operation_intent_routing"] = {
-            "route": "monolithic_structured_model",
-            "reason": "deterministic_workbook_intent_ambiguous",
-            "extra_model_call": False,
-            "required_public_evidence": "exact task excerpt",
-        }
+    model_grounded_workbook_intent_required = False
     default_output_name = getattr(task, "default_output_name", "gt.csv") or "gt.csv"
     (
         output_modality,
@@ -2789,8 +3495,26 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         "runtime_sources": _runtime_source_manifest(),
         "private_layout": _private_layout_manifest(),
         "path_budget": output_path_budget,
+        "provider_request_events": {
+            "path": "request_events.json",
+            "schema_version": "dataflow.processing.provider_request_events.v1",
+            "recovery_budget": _provider_runtime_error_extra_attempt_budget(),
+            "status": "none",
+        },
     }
     _write_json(run_dir / "workspace_manifest.json", manifest)
+    request_events: list[dict[str, Any]] = []
+    request_events_path = run_dir / "request_events.json"
+    _write_json(
+        request_events_path,
+        {
+            "schema_version": "dataflow.processing.provider_request_events.v1",
+            "task_id": str(task.task_id),
+            "events": request_events,
+            "status": "none",
+            "recovery_budget": _provider_runtime_error_extra_attempt_budget(),
+        },
+    )
     _write_json(run_dir / "run_manifest.json", run_manifest)
     if config.legacy_shadow_diagnostics:
         try:
@@ -2865,6 +3589,11 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
     sdk_env = config.sdk_env()
     attempts: list[AttemptResult] = []
     combined_artifacts = SDKProcessingArtifacts()
+    # The candidate session owns the durable submission-event file. Keep a
+    # reference to that owner across the outer publication loop so the event
+    # is acknowledged only after the exact candidate has actually published.
+    submission_probe_session = None
+    submission_event_ack: dict[str, Any] = {}
     repair_context: dict[str, Any] | None = None
     replay_match = None
     if config.script_replay_enabled:
@@ -2933,6 +3662,8 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
     effective_max_attempts = max_attempts
     provider_runtime_error_extras_used = 0
     provider_runtime_error_extra_budget = _provider_runtime_error_extra_attempt_budget()
+    provider_recovery_exhausted = False
+    provider_recovery_ordinal = 0
     # Phase 8: stop early after repeated provider timeouts. A timeout means the
     # model never produced a final script within the wall-clock budget; running
     # more repair rounds cannot fix an infrastructure timeout and only wastes
@@ -2949,6 +3680,7 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
     attempt_index = 0
     attempt_loop_started = time.perf_counter()
     while attempt_index < effective_max_attempts:
+        completion_origin = "none"
         dual_initial_origin = ""
         if dual_candidate_enabled and attempt_index == 0:
             dual_initial_origin = CandidateOrigin.INCREMENTAL.value
@@ -2957,6 +3689,7 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         use_replay = replay_match is not None and not replay_consumed
         replay_kind = ""
         if use_replay:
+            completion_origin = "script_replay"
             replay_consumed = True
             replay_kind = str(replay_match.metadata.get("replay_kind") or "")
             payload = SDKProcessingPayload(
@@ -2991,6 +3724,7 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
                 ]
             )
         elif config.script_replay_only:
+            completion_origin = "script_replay_no_match"
             payload = SDKProcessingPayload(
                 summary="Script replay only mode: no public-fingerprint replay match; provider call skipped.",
                 assumptions=[
@@ -3007,6 +3741,7 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
                 ]
             )
         elif incremental_result is not None and incremental_result.success and not incremental_consumed and not repair_context:
+            completion_origin = "incremental_runtime"
             incremental_consumed = True
             payload = incremental_result.payload or SDKProcessingPayload()
             sdk_artifacts = SDKProcessingArtifacts(
@@ -3020,10 +3755,13 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
                 ),
             )
         else:
+            provider_call_started = time.perf_counter()
+            provider_call_started_wall_ms = int(time.time() * 1000)
             try:
                 # Phase E: Best-of-N candidate generation (default N=1, off)
                 bon = max(1, sdk_cfg.best_of_n)
                 if bon > 1 and not repair_context and not dual_initial_origin:
+                    completion_origin = "best_of_n_runtime_selection"
                     # Only use Best-of-N for initial attempt, not repair
                     candidates_raw: list[tuple[SDKProcessingPayload, str, dict[str, Any]]] = []
                     bon_combined_artifacts = SDKProcessingArtifacts()
@@ -3048,6 +3786,7 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
                             tabular_ir=tabular_ir,
                             optimizer_plan=optimizer_plan,
                             repair_context=None,
+                            task_deadline_monotonic=task_deadline_monotonic,
                             **({k: v for k, v in div_params.items() if k in ("effort",)}),
                         )
                         script_text = bon_payload.final_script or ""
@@ -3077,42 +3816,85 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
                         tabular_ir=tabular_ir,
                         optimizer_plan=optimizer_plan,
                         repair_context=None if dual_initial_origin == CandidateOrigin.MONOLITHIC.value else repair_context,
+                        task_deadline_monotonic=task_deadline_monotonic,
                     )
+                    completion_origin = "primary_model"
             except Exception as exc:
-                prompt_budget_seed = json.dumps(
+                provider_text = f"{type(exc).__name__}: {exc}"
+                is_transient = _is_transient_provider_exception(exc)
+                is_permanent = _permanent_provider_error_text(provider_text)
+                if not (is_transient or is_permanent):
+                    # Unexpected SDK/runtime bugs must remain visible to the
+                    # caller; they are not transport recovery events.
+                    raise
+                completion_origin = "provider_request_recovery"
+                provider_recovery_ordinal += 1
+                consecutive_provider_timeouts += 1
+                # This boundary cannot certify partial tool effects or recover
+                # consumed turns/usage. Reopening a session could replay edits
+                # and reset budgets. Lower-level supported request retries are
+                # unchanged; an escaped interruption requires reconciliation.
+                can_retry = False
+                action = "retry_scheduled" if can_retry else "terminated"
+                request_events.append(
+                    _provider_request_event(
+                        task_id=task.task_id,
+                        ordinal=provider_recovery_ordinal,
+                        elapsed_ms=int((time.perf_counter() - provider_call_started) * 1000),
+                        started_at_unix_ms=provider_call_started_wall_ms,
+                        ended_at_unix_ms=int(time.time() * 1000),
+                        error=exc,
+                        action=action,
+                        recovery_used=provider_runtime_error_extras_used,
+                        recovery_budget=provider_runtime_error_extra_budget,
+                        consecutive_failures=consecutive_provider_timeouts,
+                    )
+                )
+                request_events[-1]["recovery_blocked_reason"] = (
+                    "partial_execution_and_usage_require_reconciliation"
+                    if is_transient else "permanent_provider_failure"
+                )
+                _write_json(
+                    request_events_path,
                     {
-                        "task_objective": task.task_objective,
-                        "workspace_manifest": manifest,
-                        "workbook_task_contract": task.workbook_task_contract,
-                        "output_artifact_contract": public_output_artifact_contract,
-                        "data_profiling": profile,
-                        "experience_replay_summary": experience_replay_summary,
-                        "repair_context_present": repair_context is not None,
+                        "schema_version": "dataflow.processing.provider_request_events.v1",
+                        "task_id": str(task.task_id),
+                        "events": request_events,
+                        "status": action,
+                        "recovery_budget": provider_runtime_error_extra_budget,
                     },
-                    ensure_ascii=False,
-                    default=str,
                 )
-                payload = SDKProcessingPayload(
-                    summary=f"Provider/runtime error before final script: {type(exc).__name__}: {exc}",
-                    assumptions=["provider_or_sdk_runtime_error_captured_as_attempt"],
-                )
-                sdk_artifacts = SDKProcessingArtifacts(
-                    transcript=[
-                        {
-                            "role": "runtime",
-                            "text": payload.summary,
-                            "runtime_budget": _provider_runtime_budget_snapshot(
-                                prompt=prompt_budget_seed,
-                                timeout_sec=float(os.getenv("DF_PROCESSING_SDK_PROVIDER_TIMEOUT_SEC") or 0),
-                                retries=int(os.getenv("DF_PROCESSING_SDK_PROVIDER_RETRIES") or 0),
-                                retry_delay_sec=float(os.getenv("DF_PROCESSING_SDK_PROVIDER_RETRY_DELAY_SEC") or 0),
-                            ),
-                            "runtime_budget_source": "standalone_runner_provider_exception",
-                        }
-                    ],
-                    parse_error=repr(exc),
-                )
+                if can_retry:
+                    # This is a request recovery, not an SDK solution attempt:
+                    # no a/N/s.py directory, candidate, guard, or attempt
+                    # budget is created for the failed transport call.
+                    provider_runtime_error_extras_used += 1
+                    continue
+                provider_recovery_exhausted = True
+                break
+            consecutive_provider_timeouts = 0
         combined_artifacts.merge(sdk_artifacts)
+        probe_owner = getattr(sdk_artifacts, "_candidate_probe_session", None)
+        if probe_owner is not None:
+            submission_probe_session = probe_owner
+        # The orchestrator may return a private, fully validated candidate
+        # publication ticket.  It is intentionally separate from
+        # ``payload.final_script``: the latter always means "execute this new
+        # script" whereas the ticket means "publish these exact bytes that
+        # already ran in the inner candidate session".
+        candidate_submission = dict(sdk_artifacts.candidate_submission or {})
+        completion_action = sdk_artifacts.completion_action
+        candidate_requested = bool(str(payload.selected_candidate_id or "").strip())
+        invalid_completion = bool(
+            completion_action is not None
+            and completion_action.kind == "invalid"
+        )
+        candidate_reuse = bool(
+            not invalid_completion
+            and candidate_submission.get("valid")
+            and str(candidate_submission.get("candidate_id") or "")
+            == str(payload.selected_candidate_id or "")
+        )
         if dual_initial_origin:
             candidate_dir_name = (
                 "i"
@@ -3132,9 +3914,71 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
                 raise RuntimeError(f"Refusing to clear output outside attempt dir: {resolved_output}")
             shutil.rmtree(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
-        script_path.write_text(payload.final_script or "", encoding="utf-8")
+        if candidate_reuse:
+            source_script = Path(str(candidate_submission.get("script_path") or "")).resolve()
+            try:
+                source_root = Path(str(candidate_submission.get("output_dir") or "")).resolve().parent
+                if source_script.is_symlink() or source_root not in source_script.parents:
+                    raise ValueError("candidate script path escaped its private session")
+                script_bytes = source_script.read_bytes()
+                expected_script = str(candidate_submission.get("script_sha256") or "")
+                if expected_script and hashlib.sha256(script_bytes).hexdigest() != expected_script:
+                    raise ValueError("candidate script identity changed before publication")
+                script_path.write_bytes(script_bytes)
+            except Exception as exc:
+                candidate_reuse = False
+                candidate_submission["valid"] = False
+                candidate_submission["reason"] = f"candidate_script_publish_validation_failed:{type(exc).__name__}"
+                candidate_failure = {
+                    "candidate_id": str(
+                        candidate_submission.get("candidate_id")
+                        or payload.selected_candidate_id
+                        or ""
+                    ),
+                    "stage": "publication",
+                    "type": "candidate_script_publish_validation_failed",
+                    "message": (
+                        "candidate bytes failed publication identity validation; "
+                        "the candidate was not published and was not re-executed"
+                    ),
+                    "affected_cells": [],
+                    "submission_status": "not_published",
+                    "allowed_actions": [
+                        "select_other_observed_candidate",
+                        "submit_new_complete_script",
+                    ],
+                }
+                validation = dict(payload.candidate_probe_validation or {})
+                validation.update(
+                    {
+                        "execution_verified": False,
+                        "safe_to_submit": False,
+                        "reason": candidate_submission["reason"],
+                        "submission_failure": candidate_failure,
+                    }
+                )
+                payload.candidate_probe_validation = validation
+                # Do not fall back to ``payload.final_script`` after a
+                # selected-candidate publication failure.  That would turn a
+                # failed publication into an unrequested second execution.
+                invalid_completion = True
+                sdk_artifacts.completion_action = SDKCompletionAction(
+                    kind="invalid",
+                    selection_origin="model",
+                    candidate_id=str(candidate_submission.get("candidate_id") or payload.selected_candidate_id or ""),
+                    reason=str(candidate_submission["reason"]),
+                )
+        elif invalid_completion:
+            # Do not guess precedence when the model supplied both completion
+            # forms, or selected an unpublishable candidate.  The existing
+            # deterministic completion-action guard records the conflict
+            # without synthesizing an empty script, executing code, or
+            # silently selecting a different artifact.
+            pass
+        else:
+            script_path.write_text(payload.final_script or "", encoding="utf-8")
         hygiene_path = attempt_dir / _PRIVATE_HYGIENE_SCRIPT_NAME
-        if config.legacy_shadow_diagnostics:
+        if config.legacy_shadow_diagnostics and not invalid_completion:
             try:
                 raw_pre_final_lesson_guard = review_pre_final_lesson_guard(
                     script_path=script_path,
@@ -3167,7 +4011,7 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         # syntax/safety failures are handled by authoritative guards and a
         # bounded model repair.
         execution_script = script_path
-        if config.legacy_shadow_diagnostics:
+        if config.legacy_shadow_diagnostics and not invalid_completion:
             try:
                 plan_conformance_report = review_plan_conformance(
                     script_path=execution_script,
@@ -3182,29 +4026,118 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
                 )
         else:
             plan_conformance_report = _disabled_legacy_report("plan_conformance")
-        pre_execution_guard = _merge_pre_execution_guards(
-            script_structure_guard=_pre_execution_script_guard(
-                execution_script,
-                task_objective=task.task_objective,
-                tabular_ir=tabular_ir,
-                workbook_task_contract=task.workbook_task_contract,
-                authorized_write_targets=[
-                    target.model_dump(mode="json")
-                    for target in _operation_graph_targets(payload)
-                    if target.authorizes_write_scope
-                ],
-            ),
-            pre_final_lesson_guard=raw_pre_final_lesson_guard,
-            plan_conformance_guard=plan_conformance_report,
-        )
-        if pre_execution_guard["valid"]:
-            execution = run_solution_script(
-                script_path=execution_script,
-                input_dir=workspace_dir,
-                output_dir=output_dir,
-                timeout_sec=config.execution_timeout_sec,
-                sandbox_enabled=sdk_cfg.stable_python_sandbox,
+        if invalid_completion:
+            pre_execution_guard = _candidate_submission_guard_report(
+                candidate_id=str(payload.selected_candidate_id or ""),
+                failure=(payload.candidate_probe_validation or {}).get(
+                    "submission_failure"
+                ),
             )
+        else:
+            pre_execution_guard = _merge_pre_execution_guards(
+                script_structure_guard=_pre_execution_script_guard(
+                    execution_script,
+                    task_objective=task.task_objective,
+                    tabular_ir=tabular_ir,
+                    workbook_task_contract=task.workbook_task_contract,
+                    authorized_write_targets=[
+                        target.model_dump(mode="json")
+                        for target in _operation_graph_targets(payload)
+                        if target.authorizes_write_scope
+                    ],
+                ),
+                pre_final_lesson_guard=raw_pre_final_lesson_guard,
+                plan_conformance_guard=plan_conformance_report,
+            )
+        # A direct final script does not use candidate slots, but it still
+        # starts the same physical Python/Excel lifecycle.  When the
+        # orchestrator did not create a candidate session (for example replay
+        # or candidate probes disabled), create a gate-only session on the
+        # deterministic task root so a later repair observes the same durable
+        # cleanup proof.  It never executes a candidate and never consumes a
+        # model allowance.
+        physical_gate_session = getattr(
+            sdk_artifacts, "_candidate_probe_session", None
+        )
+        if not candidate_reuse and physical_gate_session is None:
+            remaining_for_gate = (
+                max(1, int(task_deadline_monotonic - time.monotonic()))
+                if task_deadline_monotonic is not None
+                else max(1, int(config.execution_timeout_sec))
+            )
+            physical_gate_session = CandidateProbeSession(
+                workspace_root=workspace_dir.resolve(),
+                probe_root=_candidate_probe_root(workspace_dir.resolve()),
+                max_executions=0,
+                timeout_sec=min(max(1, int(config.execution_timeout_sec)), remaining_for_gate),
+                total_timeout_sec=min(max(1, int(config.execution_timeout_sec)), remaining_for_gate),
+                task_deadline_monotonic=task_deadline_monotonic,
+                public_task=str(task.task_objective or ""),
+                excel_recalculation_mode=str(
+                    getattr(config, "excel_recalculation_mode", "off") or "off"
+                ),
+                excel_executable=str(
+                    getattr(config, "excel_executable", "") or ""
+                ),
+            )
+            setattr(sdk_artifacts, "_candidate_probe_session", physical_gate_session)
+        execution_gate = dict(
+            getattr(physical_gate_session, "execution_gate", None)
+            or getattr(sdk_artifacts, "execution_gate", {})
+            or {}
+        )
+        if execution_gate:
+            sdk_artifacts.execution_gate = dict(execution_gate)
+        # Publishing a previously executed, identity-verified candidate does
+        # not start Excel and therefore does not need physical admission.  A
+        # new direct final script does: preserve the gate instead of letting a
+        # cleanup-uncertain attempt silently launch another worker.
+        if execution_gate.get("status") == "blocked" and not candidate_reuse:
+            pre_execution_guard = _execution_gate_guard_report(
+                pre_execution_guard,
+                execution_gate,
+            )
+        if pre_execution_guard["valid"] and not invalid_completion:
+            if candidate_reuse:
+                execution = _publish_selected_candidate(
+                    candidate_submission,
+                    attempt_dir=attempt_dir,
+                    output_dir=output_dir,
+                )
+            else:
+                remaining_for_execution = (
+                    max(0.0, task_deadline_monotonic - time.monotonic())
+                    if task_deadline_monotonic is not None
+                    else float(config.execution_timeout_sec)
+                )
+                if remaining_for_execution <= 0:
+                    raise ProcessingRuntimePause({
+                        "decision": "pause_diagnosis",
+                        "schema_version": "tableflow.processing.execution-event.v2",
+                        "stage": "task",
+                        "code": "task_total_timeout",
+                        "state": "interrupted",
+                        "origin": "none",  # Resource limit, not a model/infra diagnosis.
+                        "model_actionable": False,
+                        "termination_kind": "resource_limit",
+                        "cause_evidence": {
+                            "task_wall_clock_limit_seconds": total_timeout_sec,
+                            "completion_observed": False,
+                        },
+                        "effects": {"request": "unknown", "session": "unknown", "script": "not_started"},
+                        "recovery_action": "wait_operator",
+                    })
+                execution = run_solution_script(
+                    script_path=execution_script,
+                    input_dir=workspace_dir,
+                    output_dir=output_dir,
+                    timeout_sec=min(config.execution_timeout_sec, remaining_for_execution),
+                    # The script runner has its own activity and total limits;
+                    # pass the shared task remainder to both so a fresh local
+                    # process cannot silently receive another full lifetime.
+                    total_timeout_sec=max(1, int(remaining_for_execution)),
+                    sandbox_enabled=sdk_cfg.stable_python_sandbox,
+                )
         else:
             execution = _blocked_execution_result(
                 script_path=execution_script,
@@ -3212,6 +4145,41 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
                 output_dir=output_dir,
                 guard_report=pre_execution_guard,
             )
+        if execution.execution_event:
+            event = normalize_execution_event(execution.execution_event)
+            gate_record = None
+            if not candidate_reuse and physical_gate_session is not None:
+                gate_record = physical_gate_session.record_physical_execution_event(
+                    event,
+                    action="direct_final_script",
+                    candidate_id="final_script",
+                    source="outer_runner",
+                    execution_evidence=getattr(execution, "execution_evidence", {}),
+                )
+                sdk_artifacts.execution_gate = dict(
+                    physical_gate_session.execution_gate
+                )
+                sdk_artifacts.candidate_probe_report = physical_gate_session.report()
+            decision = str(
+                (gate_record or {}).get("dispatch_decision")
+                or dispatch_execution_event(event)
+            )
+            if decision not in {"complete", "feedback_to_model"}:
+                # The direct final_script path has the same causal boundary
+                # as inner candidates. Persist before leaving; never turn a
+                # service/observation/publication interruption into code repair.
+                evidence_path = attempt_dir / "execution_interruption.json"
+                _write_json(evidence_path, execution.to_dict())
+                _write_json(run_dir / "transcript.json", {
+                    "transcript": combined_artifacts.transcript,
+                    "tool_calls": combined_artifacts.tool_calls,
+                    "usage": combined_artifacts.usage,
+                })
+                raise ProcessingRuntimePause({
+                    "decision": decision, "execution_event": event,
+                    "execution_result_path": str(evidence_path),
+                    "sdk_usage": dict(combined_artifacts.usage),
+                })
         processed_files = execution.output_files
         run_modality = output_modality
         output_artifact_contract_report = _output_artifact_contract_report(
@@ -3222,6 +4190,59 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
             required_names=output_required_names,
             minimum_count=output_minimum_count,
         )
+        submission_failure = (
+            (payload.candidate_probe_validation or {}).get("submission_failure")
+            if candidate_requested
+            else None
+        )
+        publication_failure = (
+            str(
+                submission_failure.get("message")
+                or (payload.candidate_probe_validation or {}).get("reason")
+                or "candidate publication failed"
+            )[:800]
+            if isinstance(submission_failure, dict)
+            else execution.stderr[-800:]
+            if candidate_requested and not execution.ok
+            else ""
+        )
+        candidate_publication = {
+            "schema_version": "dataflow.processing.candidate_publication.v1",
+            "status": (
+                "published"
+                if candidate_reuse and execution.ok
+                else "failed"
+                if candidate_requested
+                else "not_requested"
+            ),
+            "candidate_id": str(
+                candidate_submission.get("candidate_id")
+                or payload.selected_candidate_id
+                or ""
+            )
+            if candidate_requested
+            else "",
+            "execution_origin": (
+                "candidate_reuse"
+                if candidate_reuse
+                else "candidate_selection_rejected"
+                if candidate_requested
+                else "new_script"
+            ),
+            "reexecuted": False if candidate_reuse else None,
+            "failure": publication_failure,
+            **(
+                {"failure_details": submission_failure}
+                if isinstance(submission_failure, dict)
+                else {}
+            ),
+        }
+        runtime_completion_action = sdk_artifacts.completion_action
+        if runtime_completion_action is None:
+            runtime_completion_action = SDKCompletionAction(
+                kind="execute_script" if payload.final_script.strip() else "incomplete",
+                selection_origin="model" if completion_origin == "primary_model" else "none",
+            )
         finalizer_reports = _build_public_finalizer_reports(
             config=config,
             output_artifact_contract_report=output_artifact_contract_report,
@@ -3235,49 +4256,22 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         hygiene_report_dict["pre_final_lesson_guard"] = raw_pre_final_lesson_guard
         hygiene_report_dict["tabular_optimizer_plan_conformance"] = plan_conformance_report
         post_finalizer_files = [str(path) for path in _find_artifacts(output_dir)]
-        if semantic_compilation_report.get("errors") and not semantic_contracts:
-            workbook_semantic_transaction_report = {
-                "schema_version": "dataflow.sdk_bounded_local_repair.v1",
-                "applicable": False,
-                "committed": False,
-                "commit_reason": "semantic_contract_compiler_not_applicable",
-                "warnings": [
-                    {
-                        "code": "workbook_semantic_contract_compilation_failed",
-                        "message": str(item.get("error") or "semantic compiler failed"),
-                        "public_input": str(item.get("public_input") or ""),
-                    }
-                    for item in semantic_compilation_report.get("errors") or []
-                ],
-            }
-        else:
-            workbook_semantic_transaction_report = _finalize_workbook_semantics(
-                contracts=semantic_contracts,
-                output_dir=output_dir,
-                task_objective=task.task_objective,
-                model_task_contract=payload.task_contract,
-                model_operation_plan=payload.operation_plan,
-            )
-        if workbook_semantic_transaction_report:
-            _write_json(
-                attempt_dir / "workbook_semantic_transaction.json",
-                workbook_semantic_transaction_report,
-            )
-            post_finalizer_files = [str(path) for path in _find_artifacts(output_dir)]
+        workbook_semantic_transaction_report: dict[str, Any] = {}
         workbook_evidence_report = review_workbook_output_evidence(
             task_objective=task.task_objective,
             raw_paths=[Path(item["workspace_path"]) for item in manifest],
             processed_files=post_finalizer_files,
             workbook_task_contract=task.workbook_task_contract,
             tabular_ir=tabular_ir,
-            semantic_contract=(semantic_contracts[0].to_dict() if len(semantic_contracts) == 1 else {}),
-            semantic_transaction_report=workbook_semantic_transaction_report,
+            semantic_contract={},
+            semantic_transaction_report={},
         )
         formula_validation_report = _validate_attempt_formulas(
             payload=payload,
             public_task=task.task_objective,
             output_dir=output_dir,
             input_formula_graphs=input_formula_graphs,
+            evidence_store=getattr(probe_owner, "workbook_evidence_store", None),
         )
         _write_json(attempt_dir / "formula_validation.json", formula_validation_report)
         workbook_artifact_diff_report = _validate_attempt_workbook_artifact_diff(
@@ -3314,13 +4308,39 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         workbook_artifact_diff_valid = _authorized_validation_valid(
             workbook_artifact_diff_report
         )
-        accepted_before_reflection_guard = bool(
+        candidate_probe_validation = dict(payload.candidate_probe_validation or {})
+        candidate_infrastructure_unknown = bool(
+            candidate_probe_validation.get("infrastructure_unknown")
+        )
+        candidate_probe_valid = _candidate_execution_evidence_valid(
+            candidate_probe_validation,
+            outer_execution_ok=execution.ok,
+            output_contract_passed=basic_accepted,
+            input_unchanged=input_unchanged,
+        )
+        if candidate_probe_validation.get("probe_used"):
+            candidate_probe_validation["outer_execution_verified"] = bool(
+                execution.ok and basic_accepted and input_unchanged
+            )
+            payload.candidate_probe_validation = candidate_probe_validation
+        runtime_safety_accepted = bool(
             basic_accepted
             and semantic_gate_valid
             and workbook_evidence_valid
             and formula_validation_valid
             and workbook_artifact_diff_valid
             and input_unchanged
+            and candidate_probe_valid
+            and not candidate_infrastructure_unknown
+        )
+        candidate_probe_report = dict(sdk_artifacts.candidate_probe_report or {})
+        model_confirmed_submission = _model_confirmed_submission(
+            payload,
+            candidate_probe_report,
+            completion_origin=completion_origin,
+        )
+        accepted_before_reflection_guard = bool(
+            runtime_safety_accepted and model_confirmed_submission
         )
         if config.legacy_shadow_diagnostics:
             try:
@@ -3346,6 +4366,7 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
                         "workbook_artifact_diff_report": workbook_artifact_diff_report,
                         "workbook_artifact_diff_valid": workbook_artifact_diff_valid,
                         "workspace_inputs_unchanged": input_unchanged,
+                        "candidate_infrastructure_unknown": candidate_infrastructure_unknown,
                         "public_semantic_checks_valid": workbook_evidence_valid,
                     },
                     public_evidence=_public_evidence_for_run(
@@ -3402,14 +4423,19 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
             reflection_report=reflection_report,
             payload_parse_reports=list(sdk_artifacts.payload_parse_reports or []),
             candidate_probe_validation=dict(payload.candidate_probe_validation or {}),
-            candidate_probe_report=dict(sdk_artifacts.candidate_probe_report or {}),
+            candidate_probe_report=candidate_probe_report,
             plan_conformance_report=plan_conformance_report,
             operation_graph_validation=payload.operation_graph_validation,
             artifact_hashes=_artifact_hashes(output_dir),
+            completion_origin=completion_origin,
+            runtime_safety_accepted=runtime_safety_accepted,
+            model_confirmed_submission=model_confirmed_submission,
             accepted_for_runtime=accepted,
             candidate_origin=dual_initial_origin,
             candidate_output_dir=str(output_dir),
             input_unchanged=input_unchanged,
+            completion_action=runtime_completion_action.to_dict(),
+            candidate_publication=candidate_publication,
         )
         # Semantic quality: independent from runtime acceptance.
         # Even when gate is off and script ran, unresolved issues signal refinement needed.
@@ -3422,11 +4448,14 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
             + len((payload.operation_graph_validation or {}).get("issues") or [])
         )
         semantic_ok = semantic_issue_count == 0
-        # Generate repair context for two cases:
-        #   1. not accepted (standard: runtime or semantic gate rejection)
-        #   2. accepted but semantic issues remain (gate-off refinement)
-        should_repair = (not dual_initial_origin and not dual_abstain_repair_in_flight) and (
-            not accepted or (accepted and not semantic_ok)
+        # Only a runtime rejection may start another outer attempt.  Semantic
+        # uncertainty remains observable, but it has no authority to regenerate
+        # an artifact that already executed and passed deterministic acceptance.
+        should_repair = _should_repair_attempt(
+            accepted=runtime_safety_accepted,
+            candidate_infrastructure_unknown=candidate_infrastructure_unknown,
+            dual_initial_origin=dual_initial_origin,
+            dual_abstain_repair_in_flight=dual_abstain_repair_in_flight,
         )
         if should_repair:
             repair_context = _repair_context_from_attempt(
@@ -3539,6 +4568,8 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
             break
         if repeated_semantic_stop:
             break
+        if candidate_infrastructure_unknown:
+            break
         # Phase 8: track consecutive provider timeouts and stop early. Repair
         # cannot fix an infrastructure timeout, and each extra attempt burns a
         # full task-timeout window. Only count true provider/runtime timeouts.
@@ -3550,15 +4581,10 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
             # Credentials, quota, and model access cannot be repaired by a new
             # semantic session. Stop before nested retries multiply calls.
             break
-        if (
-            not accepted
-            and _transient_provider_error_attempt(attempt)
-            and consecutive_provider_timeouts < max_consecutive_timeouts
-            and provider_runtime_error_extras_used < provider_runtime_error_extra_budget
-            and not config.script_replay_only
-        ):
-            provider_runtime_error_extras_used += 1
-            effective_max_attempts += 1
+        # Provider transport recovery is handled at the request boundary
+        # above.  Do not turn a diagnostic AttemptResult into another outer
+        # solution attempt: that used to multiply cost and create a/N/s.py
+        # records for calls that never produced a model payload.
         if (
             not accepted
             and consecutive_provider_timeouts >= max_consecutive_timeouts
@@ -3566,11 +4592,12 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
             # Give up on this task: repeated provider timeouts are an
             # infrastructure limit, not a repairable table-semantics failure.
             break
-        # Exit condition: two orthogonal signals — runtime acceptance AND semantic quality.
-        # When gate is ON:  semantic_ok = no blocking issues (standard behavior)
-        # When gate is OFF: semantic_ok = no blocking AND no advisory issues
-        # If runtime_ok but !semantic_ok → continue loop (refinement, not rejection)
-        if accepted and semantic_ok:
+        # Semantic uncertainty remains audit data; only an objective runtime
+        # rejection may start a fresh provider session.
+        if not _should_continue_outer_attempt(
+            accepted=runtime_safety_accepted,
+            repair_authorized=should_repair,
+        ):
             break
         attempt_index += 1
 
@@ -3644,13 +4671,39 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         or {
             "schema_version": "dataflow.sdk_run_termination.v1",
             "reason": (
-                "consecutive_provider_timeouts"
+                "provider_request_recovery_exhausted"
+                if provider_recovery_exhausted
+                else
+                "model_confirmation_missing"
+                if any(
+                    attempt.runtime_safety_accepted
+                    and not attempt.model_confirmed_submission
+                    for attempt in attempts
+                )
+                else "consecutive_provider_timeouts"
                 if consecutive_provider_timeouts >= max_consecutive_timeouts
                 else "attempt_budget_exhausted"
             ),
             "attempt_count": len(attempts),
+            "provider_request_event_count": len(request_events),
         }
     )
+    if submission_event_ack:
+        termination_report = {
+            **termination_report,
+            "submission_event": submission_event_ack,
+        }
+    if request_events:
+        termination_report = {
+            **termination_report,
+            "provider_request_recovery": {
+                "event_count": len(request_events),
+                "recovery_budget": provider_runtime_error_extra_budget,
+                "recovery_used": provider_runtime_error_extras_used,
+                "exhausted": provider_recovery_exhausted,
+                "cost_status": "unknown_for_failed_requests",
+            },
+        }
     # LATENCY OPTIMIZATION: keep provider, worker/validation, and wall-clock
     # timing separate so routing changes can be evaluated despite API jitter.
     incremental_latency = _incremental_latency_metrics(
@@ -3678,18 +4731,73 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         (attempt for attempt in attempts if attempt.attempt_index == selected),
         None,
     )
+    recovery_record = None
+    if selected_record is None:
+        for attempt in attempts:
+            contract = next(
+                (
+                    report
+                    for report in attempt.finalizer_reports
+                    if isinstance(report, dict)
+                    and report.get("schema_version")
+                    == "dataflow.sdk_output_artifact_contract.v1"
+                    and report.get("status") in {"passed", "recoverable"}
+                    and report.get("accepted_artifacts")
+                ),
+                {},
+            )
+            if contract:
+                recovery_record = attempt
+                break
+    artifact_record = selected_record or recovery_record
+    if (
+        selected_record is not None
+        and submission_probe_session is not None
+        and hasattr(submission_probe_session, "pending_submission")
+        and hasattr(submission_probe_session, "acknowledge_submission_event")
+    ):
+        pending_event = submission_probe_session.pending_submission()
+        publication = selected_record.candidate_publication or {}
+        if (
+            isinstance(pending_event, dict)
+            and pending_event
+            and str(publication.get("status") or "") == "published"
+            and str(publication.get("candidate_id") or "")
+            == str(pending_event.get("candidate_id") or "")
+        ):
+            submission_probe_session.acknowledge_submission_event()
+            submission_event_ack = {
+                "status": "consumed",
+                "candidate_id": str(pending_event.get("candidate_id") or ""),
+                "reason": "candidate_published_once",
+            }
+        elif isinstance(pending_event, dict) and pending_event:
+            submission_event_ack = {
+                "status": "ready",
+                "candidate_id": str(pending_event.get("candidate_id") or ""),
+                "reason": "publication_not_confirmed",
+            }
+    # The durable acknowledgement is resolved after candidate publication is
+    # inspected.  Keep the final termination report in sync with that fact;
+    # the earlier provisional report is intentionally immutable for the audit
+    # trail, but the returned run summary must not omit a consumed finish.
+    if submission_event_ack:
+        termination_report = {
+            **termination_report,
+            "submission_event": dict(submission_event_ack),
+        }
     selected_output_dir = (
-        str(Path(selected_record.candidate_output_dir).resolve())
-        if selected_record is not None and selected_record.candidate_output_dir
+        str(Path(artifact_record.candidate_output_dir).resolve())
+        if artifact_record is not None and artifact_record.candidate_output_dir
         else ""
     )
     selected_contract_report = next(
         (
             report
-            for report in (selected_record.finalizer_reports if selected_record is not None else [])
+            for report in (artifact_record.finalizer_reports if artifact_record is not None else [])
             if isinstance(report, dict)
             and report.get("schema_version") == "dataflow.sdk_output_artifact_contract.v1"
-            and report.get("status") == "passed"
+            and report.get("status") in {"passed", "recoverable"}
         ),
         {},
     )
@@ -3698,6 +4806,32 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         for path in selected_contract_report.get("accepted_artifacts", [])
         if Path(path).is_file()
     ]
+    artifact_recovery = (
+        {
+            "status": "fallback_artifact_retained_without_success_claim",
+            "attempt_index": recovery_record.attempt_index,
+            "execution_returncode": (
+                recovery_record.execution_result.get("returncode")
+                if isinstance(recovery_record.execution_result, dict)
+                else None
+            ),
+            "artifact_paths": list(selected_artifacts),
+            "policy": (
+                "the earliest readable failed-attempt artifact is exposed for audit and downstream "
+                "recovery; success remains false and no semantic correctness is inferred"
+            ),
+        }
+        if recovery_record is not None
+        else {
+            "status": "not_needed" if selected_record is not None else "no_readable_artifact",
+            "artifact_paths": list(selected_artifacts),
+        }
+    )
+    if recovery_record is not None:
+        termination_report = {
+            **termination_report,
+            "artifact_recovery": artifact_recovery,
+        }
     result = StandaloneRunResult(
         task_id=task.task_id,
         run_dir=str(run_dir),
@@ -3706,6 +4840,7 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         selected_attempt=selected,
         selected_output_dir=selected_output_dir,
         selected_artifacts=selected_artifacts,
+        artifact_recovery=artifact_recovery,
         sdk_usage=combined_artifacts.usage,
         transcript_path=str(transcript_path),
         memory_snapshot=memory_snapshot,
@@ -3727,8 +4862,26 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         candidate_ledger=candidate_ledger_report,
         latency_breakdown=latency_breakdown,
         termination_report=termination_report,
+        request_events=list(request_events),
     )
     _write_json(run_dir / "run_summary.json", result.to_dict())
+    _write_json(
+        request_events_path,
+        {
+            "schema_version": "dataflow.processing.provider_request_events.v1",
+            "task_id": str(task.task_id),
+            "events": request_events,
+            "status": (
+                "exhausted"
+                if provider_recovery_exhausted
+                else "recorded"
+                if request_events
+                else "none"
+            ),
+            "recovery_budget": provider_runtime_error_extra_budget,
+            "recovery_used": provider_runtime_error_extras_used,
+        },
+    )
     run_manifest.update(
         {
             "status": "completed",
@@ -3740,6 +4893,20 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
             "total_cost_usd": combined_artifacts.total_cost_usd,
             "termination": termination_report,
             "latency": latency_breakdown,
+            "provider_request_events": {
+                "path": "request_events.json",
+                "schema_version": "dataflow.processing.provider_request_events.v1",
+                "count": len(request_events),
+                "recovery_budget": provider_runtime_error_extra_budget,
+                "recovery_used": provider_runtime_error_extras_used,
+                "status": (
+                    "exhausted"
+                    if provider_recovery_exhausted
+                    else "recorded"
+                    if request_events
+                    else "none"
+                ),
+            },
         }
     )
     _write_json(run_dir / "run_manifest.json", run_manifest)

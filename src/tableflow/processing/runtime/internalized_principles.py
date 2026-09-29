@@ -59,7 +59,7 @@ CORE_INTERNALIZED_PRINCIPLES: tuple[InternalizedPrinciple, ...] = (
         title="Candidate selection with external feedback",
         modality="any",
         principle="When multiple candidate scripts or repairs exist, select using execution, artifact existence, schema/order, provenance, and public validators only.",
-        prompt_hook="Never choose a candidate by self-confidence alone; use sandbox results and public checks, with offline scorer reserved for post-finalization analysis.",
+        prompt_hook="Never choose a candidate by self-confidence alone; use sandbox results and public checks; any external evaluation happens only after finalization.",
     ),
     InternalizedPrinciple(
         id="input_usage_ledger",

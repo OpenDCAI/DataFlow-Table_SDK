@@ -391,6 +391,7 @@ def compact_sheet_structure(
     worksheet: Any,
     *,
     cells: list[Any] | None = None,
+    include_diagnostics: bool = True,
 ) -> dict[str, Any]:
     """Build a bounded, semantics-free sheet map reusable by profile and tools."""
 
@@ -410,15 +411,16 @@ def compact_sheet_structure(
         "formula_cell_count": len(formula_cells),
         "cell_scan_truncated": len(worksheet._cells) > len(materialized),
     }
-    frontiers = _formula_frontier_candidates(worksheet, formula_cells)
-    outliers = _formula_outlier_candidates(worksheet, formula_cells)
-    font_summary = _font_semantics_summary(materialized)
-    if frontiers:
-        result["formula_frontiers"] = frontiers
-    if outliers:
-        result["formula_outliers"] = outliers
-    if font_summary:
-        result["font_color_by_content_kind"] = font_summary
+    if include_diagnostics:
+        frontiers = _formula_frontier_candidates(worksheet, formula_cells)
+        outliers = _formula_outlier_candidates(worksheet, formula_cells)
+        font_summary = _font_semantics_summary(materialized)
+        if frontiers:
+            result["formula_frontiers"] = frontiers
+        if outliers:
+            result["formula_outliers"] = outliers
+        if font_summary:
+            result["font_color_by_content_kind"] = font_summary
     return result
 
 
@@ -1005,14 +1007,14 @@ def _instruction_mentions_sheet(instruction: str, sheet_name: str) -> bool:
     """Match common public prose such as ``in the Forecast sheet``."""
 
     task = public_directive_text(instruction or "")
-    name = str(sheet_name or "")
+    name = str(sheet_name or "").strip()
     if not task or not name:
         return False
     escaped = re.escape(name)
     if re.search(rf"(?:'|\")\s*{escaped}\s*(?:'|\")\s*!?", task, flags=re.IGNORECASE):
         return True
     if re.search(
-        rf"(?<![\w])(?:the\s+)?{escaped}\s+(?:work)?sheet\b",
+        rf"(?<![\w])(?:the\s+)?{escaped}\s+(?:(?:work)?sheet|tab)\b",
         task,
         flags=re.IGNORECASE,
     ):

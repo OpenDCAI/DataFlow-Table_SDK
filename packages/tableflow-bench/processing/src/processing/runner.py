@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import sys
+import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
@@ -19,15 +20,21 @@ from .contracts import (
     BenchmarkCase,
     PROMPT_CONTRACT_VERSION,
     PROMPT_TRANSPORT,
-    PublicTaskCase,
     official_model_call_limit,
     render_public_prompt,
 )
 from .dataset import public_dataset_digest, stage_public_workspace
+from .network_bootstrap import ensure_benchmark_network_route
+from .sdk_source import selected_processing_source
 
 
 RECORD_SCHEMA = "tableflow.processing.benchmark-attempt.v1"
 MANIFEST_SCHEMA = "tableflow.processing.benchmark-run.v1"
+KIRO_INPUT_RATE = 0.8
+KIRO_OUTPUT_RATE = 4.0
+KIRO_CACHE_READ_RATE = 0.08
+KIRO_CACHE_WRITE_RATE = 1.0
+TRANSIENT_PROVIDER_REASONS = frozenset({"provider_overloaded"})
 IDENTITY_FIELDS = (
     "schema_version",
     "backend",
@@ -42,8 +49,10 @@ IDENTITY_FIELDS = (
     "prompt_source_sha256",
     "prompt_set_digest",
     "official_tool_sha256",
+    "adapter_contract",
     "task_uids",
     "dataset_public_digest",
+    "generation_implementation",
 )
 
 
@@ -60,6 +69,9 @@ def run_backend(
     max_infra_attempts: int = 3,
     context_window: int = 200000,
     resume: bool = True,
+    adapter_contract: dict[str, Any] | None = None,
+    cost_cap: float | None = None,
+    cost_reserve: float = 0.0,
 ) -> dict[str, Any]:
     selected = list(cases)
     if not selected:
@@ -68,6 +80,11 @@ def run_backend(
         raise ValueError("workers, timeout_sec, and max_infra_attempts must be positive")
     if context_window < 1024:
         raise ValueError("context_window must be at least 1024")
+    if cost_cap is not None and cost_cap <= 0:
+        raise ValueError("cost_cap must be positive when provided")
+    if cost_reserve < 0 or (cost_cap is not None and cost_reserve >= cost_cap):
+        raise ValueError("cost_reserve must be non-negative and smaller than cost_cap")
+    network_route = ensure_benchmark_network_route(base_url)
     model_call_limits = {official_model_call_limit(case) for case in selected}
     if len(model_call_limits) != 1:
         raise ValueError(
@@ -88,6 +105,7 @@ def run_backend(
         "backend": backend,
         "model": model,
         "base_url": base_url.rstrip("/"),
+        "network_route": network_route,
         "context_window": context_window,
         "model_call_limit": model_call_limit,
         "workers": workers,
@@ -98,6 +116,11 @@ def run_backend(
         "prompt_source_sha256": _prompt_source_hashes(selected),
         "prompt_set_digest": _prompt_set_digest(selected),
         "official_tool_sha256": _official_tool_hashes(selected[0]),
+        "adapter_contract": adapter_contract
+        or {
+            "factory": "tableflow_bench.processing.adapters.make_adapter",
+            "backend": backend,
+        },
         "backend_input_contract": (
             "public_dataset_instruction_only"
             if backend == "our"
@@ -106,6 +129,7 @@ def run_backend(
         "task_count": len(selected),
         "task_uids": [case.uid for case in selected],
         "dataset_public_digest": public_dataset_digest(selected),
+        "generation_implementation": _generation_implementation(backend),
         "api_key_source": _api_key_source(),
         "oracle_files_staged": False,
         "runtime_task_paths_are_opaque": True,
@@ -134,6 +158,29 @@ def run_backend(
     _write_json(manifest_path, manifest)
 
     existing_records = read_records(records_path)
+    budget_threshold = (
+        None if cost_cap is None else max(0.0, cost_cap - cost_reserve)
+    )
+    existing_cost = estimate_records_cost(existing_records)
+    if budget_threshold is not None and existing_cost >= budget_threshold:
+        _write_json(
+            backend_root / "budget_halt.json",
+            {
+                "schema_version": "tableflow.processing.budget-halt.v1",
+                "status": "halted",
+                "backend": backend,
+                "model": model,
+                "cost_cap": cost_cap,
+                "cost_reserve": cost_reserve,
+                "observed_cost": round(existing_cost, 6),
+                "halted_at": _now(),
+                "reason": "budget_cap_reached_before_resume",
+            },
+        )
+        raise RuntimeError(
+            f"Budget guard stopped {backend}: observed cost ${existing_cost:.4f} "
+            f"reached the resume threshold ${budget_threshold:.4f}"
+        )
     latest = _latest_by_task(existing_records)
     pending: list[tuple[BenchmarkCase, int, int]] = []
     for case in selected:
@@ -185,8 +232,16 @@ def run_backend(
             handle.flush()
         for attempt in attempts:
             reason = provider_fatal_reason(attempt.error or "")
-            if reason:
+            if _should_halt_provider(reason):
                 return {"reason": reason, "task_uid": attempt.task_uid}
+        if budget_threshold is not None:
+            observed_cost = estimate_records_cost(read_records(records_path))
+            if observed_cost >= budget_threshold:
+                return {
+                    "reason": "budget_cap_reached",
+                    "task_uid": attempts[-1].task_uid if attempts else "",
+                    "observed_cost": f"{observed_cost:.6f}",
+                }
         return None
 
     provider_halt: dict[str, str] | None = None
@@ -211,9 +266,14 @@ def run_backend(
             pool.shutdown(wait=True, cancel_futures=provider_halt is not None)
 
     if provider_halt:
-        halt_path = backend_root / "provider_halt.json"
+        is_budget_halt = provider_halt.get("reason") == "budget_cap_reached"
+        halt_path = backend_root / ("budget_halt.json" if is_budget_halt else "provider_halt.json")
         halt_report = {
-            "schema_version": "tableflow.processing.provider-halt.v1",
+            "schema_version": (
+                "tableflow.processing.budget-halt.v1"
+                if is_budget_halt
+                else "tableflow.processing.provider-halt.v1"
+            ),
             "status": "halted",
             "backend": backend,
             "model": model,
@@ -221,7 +281,21 @@ def run_backend(
             "task_uid": provider_halt["task_uid"],
             "halted_at": _now(),
         }
+        if is_budget_halt:
+            halt_report.update(
+                {
+                    "cost_cap": cost_cap,
+                    "cost_reserve": cost_reserve,
+                    "observed_cost": float(provider_halt.get("observed_cost") or 0.0),
+                }
+            )
         _write_json(halt_path, halt_report)
+        if is_budget_halt:
+            raise RuntimeError(
+                f"Budget guard stopped {backend} at observed cost "
+                f"${float(provider_halt.get('observed_cost') or 0.0):.4f}; "
+                "completed records are preserved for a later resume"
+            )
         raise RuntimeError(
             f"Provider halted {backend}: {provider_halt['reason']}; "
             "fix credentials/quota and rerun the same command to resume"
@@ -290,6 +364,30 @@ def read_records(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def estimate_records_cost(rows: Iterable[dict[str, Any]]) -> float:
+    """Estimate CC-Kiro platform cost from persisted provider token counters."""
+
+    total = 0.0
+    for row in rows:
+        usage = row.get("usage") or {}
+        total += (
+            float(usage.get("input_tokens") or 0) * KIRO_INPUT_RATE
+            + float(usage.get("output_tokens") or 0) * KIRO_OUTPUT_RATE
+            + float(usage.get("cache_read_tokens") or 0) * KIRO_CACHE_READ_RATE
+            + float(usage.get("cache_write_tokens") or 0) * KIRO_CACHE_WRITE_RATE
+        ) / 1_000_000
+    return total
+
+
+def _should_halt_provider(reason: str | None) -> bool:
+    """Return whether a provider reason is terminal for the whole batch."""
+
+    # Quota, authentication and routing failures stop paid generation.  A
+    # provider-side CPU overload is a transient infrastructure condition; the
+    # attempt retains its diagnostic and is retried after a cooldown instead.
+    return bool(reason) and reason not in TRANSIENT_PROVIDER_REASONS
+
+
 def _run_case(
     case: BenchmarkCase,
     *,
@@ -313,17 +411,18 @@ def _run_case(
     for attempt_number in range(start_attempt, max_attempt_number + 1):
         attempt_root = task_root / f"attempt_{attempt_number:02d}"
         if attempt_root.exists():
-            shutil.rmtree(attempt_root)
+            raise RuntimeError(
+                "Refusing to overwrite an unrecorded benchmark attempt; "
+                "preserve and adjudicate its logs/provider usage before resuming: "
+                f"{attempt_root}"
+            )
         workspace = stage_public_workspace(case, attempt_root / "workspace")
         tool_bin = _stage_official_tool_bin(case, attempt_root / "tool_bin")
         log_dir = attempt_root / "logs"
         started_at = _now()
         outcome = adapter.run(
             AdapterRequest(
-                case=PublicTaskCase(
-                    instruction=case.instruction,
-                    opaque_id=case.opaque_id,
-                ),
+                case=case,
                 workspace=workspace,
                 tool_bin=tool_bin,
                 prompt=None if backend == "our" else cli_prompt,
@@ -376,8 +475,13 @@ def _run_case(
         )
         _write_json(attempt_root / "record.json", record.to_dict())
         attempts.append(record)
-        if provider_fatal_reason(outcome.error or ""):
+        provider_reason = provider_fatal_reason(outcome.error or "")
+        if _should_halt_provider(provider_reason):
             break
+        if provider_reason in TRANSIENT_PROVIDER_REASONS and attempt_number < max_attempt_number:
+            # Give a gateway reporting server overload a full cooldown before
+            # the next paid attempt.  No model call is made during this wait.
+            time.sleep(60.0)
         if outcome.status != "infra_failure" or not outcome.retryable:
             break
     return attempts
@@ -395,6 +499,30 @@ def _verify_resume_contract(existing: dict[str, Any], current: dict[str, Any]) -
         )
 
 
+def _generation_implementation(backend: str) -> dict[str, Any]:
+    """Fingerprint actual source and behaviour-affecting runtime settings.
+
+    The manifest records hashes, not environment contents/credentials. Old
+    manifests lacking this evidence cannot be silently promoted to this run.
+    """
+    from .sheetcopilot_runner import _selected_sdk_source_digest
+    selected_root = selected_processing_source() if backend == "our" else None
+    source_root = str(selected_root) if selected_root is not None else ""
+    sdk = _selected_sdk_source_digest(selected_root) if backend == "our" and selected_root else None
+    if backend == "our" and sdk is None:
+        import tableflow.processing
+        resolved = Path(tableflow.processing.__file__).resolve().parents[2]
+        sdk = _selected_sdk_source_digest(resolved)
+    settings = {key: value for key, value in os.environ.items()
+                if key.startswith("DF_PROCESSING_") and not any(
+                    marker in key for marker in ("API_KEY", "SECRET", "ACCESS_TOKEN", "DEADLINE_MONOTONIC", "TIMING_PATH", "LOG_PATH"))}
+    digest = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
+    package = Path(__file__).parent
+    return {"sdk_source_digest": sdk, "runtime_policy_digest": digest,
+            "bench_source": {name: hashlib.sha256((package / name).read_bytes()).hexdigest()
+                             for name in ("runner.py", "adapters.py", "our_worker.py", "provider_proxy.py", "contracts.py")}}
+
+
 def _failure_diagnostics(outcome: AdapterOutcome) -> dict[str, Any] | None:
     if outcome.status == "completed" and not outcome.metadata.get(
         "model_call_limit_reached"
@@ -403,7 +531,10 @@ def _failure_diagnostics(outcome: AdapterOutcome) -> dict[str, Any] | None:
     error = str(outcome.error or "")
     lowered_error = error.lower()
     provider_reason = provider_fatal_reason(error)
-    if provider_reason:
+    operational_status = str(outcome.metadata.get("operational_status") or "")
+    if operational_status:
+        kind = operational_status
+    elif provider_reason:
         kind = "provider_failure"
     elif outcome.metadata.get("model_call_limit_reached"):
         kind = "model_call_limit"
@@ -420,7 +551,12 @@ def _failure_diagnostics(outcome: AdapterOutcome) -> dict[str, Any] | None:
     else:
         kind = "infrastructure_failure"
     paper_category, paper_basis = _paper_failure_mapping(kind)
-    if outcome.status == "completed":
+    if operational_status in {
+        "awaiting_recovery", "awaiting_rerun", "awaiting_diagnosis",
+        "harness_failure",
+    }:
+        paper_disposition = "pending_not_scored"
+    elif outcome.status == "completed":
         paper_disposition = "score_artifact"
     elif outcome.status == "agent_failure":
         paper_disposition = "score_zero"
@@ -434,6 +570,9 @@ def _failure_diagnostics(outcome: AdapterOutcome) -> dict[str, Any] | None:
         "paper_failure_category_if_unsuccessful": paper_category,
         "paper_failure_category_basis": paper_basis,
         "capability_analysis_candidate": outcome.status == "agent_failure",
+        "operational_status": operational_status or None,
+        "failure_origin": outcome.metadata.get("failure_origin"),
+        "recovery_status": outcome.metadata.get("recovery_status"),
     }
 
 

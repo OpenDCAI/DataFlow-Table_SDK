@@ -135,11 +135,20 @@ data: [DONE]
                 return_value={"data": [{"id": "claude-sonnet-5"}]},
             ), patch(
                 "tableflow_bench.processing.preflight._timed_sse_probe",
-                return_value={
-                    "ok": True,
-                    "latency_sec": 0.1,
-                    "models": ["claude-sonnet-5"],
-                },
+                side_effect=(
+                    {
+                        "ok": True,
+                        "latency_sec": 0.1,
+                        "models": ["claude-sonnet-5"],
+                        "usage": {"cache_creation_input_tokens": 1200},
+                    },
+                    {
+                        "ok": True,
+                        "latency_sec": 0.1,
+                        "models": ["claude-sonnet-5"],
+                        "usage": {"cache_read_input_tokens": 1200},
+                    },
+                ),
             ):
                 report = run_preflight(
                     base_url="https://gateway.example",

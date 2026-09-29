@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .evidence_policy import EvidenceSource
+from .execution_events import dispatch_execution_event
 
 
 def _dedupe(values: list[str]) -> list[str]:
@@ -63,12 +64,20 @@ def collect_repair_failures(attempt: Any) -> list[dict[str, Any]]:
                         "missing_functions",
                         "detected_operations",
                         "detected_target_sheets",
+                        "stage",
+                        "type",
+                        "affected_cells",
                     }
                 },
             }
         )
 
     execution = attempt.execution_result if isinstance(attempt.execution_result, dict) else {}
+    event = execution.get("execution_event")
+    if event and dispatch_execution_event(event) not in {"complete", "feedback_to_model"}:
+        # A missing output after a failed runtime operation is not independent
+        # evidence of a bad model answer. Preserve it for recovery, not repair.
+        return []
     execution_ok = execution.get("ok")
     if execution_ok is None and "returncode" in execution:
         execution_ok = execution.get("returncode") == 0
@@ -183,6 +192,28 @@ def collect_repair_failures(attempt: Any) -> list[dict[str, Any]]:
             disposition="hard_block",
         )
 
+    candidate_validation = getattr(attempt, "candidate_probe_validation", {})
+    candidate_failure = (
+        candidate_validation.get("submission_failure")
+        if isinstance(candidate_validation, dict)
+        else None
+    )
+    if isinstance(candidate_failure, dict):
+        add(
+            {
+                "code": "candidate_submission_rejected",
+                "message": str(candidate_failure.get("message") or ""),
+                "stage": candidate_failure.get("stage"),
+                "type": candidate_failure.get("type"),
+                "affected_cells": list(candidate_failure.get("affected_cells") or [])[:12],
+                "directly_observed": True,
+            },
+            source=EvidenceSource.SYSTEM_SAFETY,
+            default_scope="completion_action",
+            default_code="candidate_submission_rejected",
+            disposition="hard_block",
+        )
+
     deduplicated: list[dict[str, Any]] = []
     seen: set[tuple[str, str, str]] = set()
     for failure in failures:
@@ -219,9 +250,10 @@ def _repair_target(failures: list[dict[str, Any]]) -> dict[str, Any]:
             else "bounded_repair_preserve_verified_evidence"
         ),
         "instruction": (
-            "Repair only the listed observed or model-grounded failures. Re-submit the typed "
-            "operation graph, preserve every earlier artifact fact that still passes, and do not "
-            "broaden targets from a heuristic diagnostic."
+            "Repair only the listed observed or model-grounded failures. Preserve every earlier "
+            "artifact fact that still passes and do not broaden targets from a heuristic diagnostic. "
+            "Use the optional typed operation graph only when the task genuinely benefits from "
+            "explicit multi-stage planning; it is not required for a complete script repair."
         ),
         "forbidden_runtime_inputs": [
             "gold answers",
@@ -248,6 +280,12 @@ def build_evidence_repair_context(
     execution = attempt.execution_result if isinstance(attempt.execution_result, dict) else {}
     stderr_text = str(execution.get("stderr") or "")
     failures = collect_repair_failures(attempt)
+    candidate_validation = getattr(attempt, "candidate_probe_validation", {})
+    candidate_failure = (
+        candidate_validation.get("submission_failure")
+        if isinstance(candidate_validation, dict)
+        else None
+    )
     return {
         "schema_version": "dataflow.processing.evidence_repair_context.v1",
         "execution_error": stderr_text[:6000],
@@ -269,7 +307,18 @@ def build_evidence_repair_context(
         "workbook_artifact_diff": dict(
             getattr(attempt, "workbook_artifact_diff_report", {}) or {}
         ),
+        "candidate_submission_failure": (
+            dict(candidate_failure) if isinstance(candidate_failure, dict) else None
+        ),
+        # Public repair context contains facts that help the model repair its
+        # script.  Content hashes are identity/audit material, not workbook
+        # evidence; keeping them here used tokens and invited the model to
+        # treat an implementation fingerprint as a semantic clue.
         "public_evidence": {
+            "workbook_task_contract_present": bool(workbook_task_contract),
+            "data_profile_schema_version": str(data_profiling.get("schema_version") or ""),
+        },
+        "private_audit": {
             "objective_sha256": hashlib.sha256(task_objective.encode("utf-8")).hexdigest(),
             "inputs": [
                 {
@@ -279,13 +328,11 @@ def build_evidence_repair_context(
                 for item in workspace_manifest
                 if isinstance(item, dict)
             ],
-            "workbook_task_contract_present": bool(workbook_task_contract),
-            "data_profile_schema_version": str(data_profiling.get("schema_version") or ""),
+            "previous_candidate_artifact_hashes": dict(attempt.artifact_hashes),
         },
         "previous_candidate": {
             "attempt_index": attempt.attempt_index,
             "payload_summary": attempt.payload_summary,
-            "artifact_hashes": dict(attempt.artifact_hashes),
             "accepted_for_runtime": attempt.accepted_for_runtime,
         },
         "previous_code_excerpt": previous_code[:16000],

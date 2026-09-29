@@ -9,17 +9,16 @@ from tableflow.core.config import get_model
 
 DEFAULT_ALLOWED_TOOLS = [
     "Task",
-    "mcp__table_processing__submit_operation_graph",
+    "mcp__table_processing__inspect_table",
+    "mcp__table_processing__processing_help",
+    "mcp__table_processing__apply_cell_patch",
+    "mcp__table_processing__recalculate_candidate",
+    "mcp__table_processing__read_observation",
     "mcp__table_processing__execute_candidate",
-    "mcp__table_processing__list_input_files",
-    "mcp__table_processing__describe_tabular_input",
-    "mcp__table_processing__preview_rows",
-    "mcp__table_processing__column_stats",
-    "mcp__table_processing__value_counts",
-    "mcp__table_processing__infer_join_keys",
-    "mcp__table_processing__inspect_workbook",
-    "mcp__table_processing__inspect_sheet",
-    "mcp__table_processing__formula_cells",
+    "mcp__table_processing__run_python",
+    "mcp__table_processing__submit_candidate",
+    "mcp__table_processing__investigate_python",
+    "mcp__table_processing__run_bash",
 ]
 
 DEFAULT_DISALLOWED_TOOLS = [
@@ -55,13 +54,19 @@ class SDKProcessingConfig:
     short_context_mode: bool = False
     stable_python_sandbox: bool = True
     candidate_probe_enabled: bool = True
-    candidate_probe_max_executions: int = 2
+    # One initial artifact plus bounded model-chosen revisions.  Five is an
+    # allowance, not a requirement: the model may finish after the first
+    # candidate and the runtime never forces review of a satisfactory result.
+    candidate_probe_max_executions: int = 5
     candidate_probe_timeout_sec: int = 180
+    excel_recalculation_mode: str = "auto"
+    excel_executable: str = ""
     allowed_tools: list[str] = field(default_factory=lambda: list(DEFAULT_ALLOWED_TOOLS))
     disallowed_tools: list[str] = field(default_factory=lambda: list(DEFAULT_DISALLOWED_TOOLS))
     extra_env: dict[str, str] = field(default_factory=dict)
     workspace_copy_limit_mb: int = 25
     execution_timeout_sec: int = 600
+    task_total_timeout_sec: int = 0  # Optional total deadline, independent of one script.
     # Historical rule/IR/memory diagnostics are offline observability only.
     # Production defaults must not spend latency or fail a task by running them.
     legacy_shadow_diagnostics: bool = False
@@ -177,15 +182,24 @@ class SDKProcessingConfig:
             candidate_probe_enabled=os.getenv("DF_PROCESSING_SDK_CANDIDATE_PROBE", "1")
             not in {"0", "false", "False", "no", "off"},
             candidate_probe_max_executions=max(
-                0, int(os.getenv("DF_PROCESSING_SDK_CANDIDATE_PROBE_MAX", "2"))
+                0, int(os.getenv("DF_PROCESSING_SDK_CANDIDATE_PROBE_MAX", "5"))
             ),
             candidate_probe_timeout_sec=max(
                 1, int(os.getenv("DF_PROCESSING_SDK_CANDIDATE_PROBE_TIMEOUT_SEC", "180"))
             ),
+            excel_recalculation_mode=(
+                os.getenv("DF_PROCESSING_SDK_EXCEL_RECALC", "auto").strip().lower()
+                or "auto"
+            ),
+            excel_executable=os.getenv("DF_PROCESSING_SDK_EXCEL_EXE", "").strip(),
             allowed_tools=allowed_tools,
             extra_env={},
             workspace_copy_limit_mb=int(os.getenv("DF_PROCESSING_SDK_COPY_LIMIT_MB", "25")),
             execution_timeout_sec=int(os.getenv("DF_PROCESSING_SDK_EXEC_TIMEOUT_SEC", "600")),
+            task_total_timeout_sec=int(os.getenv(
+                "DF_PROCESSING_SDK_TASK_TOTAL_TIMEOUT_SEC",
+                "0",
+            )),
             legacy_shadow_diagnostics=os.getenv(
                 "DF_PROCESSING_SDK_LEGACY_SHADOW_DIAGNOSTICS", "0"
             )

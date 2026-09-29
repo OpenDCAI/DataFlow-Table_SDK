@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 import yaml
 
@@ -11,9 +11,22 @@ import yaml
 CATEGORIES = ("Debugging", "Financial_Model", "Template", "Visualization")
 NON_VISUAL_CATEGORIES = ("Debugging", "Financial_Model", "Template")
 BACKENDS = ("our", "claude_code", "codex")
-PROMPT_CONTRACT_VERSION = "spreadsheetbench2.official-instance-template.v1"
+PROMPT_CONTRACT_VERSION = "spreadsheetbench2.official-instance-template.v4"
 PROMPT_TRANSPORT = "utf-8-lf"
 DEFAULT_MODEL = "claude-sonnet-5"
+SDK_VARIANTS = ("original", "optimized-v1", "optimized-v2", "production", "snapshot")
+SDK_V1_FEATURE_FLAGS = (
+    "DF_PROCESSING_SDK_WORKBOOK_HYGIENE_V2",
+    "DF_PROCESSING_SDK_WORKBOOK_RUNTIME_V2",
+    "DF_PROCESSING_SDK_WORKBOOK_GUARD_V2",
+    "DF_PROCESSING_SDK_WORKBOOK_PROFILE_V2",
+)
+SDK_V2_FEATURE_FLAGS = (
+    "DF_PROCESSING_SDK_WORKBOOK_TARGET_HYPOTHESES_V1",
+    "DF_PROCESSING_SDK_WORKBOOK_SEMANTIC_ENGINE_V1",
+    "DF_PROCESSING_SDK_MAX_REPEATED_SEMANTIC_BLOCKERS",
+)
+SDK_FEATURE_FLAGS = SDK_V1_FEATURE_FLAGS + SDK_V2_FEATURE_FLAGS
 
 RunStatus = Literal["completed", "agent_failure", "infra_failure"]
 
@@ -47,27 +60,50 @@ class BenchmarkCase:
     def official_output_name(self) -> str:
         return f"{self.source_id}_output.xlsx"
 
+    @property
+    def public_spreadsheet_path(self) -> Path:
+        """Short workspace path that preserves the official input basename.
+
+        The basename carries task semantics for SpreadsheetBench Debugging.
+        Repeating the released dataset hierarchy inside an already isolated
+        per-task workspace adds no information and can exceed Windows MAX_PATH.
+        """
+
+        return Path("input") / self.input_path.name
+
+    @property
+    def public_output_path(self) -> Path:
+        """Short workspace output path that does not disclose a task ID."""
+
+        return Path("output") / "output.xlsx"
+
 
 @dataclass(frozen=True)
 class PublicWorkspace:
     root: Path
     input_path: Path
     output_path: Path
+    input_paths: tuple[Path, ...] = ()
+
+    @property
+    def generation_inputs(self) -> tuple[Path, ...]:
+        return self.input_paths or (self.input_path,)
 
 
-@dataclass(frozen=True)
-class PublicTaskCase:
-    """Generation-time task fields; deliberately excludes all oracle data."""
+class PublicTaskCase(Protocol):
+    """The generation-time task surface shared by benchmark adapters."""
 
     instruction: str
-    opaque_id: str
+
+    @property
+    def opaque_id(self) -> str: ...
 
 
 @dataclass(frozen=True)
 class AdapterRequest:
     case: PublicTaskCase
     workspace: PublicWorkspace
-    tool_bin: Path
+    tool_bin: Path | None
     prompt: str | None
     log_dir: Path
     model: str
@@ -76,6 +112,12 @@ class AdapterRequest:
     timeout_sec: int
     context_window: int
     model_call_limit: int = 50
+    module_objective: str | None = None
+    module_objective_contract: str = "public_dataset_instruction_only"
+    prompt_contract: str = PROMPT_CONTRACT_VERSION
+    provider_extra_body: dict[str, Any] = field(default_factory=dict)
+    artifact_kind: Literal["workbook", "csv"] = "workbook"
+    runtime_env: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -85,6 +127,8 @@ class UsageMetrics:
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
     reported_cost_usd: float | None = None
+    reported_credit_usage: float | None = None
+    reported_credit_unit: str | None = None
 
 
 @dataclass
@@ -126,6 +170,42 @@ class AttemptRecord:
         return asdict(self)
 
 
+def sdk_variant_contract(backend: str, variant: str) -> tuple[str, dict[str, str]]:
+    if variant not in SDK_VARIANTS:
+        raise ValueError(f"Unknown SDK variant: {variant}")
+    if backend != "our":
+        if variant != "original":
+            raise ValueError("An optimized SDK variant applies only to backend=our")
+        return "not_applicable", {}
+    if variant == "snapshot":
+        # A frozen snapshot owns its defaults. Injecting historical feature
+        # flags would silently turn it into a mixed, unregistered variant.
+        return variant, {}
+    runtime_env = {name: "0" for name in SDK_FEATURE_FLAGS}
+    if variant in {"optimized-v1", "optimized-v2", "production"}:
+        runtime_env.update({name: "1" for name in SDK_V1_FEATURE_FLAGS})
+    if variant in {"optimized-v2", "production"}:
+        runtime_env.update({name: "1" for name in SDK_V2_FEATURE_FLAGS})
+    if variant == "production":
+        # Production means the current evidence-first SDK defaults, not the
+        # historical optimized-v2 experiment. Keep the legacy heuristic
+        # semantic compiler and optional multi-route paths out of the measured
+        # hot path so the benchmark cannot silently evaluate a mixed variant.
+        runtime_env.update(
+            {
+                "DF_PROCESSING_SDK_WORKBOOK_SEMANTIC_ENGINE_V1": "0",
+                "DF_PROCESSING_SDK_MAX_REPEATED_SEMANTIC_BLOCKERS": "0",
+                "DF_PROCESSING_SDK_LEGACY_SHADOW_DIAGNOSTICS": "0",
+                "DF_PROCESSING_SDK_INCREMENTAL_EXECUTION": "off",
+                "DF_PROCESSING_SDK_EXPLICIT_SUBAGENT_PREPASS": "0",
+                "DF_PROCESSING_SDK_NODE_MODEL_ROUTING": "0",
+                "DF_PROCESSING_SDK_BEST_OF_N": "1",
+                "DF_PROCESSING_SDK_DUAL_CANDIDATE": "off",
+            }
+        )
+    return variant, runtime_env
+
+
 def render_public_prompt(case: BenchmarkCase) -> str:
     """Render the released SpreadsheetBench 2 instance template verbatim."""
 
@@ -140,11 +220,9 @@ def render_public_prompt(case: BenchmarkCase) -> str:
         raise RuntimeError(f"Official instance_template is not text: {config_path}")
 
     variables = {
-        "{{spreadsheet_path}}": "input/input.xlsx",
-        "{{output_path}}": "output/output.xlsx",
-        # Insert the instruction last so marker-like text inside the public
-        # instruction remains byte-for-byte unchanged.
         "{{instruction}}": case.instruction,
+        "{{spreadsheet_path}}": case.public_spreadsheet_path.as_posix(),
+        "{{output_path}}": case.public_output_path.as_posix(),
     }
     rendered = template
     for marker, value in variables.items():

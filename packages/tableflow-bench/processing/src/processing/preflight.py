@@ -21,6 +21,8 @@ from .adapters import (
     provider_fatal_reason,
     resolve_cli,
 )
+from .provider_proxy import native_messages_policy_for_model
+from .network_bootstrap import ensure_benchmark_network_route
 
 
 MINIMUM_CLI_VERSIONS = {"claude": (2, 1, 220), "codex": (0, 147, 0)}
@@ -41,6 +43,7 @@ def run_preflight(
     unknown = sorted(set(selected_backends) - {"our", "claude_code", "codex"})
     if unknown:
         raise ValueError(f"Unknown preflight backends: {', '.join(unknown)}")
+    network_route = ensure_benchmark_network_route(base_url)
     v1_base = _v1_base(base_url)
     available: list[str] = []
     model_list_error: str | None = None
@@ -101,6 +104,10 @@ def run_preflight(
         requirements["anthropic_messages_ok"] = bool(
             protocols["anthropic_messages"].get("ok")
         )
+        if "our" in selected_backends and "claude" in model.casefold():
+            requirements["anthropic_prompt_cache_ok"] = bool(
+                protocols["anthropic_messages"].get("cache_verified")
+            )
         requirements["anthropic_response_model_exact"] = (
             _response_model_is_acceptable(
                 protocols["anthropic_messages"].get("models"), model
@@ -125,6 +132,7 @@ def run_preflight(
     report = {
         "schema_version": "tableflow.spreadsheetbench2.preflight.v4",
         "base_url": base_url.rstrip("/"),
+        "network_route": network_route,
         "model": model,
         "backends": list(selected_backends),
         "model_list_ok": model in available,
@@ -238,18 +246,70 @@ def _probe_chat(base: str, key: str, model: str, timeout: int) -> dict[str, Any]
 
 
 def _probe_messages(base: str, key: str, model: str, timeout: int) -> dict[str, Any]:
-    return _timed_sse_probe(
+    body: dict[str, Any] = {
+        "model": model,
+        # The stable prefix intentionally exceeds Sonnet 5's minimum cacheable
+        # prompt size. Two tiny calls are cheaper than discovering a broken
+        # cache after a long, multi-turn benchmark task.
+        "system": "Native Messages cache preflight. " * 240,
+        "messages": [{"role": "user", "content": "Reply only READY"}],
+        "max_tokens": 128,
+        "stream": True,
+    }
+    policy = native_messages_policy_for_model(model, effort="medium")
+    if policy is not None:
+        if policy.thinking is not None:
+            body["thinking"] = policy.thinking
+        if policy.output_config is not None:
+            body["output_config"] = policy.output_config
+        if policy.cache_control is not None:
+            body["cache_control"] = policy.cache_control
+    headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
+    first = _timed_sse_probe(
         f"{base}/messages",
-        {"x-api-key": key, "anthropic-version": "2023-06-01"},
-        {
-            "model": model,
-            "messages": [{"role": "user", "content": "Reply only READY"}],
-            "max_tokens": 16,
-            "stream": True,
-        },
+        headers,
+        body,
         {"message_start", "message_stop"},
         timeout,
     )
+    if not first.get("ok"):
+        first["cache_verified"] = False
+        first["request_policy"] = policy.to_audit_dict() if policy else None
+        return first
+    second = _timed_sse_probe(
+        f"{base}/messages",
+        headers,
+        body,
+        {"message_start", "message_stop"},
+        timeout,
+    )
+    second_usage = second.get("usage") if isinstance(second, dict) else None
+    cache_read = (
+        int(second_usage.get("cache_read_input_tokens") or 0)
+        if isinstance(second_usage, dict)
+        else 0
+    )
+    return {
+        "ok": bool(first.get("ok") and second.get("ok") and cache_read > 0),
+        "latency_sec": round(
+            float(first.get("latency_sec") or 0.0)
+            + float(second.get("latency_sec") or 0.0),
+            3,
+        ),
+        "events": second.get("events"),
+        "models": second.get("models") or first.get("models"),
+        "usage": second_usage,
+        "first_usage": first.get("usage"),
+        "cache_verified": cache_read > 0,
+        "request_policy": policy.to_audit_dict() if policy else None,
+        "error": (
+            second.get("error")
+            if not second.get("ok")
+            else "Second native Messages request did not report a cache read"
+            if cache_read <= 0
+            else None
+        ),
+    }
 
 
 def _timed_sse_probe(

@@ -1,9 +1,14 @@
-"""Process-local policy loaded only for generated Processing scripts.
+"""Process-local policy and uncaught-exception evidence for generated scripts.
 
-This is a defense-in-depth boundary, not a replacement for an OS container.
-The parent runner supplies exact read/write roots through a secret-free
-environment.  Normal TableFlow processes are unaffected because enforcement
-is inactive unless ``DF_PROCESSING_SANDBOX_ACTIVE=1``.
+The sandbox policy is a defense-in-depth boundary, not a replacement for an
+OS container.  The parent runner supplies exact read/write roots through a
+secret-free environment.  Normal TableFlow processes are unaffected because
+enforcement is inactive unless ``DF_PROCESSING_SANDBOX_ACTIVE=1``.
+
+The runner also supplies ``DF_PROCESSING_UNCAUGHT_EVENT_PATH`` for one
+physical invocation.  The hook below records only an actually uncaught
+exception.  It is deliberately independent from the sandbox policy: failure
+to record evidence must never change the generated program's behavior.
 """
 
 from __future__ import annotations
@@ -13,6 +18,8 @@ import io
 import json
 import os
 from pathlib import Path
+import sys
+import traceback
 from typing import Any, Iterable
 
 
@@ -142,3 +149,54 @@ if os.environ.get("DF_PROCESSING_SANDBOX_ACTIVE") == "1":
     subprocess.check_call = _subprocess_denied
     subprocess.check_output = _subprocess_denied
     os.system = _subprocess_denied
+
+
+_UNCAUGHT_PATH = os.environ.get("DF_PROCESSING_UNCAUGHT_EVENT_PATH", "").strip()
+
+
+def _record_uncaught(
+    exception_type: type[BaseException],
+    exception: BaseException,
+    exception_traceback: Any,
+) -> None:
+    if not _UNCAUGHT_PATH:
+        return
+    try:
+        trace = "".join(
+            traceback.format_exception(
+                exception_type,
+                exception,
+                exception_traceback,
+            )
+        )
+        path = Path(_UNCAUGHT_PATH)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "schema_version": "tableflow.processing.uncaught-event.v1",
+            "exception_type": exception_type.__name__,
+            "traceback": trace[-20_000:],
+            "pid": os.getpid(),
+            # str(exception) excludes __notes__ and prior chained exceptions.
+            # A rollback/close note must not replace the exception that exited.
+            "primary_exception_message": str(exception)[-8000:],
+        }
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(
+            json.dumps(payload, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        temporary.replace(path)
+    except Exception:
+        # Recording evidence must never change the generated program's own
+        # exception behavior. The normal stderr traceback remains available.
+        pass
+
+
+if _UNCAUGHT_PATH:
+    _previous_excepthook = sys.excepthook
+
+    def _excepthook(exception_type: Any, exception: BaseException, exception_traceback: Any) -> None:
+        _record_uncaught(exception_type, exception, exception_traceback)
+        _previous_excepthook(exception_type, exception, exception_traceback)
+
+    sys.excepthook = _excepthook

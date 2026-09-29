@@ -162,7 +162,7 @@ def _detect_generated_workbook_self_assertions(code: str) -> list[CodeHygieneIss
             severity="error",
             message="Generated workbook script contains self-check assertions that can prevent output creation.",
             evidence=f"assert_line_count={len(assert_lines)}",
-            recommendation="Comment out generated workbook self-assertions and rely on post-finalization workbook scoring/validation.",
+            recommendation="Comment out generated workbook self-assertions and rely on external post-finalization workbook validation.",
         )
     ]
 

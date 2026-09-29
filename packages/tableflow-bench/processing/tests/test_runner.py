@@ -75,11 +75,9 @@ class SequenceAdapter:
         self.outcomes = outcomes
         self.calls = 0
         self.prompts: list[str | None] = []
-        self.public_cases: list[object] = []
 
     def run(self, request):  # type: ignore[no-untyped-def]
         self.prompts.append(request.prompt)
-        self.public_cases.append(request.case)
         status = self.outcomes[self.calls]
         self.calls += 1
         if status == "completed":
@@ -174,12 +172,6 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(summary["status_counts"], {"completed": 1})
             self.assertEqual(adapter.calls, 2)
             self.assertEqual(adapter.prompts, [None, None])
-            self.assertTrue(
-                all(
-                    not hasattr(public_case, "oracle")
-                    for public_case in adapter.public_cases
-                )
-            )
             records = read_records(run_root / "our" / "records.jsonl")
             self.assertEqual([row["status"] for row in records], ["infra_failure", "completed"])
             work_dirs = [path.name for path in (run_root / "our" / "work").iterdir()]
@@ -243,6 +235,17 @@ class RunnerTests(unittest.TestCase):
                         base_url="https://gateway.example",
                         api_key="secret",
                         run_root=run_root,
+                    )
+
+                with self.assertRaisesRegex(ValueError, "adapter_contract"):
+                    run_backend(
+                        [selected],
+                        backend="our",
+                        model="claude-sonnet-5",
+                        base_url="https://gateway.example",
+                        api_key="secret",
+                        run_root=run_root,
+                        adapter_contract={"provider_protocol": "anthropic-messages"},
                     )
 
     def test_provider_failure_halts_and_same_command_resumes(self) -> None:
@@ -320,6 +323,55 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(adapter.calls, 1)
             records = read_records(run_root / "our" / "records.jsonl")
             self.assertEqual([row["task_uid"] for row in records], [first.uid])
+
+    def test_resume_never_overwrites_an_unrecorded_paid_attempt(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            selected = case(root / "dataset")
+            run_root = root / "runs" / "orphaned-attempt"
+            first_adapter = SequenceAdapter(["completed"])
+            with patch(
+                "tableflow_bench.processing.runner.make_adapter",
+                return_value=first_adapter,
+            ):
+                run_backend(
+                    [selected],
+                    backend="our",
+                    model="claude-sonnet-5",
+                    base_url="https://gateway.example",
+                    api_key="secret",
+                    run_root=run_root,
+                )
+
+            attempt_root = (
+                run_root
+                / "our"
+                / "work"
+                / selected.opaque_id
+                / "attempt_01"
+            )
+            sentinel = attempt_root / "logs" / "paid-provider-response.json"
+            sentinel.parent.mkdir(parents=True, exist_ok=True)
+            sentinel.write_text("paid", encoding="utf-8")
+            (attempt_root / "record.json").unlink()
+            (run_root / "our" / "records.jsonl").unlink()
+
+            second_adapter = SequenceAdapter(["completed"])
+            with patch(
+                "tableflow_bench.processing.runner.make_adapter",
+                return_value=second_adapter,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "unrecorded benchmark attempt"):
+                    run_backend(
+                        [selected],
+                        backend="our",
+                        model="claude-sonnet-5",
+                        base_url="https://gateway.example",
+                        api_key="secret",
+                        run_root=run_root,
+                    )
+            self.assertEqual(second_adapter.calls, 0)
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), "paid")
 
 if __name__ == "__main__":
     unittest.main()

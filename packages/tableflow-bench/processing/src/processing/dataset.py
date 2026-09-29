@@ -143,24 +143,24 @@ def select_cases(
 def stage_public_workspace(case: BenchmarkCase, root: Path) -> PublicWorkspace:
     if root.exists():
         raise FileExistsError(f"Workspace already exists: {root}")
-    input_dir = root / "input"
     output_dir = root / "output"
-    input_dir.mkdir(parents=True)
+    input_path = root / case.public_spreadsheet_path
+    input_path.parent.mkdir(parents=True)
     output_dir.mkdir()
-    input_path = input_dir / "input.xlsx"
-    output_path = output_dir / "output.xlsx"
+    output_path = root / case.public_output_path
     shutil.copy2(case.input_path, input_path)
-    assert_pristine_workspace(root)
+    assert_pristine_workspace(root, case.public_spreadsheet_path)
     return PublicWorkspace(root=root, input_path=input_path, output_path=output_path)
 
 
-def assert_pristine_workspace(root: Path) -> None:
+def assert_pristine_workspace(root: Path, expected_input_path: Path) -> None:
     files = {
         path.relative_to(root).as_posix()
         for path in root.rglob("*")
         if path.is_file()
     }
-    if files != {"input/input.xlsx"}:
+    expected_files = {expected_input_path.as_posix()}
+    if files != expected_files:
         raise DatasetError(f"Unexpected files in staged public workspace: {sorted(files)}")
 
 
@@ -168,6 +168,7 @@ def public_dataset_digest(cases: Iterable[BenchmarkCase]) -> str:
     payload = [
         {
             "uid": case.uid,
+            "spreadsheet_path": case.public_spreadsheet_path.as_posix(),
             "instruction_sha256": hashlib.sha256(
                 case.instruction.encode("utf-8")
             ).hexdigest(),

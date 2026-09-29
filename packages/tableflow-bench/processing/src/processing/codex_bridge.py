@@ -17,6 +17,8 @@ import requests
 
 from .contracts import UsageMetrics
 from .provider_proxy import (
+    clip_intervals_to_window,
+    interval_union_seconds,
     operational_failure_reason,
     response_error_excerpt,
     usage_from_provider_mapping,
@@ -26,25 +28,57 @@ from .provider_proxy import (
 @dataclass
 class _BridgeCallState:
     limit: int
-    lock: threading.Lock = field(default_factory=threading.Lock)
+    lock: threading.RLock = field(default_factory=threading.RLock)
     count: int = 0
     in_flight: int = 0
     forwarded: int = 0
+    reserved_total: int = 0
+    next_call_index: int = 0
     limit_reached: bool = False
     consecutive_failures: int = 0
     operational_halt_reason: str | None = None
     usage: UsageMetrics = field(default_factory=UsageMetrics)
+    upstream_wait_seconds: float = 0.0
+    request_intervals: list[tuple[float, float]] = field(default_factory=list)
+    in_flight_started: dict[int, float] = field(default_factory=dict)
+    timing_missing_count: int = 0
+    reserved_calls: dict[int, str] = field(default_factory=dict)
+    closing: bool = False
+    closing_rejection_count: int = 0
+
+    def begin_upstream(
+        self,
+        call_index: int | None,
+        started_at: float | None = None,
+    ) -> None:
+        if call_index is None:
+            return
+        with self.lock:
+            self.in_flight_started[call_index] = (
+                started_at if started_at is not None else time.perf_counter()
+            )
+            if call_index in self.reserved_calls:
+                self.reserved_calls[call_index] = "forwarded"
+                self.forwarded += 1
 
     def reserve(self) -> int | None:
         with self.lock:
-            if self.operational_halt_reason is not None:
+            if self.closing or self.operational_halt_reason is not None:
+                if self.closing:
+                    self.closing_rejection_count += 1
                 return None
-            if self.forwarded >= self.limit:
+            if self.reserved_total >= self.limit:
                 self.limit_reached = True
                 return None
+            self.next_call_index += 1
             self.in_flight += 1
-            self.forwarded += 1
-            return self.forwarded
+            self.reserved_total += 1
+            self.reserved_calls[self.next_call_index] = "reserved"
+            return self.next_call_index
+
+    def begin_closing(self) -> None:
+        with self.lock:
+            self.closing = True
 
     def complete(
         self,
@@ -53,9 +87,30 @@ class _BridgeCallState:
         value: Any = None,
         status_code: int | None = None,
         error: str | None = None,
+        call_index: int | None = None,
+        upstream_finished_at: float | None = None,
+        upstream_wait_seconds: float | None = None,
     ) -> None:
         usage = usage_from_provider_mapping(value)
         with self.lock:
+            measured_wait = 0.0
+            if call_index is not None:
+                self.reserved_calls.pop(call_index, None)
+                started = self.in_flight_started.pop(call_index, None)
+                if started is None:
+                    self.timing_missing_count += 1
+                else:
+                    finished = (
+                        upstream_finished_at
+                        if upstream_finished_at is not None
+                        else time.perf_counter()
+                    )
+                    finished = max(started, finished)
+                    self.request_intervals.append((started, finished))
+                    measured_wait = finished - started
+            if upstream_wait_seconds is not None and measured_wait <= 0:
+                measured_wait = max(0.0, upstream_wait_seconds)
+            self.upstream_wait_seconds += measured_wait
             self.in_flight = max(0, self.in_flight - 1)
             if successful:
                 self.count += 1
@@ -77,6 +132,19 @@ class _BridgeCallState:
                 self.usage.reported_cost_usd = (
                     (self.usage.reported_cost_usd or 0.0) + usage.reported_cost_usd
                 )
+            if usage.reported_credit_usage is not None:
+                self.usage.reported_credit_usage = (
+                    (self.usage.reported_credit_usage or 0.0)
+                    + usage.reported_credit_usage
+                )
+                if self.usage.reported_credit_unit is None:
+                    self.usage.reported_credit_unit = usage.reported_credit_unit
+                elif (
+                    usage.reported_credit_unit is not None
+                    and self.usage.reported_credit_unit
+                    != usage.reported_credit_unit
+                ):
+                    self.usage.reported_credit_unit = "mixed"
 
 
 class CodexResponsesBridge(AbstractContextManager["CodexResponsesBridge"]):
@@ -90,6 +158,7 @@ class CodexResponsesBridge(AbstractContextManager["CodexResponsesBridge"]):
         port: int = 0,
         trace_path: Path | None = None,
         model_call_limit: int = 50,
+        upstream_extra_body: dict[str, Any] | None = None,
     ) -> None:
         if model_call_limit < 1:
             raise ValueError("model_call_limit must be positive")
@@ -98,6 +167,14 @@ class CodexResponsesBridge(AbstractContextManager["CodexResponsesBridge"]):
         self.host = host
         self.port = port
         self.trace_path = trace_path
+        self.upstream_extra_body = copy.deepcopy(upstream_extra_body or {})
+        forbidden = {"model", "messages", "stream", "tools", "tool_choice"}
+        overlap = forbidden.intersection(self.upstream_extra_body)
+        if overlap:
+            raise ValueError(
+                "upstream_extra_body cannot replace request semantics: "
+                + ", ".join(sorted(overlap))
+            )
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self._histories: dict[str, list[dict[str, Any]]] = {}
@@ -144,6 +221,123 @@ class CodexResponsesBridge(AbstractContextManager["CodexResponsesBridge"]):
         with self._call_state.lock:
             return UsageMetrics(**asdict(self._call_state.usage))
 
+    def timing_snapshot(
+        self,
+        window: tuple[float, float] | None = None,
+    ) -> dict[str, Any]:
+        with self._call_state.lock:
+            intervals = list(self._call_state.request_intervals)
+            in_flight = len(
+                set(self._call_state.reserved_calls).union(
+                    self._call_state.in_flight_started
+                )
+            )
+            missing = self._call_state.timing_missing_count
+            cumulative = self._call_state.upstream_wait_seconds
+        clipped, outside_count, window_known = clip_intervals_to_window(
+            intervals,
+            window,
+        )
+        timing_complete = (
+            window_known
+            and in_flight == 0
+            and missing == 0
+            and outside_count == 0
+        )
+        return {
+            "provider_wait_seconds": round(cumulative, 6),
+            "provider_wait_wall_seconds": round(
+                interval_union_seconds(clipped), 6
+            ),
+            "provider_request_interval_count": len(intervals),
+            "provider_request_interval_clipped_count": outside_count,
+            "provider_window_known": window_known,
+            "provider_in_flight_count": in_flight,
+            "provider_timing_missing_interval_count": missing,
+            "provider_timing_complete": timing_complete,
+            "provider_timing_unknown_reason": (
+                None
+                if timing_complete
+                else (
+                    "adapter_window_unavailable"
+                    if not window_known
+                    else "request_interval_crossed_adapter_window"
+                    if outside_count
+                    else "request_reserved_or_interval_in_flight_or_missing"
+                )
+            ),
+            "provider_boundary_note": (
+                "bridge_response_conversion_is_after_upstream_interval"
+            ),
+        }
+
+    def accounting_snapshot(
+        self,
+        window: tuple[float, float] | None = None,
+    ) -> dict[str, Any]:
+        with self._call_state.lock:
+            timing = self.timing_snapshot(window)
+            return {
+                "usage": asdict(self._call_state.usage),
+                "model_call_count": int(self._call_state.count),
+                "forwarded_attempt_count": int(self._call_state.forwarded),
+                "reserved_request_count": int(self._call_state.reserved_total),
+                "call_limit_reached": bool(self._call_state.limit_reached),
+                "operational_halt_reason": self._call_state.operational_halt_reason,
+                "observed_models": self.observed_models,
+                "timing": timing,
+                "pending_calls": [
+                    {
+                        "call_index": int(index),
+                        "state": str(
+                            self._call_state.reserved_calls.get(index, "forwarded")
+                        ),
+                    }
+                    for index in sorted(
+                        set(self._call_state.reserved_calls).union(
+                            self._call_state.in_flight_started
+                        )
+                    )
+                ],
+                "closing": bool(self._call_state.closing),
+                "closing_rejection_count": int(self._call_state.closing_rejection_count),
+            }
+
+    def wait_for_drain(self, timeout_seconds: float = 5.0) -> bool:
+        """Bounded accounting barrier for already-forwarded Responses calls."""
+
+        self._call_state.begin_closing()
+        deadline = time.perf_counter() + max(0.0, float(timeout_seconds))
+        while True:
+            with self._call_state.lock:
+                pending = bool(self._call_state.reserved_calls)
+            if not pending:
+                return True
+            remaining = deadline - time.perf_counter()
+            if remaining <= 0:
+                return False
+            time.sleep(min(0.01, remaining))
+
+    @property
+    def pending_call_indices(self) -> list[int]:
+        with self._call_state.lock:
+            return sorted(
+                int(index)
+                for index in set(self._call_state.reserved_calls).union(
+                    self._call_state.in_flight_started
+                )
+            )
+
+    @property
+    def timing(self) -> dict[str, Any]:
+        """Compatibility alias for callers that used the initial bridge API."""
+        return self.timing_snapshot()
+
+    @property
+    def upstream_wait_seconds(self) -> float:
+        with self._call_state.lock:
+            return self._call_state.upstream_wait_seconds
+
     @property
     def base_url(self) -> str:
         if self._server is None:
@@ -159,6 +353,7 @@ class CodexResponsesBridge(AbstractContextManager["CodexResponsesBridge"]):
             observed_models=self._observed_models,
             trace_path=self.trace_path,
             call_state=self._call_state,
+            upstream_extra_body=self.upstream_extra_body,
         )
         self._server = ThreadingHTTPServer((self.host, self.port), handler)
         self._server.daemon_threads = True
@@ -171,8 +366,15 @@ class CodexResponsesBridge(AbstractContextManager["CodexResponsesBridge"]):
         return self
 
     def __exit__(self, *args: object) -> None:
+        self._call_state.begin_closing()
         if self._server is not None:
-            self._server.shutdown()
+            shutdown_thread = threading.Thread(
+                target=self._server.shutdown,
+                name="tableflow-codex-responses-bridge-shutdown",
+                daemon=True,
+            )
+            shutdown_thread.start()
+            shutdown_thread.join(timeout=5)
             self._server.server_close()
         if self._thread is not None:
             self._thread.join(timeout=5)
@@ -186,6 +388,7 @@ def _handler(
     observed_models: set[str],
     trace_path: Path | None,
     call_state: _BridgeCallState,
+    upstream_extra_body: dict[str, Any],
 ) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -204,9 +407,11 @@ def _handler(
             ):
                 self.send_error(404, "Only /v1/responses is supported")
                 return
-            if call_state.reserve() is None:
+            call_index = call_state.reserve()
+            if call_index is None:
                 with call_state.lock:
                     operational_halt = call_state.operational_halt_reason
+                    closing = bool(call_state.closing)
                 if operational_halt is not None:
                     self._write_json(
                         502,
@@ -214,6 +419,17 @@ def _handler(
                             "error": {
                                 "message": operational_halt,
                                 "type": "tableflow_bench_operational_halt",
+                            }
+                        },
+                    )
+                    return
+                if closing:
+                    self._write_json(
+                        503,
+                        {
+                            "error": {
+                                "message": "Provider accounting is closed for this task; no retry is requested",
+                                "type": "tableflow_bench_accounting_closed",
                             }
                         },
                     )
@@ -251,6 +467,7 @@ def _handler(
                         successful=False,
                         status_code=400,
                         error=f"Unknown previous_response_id: {previous_id}",
+                        call_index=call_index,
                     )
                     self._write_json(
                         400,
@@ -262,10 +479,31 @@ def _handler(
                         },
                     )
                     return
-            chat_request = responses_request_to_chat(
-                body,
-                previous_messages=previous_messages,
-            )
+            try:
+                chat_request = responses_request_to_chat(
+                    body,
+                    previous_messages=previous_messages,
+                )
+                chat_request.update(copy.deepcopy(upstream_extra_body))
+            except Exception as exc:
+                call_state.complete(
+                    successful=False,
+                    status_code=400,
+                    error=f"responses_request_conversion_error: {type(exc).__name__}: {exc}",
+                    call_index=call_index,
+                )
+                self._write_json(
+                    400,
+                    {
+                        "error": {
+                            "message": f"Invalid Responses request: {type(exc).__name__}",
+                            "type": "codex_bridge_request_conversion_error",
+                        }
+                    },
+                )
+                return
+            upstream_started = time.perf_counter()
+            call_state.begin_upstream(call_index, upstream_started)
             try:
                 upstream = requests.post(
                     upstream_v1 + "/chat/completions",
@@ -274,9 +512,12 @@ def _handler(
                     timeout=(15, 900),
                 )
             except requests.RequestException as exc:
+                upstream_finished = time.perf_counter()
                 call_state.complete(
                     successful=False,
                     error=f"{type(exc).__name__}: {exc}",
+                    call_index=call_index,
+                    upstream_finished_at=upstream_finished,
                 )
                 self._write_json(
                     502,
@@ -289,6 +530,7 @@ def _handler(
                 )
                 return
             if upstream.status_code >= 400:
+                upstream_finished = time.perf_counter()
                 response_error = response_error_excerpt(
                     upstream.content,
                     upstream.headers.get("Content-Type", "application/json"),
@@ -297,6 +539,8 @@ def _handler(
                     successful=False,
                     status_code=upstream.status_code,
                     error=response_error,
+                    call_index=call_index,
+                    upstream_finished_at=upstream_finished,
                 )
                 if trace_path is not None:
                     with history_lock:
@@ -305,8 +549,12 @@ def _handler(
                                 json.dumps(
                                     {
                                         "_tableflow_event": "upstream_error",
+                                        "call_index": call_index,
                                         "status_code": upstream.status_code,
                                         "response_error": response_error,
+                                        "duration_sec": round(
+                                            upstream_finished - upstream_started, 6
+                                        ),
                                     },
                                     ensure_ascii=False,
                                 )
@@ -321,6 +569,7 @@ def _handler(
             try:
                 chat_response = upstream.json()
             except requests.JSONDecodeError:
+                upstream_finished = time.perf_counter()
                 response_error = response_error_excerpt(
                     upstream.content,
                     upstream.headers.get("Content-Type", "text/plain"),
@@ -329,10 +578,27 @@ def _handler(
                     successful=False,
                     status_code=502,
                     error=response_error or "Upstream returned invalid JSON",
+                    call_index=call_index,
+                    upstream_finished_at=upstream_finished,
                 )
                 self._write_bytes(502, upstream.content, "text/plain")
                 return
-            call_state.complete(successful=True, value=chat_response.get("usage"))
+            upstream_finished = time.perf_counter()
+            call_state.complete(
+                successful=True,
+                value=chat_response.get("usage"),
+                call_index=call_index,
+                upstream_finished_at=upstream_finished,
+            )
+            if trace_path is not None:
+                with history_lock:
+                    with trace_path.open("a", encoding="utf-8") as trace:
+                        trace.write(json.dumps({
+                            "_tableflow_event": "model_call",
+                            "call_index": call_index,
+                            "status_code": upstream.status_code,
+                            "duration_sec": round(upstream_finished - upstream_started, 6),
+                        }, ensure_ascii=False) + "\n")
             response_model = chat_response.get("model")
             if isinstance(response_model, str) and response_model:
                 with history_lock:

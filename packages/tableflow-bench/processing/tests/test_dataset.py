@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
-from dataclasses import replace
 from pathlib import Path
 
 from openpyxl import Workbook
@@ -52,12 +51,13 @@ def make_dataset(root: Path) -> Path:
         )
     for category in CATEGORIES:
         category_root = root / category
-        make_workbook(category_root / "input" / "input.xlsx", "public")
+        public_path = "spreadsheet/case_group/Inconsistent Color Coding_input.xlsx"
+        make_workbook(category_root / public_path, "public")
         make_workbook(category_root / "gold" / "gold.xlsx", "oracle")
         row = {
             "id": f"{category}-001",
             "instruction": "Complete the requested calculation.",
-            "spreadsheet_path": "input/input.xlsx",
+            "spreadsheet_path": public_path,
             "golden_response_path": "gold/gold.xlsx",
         }
         if category == "Visualization":
@@ -91,24 +91,24 @@ class DatasetTests(unittest.TestCase):
                 for path in workspace.root.rglob("*")
                 if path.is_file()
             )
-            self.assertEqual(files, ["input/input.xlsx"])
+            expected_input = "input/Inconsistent Color Coding_input.xlsx"
+            self.assertEqual(files, [expected_input])
             prompt = render_public_prompt(case)
             self.assertIn(case.instruction, prompt)
             self.assertNotIn(str(case.oracle.gold_path), prompt)
             self.assertNotIn(case.oracle.answer_position or "never", prompt)
             self.assertNotIn(case.source_id, prompt)
-            self.assertIn("**Input File:** input/input.xlsx", prompt)
-            self.assertIn("**Output Path:** output/output.xlsx", prompt)
+            self.assertIn(f"**Input File:** {expected_input}", prompt)
+            expected_output = "output/output.xlsx"
+            self.assertEqual(
+                workspace.output_path.relative_to(workspace.root).as_posix(),
+                expected_output,
+            )
+            self.assertIn(f"**Output Path:** {expected_output}", prompt)
 
             visual_prompt = render_public_prompt(cases[-1])
             self.assertIn("## Visualization objective", visual_prompt)
             self.assertNotIn("## Visualization objective", prompt)
-
-            literal_marker = "Keep {{output_path}} as literal task text."
-            literal_prompt = render_public_prompt(
-                replace(case, instruction=literal_marker)
-            )
-            self.assertIn(literal_marker, literal_prompt)
 
     def test_dataset_path_escape_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

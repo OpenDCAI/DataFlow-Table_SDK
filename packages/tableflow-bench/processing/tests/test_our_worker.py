@@ -26,6 +26,7 @@ class OurWorkerTests(unittest.TestCase):
             _workbook(stale, "stale")
 
             payload = {
+                "success": True,
                 "selected_artifacts": [str(selected)],
                 "selected_attempt": 1,
                 "attempts": [
@@ -36,9 +37,9 @@ class OurWorkerTests(unittest.TestCase):
                 ],
             }
 
-            self.assertEqual(_selected_output(payload), selected)
+            self.assertEqual(_selected_output(payload, "workbook"), selected)
 
-    def test_attempt_scan_remains_a_legacy_fallback(self) -> None:
+    def test_unsubmitted_attempt_is_not_published(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             fallback = root / "fallback.xlsx"
@@ -53,7 +54,16 @@ class OurWorkerTests(unittest.TestCase):
                 ],
             }
 
-            self.assertEqual(_selected_output(payload), fallback)
+            self.assertIsNone(_selected_output(payload, "workbook"))
+
+    def test_success_without_accepted_artifact_is_not_published(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            fallback = Path(temporary) / "fallback.xlsx"
+            _workbook(fallback, "fallback")
+            payload = {"success": True, "selected_attempt": 1,
+                       "attempts": [{"attempt_index": 1,
+                                     "execution_result": {"output_files": [str(fallback)]}}]}
+            self.assertIsNone(_selected_output(payload, "workbook"))
 
 
 if __name__ == "__main__":

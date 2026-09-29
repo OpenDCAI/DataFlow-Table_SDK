@@ -7,16 +7,20 @@ import tempfile
 import threading
 import time
 import unittest
+from argparse import Namespace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 from unittest.mock import patch
+
+from openpyxl import Workbook, load_workbook
 
 from tableflow_bench.processing.adapters import (
     ClaudeCodeAdapter,
     CodexAdapter,
     OurAdapter,
     build_claude_command,
+    build_claude_env,
     build_codex_command,
     parse_claude_usage,
     parse_claude_response_models,
@@ -24,16 +28,50 @@ from tableflow_bench.processing.adapters import (
     provider_fatal_reason,
     resolve_cli,
     _apply_model_call_limit,
+    _attach_transport_usage,
+    _attach_timing,
     _run_process,
+    _runtime_recovery_facts,
     _write_codex_catalog,
 )
 from tableflow_bench.processing.contracts import (
     AdapterOutcome,
     AdapterRequest,
-    PublicTaskCase,
+    BenchmarkCase,
+    OracleSpec,
     PublicWorkspace,
     UsageMetrics,
 )
+from tableflow_bench.processing.our_worker import (
+    _configure_task_timeouts,
+    _failure_payload,
+    _interrupted_session_resume_prompt,
+    _private_runtime_root,
+)
+
+
+def test_worker_total_timeout_is_not_single_script_timeout():
+    with patch.dict(os.environ, {
+        "TABLEFLOW_BENCH_TASK_TIMEOUT_SEC": "1800",
+        "DF_PROCESSING_SDK_EXEC_TIMEOUT_SEC": "180",
+    }, clear=True):
+        _configure_task_timeouts()
+        # A floored monotonic deadline can be 1s below the nominal budget due
+        # to floating-point cancellation; the frozen R1 parent reproduces it.
+        assert os.environ["DF_PROCESSING_SDK_TASK_TOTAL_TIMEOUT_SEC"] in {"1769", "1770"}
+        assert os.environ["DF_PROCESSING_SDK_PROVIDER_TASK_TIMEOUT_SEC"] in {"1769", "1770"}
+        assert os.environ["DF_PROCESSING_SDK_EXEC_TIMEOUT_SEC"] == "180"
+
+
+def test_worker_explicit_limits_cannot_exceed_outer_deadline():
+    with patch.dict(os.environ, {
+        "TABLEFLOW_BENCH_TASK_TIMEOUT_SEC": "1800",
+        "DF_PROCESSING_SDK_TASK_TOTAL_TIMEOUT_SEC": "900",
+        "DF_PROCESSING_SDK_PROVIDER_TASK_TIMEOUT_SEC": "3600",
+    }, clear=True):
+        _configure_task_timeouts()
+        assert os.environ["DF_PROCESSING_SDK_TASK_TOTAL_TIMEOUT_SEC"] == "900"
+        assert os.environ["DF_PROCESSING_SDK_PROVIDER_TASK_TIMEOUT_SEC"] in {"1769", "1770"}
 
 
 def request(root: Path) -> AdapterRequest:
@@ -42,9 +80,13 @@ def request(root: Path) -> AdapterRequest:
         input_path=root / "input" / "input.xlsx",
         output_path=root / "output" / "output.xlsx",
     )
-    case = PublicTaskCase(
+    case = BenchmarkCase(
+        category="Template",
+        source_id="secret-id",
         instruction="Complete the model.",
-        opaque_id="task-public-id",
+        input_path=workspace.input_path,
+        category_root=root,
+        oracle=OracleSpec(root / "gold.xlsx", "Sheet!A1", ()),
     )
     return AdapterRequest(
         case=case,
@@ -60,15 +102,49 @@ def request(root: Path) -> AdapterRequest:
     )
 
 
+def test_cost_admission_stop_does_not_kill_local_tools(monkeypatch, tmp_path):
+    import tableflow_bench.processing.adapters as adapters
+    req = request(tmp_path)
+    req.workspace.input_path.parent.mkdir(parents=True)
+    req.workspace.output_path.parent.mkdir(parents=True)
+    req.workspace.input_path.write_bytes(b'offline fixture')
+    req.runtime_env['TABLEFLOW_BENCH_TOKEN_COST_BUDGET'] = json.dumps({
+        'limit': 1.3, 'unit': 'CC-Kiro platform units', 'input_rate': .8,
+        'output_rate': 4, 'cache_read_rate': .08, 'cache_write_rate': 1})
+    instances = []
+    original = adapters.ProviderCallProxy
+    def capture(*a, **kw):
+        proxy = original(*a, **kw)
+        instances.append(proxy)
+        return proxy
+    def process(**kw):
+        proxy = instances[0]
+        proxy._state.cost_stop_reason = 'token_cost_limit_reached'
+        assert proxy.in_flight_count == 0
+        assert kw['abort_check']() is None
+        return AdapterOutcome(status='agent_failure', duration_sec=0)
+    monkeypatch.setattr(adapters, 'ProviderCallProxy', capture)
+    monkeypatch.setattr(adapters, '_run_process', process)
+    result = adapters.OurAdapter().run(req)
+    assert result.metadata['operational_status'] == 'resource_limit'
+    assert result.metadata['last_execution_code'] == 'token_cost_limit_reached'
+    assert not result.retryable
+
+
 class _LocalChatHandler(BaseHTTPRequestHandler):
     calls = 0
+    bodies: list[dict[str, object]] = []
+    paths: list[str] = []
 
     def do_POST(self) -> None:  # noqa: N802
         type(self).calls += 1
-        self.rfile.read(int(self.headers.get("Content-Length", "0") or 0))
+        raw = self.rfile.read(int(self.headers.get("Content-Length", "0") or 0))
+        body = json.loads(raw.decode("utf-8"))
+        type(self).bodies.append(body)
+        type(self).paths.append(urlsplit(self.path).path)
         payload = json.dumps(
             {
-                "model": "claude-sonnet-5",
+                "model": body.get("model", "claude-sonnet-5"),
                 "choices": [
                     {"message": {"role": "assistant", "content": "READY"}}
                 ],
@@ -90,6 +166,462 @@ class _LocalChatHandler(BaseHTTPRequestHandler):
 
 
 class AdapterTests(unittest.TestCase):
+    def test_worker_preserves_structured_runtime_pause(self) -> None:
+        pause = RuntimeError("pause_diagnosis")
+        pause.control_event = {  # type: ignore[attr-defined]
+            "schema_version": "tableflow.processing.execution-event.v2",
+            "decision": "pause_diagnosis",
+            "origin": "unknown",
+        }
+
+        payload = _failure_payload(pause)
+
+        self.assertEqual(payload["operational_status"], "awaiting_diagnosis")
+        self.assertEqual(payload["runtime_control_event"]["origin"], "unknown")
+
+    def test_runtime_pause_uses_structured_event_without_error_text_inference(self) -> None:
+        facts = _runtime_recovery_facts(
+            {
+                "runtime_control_event": {
+                    "schema_version": "tableflow.processing.execution-event.v2",
+                    "stage": "python",
+                    "code": "python_timeout",
+                    "state": "interrupted",
+                    "origin": "unknown",
+                    "model_actionable": None,
+                    "decision": "pause_diagnosis",
+                    "effects": {
+                        "request": "unknown",
+                        "session": "unknown",
+                        "script": "unknown",
+                    },
+                },
+                "error": "misleading text: retry this model error",
+            }
+        )
+
+        self.assertEqual(facts["operational_status"], "awaiting_diagnosis")
+        self.assertEqual(facts["failure_origin"], "unknown")
+        self.assertEqual(facts["dispatch_decision"], "pause_diagnosis")
+
+    def test_runtime_pause_projects_nested_execution_event_facts(self) -> None:
+        facts = _runtime_recovery_facts(
+            {
+                "runtime_control_event": {
+                    "decision": "pause_diagnosis",
+                    "execution_event": {
+                        "schema_version": "tableflow.processing.execution-event.v2",
+                        "stage": "calculation",
+                        "code": "python_total_timeout",
+                        "state": "interrupted",
+                        "origin": "unknown",
+                    },
+                }
+            }
+        )
+
+        self.assertEqual(facts["last_execution_stage"], "calculation")
+        self.assertEqual(facts["last_execution_code"], "python_total_timeout")
+        self.assertEqual(facts["failure_origin"], "unknown")
+
+    def test_common_adapter_timing_subtracts_only_provider_wait(self) -> None:
+        outcome = AdapterOutcome(status="completed", duration_sec=12.5)
+
+        _attach_timing(
+            outcome,
+            {
+                "provider_wait_seconds": 8.25,
+                "provider_wait_wall_seconds": 8.25,
+                "provider_request_interval_count": 1,
+                "provider_request_interval_clipped_count": 0,
+                "provider_window_known": True,
+                "provider_in_flight_count": 0,
+                "provider_timing_missing_interval_count": 0,
+                "provider_timing_complete": True,
+                "provider_boundary_note": "test_boundary",
+            },
+            adapter_window=(0.0, 12.5),
+        )
+
+        self.assertEqual(
+            outcome.metadata["timing"],
+            {
+                "schema_version": "tableflow.adapter-timing.v2",
+                "adapter_wall_seconds": 12.5,
+                "adapter_window_seconds": 12.5,
+                "provider_wait_seconds": 8.25,
+                "provider_wait_wall_seconds": 8.25,
+                "adapter_non_request_seconds": 4.25,
+                "agent_local_seconds": 4.25,
+                "provider_request_interval_count": 1,
+                "provider_request_interval_clipped_count": 0,
+                "provider_window_known": True,
+                "provider_in_flight_count": 0,
+                "provider_timing_missing_interval_count": 0,
+                "provider_timing_complete": True,
+                "provider_timing_unknown_reason": None,
+                "provider_full_intervals_inside_window": True,
+                "provider_boundary_note": "test_boundary",
+                "excel_queue_seconds": None,
+                "excel_reservation_held_seconds": None,
+                "excel_call_seconds_by_stage": None,
+                "candidate_check_seconds_by_stage": None,
+                "candidate_check_timing_note": "inclusive wall time; nested stages must not be added together or subtracted again from local time",
+                "excel_call_timing_note": "instrumented COM call wall time including explicit COM busy retries; not CPU time; missing stages are not zero",
+                "runtime_timing_file_count": 0,
+                "runtime_timing_parse_error_count": 0,
+                "provider_wait_measurement": (
+                    "window_clipped_request_interval_union_for_wall_time; "
+                    "cumulative_wall_time_for_billing"
+                ),
+                "adapter_non_request_measurement": (
+                    "declared_execution_window_minus_window_clipped_provider_request_interval_union; "
+                    "null_when_timing_incomplete"
+                ),
+                "includes_workspace_staging": False,
+                "includes_batch_queue": False,
+                "includes_official_scoring": False,
+            },
+        )
+
+    def test_common_adapter_timing_does_not_publish_incomplete_residual(self) -> None:
+        outcome = AdapterOutcome(status="infra_failure", duration_sec=12.5)
+
+        _attach_timing(
+            outcome,
+            {
+                "provider_wait_seconds": 8.25,
+                "provider_wait_wall_seconds": 8.25,
+                "provider_request_interval_count": 0,
+                "provider_in_flight_count": 1,
+                "provider_timing_missing_interval_count": 0,
+                "provider_timing_complete": False,
+            },
+        )
+
+        timing = outcome.metadata["timing"]
+        self.assertIsNone(timing["adapter_non_request_seconds"])
+        self.assertIsNone(timing["agent_local_seconds"])
+
+    def test_common_adapter_timing_does_not_turn_clipped_wait_into_zero(self) -> None:
+        outcome = AdapterOutcome(status="infra_failure", duration_sec=12.0)
+
+        _attach_timing(
+            outcome,
+            {
+                "provider_wait_seconds": 20.0,
+                "provider_wait_wall_seconds": 12.0,
+                "provider_request_interval_count": 1,
+                "provider_request_interval_clipped_count": 1,
+                "provider_window_known": True,
+                "provider_in_flight_count": 0,
+                "provider_timing_missing_interval_count": 0,
+                "provider_timing_complete": False,
+                "provider_timing_unknown_reason": (
+                    "request_interval_crossed_adapter_window"
+                ),
+            },
+            adapter_window=(0.0, 12.0),
+        )
+
+        timing = outcome.metadata["timing"]
+        self.assertEqual(timing["provider_wait_wall_seconds"], 12.0)
+        self.assertEqual(timing["provider_request_interval_clipped_count"], 1)
+        self.assertIsNone(timing["adapter_non_request_seconds"])
+        self.assertIsNone(timing["agent_local_seconds"])
+
+    def test_common_adapter_timing_treats_missing_snapshot_as_unknown(self) -> None:
+        outcome = AdapterOutcome(status="completed", duration_sec=12.5)
+
+        _attach_timing(outcome, {})
+
+        timing = outcome.metadata["timing"]
+        self.assertFalse(timing["provider_timing_complete"])
+        self.assertIsNone(timing["adapter_non_request_seconds"])
+        self.assertIsNone(timing["agent_local_seconds"])
+        self.assertEqual(
+            timing["provider_timing_unknown_reason"],
+            "timing_snapshot_missing_or_incomplete",
+        )
+
+    def test_transport_proxy_usage_is_authoritative_for_cost_accounting(self) -> None:
+        agent_usage = UsageMetrics(
+            input_tokens=10,
+            output_tokens=20,
+            cache_read_tokens=30,
+            cache_write_tokens=40,
+        )
+        transport_usage = UsageMetrics(
+            input_tokens=100,
+            output_tokens=200,
+            cache_read_tokens=300,
+            cache_write_tokens=400,
+        )
+        outcome = AdapterOutcome(status="completed", duration_sec=0.0, usage=agent_usage)
+
+        _attach_transport_usage(outcome, transport_usage)
+
+        self.assertEqual(outcome.usage, transport_usage)
+        self.assertEqual(outcome.metadata["usage_source"], "transport_proxy")
+        self.assertFalse(outcome.metadata["transport_usage_matches_recorded"])
+        self.assertEqual(
+            outcome.metadata["agent_final_usage"],
+            {
+                "input_tokens": 10,
+                "output_tokens": 20,
+                "cache_read_tokens": 30,
+                "cache_write_tokens": 40,
+                "reported_cost_usd": None,
+                "reported_credit_usage": None,
+                "reported_credit_unit": None,
+            },
+        )
+
+    def test_interrupted_session_resume_prompt_does_not_invent_verification(self) -> None:
+        prompt = _interrupted_session_resume_prompt()
+
+        self.assertIn("do not assume that any candidate is verified", prompt)
+        self.assertIn("normal inspect, execute, revise, or submit flow", prompt)
+        self.assertNotIn("Reuse an already verified exact script", prompt)
+
+    def test_our_worker_keeps_private_runtime_out_of_descriptive_result_path(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            project = Path(temporary)
+            attempt = (
+                project
+                / "runs"
+                / "spreadsheetbench2"
+                / "claude-sonnet-5"
+                / "processing-vnext-stateful-actions"
+                / "pilot-fixed8-v1"
+                / "tasks"
+                / "Financial_Model__02_04"
+                / "our"
+                / "work"
+                / "task-opaque"
+                / "attempt_01"
+            )
+            args = Namespace(
+                result_json=attempt / "logs" / "sdk_result.json",
+                task_key="task-opaque",
+                model="claude-sonnet-5",
+                artifact_kind="workbook",
+            )
+
+            first = _private_runtime_root(args, "Complete the workbook.")
+            second = _private_runtime_root(args, "Complete the workbook.")
+
+            self.assertEqual(first, second)
+            self.assertEqual(first.parent.parent.name, ".processing-private")
+            self.assertLess(len(str(first)), len(str(attempt / "r")))
+            pointer = json.loads(
+                (attempt / "logs" / "private_runtime.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(pointer["private_runtime_root"], str(first))
+            self.assertIn("descriptive public results", pointer["path_policy"])
+
+    def test_our_adapter_recovers_only_a_committed_prior_checkpoint(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            task_root = Path(temporary) / "task"
+            prior = task_root / "attempt_01"
+            current = task_root / "attempt_02"
+            req = request(current)
+            req.workspace.input_path.parent.mkdir(parents=True)
+            req.workspace.input_path.write_bytes(b"placeholder")
+            private_runtime = (
+                Path(temporary)
+                / "runs"
+                / ".processing-private"
+                / "0123456789abcdef"
+                / "r"
+            )
+            candidate = private_runtime / ".p" / "active" / "p1" / "o" / "input.xlsx"
+            candidate.parent.mkdir(parents=True)
+            workbook = Workbook()
+            workbook.active["A1"] = "recovered"
+            workbook.save(candidate)
+            prior.mkdir(parents=True, exist_ok=True)
+            (prior / "record.json").write_text(
+                json.dumps(
+                    {
+                        "status": "infra_failure",
+                        "retryable": True,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            pointer = prior / "logs" / "private_runtime.json"
+            pointer.parent.mkdir(parents=True)
+            pointer.write_text(
+                json.dumps({"private_runtime_root": str(private_runtime)}),
+                encoding="utf-8",
+            )
+            manifest = private_runtime / ".p" / "active" / "workspace" / "workspace_manifest.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(
+                json.dumps(
+                    {
+                        "committed_id": "step_001",
+                        "versions": [
+                            {
+                                "candidate_id": "step_001",
+                                "probe_dir": "p1",
+                                "committed": True,
+                                "artifact_usable": True,
+                                "execution_verified": True,
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            with patch("tableflow_bench.processing.adapters._run_process") as run:
+                outcome = OurAdapter().run(req)
+
+            self.assertEqual(run.call_count, 0)
+            self.assertEqual(outcome.status, "completed")
+            self.assertEqual(outcome.output_path, str(req.workspace.output_path))
+            self.assertEqual(outcome.metadata["model_call_count"], 0)
+            self.assertEqual(
+                outcome.metadata["committed_checkpoint_recovery"][
+                    "committed_checkpoint_id"
+                ],
+                "step_001",
+            )
+            recovered = load_workbook(req.workspace.output_path, data_only=False)
+            try:
+                self.assertEqual(recovered.active["A1"].value, "recovered")
+            finally:
+                recovered.close()
+
+    def test_our_adapter_recovers_verified_candidate_after_host_interruption(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            task_root = Path(temporary) / "task"
+            prior = task_root / "attempt_01"
+            current = task_root / "attempt_02"
+            req = request(current)
+            req.workspace.input_path.parent.mkdir(parents=True)
+            req.workspace.input_path.write_bytes(b"placeholder")
+            private_runtime = (
+                Path(temporary)
+                / "runs"
+                / ".processing-private"
+                / "0123456789abcdef"
+                / "r"
+            )
+            candidate_root = private_runtime / ".p" / "active" / "p2"
+            candidate = candidate_root / "o" / "input.xlsx"
+            candidate.parent.mkdir(parents=True)
+            workbook = Workbook()
+            workbook.active["A1"] = "verified-before-interruption"
+            workbook.save(candidate)
+            (candidate_root / "candidate.json").write_text(
+                json.dumps(
+                    {
+                        "accepted": True,
+                        "candidate_id": "candidate_2",
+                        "probe_index": 2,
+                        "artifact_usable": True,
+                        "execution_verified": True,
+                        "factual_blockers": [],
+                        "execution": {"ok": True, "returncode": 0},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            manifest_path = private_runtime / ".p" / "active" / "workspace" / "workspace_manifest.json"
+            manifest_path.parent.mkdir(parents=True, exist_ok=True)
+            manifest_path.write_text(
+                json.dumps(
+                    {
+                        "committed_id": "candidate_2",
+                        "versions": [
+                            {
+                                "candidate_id": "candidate_2",
+                                "probe_dir": "p2",
+                                "committed": True,
+                                "artifact_usable": True,
+                                "execution_verified": True,
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            prior.mkdir(parents=True, exist_ok=True)
+            (prior / "record.json").write_text(
+                json.dumps({"status": "infra_failure", "retryable": True}),
+                encoding="utf-8",
+            )
+            pointer = prior / "logs" / "private_runtime.json"
+            pointer.parent.mkdir(parents=True)
+            pointer.write_text(
+                json.dumps({"private_runtime_root": str(private_runtime)}),
+                encoding="utf-8",
+            )
+
+            with patch("tableflow_bench.processing.adapters._run_process") as run:
+                outcome = OurAdapter().run(req)
+
+            self.assertEqual(run.call_count, 0)
+            self.assertEqual(outcome.status, "completed")
+            evidence = outcome.metadata["committed_checkpoint_recovery"]
+            self.assertEqual(evidence["committed_checkpoint_id"], "candidate_2")
+            recovered = load_workbook(req.workspace.output_path, data_only=False)
+            try:
+                self.assertEqual(
+                    recovered.active["A1"].value,
+                    "verified-before-interruption",
+                )
+            finally:
+                recovered.close()
+
+    def test_visualization_route_requires_a_real_chart_object(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            req = request(root)
+            req.workspace.input_path.parent.mkdir(parents=True)
+            req.workspace.output_path.parent.mkdir(parents=True)
+            req.workspace.input_path.write_bytes(b"placeholder")
+            visualization_case = BenchmarkCase(
+                category="Visualization",
+                source_id=req.case.source_id,
+                instruction="Create a chart.",
+                input_path=req.case.input_path,
+                category_root=req.case.category_root,
+                oracle=req.case.oracle,
+            )
+            visualization_request = AdapterRequest(
+                **{**req.__dict__, "case": visualization_case}
+            )
+            commands: list[list[str]] = []
+
+            def fake_process(**kwargs):  # type: ignore[no-untyped-def]
+                commands.append(kwargs["command"])
+                return AdapterOutcome(status="agent_failure", duration_sec=0)
+
+            with patch(
+                "tableflow_bench.processing.adapters._run_process",
+                side_effect=fake_process,
+            ):
+                OurAdapter().run(visualization_request)
+
+        flag = commands[0].index("--required-chart-count")
+        self.assertEqual(commands[0][flag + 1], "1")
+
+    def test_claude_extra_body_is_json_and_not_part_of_the_prompt(self) -> None:
+        env = build_claude_env(
+            api_key="secret",
+            base_url="https://gateway.example",
+            model="deepseek-v4-flash",
+            extra_body={"chat_template_kwargs": {"thinking": True}},
+        )
+        self.assertEqual(
+            json.loads(env["CLAUDE_CODE_EXTRA_BODY"]),
+            {"chat_template_kwargs": {"thinking": True}},
+        )
+
     def test_call_limit_keeps_an_existing_artifact_but_stops_the_agent(self) -> None:
         completed = AdapterOutcome(
             status="completed",
@@ -174,6 +706,7 @@ class AdapterTests(unittest.TestCase):
             req.workspace.input_path.write_bytes(b"placeholder")
             captured: list[str | None] = []
             our_commands: list[list[str]] = []
+            our_envs: list[dict[str, str]] = []
             codex_homes: list[str] = []
             claude_base_urls: list[str] = []
 
@@ -181,6 +714,7 @@ class AdapterTests(unittest.TestCase):
                 captured.append(kwargs["stdin_text"])
                 if kwargs["agent"] == "our":
                     our_commands.append(kwargs["command"])
+                    our_envs.append(kwargs["env"])
                 if kwargs["agent"] == "claude_code":
                     claude_base_urls.append(kwargs["env"]["ANTHROPIC_BASE_URL"])
                 if kwargs["agent"] == "codex":
@@ -206,6 +740,10 @@ class AdapterTests(unittest.TestCase):
                 req.log_dir / "module_objective.txt",
             )
             self.assertNotIn("--prompt-file", our_commands[0])
+            self.assertEqual(len(our_envs), 1)
+            for key in ("NO_PROXY", "no_proxy"):
+                bypass = set(our_envs[0][key].split(","))
+                self.assertTrue({"127.0.0.1", "localhost", "::1"} <= bypass)
             self.assertEqual(captured, [None, req.prompt, req.prompt])
             self.assertEqual(len(claude_base_urls), 1)
             claude_proxy = urlsplit(claude_base_urls[0])
@@ -300,6 +838,8 @@ class AdapterTests(unittest.TestCase):
             self.skipTest("Codex CLI is not installed")
 
         _LocalChatHandler.calls = 0
+        _LocalChatHandler.bodies = []
+        _LocalChatHandler.paths = []
         upstream = ThreadingHTTPServer(("127.0.0.1", 0), _LocalChatHandler)
         thread = threading.Thread(target=upstream.serve_forever, daemon=True)
         thread.start()
@@ -361,6 +901,71 @@ class AdapterTests(unittest.TestCase):
                         Path(inherited_home).resolve().as_posix(),
                         serialized.replace("\\", "/"),
                     )
+        finally:
+            upstream.shutdown()
+            upstream.server_close()
+            thread.join(timeout=5)
+
+    def test_real_claude_cli_uses_chat_bridge_for_non_claude_model(self) -> None:
+        try:
+            executable = resolve_cli("claude")
+        except FileNotFoundError:
+            self.skipTest("Claude Code CLI is not installed")
+
+        _LocalChatHandler.calls = 0
+        _LocalChatHandler.bodies = []
+        _LocalChatHandler.paths = []
+        upstream = ThreadingHTTPServer(("127.0.0.1", 0), _LocalChatHandler)
+        thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+        thread.start()
+        host, port = upstream.server_address[:2]
+        try:
+            with tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                req = request(root)
+                req.workspace.input_path.parent.mkdir(parents=True)
+                req.workspace.output_path.parent.mkdir(parents=True)
+                req.workspace.input_path.write_bytes(b"placeholder")
+                req = AdapterRequest(
+                    **{
+                        **req.__dict__,
+                        "base_url": f"http://{host}:{port}",
+                        "api_key": "offline-test-key",
+                        "model": "deepseek-v4-flash",
+                        "model_call_limit": 1,
+                        "provider_extra_body": {
+                            "chat_template_kwargs": {
+                                "thinking": True,
+                                "reasoning_effort": True,
+                            }
+                        },
+                    }
+                )
+
+                outcome = ClaudeCodeAdapter(executable=executable).run(req)
+
+                self.assertEqual(_LocalChatHandler.calls, 1)
+                self.assertEqual(_LocalChatHandler.paths, ["/v1/chat/completions"])
+                body = _LocalChatHandler.bodies[0]
+                self.assertEqual(body["model"], req.model)
+                self.assertLessEqual(int(body["max_tokens"]), 4096)
+                self.assertIn("messages", body)
+                self.assertIn("tools", body)
+                self.assertNotIn("thinking", body)
+                self.assertNotIn("context_management", body)
+                self.assertNotIn("output_config", body)
+                self.assertEqual(
+                    body["chat_template_kwargs"],
+                    {"thinking": True, "reasoning_effort": True},
+                )
+                self.assertEqual(
+                    outcome.metadata["transport"],
+                    "local_anthropic_messages_to_chat_bridge",
+                )
+                self.assertEqual(outcome.metadata["model_audit"], "verified")
+                self.assertEqual(outcome.metadata["response_models"], [req.model])
+                self.assertEqual(outcome.metadata["model_call_count"], 1)
+                self.assertTrue((req.log_dir / "claude_chat_bridge.jsonl").is_file())
         finally:
             upstream.shutdown()
             upstream.server_close()
@@ -501,6 +1106,172 @@ class AdapterTests(unittest.TestCase):
                 outcome = OurAdapter().run(req)
             self.assertEqual(outcome.status, "agent_failure")
             self.assertFalse(outcome.retryable)
+
+    def test_provider_query_interruption_is_not_a_completed_model_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            req = request(Path(temporary))
+            req.workspace.input_path.parent.mkdir(parents=True)
+            req.workspace.output_path.parent.mkdir(parents=True)
+            req.workspace.input_path.write_bytes(b"placeholder")
+
+            def fake_process(**kwargs):
+                result_path = kwargs["request"].log_dir / "sdk_result.json"
+                result_path.write_text(json.dumps({
+                    "success": False, "attempts": [],
+                    "termination_report": {
+                        "reason": "provider_request_recovery_exhausted",
+                        "provider_request_event_count": 1,
+                    },
+                }), encoding="utf-8")
+                return AdapterOutcome(status="agent_failure", duration_sec=1)
+
+            with patch("tableflow_bench.processing.adapters._run_process", side_effect=fake_process):
+                outcome = OurAdapter().run(req)
+            self.assertEqual(outcome.status, "infra_failure")
+            self.assertFalse(outcome.retryable)  # Whole-task replay is not safe recovery.
+            self.assertEqual(outcome.metadata["operational_status"], "awaiting_diagnosis")
+            self.assertEqual(outcome.metadata["last_execution_stage"], "provider_query")
+            self.assertIsNone(outcome.output_path)
+
+    def test_recovered_provider_history_does_not_override_model_completion(self) -> None:
+        self.assertEqual(_runtime_recovery_facts({
+            "success": True,
+            "termination_report": {"reason": "provider_request_recovery_exhausted"},
+        }), {})
+        self.assertEqual(_runtime_recovery_facts({
+            "success": False,
+            "termination_report": {"reason": "model_completed"},
+            "old_request_error": "provider_request_recovery_exhausted",
+        }), {})
+
+    def test_our_adapter_pauses_non_model_execution_interruption(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            req = request(Path(temporary))
+            req.workspace.input_path.parent.mkdir(parents=True)
+            req.workspace.output_path.parent.mkdir(parents=True)
+            req.workspace.input_path.write_bytes(b"placeholder")
+
+            def fake_process(**kwargs):  # type: ignore[no-untyped-def]
+                result_path = kwargs["request"].log_dir / "sdk_result.json"
+                result_path.write_text(
+                    json.dumps({
+                        "success": False,
+                        "candidate_probe_report": {
+                            "execution_count": 0,
+                            "physical_execution_count": 1,
+                            "physical_executions": [{
+                                "logical_candidate_consumed": False,
+                                "execution_event": {
+                                    "stage": "admission_wait",
+                                    "origin": "unknown",
+                                    "code": "workbook_service_timeout",
+                                    "state": "interrupted",
+                                    "side_effects": "none",
+                                    "recovery": "retry_same_request",
+                                    "model_actionable": False,
+                                },
+                            }],
+                        },
+                    }),
+                    encoding="utf-8",
+                )
+                return AdapterOutcome(
+                    status="agent_failure", duration_sec=1,
+                    retryable=False, error="processing done: success=False",
+                )
+
+            with patch(
+                "tableflow_bench.processing.adapters._run_process",
+                side_effect=fake_process,
+            ):
+                outcome = OurAdapter().run(req)
+
+            self.assertEqual(outcome.status, "infra_failure")
+            self.assertFalse(outcome.retryable)
+            self.assertEqual(outcome.metadata["operational_status"], "awaiting_recovery")
+            self.assertEqual(outcome.metadata["last_execution_stage"], "admission_wait")
+            self.assertEqual(outcome.metadata["logical_candidate_count"], 0)
+            self.assertEqual(outcome.metadata["physical_execution_count"], 1)
+
+    def test_our_adapter_does_not_accept_artifact_without_submission_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            req = request(Path(temporary))
+            req.workspace.input_path.parent.mkdir(parents=True)
+            req.workspace.output_path.parent.mkdir(parents=True)
+            req.workspace.input_path.write_bytes(b"placeholder")
+
+            def fake_process(**kwargs):  # type: ignore[no-untyped-def]
+                result_path = kwargs["request"].log_dir / "sdk_result.json"
+                result_path.write_text(
+                    '{"success":false,"selected_attempt":1}',
+                    encoding="utf-8",
+                )
+                workbook = Workbook()
+                workbook.active["A1"] = "partial"
+                workbook.save(req.workspace.output_path)
+                return AdapterOutcome(
+                    status="completed",
+                    duration_sec=1,
+                    output_path=str(req.workspace.output_path),
+                )
+
+            with patch(
+                "tableflow_bench.processing.adapters._run_process",
+                side_effect=fake_process,
+            ):
+                outcome = OurAdapter().run(req)
+
+            self.assertEqual(outcome.status, "agent_failure")
+            self.assertIsNone(outcome.output_path)
+            self.assertTrue(outcome.metadata["artifact_available"])
+            self.assertFalse(outcome.metadata["explicit_submission"])
+            self.assertEqual(
+                outcome.metadata["completion_status"],
+                "artifact_without_submission",
+            )
+
+    def test_our_adapter_keeps_explicit_submission_with_readable_artifact(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            req = request(Path(temporary))
+            req.workspace.input_path.parent.mkdir(parents=True)
+            req.workspace.output_path.parent.mkdir(parents=True)
+            req.workspace.input_path.write_bytes(b"placeholder")
+
+            def fake_process(**kwargs):  # type: ignore[no-untyped-def]
+                result_path = kwargs["request"].log_dir / "sdk_result.json"
+                result_path.write_text(
+                    json.dumps(
+                        {
+                            "success": True,
+                            "selected_attempt": 1,
+                            "model_confirmed_submission": True,
+                            "completion_action": {
+                                "kind": "execute_script",
+                                "selection_origin": "model",
+                            },
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                workbook = Workbook()
+                workbook.active["A1"] = "complete"
+                workbook.save(req.workspace.output_path)
+                return AdapterOutcome(
+                    status="completed",
+                    duration_sec=1,
+                    output_path=str(req.workspace.output_path),
+                )
+
+            with patch(
+                "tableflow_bench.processing.adapters._run_process",
+                side_effect=fake_process,
+            ):
+                outcome = OurAdapter().run(req)
+
+            self.assertEqual(outcome.status, "completed")
+            self.assertEqual(outcome.output_path, str(req.workspace.output_path))
+            self.assertTrue(outcome.metadata["explicit_submission"])
+            self.assertEqual(outcome.metadata["completion_status"], "delivered")
 
     def test_our_adapter_keeps_explicit_transport_halt_retryable(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

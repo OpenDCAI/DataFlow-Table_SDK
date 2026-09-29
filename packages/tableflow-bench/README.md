@@ -65,10 +65,9 @@ drives the router (`DataFlowSystem`) across a full chain of stages, so its
 `data/` directory stays a placeholder; per-route benchmark data lives under
 each route's own `data/`.
 
-This layout is currently an empty skeleton — previous bench code (HDR-Bench
-runner, RITBench/SpreadsheetBench baselines and offline scorers, DataCrossBench
-batch runner, the full-pipeline runner) was removed during a repository
-cleanup and is being rebuilt into this structure.
+The Processing package includes runnable adapters, dataset loaders, scoring,
+reports, and tests for SpreadsheetBench 2, SheetCopilot, and CITBench. Dataset
+files and generated results remain outside the tracked source tree.
 
 ## Install
 

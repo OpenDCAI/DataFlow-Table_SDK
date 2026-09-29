@@ -9,6 +9,8 @@ import requests
 
 from tableflow_bench.processing.codex_bridge import (
     CodexResponsesBridge,
+    _BridgeCallState,
+    _chat_assistant_message,
     chat_response_to_responses,
     responses_request_to_chat,
     responses_sse_events,
@@ -17,10 +19,12 @@ from tableflow_bench.processing.codex_bridge import (
 
 class _ChatHandler(BaseHTTPRequestHandler):
     calls = 0
+    last_body: dict[str, object] | None = None
 
     def do_POST(self) -> None:  # noqa: N802
         type(self).calls += 1
-        self.rfile.read(int(self.headers.get("Content-Length", "0") or 0))
+        raw = self.rfile.read(int(self.headers.get("Content-Length", "0") or 0))
+        type(self).last_body = json.loads(raw)
         payload = json.dumps(
             {
                 "model": "claude-sonnet-5",
@@ -59,6 +63,70 @@ class _UnavailableChatHandler(BaseHTTPRequestHandler):
 
 
 class CodexBridgeTests(unittest.TestCase):
+    def test_bridge_timing_snapshot_clips_to_adapter_window(self) -> None:
+        bridge = CodexResponsesBridge(
+            "http://127.0.0.1:1",
+            model_call_limit=1,
+        )
+        self.assertIsInstance(bridge._call_state, _BridgeCallState)
+        bridge._call_state.request_intervals = [(0.0, 20.0)]
+        bridge._call_state.upstream_wait_seconds = 20.0
+
+        snapshot = bridge.timing_snapshot((4.0, 16.0))
+
+        self.assertEqual(snapshot["provider_wait_wall_seconds"], 12.0)
+        self.assertEqual(snapshot["provider_request_interval_clipped_count"], 1)
+        self.assertFalse(snapshot["provider_timing_complete"])
+
+    def test_deepseek_extra_body_and_reasoning_history_are_preserved(self) -> None:
+        message = _chat_assistant_message(
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": None,
+                            "reasoning_content": "inspect before editing",
+                            "tool_calls": [],
+                        }
+                    }
+                ]
+            }
+        )
+        self.assertEqual(message["reasoning_content"], "inspect before editing")
+
+        _ChatHandler.last_body = None
+        upstream = ThreadingHTTPServer(("127.0.0.1", 0), _ChatHandler)
+        thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+        thread.start()
+        host, port = upstream.server_address[:2]
+        try:
+            with CodexResponsesBridge(
+                f"http://{host}:{port}",
+                model_call_limit=1,
+                upstream_extra_body={
+                    "chat_template_kwargs": {
+                        "thinking": True,
+                        "reasoning_effort": True,
+                    }
+                },
+            ) as bridge:
+                response = requests.post(
+                    bridge.base_url + "/v1/responses",
+                    json={"model": "deepseek-v4-flash", "input": "work"},
+                    timeout=5,
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertGreater(bridge.upstream_wait_seconds, 0)
+            self.assertEqual(
+                (_ChatHandler.last_body or {})["chat_template_kwargs"],
+                {"thinking": True, "reasoning_effort": True},
+            )
+        finally:
+            upstream.shutdown()
+            upstream.server_close()
+            thread.join(timeout=5)
+
     def test_bridge_enforces_model_call_limit(self) -> None:
         _ChatHandler.calls = 0
         upstream = ThreadingHTTPServer(("127.0.0.1", 0), _ChatHandler)

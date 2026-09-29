@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import copy
+import gzip
 import json
+import math
+import re
 import threading
 import time
 from contextlib import AbstractContextManager
@@ -29,29 +33,148 @@ _HOP_BY_HOP_HEADERS = {
 }
 
 
+def interval_union_seconds(intervals: list[tuple[float, float]]) -> float:
+    """Return wall-clock coverage of possibly overlapping monotonic intervals."""
+    total = 0.0
+    current_start: float | None = None
+    current_end: float | None = None
+    for start, end in sorted(intervals):
+        if current_start is None:
+            current_start, current_end = start, end
+        elif start <= (current_end or start):
+            current_end = max(current_end or end, end)
+        else:
+            total += max(0.0, (current_end or current_start) - current_start)
+            current_start, current_end = start, end
+    if current_start is not None:
+        total += max(0.0, (current_end or current_start) - current_start)
+    return total
+
+
+def clip_intervals_to_window(
+    intervals: list[tuple[float, float]],
+    window: tuple[float, float] | None,
+) -> tuple[list[tuple[float, float]], int, bool]:
+    """Clip monotonic request intervals to an adapter's measured window.
+
+    The returned tuple contains the clipped intervals, the number of intervals
+    that crossed a window boundary, and whether the window itself was valid.
+    A crossing interval is still useful for a conservative wall-time estimate,
+    but it makes the estimate incomplete because the adapter did not observe
+    the whole upstream request.
+    """
+    if window is None:
+        return list(intervals), 0, False
+    start, end = window
+    if not math.isfinite(start) or not math.isfinite(end) or end < start:
+        return [], len(intervals), False
+    clipped: list[tuple[float, float]] = []
+    outside_count = 0
+    for interval_start, interval_end in intervals:
+        if not math.isfinite(interval_start) or not math.isfinite(interval_end):
+            outside_count += 1
+            continue
+        if interval_start < start or interval_end > end:
+            outside_count += 1
+        clipped_start = max(interval_start, start)
+        clipped_end = min(interval_end, end)
+        if clipped_end > clipped_start:
+            clipped.append((clipped_start, clipped_end))
+    return clipped, outside_count, True
+
+
+@dataclass(frozen=True)
+class TokenCostBudget:
+    """Configured currency, not provider/SDK USD. Checked between requests.
+
+    Already admitted requests may finish over the threshold. Never interrupt
+    an executing local tool or discard a response to manufacture a hard cap.
+    """
+    limit: float
+    unit: str
+    input_rate: float
+    output_rate: float
+    cache_read_rate: float
+    cache_write_rate: float
+
+    def __post_init__(self):
+        for value in (self.limit, self.input_rate, self.output_rate,
+                      self.cache_read_rate, self.cache_write_rate):
+            if isinstance(value, bool) or not math.isfinite(value) or value < 0:
+                raise ValueError('Cost budget and rates must be finite nonnegative numbers')
+        if self.limit <= 0 or not self.unit.strip():
+            raise ValueError('Cost budget requires a positive limit and explicit unit')
+        if max(self.input_rate, self.output_rate, self.cache_read_rate, self.cache_write_rate) <= 0:
+            raise ValueError('Cost budget cannot use all-zero rates')
+
+    def cost(self, usage: UsageMetrics) -> float:
+        return (usage.input_tokens * self.input_rate + usage.output_tokens * self.output_rate
+                + usage.cache_read_tokens * self.cache_read_rate
+                + usage.cache_write_tokens * self.cache_write_rate) / 1e6
+
+
 @dataclass
 class _CallState:
     limit: int
     trace_path: Path | None
-    lock: threading.Lock = field(default_factory=threading.Lock)
+    lock: threading.RLock = field(default_factory=threading.RLock)
     count: int = 0
     in_flight: int = 0
     forwarded: int = 0
+    reserved_total: int = 0
+    next_call_index: int = 0
     limit_reached: bool = False
     consecutive_failures: int = 0
     operational_halt_reason: str | None = None
     usage: UsageMetrics = field(default_factory=UsageMetrics)
+    observed_models: set[str] = field(default_factory=set)
+    cache_observation_count: int = 0
+    cache_hit_call_count: int = 0
+    cache_write_call_count: int = 0
+    cache_miss_after_warmup_count: int = 0
+    effective_input_tokens: int = 0
+    upstream_wait_seconds: float = 0.0
+    request_intervals: list[tuple[float, float]] = field(default_factory=list)
+    in_flight_started: dict[int, float] = field(default_factory=dict)
+    timing_missing_count: int = 0
+    # Every reserved request has an entry, including requests that have not
+    # reached the upstream socket yet.  This is the single source of truth for
+    # shutdown/drain accounting; ``in_flight_started`` only records intervals
+    # after forwarding begins.
+    reserved_calls: dict[int, str] = field(default_factory=dict)
+    closing: bool = False
+    closing_rejection_count: int = 0
+    cost_budget: TokenCostBudget | None = None
+    cost_stop_reason: str | None = None
+    cost_accounting_incomplete: bool = False
 
     def reserve(self) -> int | None:
         with self.lock:
-            if self.operational_halt_reason is not None:
+            if self.closing or self.operational_halt_reason is not None:
+                if self.closing:
+                    self.closing_rejection_count += 1
                 return None
-            if self.forwarded >= self.limit:
+            if self.cost_budget is not None:
+                if self.cost_accounting_incomplete:
+                    self.cost_stop_reason = 'token_cost_accounting_incomplete'
+                elif self.cost_budget.cost(self.usage) >= self.cost_budget.limit:
+                    self.cost_stop_reason = 'token_cost_limit_reached'
+                if self.cost_stop_reason:
+                    return None
+            if self.reserved_total >= self.limit:
                 self.limit_reached = True
                 return None
+            self.next_call_index += 1
             self.in_flight += 1
-            self.forwarded += 1
-            return self.forwarded
+            self.reserved_total += 1
+            self.reserved_calls[self.next_call_index] = "reserved"
+            return self.next_call_index
+
+    def begin_closing(self) -> None:
+        """Close local request admission before taking an accounting snapshot."""
+
+        with self.lock:
+            self.closing = True
 
     def complete(
         self,
@@ -60,8 +183,30 @@ class _CallState:
         usage: UsageMetrics | None = None,
         status_code: int | None = None,
         error: str | None = None,
+        observed_models: list[str] | None = None,
+        call_index: int | None = None,
+        upstream_finished_at: float | None = None,
+        upstream_wait_seconds: float | None = None,
     ) -> None:
         with self.lock:
+            measured_wait = 0.0
+            if call_index is not None:
+                self.reserved_calls.pop(call_index, None)
+                started = self.in_flight_started.pop(call_index, None)
+                if started is None:
+                    self.timing_missing_count += 1
+                else:
+                    finished = (
+                        upstream_finished_at
+                        if upstream_finished_at is not None
+                        else time.perf_counter()
+                    )
+                    finished = max(started, finished)
+                    self.request_intervals.append((started, finished))
+                    measured_wait = finished - started
+            if upstream_wait_seconds is not None and measured_wait <= 0:
+                measured_wait = max(0.0, upstream_wait_seconds)
+            self.upstream_wait_seconds += measured_wait
             self.in_flight = max(0, self.in_flight - 1)
             if successful:
                 self.count += 1
@@ -76,6 +221,23 @@ class _CallState:
                 if reason is not None:
                     self.operational_halt_reason = reason
             if usage is not None:
+                effective_input = (
+                    usage.input_tokens
+                    + usage.cache_read_tokens
+                    + usage.cache_write_tokens
+                )
+                if successful and effective_input > 0:
+                    if (
+                        self.cache_observation_count > 0
+                        and usage.cache_read_tokens == 0
+                    ):
+                        self.cache_miss_after_warmup_count += 1
+                    self.cache_observation_count += 1
+                    self.effective_input_tokens += effective_input
+                    if usage.cache_read_tokens > 0:
+                        self.cache_hit_call_count += 1
+                    if usage.cache_write_tokens > 0:
+                        self.cache_write_call_count += 1
                 self.usage.input_tokens += usage.input_tokens
                 self.usage.output_tokens += usage.output_tokens
                 self.usage.cache_read_tokens += usage.cache_read_tokens
@@ -85,6 +247,35 @@ class _CallState:
                         (self.usage.reported_cost_usd or 0.0)
                         + usage.reported_cost_usd
                     )
+                if usage.reported_credit_usage is not None:
+                    self.usage.reported_credit_usage = (
+                        (self.usage.reported_credit_usage or 0.0)
+                        + usage.reported_credit_usage
+                    )
+                    if self.usage.reported_credit_unit is None:
+                        self.usage.reported_credit_unit = usage.reported_credit_unit
+                    elif (
+                        usage.reported_credit_unit is not None
+                        and self.usage.reported_credit_unit
+                        != usage.reported_credit_unit
+                    ):
+                        self.usage.reported_credit_unit = "mixed"
+            if (successful or (status_code is not None and 200 <= status_code < 300)) and self.cost_budget is not None and (
+                usage is None or sum((usage.input_tokens, usage.output_tokens,
+                                      usage.cache_read_tokens, usage.cache_write_tokens)) == 0
+            ):
+                self.cost_accounting_incomplete = True
+            self.observed_models.update(observed_models or [])
+
+    def cost_snapshot(self) -> dict[str, Any] | None:
+        with self.lock:
+            if self.cost_budget is None:
+                return None
+            return {**asdict(self.cost_budget), 'estimated_spend': self.cost_budget.cost(self.usage),
+                    'stop_reason': self.cost_stop_reason,
+                    'accounting_complete': not self.cost_accounting_incomplete,
+                    'enforcement': 'between_request_admission; admitted_requests_may_overshoot',
+                    'actual_billing': False}
 
     def append_trace(self, value: dict[str, Any]) -> None:
         if self.trace_path is None:
@@ -93,6 +284,186 @@ class _CallState:
             self.trace_path.parent.mkdir(parents=True, exist_ok=True)
             with self.trace_path.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(value, ensure_ascii=False, default=str) + "\n")
+
+    def begin_upstream(
+        self,
+        call_index: int | None,
+        started_at: float | None = None,
+    ) -> None:
+        if call_index is None:
+            return
+        with self.lock:
+            self.in_flight_started[call_index] = (
+                started_at if started_at is not None else time.perf_counter()
+            )
+            if call_index in self.reserved_calls:
+                self.reserved_calls[call_index] = "forwarded"
+                self.forwarded += 1
+
+    @staticmethod
+    def _interval_union_seconds(
+        intervals: list[tuple[float, float]],
+    ) -> float:
+        return interval_union_seconds(intervals)
+
+    def timing_snapshot(
+        self,
+        window: tuple[float, float] | None = None,
+    ) -> dict[str, Any]:
+        with self.lock:
+            intervals = list(self.request_intervals)
+            in_flight = len(
+                set(self.reserved_calls).union(self.in_flight_started)
+            )
+            missing = self.timing_missing_count
+            cumulative = self.upstream_wait_seconds
+        clipped, outside_count, window_known = clip_intervals_to_window(
+            intervals,
+            window,
+        )
+        timing_complete = (
+            window_known
+            and in_flight == 0
+            and missing == 0
+            and outside_count == 0
+        )
+        return {
+            "provider_wait_seconds": round(cumulative, 6),
+            "provider_wait_wall_seconds": round(
+                self._interval_union_seconds(clipped), 6
+            ),
+            "provider_request_interval_count": len(intervals),
+            "provider_request_interval_clipped_count": outside_count,
+            "provider_window_known": window_known,
+            "provider_in_flight_count": in_flight,
+            "provider_timing_missing_interval_count": missing,
+            "provider_timing_complete": timing_complete,
+            # All endpoints are known after drain. Clipping a completed
+            # interval to a known delivery window loses no WITHIN-window time,
+            # even when the provider finishes a stream after model submission.
+            "provider_window_timing_complete": bool(window_known and in_flight == 0 and missing == 0),
+            "provider_timing_unknown_reason": (
+                None
+                if timing_complete
+                else (
+                    "adapter_window_unavailable"
+                    if not window_known
+                    else "request_interval_crossed_adapter_window"
+                    if outside_count
+                    else "request_reserved_or_interval_in_flight_or_missing"
+                )
+            ),
+            "provider_boundary_note": (
+                "proxy_stream_body_forwarding_is_inside_interval"
+            ),
+        }
+
+    def accounting_snapshot(
+        self,
+        window: tuple[float, float] | None = None,
+    ) -> dict[str, Any]:
+        """Copy usage, counts, pending requests and timing under one lock."""
+
+        with self.lock:
+            timing = self.timing_snapshot(window)
+            usage = asdict(self.usage)
+            pending = [
+                {
+                    "call_index": int(index),
+                    "state": str(self.reserved_calls.get(index, "forwarded")),
+                }
+                for index in sorted(
+                    set(self.reserved_calls).union(self.in_flight_started)
+                )
+            ]
+            return {
+                "usage": usage,
+                "model_call_count": int(self.count),
+                "forwarded_attempt_count": int(self.forwarded),
+                "reserved_request_count": int(self.reserved_total),
+                "call_limit_reached": bool(self.limit_reached),
+                "token_cost_budget": self.cost_snapshot(),
+                "operational_halt_reason": self.operational_halt_reason,
+                "observed_models": sorted(self.observed_models),
+                "timing": timing,
+                "pending_calls": pending,
+                "closing": bool(self.closing),
+                "closing_rejection_count": int(self.closing_rejection_count),
+            }
+
+
+@dataclass(frozen=True)
+class NativeMessagesPolicy:
+    """Transport-only controls for a native Anthropic Messages trajectory."""
+
+    thinking: dict[str, Any] | None = None
+    output_config: dict[str, Any] | None = None
+    cache_control: dict[str, Any] | None = None
+    require_messages_endpoint: bool = True
+
+    def to_audit_dict(self) -> dict[str, Any]:
+        return {
+            "transport": "anthropic_messages_native",
+            "thinking": copy.deepcopy(self.thinking),
+            "output_config": copy.deepcopy(self.output_config),
+            "cache_control": copy.deepcopy(self.cache_control),
+            "require_messages_endpoint": self.require_messages_endpoint,
+            "upstream_connection_scope": "one_persistent_session_per_task",
+        }
+
+
+def native_messages_policy_for_model(
+    model: str,
+    *,
+    effort: str = "medium",
+    cache_ttl: str = "5m",
+) -> NativeMessagesPolicy | None:
+    """Build the native request policy without changing prompt semantics.
+
+    Claude 4.6+ uses adaptive thinking. Older Claude models retain the
+    thinking object emitted by their SDK, while still receiving automatic
+    prompt caching. Non-Claude aliases are left untouched because compatible
+    gateways may define different reasoning fields for them.
+    """
+
+    if "claude" not in str(model).strip().casefold():
+        return None
+    normalized_effort = str(effort or "medium").strip().casefold()
+    if normalized_effort not in {"low", "medium", "high", "max"}:
+        raise ValueError(f"Unsupported Claude effort: {effort!r}")
+    normalized_ttl = str(cache_ttl or "5m").strip().casefold()
+    if normalized_ttl not in {"5m", "1h"}:
+        raise ValueError(f"Unsupported prompt-cache TTL: {cache_ttl!r}")
+    cache_control: dict[str, Any] = {"type": "ephemeral"}
+    if normalized_ttl == "1h":
+        cache_control["ttl"] = "1h"
+    adaptive = _claude_supports_adaptive_thinking(model)
+    return NativeMessagesPolicy(
+        thinking=(
+            {"type": "adaptive", "display": "omitted"}
+            if adaptive
+            else None
+        ),
+        output_config=(
+            {"effort": normalized_effort}
+            if adaptive
+            else None
+        ),
+        cache_control=cache_control,
+    )
+
+
+def _claude_supports_adaptive_thinking(model: str) -> bool:
+    normalized = str(model).strip().casefold().replace("_", "-")
+    match = re.search(
+        r"claude(?:-[a-z]+)*-(\d+)(?:[.-](\d+))?",
+        normalized,
+    )
+    if match is None:
+        return False
+    major = int(match.group(1))
+    minor = int(match.group(2) or 0)
+    return major >= 5 or (major == 4 and minor >= 6)
 
 
 class ProviderCallProxy(AbstractContextManager["ProviderCallProxy"]):
@@ -106,13 +477,27 @@ class ProviderCallProxy(AbstractContextManager["ProviderCallProxy"]):
         host: str = "127.0.0.1",
         port: int = 0,
         trace_path: Path | None = None,
+        upstream_extra_body: dict[str, Any] | None = None,
+        native_messages_policy: NativeMessagesPolicy | None = None,
+        cost_budget: TokenCostBudget | None = None,
     ) -> None:
         if model_call_limit < 1:
             raise ValueError("model_call_limit must be positive")
         self.upstream_base_url = upstream_base_url.rstrip("/")
         self.host = host
         self.port = port
+        self.upstream_extra_body = copy.deepcopy(upstream_extra_body or {})
+        self.native_messages_policy = native_messages_policy
+        forbidden = {"model", "messages", "input", "system", "tools"}
+        overlap = forbidden.intersection(self.upstream_extra_body)
+        if overlap:
+            raise ValueError(
+                "upstream_extra_body cannot replace request semantics: "
+                + ", ".join(sorted(overlap))
+            )
         self._state = _CallState(model_call_limit, trace_path)
+        self._state.cost_budget = cost_budget
+        self._session = requests.Session()
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -148,6 +533,11 @@ class ProviderCallProxy(AbstractContextManager["ProviderCallProxy"]):
             return self._state.limit_reached
 
     @property
+    def cost_stop_reason(self) -> str | None:
+        with self._state.lock:
+            return self._state.cost_stop_reason
+
+    @property
     def operational_halt_reason(self) -> str | None:
         with self._state.lock:
             return self._state.operational_halt_reason
@@ -157,10 +547,97 @@ class ProviderCallProxy(AbstractContextManager["ProviderCallProxy"]):
         with self._state.lock:
             return UsageMetrics(**asdict(self._state.usage))
 
+    @property
+    def upstream_wait_seconds(self) -> float:
+        with self._state.lock:
+            return self._state.upstream_wait_seconds
+
+    def timing_snapshot(
+        self,
+        window: tuple[float, float] | None = None,
+    ) -> dict[str, Any]:
+        return self._state.timing_snapshot(window)
+
+    def accounting_snapshot(
+        self,
+        window: tuple[float, float] | None = None,
+    ) -> dict[str, Any]:
+        return copy.deepcopy(self._state.accounting_snapshot(window))
+
+    def wait_for_drain(self, timeout_seconds: float = 5.0) -> bool:
+        """Wait for already-forwarded handlers before taking final accounting.
+
+        This is deliberately a bounded accounting barrier, not a new model
+        call and not a retry policy.  A false result means the final record
+        must carry ``accounting_pending``; callers must not turn unknown usage
+        into zero or rerun the task.
+        """
+
+        self._state.begin_closing()
+        deadline = time.perf_counter() + max(0.0, float(timeout_seconds))
+        while True:
+            with self._state.lock:
+                pending = bool(self._state.reserved_calls)
+            if not pending:
+                return True
+            remaining = deadline - time.perf_counter()
+            if remaining <= 0:
+                return False
+            time.sleep(min(0.01, remaining))
+
+    @property
+    def pending_call_indices(self) -> list[int]:
+        """Return bounded public call ids for an incomplete accounting record."""
+
+        with self._state.lock:
+            return sorted(
+                int(index)
+                for index in set(self._state.reserved_calls).union(
+                    self._state.in_flight_started
+                )
+            )
+
+    @property
+    def observed_models(self) -> list[str]:
+        with self._state.lock:
+            return sorted(self._state.observed_models)
+
+    @property
+    def request_policy(self) -> dict[str, Any] | None:
+        policy = self.native_messages_policy
+        return policy.to_audit_dict() if policy is not None else None
+
+    @property
+    def cache_health(self) -> dict[str, Any]:
+        with self._state.lock:
+            effective = int(self._state.effective_input_tokens)
+            cached = int(self._state.usage.cache_read_tokens)
+            observations = int(self._state.cache_observation_count)
+            return {
+                "observed_call_count": observations,
+                "cache_hit_call_count": int(self._state.cache_hit_call_count),
+                "cache_write_call_count": int(self._state.cache_write_call_count),
+                "cache_miss_after_warmup_count": int(
+                    self._state.cache_miss_after_warmup_count
+                ),
+                "cache_hit_call_rate_after_first": round(
+                    # The first request can already hit a shared cache. Its
+                    # hit must not be divided by an after-first denominator.
+                    (max(0, observations - 1) - int(self._state.cache_miss_after_warmup_count))
+                    / max(1, observations - 1),
+                    6,
+                ),
+                "cache_read_token_rate": round(cached / max(1, effective), 6),
+                "effective_input_tokens": effective,
+            }
+
     def __enter__(self) -> "ProviderCallProxy":
         handler = _handler(
             self.upstream_base_url,
             self._state,
+            self.upstream_extra_body,
+            self.native_messages_policy,
+            self._session,
         )
         self._server = ThreadingHTTPServer((self.host, self.port), handler)
         self._server.daemon_threads = True
@@ -173,16 +650,27 @@ class ProviderCallProxy(AbstractContextManager["ProviderCallProxy"]):
         return self
 
     def __exit__(self, *args: object) -> None:
+        self._state.begin_closing()
         if self._server is not None:
-            self._server.shutdown()
+            shutdown_thread = threading.Thread(
+                target=self._server.shutdown,
+                name="tableflow-provider-call-proxy-shutdown",
+                daemon=True,
+            )
+            shutdown_thread.start()
+            shutdown_thread.join(timeout=5)
             self._server.server_close()
         if self._thread is not None:
             self._thread.join(timeout=5)
+        self._session.close()
 
 
 def _handler(
     upstream_base_url: str,
     state: _CallState,
+    upstream_extra_body: dict[str, Any],
+    native_messages_policy: NativeMessagesPolicy | None,
+    upstream_session: requests.Session,
 ) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -197,8 +685,81 @@ def _handler(
             started = time.perf_counter()
             raw = self.rfile.read(int(self.headers.get("Content-Length", "0") or 0))
             model_call = _is_model_call(self.command, self.path)
+            if model_call and upstream_extra_body:
+                raw = _merge_request_body(
+                    raw,
+                    content_encoding=self.headers.get("Content-Encoding", ""),
+                    extra_body=upstream_extra_body,
+                )
+            if model_call and native_messages_policy is not None:
+                path = urlsplit(self.path).path.rstrip("/")
+                if (
+                    native_messages_policy.require_messages_endpoint
+                    and not path.endswith("/messages")
+                ):
+                    state.append_trace(
+                        {
+                            "event": "native_messages_protocol_rejected",
+                            "path": path,
+                            "required_path_suffix": "/messages",
+                        }
+                    )
+                    self._write_json(
+                        400,
+                        {
+                            "type": "error",
+                            "error": {
+                                "type": "invalid_request_error",
+                                "message": (
+                                    "Our benchmark adapter requires native "
+                                    "Anthropic Messages for this model"
+                                ),
+                            },
+                        },
+                    )
+                    return
+                try:
+                    raw = _apply_native_messages_policy(
+                        raw,
+                        content_encoding=self.headers.get("Content-Encoding", ""),
+                        policy=native_messages_policy,
+                    )
+                except ValueError as exc:
+                    state.append_trace(
+                        {
+                            "event": "native_messages_policy_rejected",
+                            "path": path,
+                            "error": str(exc),
+                        }
+                    )
+                    self._write_json(
+                        400,
+                        {
+                            "type": "error",
+                            "error": {
+                                "type": "invalid_request_error",
+                                "message": str(exc),
+                            },
+                        },
+                    )
+                    return
+            request_contract = (
+                _request_contract_metadata(
+                    raw,
+                    content_encoding=self.headers.get("Content-Encoding", ""),
+                )
+                if model_call
+                else None
+            )
             call_index = state.reserve() if model_call else None
             if model_call and call_index is None:
+                if state.cost_stop_reason:
+                    state.append_trace({'event': 'token_cost_rejected',
+                                        'budget': state.cost_snapshot()})
+                    self._write_json(400, {'type': 'error', 'error': {
+                        'type': 'tableflow_cost_budget_stop',
+                        'message': state.cost_stop_reason + '; task budget stopped; do not retry'}})
+                    return
                 operational_halt = state.operational_halt_reason
                 if operational_halt is not None:
                     state.append_trace(
@@ -215,6 +776,27 @@ def _handler(
                             "error": {
                                 "type": "tableflow_bench_operational_halt",
                                 "message": operational_halt,
+                            },
+                        },
+                    )
+                    return
+                with state.lock:
+                    closing = bool(state.closing)
+                if closing:
+                    state.append_trace(
+                        {
+                            "event": "accounting_closed_rejected",
+                            "path": urlsplit(self.path).path,
+                            "reason": "provider_accounting_barrier_closed",
+                        }
+                    )
+                    self._write_json(
+                        503,
+                        {
+                            "type": "error",
+                            "error": {
+                                "type": "tableflow_bench_accounting_closed",
+                                "message": "Provider accounting is closed for this task; no retry is requested",
                             },
                         },
                     )
@@ -248,8 +830,11 @@ def _handler(
             }
             headers["Accept-Encoding"] = "identity"
             target = _upstream_url(upstream_base_url, self.path)
+            upstream_started = time.perf_counter()
+            if model_call:
+                state.begin_upstream(call_index, upstream_started)
             try:
-                upstream = requests.request(
+                upstream = upstream_session.request(
                     self.command,
                     target,
                     headers=headers,
@@ -259,10 +844,13 @@ def _handler(
                     allow_redirects=False,
                 )
             except requests.RequestException as exc:
+                upstream_finished = time.perf_counter()
                 if model_call:
                     state.complete(
                         successful=False,
                         error=f"{type(exc).__name__}: {exc}",
+                        call_index=call_index,
+                        upstream_finished_at=upstream_finished,
                     )
                 state.append_trace(
                     {
@@ -270,6 +858,9 @@ def _handler(
                         "call_index": call_index,
                         "path": urlsplit(self.path).path,
                         "error_type": type(exc).__name__,
+                        "duration_sec": round(
+                            upstream_finished - upstream_started, 6
+                        ),
                     }
                 )
                 self._write_json(
@@ -285,12 +876,43 @@ def _handler(
                 return
 
             payload = bytearray()
-            self.send_response(upstream.status_code)
-            for key, value in upstream.headers.items():
-                if key.lower() not in _HOP_BY_HOP_HEADERS | {"content-encoding"}:
-                    self.send_header(key, value)
-            self.send_header("Connection", "close")
-            self.end_headers()
+            try:
+                self.send_response(upstream.status_code)
+                for key, value in upstream.headers.items():
+                    if key.lower() not in _HOP_BY_HOP_HEADERS | {"content-encoding"}:
+                        self.send_header(key, value)
+                self.send_header("Connection", "close")
+                self.end_headers()
+            except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError) as exc:
+                # A client can time out or cancel while the upstream response is
+                # still being opened.  Treat that as a transport failure and
+                # close the upstream response; do not let BaseHTTPRequestHandler
+                # print a traceback or leave the call state in-flight.
+                upstream_finished = time.perf_counter()
+                upstream.close()
+                self.close_connection = True
+                error = f"{type(exc).__name__}: client disconnected before response headers"
+                if model_call:
+                    state.complete(
+                        successful=False,
+                        status_code=upstream.status_code,
+                        error=error,
+                        call_index=call_index,
+                        upstream_finished_at=upstream_finished,
+                    )
+                    state.append_trace(
+                        {
+                            "event": "client_disconnect",
+                            "call_index": call_index,
+                            "path": urlsplit(self.path).path,
+                            "status_code": upstream.status_code,
+                            "error": error,
+                            "duration_sec": round(
+                                upstream_finished - upstream_started, 3
+                            ),
+                        }
+                    )
+                return
             client_connected = True
             stream_error: str | None = None
             try:
@@ -314,16 +936,27 @@ def _handler(
                 upstream.close()
                 self.close_connection = True
 
-            usage = extract_response_usage(
-                bytes(payload), upstream.headers.get("Content-Type", "")
-            )
-            response_error = (
-                response_error_excerpt(
+            upstream_finished = time.perf_counter()
+
+            try:
+                usage = extract_response_usage(
                     bytes(payload), upstream.headers.get("Content-Type", "")
                 )
-                if upstream.status_code >= 400
-                else None
-            )
+                observed_models = extract_response_models(
+                    bytes(payload), upstream.headers.get("Content-Type", "")
+                )
+                response_error = (
+                    response_error_excerpt(
+                        bytes(payload), upstream.headers.get("Content-Type", "")
+                    )
+                    if upstream.status_code >= 400
+                    else None
+                )
+            except Exception as exc:  # keep the reserved call from leaking
+                usage = UsageMetrics()
+                observed_models = []
+                response_error = f"response_accounting_parse_error: {type(exc).__name__}: {exc}"
+                stream_error = stream_error or response_error
             if model_call:
                 state.complete(
                     successful=(
@@ -333,6 +966,9 @@ def _handler(
                     usage=usage,
                     status_code=upstream.status_code,
                     error=response_error or stream_error,
+                    observed_models=observed_models,
+                    call_index=call_index,
+                    upstream_finished_at=upstream_finished,
                 )
                 state.append_trace(
                     {
@@ -340,11 +976,27 @@ def _handler(
                         "call_index": call_index,
                         "path": urlsplit(self.path).path,
                         "status_code": upstream.status_code,
-                        "duration_sec": round(time.perf_counter() - started, 3),
+                        "duration_sec": round(upstream_finished - upstream_started, 3),
                         "request_bytes": len(raw),
+                        "request_contract": request_contract,
                         "stream_error": stream_error,
                         "response_error": response_error,
                         "usage": asdict(usage),
+                        "cache_read_token_rate": round(
+                            usage.cache_read_tokens
+                            / max(
+                                1,
+                                usage.input_tokens
+                                + usage.cache_read_tokens
+                                + usage.cache_write_tokens,
+                            ),
+                            6,
+                        ),
+                        "thinking_tokens": extract_response_thinking_tokens(
+                            bytes(payload),
+                            upstream.headers.get("Content-Type", ""),
+                        ),
+                        "response_models": observed_models,
                     }
                 )
 
@@ -365,6 +1017,106 @@ def _handler(
             return
 
     return Handler
+
+
+def _merge_request_body(
+    raw: bytes,
+    *,
+    content_encoding: str,
+    extra_body: dict[str, Any],
+) -> bytes:
+    compressed = content_encoding.strip().lower() == "gzip"
+    decoded = gzip.decompress(raw) if compressed else raw
+    try:
+        body = json.loads(decoded.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError, OSError) as exc:
+        raise ValueError("Cannot apply provider extra body to a non-JSON request") from exc
+    if not isinstance(body, dict):
+        raise ValueError("Cannot apply provider extra body to a non-object request")
+    body.update(copy.deepcopy(extra_body))
+    encoded = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return gzip.compress(encoded) if compressed else encoded
+
+
+def _apply_native_messages_policy(
+    raw: bytes,
+    *,
+    content_encoding: str,
+    policy: NativeMessagesPolicy,
+) -> bytes:
+    compressed = content_encoding.strip().lower() == "gzip"
+    decoded = gzip.decompress(raw) if compressed else raw
+    try:
+        body = json.loads(decoded.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError, OSError) as exc:
+        raise ValueError("Cannot apply native Messages policy to invalid JSON") from exc
+    if not isinstance(body, dict):
+        raise ValueError("Cannot apply native Messages policy to a non-object request")
+    if policy.thinking is not None:
+        body["thinking"] = copy.deepcopy(policy.thinking)
+    if policy.output_config is not None:
+        existing = body.get("output_config")
+        if existing is not None and not isinstance(existing, dict):
+            raise ValueError("Messages output_config must be an object")
+        merged_output = copy.deepcopy(existing or {})
+        merged_output.update(copy.deepcopy(policy.output_config))
+        body["output_config"] = merged_output
+    if policy.cache_control is not None:
+        existing_cache = body.get("cache_control")
+        if existing_cache is None:
+            body["cache_control"] = copy.deepcopy(policy.cache_control)
+        elif existing_cache != policy.cache_control:
+            raise ValueError(
+                "Messages cache_control conflicts with the benchmark cache policy"
+            )
+    encoded = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode(
+        "utf-8"
+    )
+    return gzip.compress(encoded) if compressed else encoded
+
+
+def _request_contract_metadata(
+    raw: bytes,
+    *,
+    content_encoding: str,
+) -> dict[str, Any]:
+    compressed = content_encoding.strip().lower() == "gzip"
+    decoded = gzip.decompress(raw) if compressed else raw
+    try:
+        body = json.loads(decoded.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError, OSError):
+        return {"json": False}
+    if not isinstance(body, dict):
+        return {"json": False}
+    thinking = body.get("thinking")
+    output_config = body.get("output_config")
+    return {
+        "json": True,
+        "model": str(body.get("model") or ""),
+        "stream": bool(body.get("stream")),
+        "message_count": len(body.get("messages") or []),
+        "tool_count": len(body.get("tools") or []),
+        "thinking": copy.deepcopy(thinking) if isinstance(thinking, dict) else None,
+        "output_effort": (
+            str(output_config.get("effort") or "")
+            if isinstance(output_config, dict)
+            else ""
+        ),
+        "cache_control": copy.deepcopy(body.get("cache_control")),
+        "block_cache_control_count": _count_block_cache_controls(body),
+    }
+
+
+def _count_block_cache_controls(value: Any) -> int:
+    if isinstance(value, dict):
+        return int("cache_control" in value) + sum(
+            _count_block_cache_controls(item)
+            for key, item in value.items()
+            if key != "cache_control"
+        )
+    if isinstance(value, list):
+        return sum(_count_block_cache_controls(item) for item in value)
+    return 0
 
 
 def _is_model_call(method: str, raw_path: str) -> bool:
@@ -480,6 +1232,76 @@ def extract_response_usage(payload: bytes, content_type: str) -> UsageMetrics:
             result.reported_cost_usd = max(
                 result.reported_cost_usd or 0.0, usage.reported_cost_usd
             )
+        if usage.reported_credit_usage is not None:
+            result.reported_credit_usage = max(
+                result.reported_credit_usage or 0.0,
+                usage.reported_credit_usage,
+            )
+            result.reported_credit_unit = usage.reported_credit_unit
+    return result
+
+
+def extract_response_models(payload: bytes, content_type: str) -> list[str]:
+    values: list[Any] = []
+    if "text/event-stream" in content_type.lower():
+        for line in payload.decode("utf-8", "replace").splitlines():
+            if not line.startswith("data:"):
+                continue
+            text = line[5:].strip()
+            if not text or text == "[DONE]":
+                continue
+            try:
+                values.append(json.loads(text))
+            except json.JSONDecodeError:
+                continue
+    else:
+        try:
+            values.append(json.loads(payload.decode("utf-8", "replace")))
+        except (UnicodeError, json.JSONDecodeError):
+            pass
+
+    observed: set[str] = set()
+    for value in values:
+        if not isinstance(value, dict):
+            continue
+        candidates = [value]
+        candidates.extend(
+            nested
+            for key in ("message", "response")
+            if isinstance((nested := value.get(key)), dict)
+        )
+        for candidate in candidates:
+            model = candidate.get("model")
+            if isinstance(model, str) and model.strip():
+                observed.add(model.strip())
+    return sorted(observed)
+
+
+def extract_response_thinking_tokens(payload: bytes, content_type: str) -> int:
+    candidates: list[dict[str, Any]] = []
+    if "text/event-stream" in content_type.lower():
+        for line in payload.decode("utf-8", "replace").splitlines():
+            if not line.startswith("data:"):
+                continue
+            text = line[5:].strip()
+            if not text or text == "[DONE]":
+                continue
+            try:
+                candidates.extend(_usage_candidates(json.loads(text)))
+            except json.JSONDecodeError:
+                continue
+    else:
+        try:
+            candidates.extend(
+                _usage_candidates(json.loads(payload.decode("utf-8", "replace")))
+            )
+        except (UnicodeError, json.JSONDecodeError):
+            pass
+    result = 0
+    for candidate in candidates:
+        details = candidate.get("output_tokens_details")
+        if isinstance(details, dict):
+            result = max(result, _int(details.get("thinking_tokens")))
     return result
 
 
@@ -533,9 +1355,17 @@ def usage_from_provider_mapping(value: Any) -> UsageMetrics:
         cache_write_tokens=_int(
             data.get("cache_creation_input_tokens")
             or data.get("cache_write_input_tokens")
+            or prompt_details.get("cached_creation_tokens")
+            or input_details.get("cached_creation_tokens")
         ),
         reported_cost_usd=_float_or_none(
             data.get("total_cost_usd") or data.get("cost_usd")
+        ),
+        reported_credit_usage=_float_or_none(data.get("credit_usage")),
+        reported_credit_unit=(
+            str(data.get("credit_unit"))
+            if data.get("credit_unit") is not None
+            else None
         ),
     )
 

@@ -252,6 +252,14 @@ class ProcessingClaudeSDKConfig:
         default_factory=lambda: _optional_positive_int_env("DF_PROCESSING_SDK_TASK_BUDGET_TOKENS")
     )
     execution_timeout_sec: int = field(default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_EXEC_TIMEOUT_SEC", "600")))
+    # One monotonic deadline shared by preparation, provider turns, repairs and
+    # final delivery.  A candidate/script timeout remains a per-operation cap.
+    task_total_timeout_sec: int = field(
+        default_factory=lambda: int(os.getenv(
+            "DF_PROCESSING_SDK_TASK_TOTAL_TIMEOUT_SEC",
+            "0",
+        ))
+    )
     thinking_enabled: bool = field(default_factory=lambda: os.getenv("DF_PROCESSING_SDK_THINKING", "1") not in {"0", "false", "False"})
     max_thinking_tokens: int = field(default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_MAX_THINKING_TOKENS", "4096")))
     effort: str = field(default_factory=lambda: os.getenv("DF_PROCESSING_SDK_EFFORT", "medium"))
@@ -296,13 +304,20 @@ class ProcessingClaudeSDKConfig:
     )
     candidate_probe_max_executions: int = field(
         default_factory=lambda: max(
-            0, int(os.getenv("DF_PROCESSING_SDK_CANDIDATE_PROBE_MAX", "2"))
+            0, int(os.getenv("DF_PROCESSING_SDK_CANDIDATE_PROBE_MAX", "5"))
         )
     )
     candidate_probe_timeout_sec: int = field(
         default_factory=lambda: max(
             1, int(os.getenv("DF_PROCESSING_SDK_CANDIDATE_PROBE_TIMEOUT_SEC", "180"))
         )
+    )
+    excel_recalculation_mode: str = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_EXCEL_RECALC", "auto").strip().lower()
+        or "auto"
+    )
+    excel_executable: str = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_EXCEL_EXE", "").strip()
     )
     workspace_copy_limit_mb: int = field(
         default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_COPY_LIMIT_MB", "25"))
@@ -351,9 +366,17 @@ class ProcessingClaudeSDKConfig:
     incremental_max_fused_nodes: int = field(
         default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_INCREMENTAL_MAX_FUSED_NODES", "3"))
     )
+    # The core tool surface is the default. ``legacy`` and
+    # ``unified`` remain explicit compatibility choices for offline A/B tests;
+    # they are never silently mixed with core tool registrations.
+    tool_surface: str = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_TOOL_SURFACE", "core").strip().lower() or "core"
+    )
 
     def __post_init__(self) -> None:
         self.public_finalizer_mode = normalize_public_finalizer_mode(self.public_finalizer_mode)
+        if self.tool_surface not in {"core", "unified", "legacy"}:
+            raise ValueError("tool_surface must be core, unified, or legacy")
 
     def sdk_env(self) -> dict[str, str]:
         # Disable the CLI's non-essential traffic (telemetry / config probes);
@@ -368,4 +391,5 @@ class ProcessingClaudeSDKConfig:
             env["ANTHROPIC_BASE_URL"] = self.base_url
         if self.prompt_cache_key:
             env["PROMPT_CACHE_KEY"] = self.prompt_cache_key
+        env["DF_PROCESSING_SDK_TOOL_SURFACE"] = self.tool_surface
         return env

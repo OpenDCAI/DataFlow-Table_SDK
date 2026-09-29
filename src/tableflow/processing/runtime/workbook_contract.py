@@ -1,0 +1,485 @@
+"""Shared, loss-aware representation of workbook cell facts.
+
+The processing runtime has several readers (Excel COM, openpyxl and the
+streaming OOXML reader).  This module is deliberately a small, pure boundary
+between those readers and the model-facing evidence.  It describes storage
+facts and presentation hints separately; it never infers a business meaning
+or decides whether a formula is correct.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, time, timedelta
+import math
+import numbers
+import re
+from collections.abc import Iterable, Mapping
+from typing import Any
+from xml.etree import ElementTree
+
+from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
+
+
+CONTRACT_SCHEMA_VERSION = "dataflow.processing.workbook_cell_fact.v2"
+CHART_TYPES = {'column': 51, 'bar': 57, 'line': 4, 'scatter': -4169, 'pie': 5, 'area': 1}
+CHART_SUBTYPES = {
+    'column': {'clustered': 51, 'stacked': 52, 'percent_stacked': 53},
+    'bar': {'clustered': 57, 'stacked': 58, 'percent_stacked': 59},
+    'line': {'standard': 4, 'stacked': 63, 'percent_stacked': 64},
+    'area': {'standard': 1, 'stacked': 76, 'percent_stacked': 77},
+    'scatter': {'markers': -4169, 'lines': 74, 'lines_no_markers': 75,
+                'smooth': 72, 'smooth_no_markers': 73},
+    'pie': {'standard': 5},
+}
+DATA_LABEL_PROPERTIES = {'show_value': 'ShowValue', 'show_category_name': 'ShowCategoryName',
+                         'show_series_name': 'ShowSeriesName', 'show_percentage': 'ShowPercentage',
+                         'show_legend_key': 'ShowLegendKey', 'number_format': 'NumberFormat',
+                         'separator': 'Separator', 'position': 'Position'}
+DATA_LABEL_POSITIONS = {'above': 0, 'below': 1, 'best_fit': 5, 'center': -4108,
+    'inside_base': 4, 'inside_end': 3, 'left': -4131, 'outside_end': 2, 'right': -4152}
+TRENDLINE_TYPES = {'linear': -4132, 'logarithmic': -4133, 'polynomial': 3,
+                  'power': 4, 'exponential': 5, 'moving_average': 6}
+TRENDLINE_PROPERTIES = {'order': 'Order', 'period': 'Period', 'forward': 'Forward',
+    'backward': 'Backward', 'intercept': 'Intercept', 'display_equation': 'DisplayEquation',
+    'display_r_squared': 'DisplayRSquared', 'name': 'Name'}
+MARKER_STYLES = {'none': -4142, 'automatic': -4105, 'circle': 8, 'square': 1,
+                 'diamond': 2, 'triangle': 3, 'star': 5, 'plus': 9,
+                 'x': -4168, 'dash': -4115, 'dot': -4118}
+LEGEND_POSITIONS = {'bottom': -4107, 'top': -4160, 'left': -4131,
+                    'right': -4152, 'corner': 2}
+CHART_OPTIONS = frozenset({'title', 'x_title', 'y_title', 'markers', 'smooth',
+                           'left', 'top', 'width', 'height', 'legend',
+                           'legend_position', 'x_axis', 'y_axis', 'subtype',
+                           'data_labels', 'trendlines'})
+_MISSING = object()
+_ERROR_MARKERS = frozenset({"#REF!", "#VALUE!", "#NAME?", "#DIV/0!", "#N/A", "#NUM!", "#NULL!"})
+
+
+class WorkbookProtocolError(ValueError):
+    """A structured, backwards-compatible error at the workbook ABI boundary.
+
+    The old runtime exposed ``ValueError``/``RuntimeError`` text only.  Keeping
+    this exception a ``ValueError`` subclass preserves that behaviour while
+    making the operation, lifecycle phase and possible side effects explicit
+    to the service and to audit logs.  ``side_effects`` is deliberately
+    conservative: ``unknown`` is never downgraded to ``none`` just because an
+    exception happens to be a validation-looking Python type.
+    """
+
+    _SIDE_EFFECTS = frozenset({"none", "partial", "unknown"})
+
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        operation: str = "",
+        phase: str = "validation",
+        side_effects: str = "none",
+        request_id: str = "",
+        workbook_revision: int | None = None,
+        details: Mapping[str, Any] | None = None,
+        origin: str = "model_program",
+        model_actionable: bool | None = True,
+    ) -> None:
+        self.code = str(code or "protocol_error")
+        self.operation = str(operation or "")
+        self.phase = str(phase or "validation")
+        normalized_side_effects = str(side_effects or "unknown").casefold()
+        self.side_effects = (
+            normalized_side_effects
+            if normalized_side_effects in self._SIDE_EFFECTS
+            else "unknown"
+        )
+        self.request_id = str(request_id or "")
+        self.workbook_revision = workbook_revision
+        self.details = dict(details or {})
+        self.origin = origin
+        self.model_actionable = model_actionable
+        super().__init__(str(message))
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return JSON-safe error metadata without a traceback or secret data."""
+
+        return {
+            "code": self.code,
+            "message": str(self),
+            "operation": self.operation,
+            "phase": self.phase,
+            "side_effects": self.side_effects,
+            "request_id": self.request_id,
+            "workbook_revision": self.workbook_revision,
+            "details": dict(self.details),
+            "origin": self.origin,
+            "model_actionable": self.model_actionable,
+        }
+
+
+def require_string(value: Any, name: str, *, allow_empty: bool = False) -> str:
+    """Require a real string; do not stringify or trim model values.
+
+    Whitespace can be meaningful in worksheet, table and field identities.  A
+    caller that owns an enum may explicitly trim its presentation, but the
+    shared primitive must not silently turn ``"Revenue "`` into ``"Revenue"``.
+    """
+
+    if not isinstance(value, str):
+        raise WorkbookProtocolError(
+            "invalid_type",
+            f"{name} must be a string",
+            details={"parameter": name, "expected": "string", "actual": type(value).__name__},
+        )
+    if not allow_empty and not value.strip():
+        raise WorkbookProtocolError(
+            "empty_string",
+            f"{name} must not be empty",
+            details={"parameter": name},
+        )
+    return value
+
+
+def require_strict_bool(value: Any, name: str, *, default: bool | None = None) -> bool:
+    """Accept only JSON booleans; ``"false"`` and ``0`` are not booleans."""
+
+    if value is None and default is not None:
+        return bool(default)
+    if type(value) is not bool:
+        raise WorkbookProtocolError(
+            "invalid_boolean",
+            f"{name} must be a JSON boolean",
+            details={"parameter": name, "expected": "boolean", "actual": type(value).__name__},
+        )
+    return value
+
+
+def require_integer(
+    value: Any,
+    name: str,
+    *,
+    minimum: int | None = None,
+    maximum: int | None = None,
+    default: int | None = None,
+) -> int:
+    """Require an integer without accepting bools or numeric strings."""
+
+    if value is None and default is not None:
+        result = default
+    elif type(value) is not int:
+        raise WorkbookProtocolError(
+            "invalid_integer",
+            f"{name} must be an integer",
+            details={"parameter": name, "expected": "integer", "actual": type(value).__name__},
+        )
+    else:
+        result = value
+    if minimum is not None and result < minimum:
+        raise WorkbookProtocolError(
+            "integer_below_minimum",
+            f"{name} must be >= {minimum}",
+            details={"parameter": name, "minimum": minimum, "actual": result},
+        )
+    if maximum is not None and result > maximum:
+        raise WorkbookProtocolError(
+            "integer_above_maximum",
+            f"{name} must be <= {maximum}",
+            details={"parameter": name, "maximum": maximum, "actual": result},
+        )
+    return result
+
+
+def normalize_enum(value: Any, name: str, allowed: Iterable[str], *, aliases: Mapping[str, str] | None = None) -> str:
+    """Case-normalize a finite enum and only explicitly documented aliases."""
+
+    # Enum whitespace is presentation noise rather than an object identity;
+    # normalize it locally while leaving require_string lossless for sheets
+    # and fields.
+    text = require_string(value, name).strip()
+    values = {str(item).casefold() for item in allowed}
+    normalized_aliases = {
+        str(key).casefold(): str(item).casefold()
+        for key, item in (aliases or {}).items()
+    }
+    candidate = normalized_aliases.get(text.casefold(), text.casefold())
+    if candidate not in values:
+        raise WorkbookProtocolError(
+            "unknown_enum",
+            f"{name} must be one of: {', '.join(sorted(values))}",
+            details={"parameter": name, "allowed": sorted(values), "actual": text},
+        )
+    return candidate
+
+
+def normalize_string_list(
+    value: Any,
+    name: str,
+    *,
+    allow_single: bool = True,
+    max_items: int | None = None,
+) -> list[str]:
+    """Normalize list/tuple or one string without iterating a string by character."""
+
+    if isinstance(value, str):
+        if not allow_single:
+            raise WorkbookProtocolError(
+                "invalid_sequence",
+                f"{name} must be an array of strings",
+                details={"parameter": name, "actual": "string"},
+            )
+        raw_items = [value]
+    elif isinstance(value, (list, tuple)):
+        raw_items = list(value)
+    else:
+        raise WorkbookProtocolError(
+            "invalid_sequence",
+            f"{name} must be a string or an array of strings",
+            details={"parameter": name, "actual": type(value).__name__},
+        )
+    if not raw_items:
+        raise WorkbookProtocolError(
+            "empty_sequence",
+            f"{name} must contain at least one item",
+            details={"parameter": name},
+        )
+    if max_items is not None and len(raw_items) > max_items:
+        raise WorkbookProtocolError(
+            "sequence_too_long",
+            f"{name} supports at most {max_items} items",
+            details={"parameter": name, "maximum": max_items, "actual": len(raw_items)},
+        )
+    result: list[str] = []
+    for index, item in enumerate(raw_items):
+        if not isinstance(item, str) or not item.strip():
+            raise WorkbookProtocolError(
+                "invalid_sequence_item",
+                f"{name}[{index}] must be a non-empty string",
+                details={"parameter": name, "index": index, "actual": type(item).__name__},
+            )
+        # Field names may intentionally contain leading/trailing whitespace;
+        # preserve the exact string once non-emptiness has been established.
+        result.append(item)
+    return result
+
+
+def structured_formula(value: Any) -> dict[str, Any] | None:
+    """Expose literal OOXML Data Table attributes, not inferred dependencies.
+
+    Data Table formula anchors have no scalar formula text. Their Python object
+    representation is not a cell value, and its address is not workbook data.
+    """
+    if isinstance(value, DataTableFormula):
+        return {"kind": "data_table_formula", "attributes": dict(value)}
+    return None
+
+
+def json_safe(value: Any) -> Any:
+    """Convert reader values to finite JSON values without changing meaning."""
+
+    if value is None or isinstance(value, (str, bool, int)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, (datetime, date, time)):
+        return value.isoformat()
+    if isinstance(value, timedelta):
+        return value.total_seconds()
+    if isinstance(value, numbers.Real):
+        numeric = float(value)
+        return numeric if math.isfinite(numeric) else None
+    if isinstance(value, ArrayFormula):
+        return value.text
+    metadata = structured_formula(value)
+    if metadata is not None:
+        return metadata
+    return str(value)
+
+
+def storage_type(value: Any, formula: Any = None, data_type: Any = "") -> str:
+    """Return an Excel storage category, not a guessed business data type."""
+
+    if (isinstance(formula, str) and formula.startswith("=")) or structured_formula(value) is not None:
+        return "formula"
+    if str(data_type or "").casefold() == "e":
+        return "error"
+    if value is None:
+        return "blank"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, (int, float)) or isinstance(value, numbers.Real):
+        return "number"
+    if isinstance(value, (datetime, date, time, timedelta)):
+        # Excel stores dates/times as numbers.  An openpyxl datetime is a
+        # reader-level interpretation, so its exact serial is marked below.
+        return "number"
+    if isinstance(value, str):
+        return "text"
+    return "unknown"
+
+
+def display_hint(number_format: Any) -> str:
+    """Describe a presentation pattern only; do not convert the stored value."""
+
+    if number_format is None:
+        return "unknown"
+    fmt = str(number_format)
+    lowered = fmt.casefold()
+    if "%" in fmt:
+        return "percentage"
+    if "[h]" in lowered or "[m]" in lowered or "[s]" in lowered:
+        return "duration"
+    # Strip quoted literals, escaped characters and bracketed conditions before
+    # looking for date tokens. This remains a display hint, not a semantic
+    # date classifier: a literal such as "mm" must not turn a number into a
+    # date.
+    probe = re.sub(r'"(?:""|[^"])*"', "", lowered)
+    probe = re.sub(r'\\.', "", probe)
+    probe = re.sub(r'\[[^\]]*\]', "", probe)
+    if any(token in probe for token in ("yy", "dd", "mm", "hh", "ss")):
+        return "date_or_time"
+    if any(token in lowered for token in ("$", "€", "£", "¥")):
+        return "currency"
+    return "general"
+
+
+def date_system_from_ooxml(payload: bytes) -> int:
+    """Return the workbook date system (1900 or 1904), defaulting to 1900."""
+
+    try:
+        root = ElementTree.fromstring(payload)
+    except (ElementTree.ParseError, TypeError, ValueError):
+        return 1900
+    for node in root.iter():
+        if str(node.tag).rsplit("}", 1)[-1] != "workbookPr":
+            continue
+        raw = str(node.attrib.get("date1904") or "").strip().casefold()
+        return 1904 if raw in {"1", "true", "yes", "on"} else 1900
+    return 1900
+
+
+def date_system_from_openpyxl(workbook: Any) -> int:
+    """Read openpyxl's epoch without assuming a local timezone."""
+
+    epoch = getattr(workbook, "epoch", None)
+    if epoch is not None and getattr(epoch, "year", None) == 1904:
+        return 1904
+    return 1900
+
+
+def build_cell_fact(
+    *,
+    coordinate: str,
+    value: Any,
+    formula: Any = None,
+    data_type: Any = "",
+    style_id: int = 0,
+    number_format: Any = "General",
+    has_style: bool = False,
+    raw_value: Any = _MISSING,
+    raw_value_exact: bool | None = None,
+    calculated_value: Any = _MISSING,
+    calculation_status: str | None = None,
+    date_system: int | None = None,
+    source: str = "",
+) -> dict[str, Any]:
+    """Build the additive contract fields used by all workbook readers.
+
+    Existing callers keep their historical ``value``/``formula`` fields.  The
+    ``storage`` and ``display`` objects make ambiguity explicit for new callers
+    without silently changing those legacy fields.
+    """
+
+    formula_text = formula if isinstance(formula, str) and formula.startswith("=") else None
+    formula_metadata = structured_formula(value)
+    # OOXML readers occasionally report a formula cell with ``t="n"`` (the
+    # cached result's type).  The public fact contract must not make callers
+    # reconcile that reader-specific detail, while non-formula data types keep
+    # their original Excel value.
+    normalized_data_type = "f" if formula_text is not None or formula_metadata else str(data_type or "")
+    stored = value if raw_value is _MISSING else raw_value
+    kind = storage_type(value, formula_text, normalized_data_type)
+    stored_kind = (
+        "timedelta" if isinstance(stored, timedelta)
+        else "datetime" if isinstance(stored, (datetime, date, time))
+        else type(stored).__name__
+    )
+    if raw_value_exact is None:
+        raw_value_exact = not isinstance(stored, (datetime, date, time, timedelta))
+    if calculation_status is None:
+        calculation_status = "formula_cache_unavailable" if kind == "formula" else (
+            "blank" if kind == "blank" else "constant"
+        )
+    display = None if number_format is None else str(number_format)
+    fact: dict[str, Any] = {
+        "cell": str(coordinate),
+        "value": json_safe(value),
+        "formula": formula_text,
+        "data_type": normalized_data_type,
+        "style_id": int(style_id or 0),
+        "number_format": display,
+        "has_style": bool(has_style),
+        "storage": {
+            "type": kind,
+            "raw_value": json_safe(stored),
+            "raw_value_present": raw_value is not _MISSING,
+            "raw_value_type": stored_kind,
+            "raw_value_exact": bool(raw_value_exact),
+            "formula": formula_text,
+            "calculation_status": str(calculation_status),
+            "date_system": int(date_system) if date_system in (1900, 1904) else None,
+            "source": str(source or "unknown"),
+        },
+        "display": {
+            "number_format": display,
+            "hint": display_hint(display),
+        },
+    }
+    if formula_metadata is not None:
+        fact["formula_metadata"] = formula_metadata
+        fact["storage"]["formula_metadata"] = formula_metadata
+    if isinstance(stored, (datetime, date, time, timedelta)):
+        fact["storage"]["typed_value"] = json_safe(stored)
+        fact["storage"]["typed_value_kind"] = (
+            "duration_object" if isinstance(stored, timedelta) else "date_time_object"
+        )
+    if calculated_value is not _MISSING:
+        fact["calculated_value"] = json_safe(calculated_value)
+        fact["storage"]["calculated_value"] = json_safe(calculated_value)
+    fact["calculation_status"] = str(calculation_status)
+    return fact
+
+
+def normalize_matrix(value: Any, rows: int, columns: int) -> list[list[Any]]:
+    """Normalize COM scalar/tuple results to a rectangular matrix."""
+
+    if rows == columns == 1:
+        # Excel's COM ABI is inconsistent for a one-cell range: depending on
+        # the property and Excel version it may return a scalar, ``(value,)``
+        # or ``((value,),)``.  These three representations are uniquely
+        # equivalent.  Do not accept a longer vector or a non-1x1 nested
+        # matrix here, because choosing an orientation would change intent.
+        if not isinstance(value, (list, tuple)):
+            return [[value]]
+        if len(value) != 1:
+            raise ValueError("Excel returned a value with an unexpected matrix shape")
+        item = value[0]
+        if isinstance(item, (list, tuple)):
+            if len(item) != 1:
+                raise ValueError("Excel returned a value with an unexpected matrix shape")
+            return [[item[0]]]
+        return [[item]]
+    if isinstance(value, (list, tuple)):
+        # pywin32 normally returns a tuple-of-tuples, but some Excel versions
+        # collapse a one-dimensional range to a flat tuple.  Restore the
+        # declared shape without padding, truncating, or guessing values.
+        if rows == 1 and len(value) == columns and all(
+            not isinstance(item, (list, tuple)) for item in value
+        ):
+            return [list(value)]
+        if columns == 1 and len(value) == rows and all(
+            not isinstance(item, (list, tuple)) for item in value
+        ):
+            return [[item] for item in value]
+        matrix = [list(row) if isinstance(row, (list, tuple)) else [row] for row in value]
+        if len(matrix) == rows and all(len(row) == columns for row in matrix):
+            return matrix
+    # A malformed COM response is a protocol error, not something to pad.
+    raise ValueError("Excel returned a value with an unexpected matrix shape")

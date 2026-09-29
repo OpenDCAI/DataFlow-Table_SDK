@@ -22,6 +22,8 @@ from xml.etree import ElementTree
 from openpyxl.formula.translate import Translator
 from openpyxl.styles.numbers import BUILTIN_FORMATS
 
+from .workbook_contract import date_system_from_ooxml
+
 
 MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -45,6 +47,8 @@ class StreamCell:
     data_type: str
     formula_type: str | None = None
     formula_range: str | None = None
+    formula_cache_present: bool | None = None
+    formula_cache_value_present: bool | None = None
 
     @property
     def semantic_value(self) -> Any:
@@ -78,6 +82,9 @@ class StreamingWorkbook:
         self.style_number_formats: list[str] = []
         self.dxf_signatures: list[str] = []
         self.worksheet_xml_bytes = 0
+        self.date_system: int = 1900
+        self._actual_extent_cache: dict[str, dict[str, Any]] = {}
+        self._merge_extent_cache: dict[str, dict[str, Any]] = {}
 
     def __enter__(self) -> "StreamingWorkbook":
         self.archive = zipfile.ZipFile(self.path, "r")
@@ -86,6 +93,7 @@ class StreamingWorkbook:
         self.style_number_formats = _style_number_formats(self.archive)
         self.dxf_signatures = _dxf_signatures(self.archive)
         self.worksheet_xml_bytes = worksheet_xml_bytes(self.archive)
+        self.date_system = date_system_from_ooxml(self.archive.read("xl/workbook.xml"))
         return self
 
     def __exit__(self, _type: Any, _value: Any, _traceback: Any) -> None:
@@ -101,20 +109,27 @@ class StreamingWorkbook:
             for item in archive.infolist()
         )
 
-    def sheet_stats(self, sheet_name: str) -> dict[str, Any]:
-        payload = self._archive().read(self.sheet_paths[sheet_name])
-        dimension = _DIMENSION.search(payload)
+    def sheet_stats(
+        self, sheet_name: str, *, extent: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        # actual_sheet_extent already traverses the worksheet XML once and
+        # counts physical cells, formulas, and merges. Reading the full member
+        # here and regex-counting it again duplicated the most expensive scan.
+        extent = extent or self.actual_sheet_extent(sheet_name)
+        archive = self._archive()
+        entry = self.sheet_paths[sheet_name]
+        try:
+            xml_bytes = int(archive.getinfo(entry).file_size)
+        except KeyError:
+            xml_bytes = 0
         return {
             "sheet": sheet_name,
-            "worksheet_xml_bytes": len(payload),
-            "worksheet_dimension": dimension.group(1).decode("utf-8", errors="replace") if dimension else None,
-            "instantiated_cell_count": len(_CELL_TAG.findall(payload)),
-            "formula_cell_count": len(_FORMULA_TAG.findall(payload)),
-            "merged_range_count": len(_MERGE_TAG.findall(payload)),
-            "merged_ranges": [
-                value.decode("utf-8", errors="replace")
-                for value in _MERGE_TAG.findall(payload)[:12]
-            ],
+            "worksheet_xml_bytes": xml_bytes,
+            "worksheet_dimension": self.worksheet_dimension(sheet_name),
+            "instantiated_cell_count": extent["stored_cell_count"],
+            "formula_cell_count": extent["formula_cell_count"],
+            "merged_range_count": extent["merged_range_count"],
+            "merged_ranges": list(extent["merged_ranges_sample"]),
         }
 
     def worksheet_dimension(self, sheet_name: str) -> str | None:
@@ -136,13 +151,133 @@ class StreamingWorkbook:
                     break
         return None
 
+    def actual_sheet_extent(self, sheet_name: str) -> dict[str, Any]:
+        """Scan materialized OOXML cell records; never trust ``<dimension>`` as content.
+
+        The declared dimension remains available separately through
+        :meth:`worksheet_dimension`.  This cache is scoped to this immutable
+        workbook reader instance and retains only bounds/counts, not cell
+        payloads or model-facing values.
+        """
+        if sheet_name in self._actual_extent_cache:
+            return dict(self._actual_extent_cache[sheet_name])
+        if sheet_name not in self.sheet_paths:
+            raise KeyError(sheet_name)
+
+        stored_min_row = stored_min_column = None
+        stored_max_row = stored_max_column = 0
+        content_min_row = content_min_column = None
+        content_max_row = content_max_column = 0
+        style_min_row = style_min_column = None
+        style_max_row = style_max_column = 0
+        stored_cell_count = content_cell_count = styled_cell_count = formula_cell_count = 0
+        for cell in self.iter_cells(sheet_name):
+            stored_cell_count += 1
+            if cell.formula is not None:
+                formula_cell_count += 1
+            row, column = int(cell.row), int(cell.column)
+            stored_min_row = row if stored_min_row is None else min(stored_min_row, row)
+            stored_min_column = column if stored_min_column is None else min(stored_min_column, column)
+            stored_max_row = max(stored_max_row, row)
+            stored_max_column = max(stored_max_column, column)
+            if cell.semantic_value is not None:
+                content_cell_count += 1
+                content_min_row = row if content_min_row is None else min(content_min_row, row)
+                content_min_column = column if content_min_column is None else min(content_min_column, column)
+                content_max_row = max(content_max_row, row)
+                content_max_column = max(content_max_column, column)
+            if int(cell.style_id or 0) != 0:
+                styled_cell_count += 1
+                style_min_row = row if style_min_row is None else min(style_min_row, row)
+                style_min_column = column if style_min_column is None else min(style_min_column, column)
+                style_max_row = max(style_max_row, row)
+                style_max_column = max(style_max_column, column)
+        merge_extent = self._merge_extent_cache.get(sheet_name, {})
+        merge_max_row = int(merge_extent.get("max_row") or 0)
+        merge_max_column = int(merge_extent.get("max_column") or 0)
+
+        def as_range(min_row, min_column, max_row, max_column):
+            if min_row is None or min_column is None or not max_row or not max_column:
+                return None
+            from openpyxl.utils import get_column_letter
+            start = f"{get_column_letter(min_column)}{min_row}"
+            end = f"{get_column_letter(max_column)}{max_row}"
+            return start if start == end else f"{start}:{end}"
+
+        result = {
+            # The overall preview extent includes real merged ranges, but
+            # stored/content/style ranges remain strictly cell-record based.
+            # Row/column formatting and declared <dimension> are not expanded
+            # into coordinate grids.
+            "max_row": max(stored_max_row, merge_max_row),
+            "max_column": max(stored_max_column, merge_max_column),
+            "stored_cell_range": as_range(stored_min_row, stored_min_column, stored_max_row, stored_max_column),
+            "content_used_range": as_range(content_min_row, content_min_column, content_max_row, content_max_column),
+            "style_used_range": as_range(style_min_row, style_min_column, style_max_row, style_max_column),
+            "merge_range_extent": as_range(
+                merge_extent.get("min_row"),
+                merge_extent.get("min_column"),
+                merge_max_row,
+                merge_max_column,
+            ),
+            "merged_range_count": int(merge_extent.get("count") or 0),
+            "merged_ranges_sample": list(merge_extent.get("sample") or []),
+            "stored_cell_count": stored_cell_count,
+            "content_cell_count": content_cell_count,
+            "styled_cell_count": styled_cell_count,
+            "formula_cell_count": formula_cell_count,
+            "cell_scan_truncated": False,
+            "extent_source": "complete_ooxml_cell_records_and_merged_ranges",
+        }
+        self._actual_extent_cache[sheet_name] = result
+        return dict(result)
+
     def iter_cells(self, sheet_name: str) -> Iterator[StreamCell]:
         archive = self._archive()
         entry = self.sheet_paths[sheet_name]
         shared_formulas: dict[str, tuple[str, str]] = {}
+        merge_extent: dict[str, Any] = {
+            "min_row": None,
+            "min_column": None,
+            "max_row": 0,
+            "max_column": 0,
+            "count": 0,
+            "sample": [],
+        }
+        self._merge_extent_cache[sheet_name] = merge_extent
         with archive.open(entry, "r") as handle:
             for _event, element in ElementTree.iterparse(handle, events=("end",)):
-                if element.tag != f"{{{MAIN}}}c":
+                local_name = element.tag.rsplit("}", 1)[-1]
+                if local_name == "mergeCell":
+                    reference = str(element.attrib.get("ref") or "").replace("$", "").upper()
+                    endpoints = reference.split(":", 1)
+                    first = _coordinate_parts(endpoints[0]) if endpoints else None
+                    last = _coordinate_parts(endpoints[-1]) if endpoints else None
+                    if first is not None and last is not None:
+                        start_row, start_column = first
+                        end_row, end_column = last
+                        merge_extent["count"] += 1
+                        merge_extent["min_row"] = (
+                            start_row if merge_extent["min_row"] is None
+                            else min(int(merge_extent["min_row"]), start_row)
+                        )
+                        merge_extent["min_column"] = (
+                            start_column if merge_extent["min_column"] is None
+                            else min(int(merge_extent["min_column"]), start_column)
+                        )
+                        merge_extent["max_row"] = max(int(merge_extent["max_row"]), end_row)
+                        merge_extent["max_column"] = max(int(merge_extent["max_column"]), end_column)
+                        if len(merge_extent["sample"]) < 12:
+                            merge_extent["sample"].append(reference)
+                    element.clear()
+                    continue
+                if local_name == "row":
+                    # Cell elements are individually cleared below. Clearing
+                    # the completed row bounds the parser's retained tree to
+                    # at most one worksheet row, including very wide sheets.
+                    element.clear()
+                    continue
+                if local_name != "c":
                     continue
                 coordinate = str(element.attrib.get("r") or "").replace("$", "").upper()
                 parsed = _coordinate_parts(coordinate)
@@ -170,6 +305,12 @@ class StreamingWorkbook:
                     else:
                         formula = f"=SHARED_FORMULA[{shared_index}]" if shared_index else "="
                 value = _cell_value(element, data_type=data_type, shared_strings=self.shared_strings)
+                # Formula results normally use ``<v>``.  A few producers use
+                # an inline-string result instead; both are observations of a
+                # saved cache and must be distinguished from a missing node.
+                cache_node = element.find(f"{{{MAIN}}}v")
+                if cache_node is None:
+                    cache_node = element.find(f"{{{MAIN}}}is")
                 yield StreamCell(
                     row=row,
                     column=column,
@@ -185,6 +326,19 @@ class StreamingWorkbook:
                     ),
                     formula_range=(
                         str(formula_node.attrib.get("ref") or "") or None
+                        if formula_node is not None
+                        else None
+                    ),
+                    formula_cache_present=(
+                        cache_node is not None
+                        if formula_node is not None
+                        else None
+                    ),
+                    formula_cache_value_present=(
+                        _formula_cache_value_present(
+                            cache_node,
+                            data_type=data_type,
+                        )
                         if formula_node is not None
                         else None
                     ),
@@ -469,9 +623,9 @@ def _cell_value(element: Any, *, data_type: str, shared_strings: list[str]) -> A
     if data_type == "inlineStr":
         return "".join(str(node.text or "") for node in element.iter(f"{{{MAIN}}}t"))
     value_node = element.find(f"{{{MAIN}}}v")
-    text = str(value_node.text or "") if value_node is not None else None
-    if text is None:
+    if value_node is None or value_node.text is None:
         return None
+    text = str(value_node.text)
     if data_type == "s":
         index = _integer(text, default=-1)
         return shared_strings[index] if 0 <= index < len(shared_strings) else f"#SHARED_STRING[{text}]"
@@ -484,6 +638,26 @@ def _cell_value(element: Any, *, data_type: str, shared_strings: list[str]) -> A
         return int(number) if number.is_integer() else number
     except ValueError:
         return text
+
+
+def _formula_cache_value_present(element: Any, *, data_type: str) -> bool:
+    """Report whether a formula cache contains an explicit value.
+
+    OOXML permits a formula's ``<v>`` element to be present but empty when a
+    workbook has never been calculated.  That is not a verified numeric blank.
+    Text formula results are different: an explicitly present text cache may
+    legitimately be the empty string.  Keep the node-presence observation
+    separate from the parsed Python value so callers can make that distinction.
+    """
+
+    if element is None:
+        return False
+    normalized_type = str(data_type or "").strip().casefold()
+    if normalized_type in {"str", "inlinestr"}:
+        # A present text cache, including ``<v/>`` or ``<is/>``, is an explicit
+        # empty string rather than an uncomputed numeric cache.
+        return True
+    return element.text is not None
 
 
 def _coordinate_parts(coordinate: str) -> tuple[int, int] | None:
