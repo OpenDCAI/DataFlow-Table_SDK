@@ -1,12 +1,15 @@
 """Frozen disjoint T2R sample for the unchanged scoped compact Analysis build."""
 
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 import json
+import hashlib
+import math
 import os
 from pathlib import Path
 import subprocess
+from statistics import mean
 import time
 
 from dabench_execution_probe import MODEL, REPO
@@ -31,12 +34,51 @@ def select_new_tasks(tasks, excluded, size=50, seed=20260927):
     return stratified_t2r(candidates, size, seed), len(candidates)
 
 
-def prepare(previous, source, output):
+def select_low_new_tasks(tasks, excluded, our_rows, threshold, size=50, seed=20260929):
+    if not 0 < threshold <= 1:
+        raise ValueError("threshold must be in (0, 1]")
+    grouped = defaultdict(list)
+    for row in our_rows:
+        grouped[row["task_id"]].append(row)
+    candidates, scores = [], {}
+    seen = set()
+    for task in tasks:
+        task_id = _task_id(task, "t2rbench")
+        if task_id in seen:
+            raise ValueError("duplicate task IDs")
+        seen.add(task_id)
+        if task_id in excluded:
+            continue
+        rows = grouped.get(task_id, [])
+        if (len(rows) != 3 or {r["trial_index"] for r in rows} != {1, 2, 3}
+                or any(r.get("valid_trial") is False or type(r.get("avg")) not in (int, float)
+                       or not math.isfinite(r["avg"]) for r in rows)):
+            raise ValueError("low-score selection requires three valid finite historical scores")
+        score = mean(r["avg"] for r in rows)
+        if score < threshold:
+            candidates.append(task)
+            scores[task_id] = score
+    if len(candidates) < size:
+        raise ValueError(f"only {len(candidates)} low-score candidates; need {size}")
+    selected = sorted(candidates, key=lambda t: hashlib.sha256(f"{seed}:{_task_id(t, 't2rbench')}".encode()).hexdigest())[:size]
+    return selected, len(candidates), { _task_id(t, "t2rbench"): scores[_task_id(t, "t2rbench")] for t in selected }
+
+
+def prepare(previous, source, output, *, exclude_samples=(), low_threshold=None, seed=20260927):
     old = json.loads((previous / "experiment_manifest.json").read_text())
     excluded_sample = load_jsonl(previous / "selected_tasks.jsonl")
     excluded = {_task_id(task, "t2rbench") for task in excluded_sample}
     if len(excluded) != 50:
         raise ValueError("expected 50 development tasks to exclude")
+    excluded_hashes = {str((previous / "selected_tasks.jsonl").resolve()): digest(previous / "selected_tasks.jsonl")}
+    for path in exclude_samples:
+        extra = load_jsonl(path)
+        extra_ids = {_task_id(t, "t2rbench") for t in extra}
+        if len(extra_ids) != len(extra) or not extra:
+            raise ValueError("exclusion sample must contain unique tasks")
+        excluded.update(extra_ids)
+        excluded_sample.extend(extra)
+        excluded_hashes[str(Path(path).resolve())] = digest(path)
     core_hashes = {path: value for path, value in old["code_hashes"].items()
                    if path.startswith("src/") or path.endswith(("analysis/scorer.py", "analysis/evaluation.py"))}
     changed = [path for path, value in core_hashes.items() if digest(REPO / path) != value]
@@ -65,7 +107,17 @@ def prepare(previous, source, output):
     if len(common) != 300 or not excluded <= common:
         raise ValueError("expected common 300-task benchmark sample including excluded tasks")
     candidates = [runnable[key] for key in sorted(common)]
-    selected, pool_count = select_new_tasks(candidates, excluded)
+    selection_scores = {}
+    if low_threshold is None:
+        selected, pool_count = select_new_tasks(candidates, excluded, seed=seed)
+        selection = "language-proportional deterministic sample of remaining common historical tasks; no outcome filter"
+    else:
+        # Reuse the live scoring/outcome contract before selecting; never rank by
+        # competitor outcomes or the newly generated candidate responses.
+        scored_our = [{**r, **score_outcome("t2rbench", r["prediction"], release[r["task_id"]], r.get("failure_type"))}
+                      for r in history["our"]]
+        selected, pool_count, selection_scores = select_low_new_tasks(candidates, excluded, scored_our, low_threshold, seed=seed)
+        selection = "historical Our mean of three valid trials below threshold, then SHA256(seed:task_id) sample; no competitor selection"
     selected_ids = [_task_id(t, "t2rbench") for t in selected]
     subsets = {}
     for agent, rows in history.items():
@@ -81,8 +133,10 @@ def prepare(previous, source, output):
     code_hashes = {path: digest(REPO / path) for path in tracked if path.endswith(".py")}
     code_hashes[str(Path(__file__).relative_to(REPO))] = digest(__file__)
     manifest = {"phase": "new_task_sample_unchanged_scoped_compact", "model": MODEL,
-                "sample_size": 50, "trials": 1, "concurrency": 50, "seed": 20260927,
-                "selection": "language-proportional deterministic sample of remaining common historical tasks; no outcome filter",
+                "sample_size": 50, "trials": 1, "concurrency": 50, "seed": seed,
+                "selection": selection, "low_score_threshold": low_threshold,
+                "selected_historical_our_means": selection_scores,
+                "remaining_before_score_filter": len(common - excluded), "exclusion_sample_hashes": excluded_hashes,
                 "common_historical_tasks": len(common), "candidate_tasks": pool_count,
                 "excluded_ids": sorted(excluded), "selected_ids": selected_ids,
                 "sample_languages": dict(Counter(t["language"] for t in selected)),
@@ -147,10 +201,17 @@ def summarize(output, manifest):
         summary["delta_vs_historical_pp"] = {agent: (stats["current_our"]["avg"] - stats[f"historical_{agent}"]["avg"]) * 100 for agent in baselines}
         summary["wins_vs_historical_mean"] = {agent: sum(r["avg"] > sum(x["avg"] for x in rs if x["task_id"] == r["task_id"]) / 3 for r in rows)
                                               for agent, rs in baselines.items()}
+    if manifest.get("low_score_threshold") is None:
+        selection_text = f"排除已测{len(manifest['excluded_ids'])}题后，在剩余{manifest['candidate_tasks']}题中按语言比例固定抽样，不按分数筛选。"
+    else:
+        values = list(manifest['selected_historical_our_means'].values())
+        selection_text = (f"排除已测{len(manifest['excluded_ids'])}题后，剩余{manifest['remaining_before_score_filter']}题。"
+                          f"其中历史Our三次AVG均值低于{manifest['low_score_threshold']:.2f}的有{manifest['candidate_tasks']}题，按task_id哈希固定抽取50题。"
+                          f"所选历史均分范围{min(values):.2%}至{max(values):.2%}；不参考CC/Codex分数。")
     text = ["## T2RBench 显式范围版：另一批50题", "",
             f"Sonnet每题一次、并发50，已完成{len(rows)}/50；TABLE网关与上一轮一致。产品核心、评分器和预算未改。", "",
-            f"从三方都有历史结果的300题中排除原50题，在剩余{manifest['candidate_tasks']}题中按语言比例固定抽样，不按任何方案的分数筛选。种子20260927；语言分布{manifest['sample_languages']}。", "",
-            f"与原50题题号重叠为0；其中{manifest['tasks_sharing_input_sources_with_development']}/50题仍共享先前任务的输入表，因此只是新问题样本，不是严格数据源隔离的留出集。", "",
+            selection_text + f"种子{manifest['seed']}；语言分布{manifest['sample_languages']}。", "",
+            f"与所有排除题号重叠为0；其中{manifest['tasks_sharing_input_sources_with_development']}/50题仍共享先前任务的输入表，因此只是新问题样本，不是严格数据源隔离的留出集。", "",
             "## 同题历史对照", "", "| 方案 | 次数/题 | AVG代理分 | NAC | ICC | GEC | 完成率 | 平均时间/题 | P95 | 估算USD/题 | 总估算USD |",
             "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     labels = {"historical_our": "历史Our", "historical_claude": "历史CC", "historical_codex": "历史Codex", "current_our": "本轮Our范围版"}
@@ -168,7 +229,7 @@ def summarize(output, manifest):
     if timing:
         text += ["", f"本批墙钟时间{timing['wall_seconds']:.2f}s，不含预检。任务级API失败尝试{summary['api_failed_attempts']}；上游状态{summary['gateway_statuses']}。"]
     text += ["", "## 限制与复现", "",
-             "- 这批不按低分筛选，不能用其总分与前一批困难集直接相减来声称优化收益。只能与这50题的历史基线比较。",
+             "- 样本选择口径见上文；不同批次不能用总分直接相减声称优化收益。只能与这50题的历史基线比较。低分筛选存在选择偏差和回归均值效应，不代表全量表现。",
              "- AVG=(NAC+ICC+GEC)/3，是参考数字召回、词汇覆盖、结构等本地代理指标，不是官方事实准确率。",
              "- 实验使用compact输出、scope_mode=declared、extended预算、外层40轮，Python单次60秒/每attempt6次；没有新增核心修复。范围声明仍是模型选择，不保证语义正确。",
              "- 模型失败保留为有效零分，不重跑到成功。历史CC/Codex非同期且不同网关，本次单次结果不能证明稳定领先。",
@@ -186,8 +247,12 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--env-file", type=Path, default=REPO.parent / ".table_api_env")
     parser.add_argument("--run", action="store_true")
+    parser.add_argument("--exclude-sample", type=Path, action="append", default=[])
+    parser.add_argument("--low-threshold", type=float, default=None)
+    parser.add_argument("--seed", type=int, default=20260927)
     args = parser.parse_args(); args.output = args.output.resolve()
-    manifest = prepare(args.previous, args.source, args.output)
+    manifest = prepare(args.previous, args.source, args.output, exclude_samples=args.exclude_sample,
+                       low_threshold=args.low_threshold, seed=args.seed)
     summarize(args.output, manifest)
     if not args.run:
         print(json.dumps({"prepared": True, "pool": manifest["candidate_tasks"], "languages": manifest["sample_languages"], "shared_sources": manifest["tasks_sharing_input_sources_with_development"]})); return

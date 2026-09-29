@@ -31,3 +31,18 @@ def test_new_sample_rejects_duplicate_ids_or_too_few_tasks(monkeypatch):
         mod.select_new_tasks(tasks, set())
     with pytest.raises(ValueError, match="duplicate"):
         mod.select_new_tasks(tasks * 2, set(), size=1)
+
+
+def test_low_score_sample_excludes_previous_uses_three_trial_means_and_fixed_order(monkeypatch):
+    mod = module(monkeypatch)
+    tasks = [{"language": "en", "index": i} for i in range(6)]
+    rows = [{"task_id": f"en-{i}", "trial_index": trial, "avg": score}
+            for i, score in enumerate((0.1, 0.2, 0.65, 0.69, 0.7, 0.95)) for trial in (1, 2, 3)]
+    selected, eligible, scores = mod.select_low_new_tasks(tasks, {"en-0"}, rows, 0.7, size=3)
+    assert eligible == 3 and set(scores) == {"en-1", "en-2", "en-3"}
+    assert mod.select_low_new_tasks(tasks[::-1], {"en-0"}, rows[::-1], 0.7, size=3)[0] == selected
+    with pytest.raises(ValueError, match="only 3"):
+        mod.select_low_new_tasks(tasks, {"en-0"}, rows, 0.7, size=4)
+    rows[3]["valid_trial"] = False
+    with pytest.raises(ValueError, match="valid finite"):
+        mod.select_low_new_tasks(tasks, {"en-0"}, rows, 0.7, size=3)
