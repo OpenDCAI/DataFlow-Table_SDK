@@ -1,5 +1,7 @@
 param(
     [string]$ResultDirectory = "packages/tableflow-bench/extraction/results/bird_zcloud_gpt_terra_fair_r2_20260929",
+    [string]$Model = "gpt-5.6-terra",
+    [string]$Title = "BIRD-Interact evaluation",
     [ValidateRange(10, 3600)]
     [int]$RefreshSeconds = 30
 )
@@ -43,7 +45,7 @@ function Read-WorkerRecords([string]$Path, [string[]]$TaskIds) {
 
 while ($true) {
     Clear-Host
-    Write-Host "BIRD-Interact GPT r2: isolated-worker progress" -ForegroundColor Cyan
+    Write-Host "${Title}: isolated-worker progress" -ForegroundColor Cyan
     Write-Host (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
     $state = $null
     try { $state = Get-Content -LiteralPath (Join-Path $root "parallel_queue_state.json") -Raw | ConvertFrom-Json } catch { }
@@ -63,7 +65,7 @@ while ($true) {
         $backendText = @()
         $complete = 0
         foreach ($backend in "our", "claude-code", "codex") {
-            $stream = Join-Path $workerDir "a-interact/gpt-5.6-terra/replicate-01/$backend.jsonl"
+            $stream = Join-Path $workerDir "a-interact/$Model/replicate-01/$backend.jsonl"
             $records = Read-WorkerRecords -Path $stream -TaskIds $assigned
             $valid = @($records.Valid.Values)
             $pending = @($records.Latest.Values | Where-Object {
@@ -89,7 +91,7 @@ while ($true) {
 
     Write-Host ""
     Write-Host ("CURRENT WAVE: {0}/{1} effective backend-task records" -f $waveDone, $waveExpected) -ForegroundColor Cyan
-    Write-Host "Forecast: first GPT run averaged ~18.4 minutes per task across three backends; four workers imply ~20-25 hours for a fresh 300-task run. This monitor will reveal the actual corrected-run rate after the first wave." -ForegroundColor DarkGray
+    Write-Host "This monitor reads only the active worker streams; it does not start, stop, or score any task." -ForegroundColor DarkGray
     Write-Host "Refreshes every $RefreshSeconds seconds. Ctrl+C closes only this monitor." -ForegroundColor DarkGray
     Start-Sleep -Seconds $RefreshSeconds
 }
