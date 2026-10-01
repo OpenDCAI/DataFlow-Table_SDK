@@ -15,7 +15,9 @@ $queueRoot = if ([IO.Path]::IsPathRooted($QueueDirectory)) { $QueueDirectory } e
 New-Item -ItemType Directory -Force -Path $queueRoot | Out-Null
 
 $model = "claude-sonnet-5"
-$serviceModel = "anthropic/claude-sonnet-5"
+# The official BIRD services reach ZCloud through the local OpenAI-compatible
+# forwarder, which accepts the gateway's native model identifier.
+$serviceModel = "claude-sonnet-5"
 
 function Import-UserEnvironment([string[]]$Names) {
     foreach ($name in $Names) {
