@@ -186,7 +186,7 @@ for ($waveStart = $StartAt; $waveStart -le $EndAt; $waveStart += ($WorkerCount *
     # Bring up one shared bridge set before workers start. Without this barrier,
     # concurrent launchers can race for the same localhost ports.
     $global:LASTEXITCODE = $null
-    & $bridgeLauncher -ReplaceExisting
+    & $bridgeLauncher -ReplaceExisting -ActionJsonModels @($Model)
     if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) {
         throw "Could not prepare the shared BIRD protocol bridges."
     }

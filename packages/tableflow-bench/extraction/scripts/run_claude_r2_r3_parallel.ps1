@@ -91,8 +91,8 @@ function Invoke-BirdStage([string]$Label, [string]$Directory) {
 function Invoke-SpiderQueue {
     Import-UserEnvironment @("SPIDER2_DBT_ROOT", "SPIDER2_DBT_EXECUTABLE", "SPIDER2_DBT_API_BASE", "SPIDER2_DBT_API_KEY")
     try {
-        Invoke-SpiderStage "spider-r2" "spider2_dbt_claude_sonnet_formal_r2_harness20_20261001"
-        Invoke-SpiderStage "spider-r3" "spider2_dbt_claude_sonnet_formal_r3_harness20_20261001"
+        Invoke-SpiderStage "spider-r2" "spider2_dbt_claude_sonnet_formal_r2_harness20_20261001_v2"
+        Invoke-SpiderStage "spider-r3" "spider2_dbt_claude_sonnet_formal_r3_harness20_20261001_v2"
         Save-State "spider" "complete" "complete" "Claude Spider r2 and r3 completed."
     }
     catch {
@@ -104,8 +104,8 @@ function Invoke-SpiderQueue {
 function Invoke-BirdQueue {
     Import-UserEnvironment @("BIRD_API_BASE", "BIRD_API_KEY")
     try {
-        Invoke-BirdStage "bird-r2" "bird_zcloud_claude_sonnet_fair_r2_20261001"
-        Invoke-BirdStage "bird-r3" "bird_zcloud_claude_sonnet_fair_r3_20261001"
+        Invoke-BirdStage "bird-r2" "bird_zcloud_claude_sonnet_fair_r2_20261001_v2"
+        Invoke-BirdStage "bird-r3" "bird_zcloud_claude_sonnet_fair_r3_20261001_v2"
         Save-State "bird" "complete" "complete" "Claude BIRD r2 and r3 completed."
     }
     catch {

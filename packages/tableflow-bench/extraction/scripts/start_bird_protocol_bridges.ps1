@@ -1,5 +1,9 @@
 param(
-    [switch]$ReplaceExisting
+    [switch]$ReplaceExisting,
+    # The action-json Codex bridge must advertise the model under evaluation.
+    # Keeping this explicit prevents a stale DeepSeek-only bridge from silently
+    # receiving a Claude or GPT evaluation request.
+    [string[]]$ActionJsonModels = @("deepseek-v4-flash")
 )
 
 $ErrorActionPreference = "Stop"
@@ -104,10 +108,14 @@ Start-Bridge -Port 4013 -ScriptPath $claudeBridge -Models @("claude-sonnet-5", "
 # Keep native MCP and the text-to-JSON transport separate. The latter must not
 # inject function schemas, otherwise Codex can enter a local MCP loop instead
 # of returning the one BIRD action requested by the runner.
-Start-Bridge -Port 4018 -ScriptPath $deepseekBridge -Models @("deepseek-v4-flash") -DisableBirdFunctionInjection
-Start-Bridge -Port 4019 -ScriptPath $deepseekBridge -Models @("deepseek-v4-flash") -RestoreBirdMcpCalls
+$actionJsonModels = @($ActionJsonModels | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique)
+if ($actionJsonModels.Count -eq 0) {
+    throw "Specify at least one ActionJsonModels value."
+}
+Start-Bridge -Port 4018 -ScriptPath $deepseekBridge -Models $actionJsonModels -DisableBirdFunctionInjection
+Start-Bridge -Port 4019 -ScriptPath $deepseekBridge -Models $actionJsonModels -RestoreBirdMcpCalls
 
 Assert-BridgeModels -Port 4011 -ExpectedModels @("claude-sonnet-5", "gpt-5.6-terra")
 Assert-BridgeModels -Port 4013 -ExpectedModels @("gpt-5.6-terra", "deepseek-v4-flash")
-Assert-BridgeModels -Port 4018 -ExpectedModels @("deepseek-v4-flash")
-Assert-BridgeModels -Port 4019 -ExpectedModels @("deepseek-v4-flash")
+Assert-BridgeModels -Port 4018 -ExpectedModels $actionJsonModels
+Assert-BridgeModels -Port 4019 -ExpectedModels $actionJsonModels
