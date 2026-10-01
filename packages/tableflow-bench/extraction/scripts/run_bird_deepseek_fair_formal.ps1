@@ -206,7 +206,7 @@ function Ensure-BirdProtocolBridges {
     $global:LASTEXITCODE = $null
     # Reuse healthy shared protocol bridges so a second isolated BIRD worker
     # cannot terminate an in-flight request owned by the first worker.
-    & $bridgeLauncher
+    & $bridgeLauncher -ActionJsonModels @($Model)
     if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) {
         throw "Could not start BIRD protocol bridges."
     }
