@@ -27,6 +27,26 @@ function Import-UserEnvironment([string[]]$Names) {
     }
 }
 
+function Import-SystemProxyEnvironment {
+    $settings = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings" -ErrorAction SilentlyContinue
+    if ($null -eq $settings -or $settings.ProxyEnable -ne 1 -or [string]::IsNullOrWhiteSpace($settings.ProxyServer)) {
+        return
+    }
+
+    # CLI/Python workers do not reliably inherit WinINET's proxy setting. Pass
+    # the active system proxy explicitly so every backend reaches the gateway.
+    $proxy = $settings.ProxyServer.Trim()
+    if ($proxy -notmatch "^https?://") {
+        $proxy = "http://$proxy"
+    }
+    foreach ($name in @("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")) {
+        Set-Item -Path "Env:$name" -Value $proxy
+    }
+    foreach ($name in @("NO_PROXY", "no_proxy")) {
+        Set-Item -Path "Env:$name" -Value "127.0.0.1,localhost,::1"
+    }
+}
+
 function Save-State([string]$RoleName, [string]$Stage, [string]$Status, [string]$Detail) {
     $statePath = Join-Path $queueRoot "$RoleName`_state.json"
     [ordered]@{
@@ -115,6 +135,7 @@ function Invoke-BirdQueue {
 }
 
 if ($Role -eq "all") {
+    Import-SystemProxyEnvironment
     $common = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$PSCommandPath`"", "-SpiderWorkerCount", $SpiderWorkerCount, "-BirdWorkerCount", $BirdWorkerCount, "-QueueDirectory", "`"$queueRoot`"")
     $spider = Start-Process -FilePath "powershell.exe" -ArgumentList ($common + @("-Role", "spider")) -PassThru -WindowStyle Hidden
     $bird = Start-Process -FilePath "powershell.exe" -ArgumentList ($common + @("-Role", "bird")) -PassThru -WindowStyle Hidden
@@ -123,8 +144,10 @@ if ($Role -eq "all") {
     Write-Host "Claude r2/r3 queues started: Spider PID $($spider.Id), BIRD PID $($bird.Id)."
 }
 elseif ($Role -eq "spider") {
+    Import-SystemProxyEnvironment
     Invoke-SpiderQueue
 }
 else {
+    Import-SystemProxyEnvironment
     Invoke-BirdQueue
 }
