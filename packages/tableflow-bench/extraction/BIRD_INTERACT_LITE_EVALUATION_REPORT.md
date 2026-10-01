@@ -1,5 +1,41 @@
 # DataFlow-Table Extraction BIRD-Interact Lite 评测报告
 
+## 0. 2026-09-04 阶段性进度：Claude-Sonnet-5 / a-interact
+
+本节记录当前可复核的 CC 分组阶段性结果，便于先更新项目评测文档。它**不是**最终
+`a-interact + c-interact`、多模型、多 replicate 的总表：当前完成的是 `a-interact`
+固定 manifest 的 300 个任务，每个 backend 一次有效运行（共 900 backend-task
+records）。后续 GPT 分组、其余 replicate 与 Spider2-DBT 结果不得与本节混合汇总。
+
+恢复运行产生的重复 JSONL 行按 `task_id` 去重，选择每题最后一条非
+`infra_failure` 记录；因此下表每个 backend 均为 300 个唯一任务，最终没有遗留的
+基础设施失败。`agent_failure` 仍按质量失败保留，不会被恢复逻辑掩盖。
+
+| Backend | P1 | P2 | Reward | Avg reward | Mean / P50 / P90 latency | Avg actions | bird-coins | agent failures |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: |
+| Our | 86/300 (28.7%) | 58/300 (19.3%) | 77.6 | 0.259 | 93.00 / 83.05 / 153.33 s | 8.69 | 3,947 | 12 |
+| Claude Code | 29/300 (9.7%) | 19/300 (6.3%) | 26.0 | 0.087 | 195.58 / 176.29 / 300.84 s | 7.39 | 3,360 | 12 |
+| Codex | 41/300 (13.7%) | 24/300 (8.0%) | 35.9 | 0.120 | 147.67 / 131.89 / 242.23 s | 7.80 | 3,474 | 16 |
+
+模型记录为 `claude-sonnet-5`。本轮前 175 题来自原团队网关
+`123.129.219.111:3000`；后续运行切换到 ZCloud/本地协议桥以完成恢复。模型名保持
+一致，但网关切换会影响时延、缓存和实际账单，故这批数据可用于阶段性效果观察，
+不宜作为跨网关成本比较或最终冻结的对外结论。
+
+已记录 token 总量如下；它们是 provider/CLI 返回的 usage，**不是** ZCloud 控制台的
+实际扣费记录。由于该批次跨网关，且 Codex/Claude Code 的后段经 localhost 协议桥
+转发，不能把不同网关定价直接相加为一个可信美元总额。
+
+| Backend | Input tokens | Output tokens | Cached input tokens |
+| --- | ---: | ---: | ---: |
+| Our | 27,595,267 | 4,794,638 | 33,206,336 |
+| Claude Code | 31,375,405 | 4,598,668 | 15,626,191 |
+| Codex | 22,323,973 | 6,209,675 | 40,754,331 |
+
+阶段性观察：在相同 `a-interact` task set 上，Our 的 P1、P2、reward 均高于两个
+CLI baseline，且平均端到端时延更低。该结论仍需在固定代码、单一网关、完整双 mode
+和预先声明的 replicate 设置下重跑确认。
+
 ## 1. 设置与指标
 
 本实验只评测 Extraction，不调用顶层 `DataFlowSystem`、Processing、Analysis 或

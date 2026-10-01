@@ -9,6 +9,8 @@ import os
 from .adapters import (
     ClaudeCodeAdapter,
     CodexAdapter,
+    NativeClaudeCodeAdapter,
+    NativeCodexAdapter,
     OurAdapter,
 )
 from .execution import run_manifest
@@ -76,9 +78,21 @@ def main() -> None:
     run.add_argument("--model", default=os.getenv("BIRD_MODEL", "claude-sonnet-5"))
     run.add_argument("--api-base", default=os.getenv("BIRD_API_BASE") or os.getenv("OPENAI_API_BASE"))
     run.add_argument("--api-key-env", default="BIRD_API_KEY")
+    run.add_argument(
+        "--cli-agent-mode",
+        choices=["action-json", "native-mcp"],
+        default=os.getenv("BIRD_CLI_AGENT_MODE", "action-json"),
+        help="Evaluate external CLIs through one-action JSON or their native MCP tool loop.",
+    )
     run.add_argument("--db-service", default="http://127.0.0.1:6002")
     run.add_argument("--user-service", default="http://127.0.0.1:6001")
     run.add_argument("--run-id")
+    run.add_argument(
+        "--task-timeout-seconds",
+        type=float,
+        default=float(os.getenv("BIRD_TASK_TIMEOUT_SECONDS", "0") or 0),
+        help="Optional total wall-clock budget for one backend-task; 0 disables it.",
+    )
     run.add_argument("--limit", type=int)
     run.add_argument(
         "--task-id",
@@ -197,9 +211,17 @@ def main() -> None:
                 grounded_query_spec=args.our_grounded_query_spec,
             )
         elif args.backend == "claude-code":
-            agent = ClaudeCodeAdapter(**adapter_args)
+            agent = (
+                NativeClaudeCodeAdapter(**adapter_args)
+                if args.cli_agent_mode == "native-mcp"
+                else ClaudeCodeAdapter(**adapter_args)
+            )
         else:
-            agent = CodexAdapter(**adapter_args)
+            agent = (
+                NativeCodexAdapter(**adapter_args)
+                if args.cli_agent_mode == "native-mcp"
+                else CodexAdapter(**adapter_args)
+            )
         client = BirdServiceClient(
             BirdServiceUrls(
                 database=args.db_service,
@@ -216,6 +238,9 @@ def main() -> None:
             runner=BirdRunner(
                 client=client,
                 clarification_policy=args.clarification_policy,
+                task_timeout_seconds=(
+                    args.task_timeout_seconds if args.task_timeout_seconds > 0 else None
+                ),
             ),
             resume=args.resume,
             limit=args.limit,

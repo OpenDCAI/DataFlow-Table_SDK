@@ -23,12 +23,19 @@ bird = [
   "mcp>=1.0,<2.0",
   "starlette==1.3.1",
 ]
+spider2 = [
+  "db-dtypes>=1.0",
+  "duckdb>=1.0",
+  "google-cloud-bigquery>=3.0",
+  "snowflake-connector-python>=3.0",
+]
 
 [tool.setuptools]
 packages = [
   "tableflow_bench.extraction",
   "tableflow_bench.extraction.bird_interact",
   "tableflow_bench.extraction.spider2",
+  "tableflow_bench.extraction.spider2_dbt",
   "tableflow_bench.processing",
   "tableflow_bench.analysis",
   "tableflow_bench.visualization",

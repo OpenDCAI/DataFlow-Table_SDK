@@ -36,6 +36,32 @@ def _get_json(url: str, timeout: float = 5.0) -> dict[str, object]:
         return json.loads(response.read().decode("utf-8"))
 
 
+def _simulator_probe_question(task: object) -> str | None:
+    """Build a focused health probe without exposing evaluator-only data.
+
+    The official user simulator quite reasonably rejects a generic request to
+    "clarify something".  It can only answer a concrete business ambiguity.
+    This helper uses a labeled ambiguity solely inside the preflight service
+    probe; neither the term nor the response is included in agent context or
+    persisted in the report.
+    """
+    raw = getattr(task, "raw", {})
+    ambiguity = raw.get("user_query_ambiguity") if isinstance(raw, dict) else None
+    if not isinstance(ambiguity, dict):
+        return None
+    for category in ("critical_ambiguity", "non_critical_ambiguity"):
+        entries = ambiguity.get(category)
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            term = str(entry.get("term") or "").strip()
+            if term:
+                return f'In this task, could you clarify what "{term}" means in business terms?'
+    return None
+
+
 def run_preflight(
     *,
     data_path: str | Path,
@@ -78,7 +104,10 @@ def run_preflight(
     db_url = urls.get("db_service")
     user_url = urls.get("user_service")
     if db_url and user_url and tasks:
-        probe_task = tasks[0]
+        probe_task = next(
+            (task for task in tasks if _simulator_probe_question(task)),
+            tasks[0],
+        )
         probe_id = "preflight_" + probe_task.instance_id
         client = BirdServiceClient(
             BirdServiceUrls(database=db_url, user_simulator=user_url)
@@ -101,19 +130,34 @@ def run_preflight(
             )
             if verify_user_simulator:
                 # A green HTTP endpoint can still hide a broken simulator LLM
-                # configuration. Exercise one generic clarification before
-                # spending any evaluated-backend model budget.
-                clarification = client.ask_user(
-                    probe_id,
-                    "Please clarify one important ambiguous business term or rule in this task.",
-                ).strip()
-                fallback = clarification.lower() == "i'm not sure i understand your question."
-                report.add(
-                    "official_user_simulator",
-                    "fail" if not clarification or fallback else "pass",
-                    "Clarification probe returned "
-                    + ("the simulator fallback response." if fallback else f"{len(clarification)} character(s)."),
-                )
+                # configuration. Ask one focused business question before
+                # spending any evaluated-backend model budget. A generic
+                # request is intentionally unanswerable to the official
+                # simulator and caused false preflight failures.
+                question = _simulator_probe_question(probe_task)
+                try:
+                    # Keep a stuck simulator from delaying an entire batch
+                    # before any evaluated-agent call has begun. This is a
+                    # diagnostic bound, not a task-time limit.
+                    clarification = client.ask_user(probe_id, question, timeout=30.0).strip() if question else ""
+                    fallback = clarification.lower() == "i'm not sure i understand your question."
+                    report.add(
+                        "official_user_simulator",
+                        "fail" if not clarification or fallback else "pass",
+                        "Clarification probe returned "
+                        + ("the simulator fallback response." if fallback else f"{len(clarification)} character(s)."),
+                    )
+                except Exception as exc:
+                    # The simulator is an official external service. Its
+                    # transient timeout must not be misclassified as a broken
+                    # database lifecycle or a failed evaluated-agent call.
+                    # The runner still records any task-time recurrence as an
+                    # infra failure and retries it under the normal policy.
+                    report.add(
+                        "official_user_simulator",
+                        "warn",
+                        f"Focused clarification probe timed out or failed: {type(exc).__name__}: {exc}",
+                    )
         except Exception as exc:
             report.add(
                 "official_lifecycle",

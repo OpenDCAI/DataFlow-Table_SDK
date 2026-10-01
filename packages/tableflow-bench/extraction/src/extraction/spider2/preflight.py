@@ -85,6 +85,11 @@ def _official_evaluator_supports_snowflake(evaluator_path: Path) -> bool:
     return "snowflake.connector" in text or "get_snowflake_sql_result" in text
 
 
+def _official_evaluator_scores_csv_results(evaluator_path: Path) -> bool:
+    text = evaluator_path.read_text(encoding="utf-8", errors="replace").lower()
+    return "exec_result" in text and "evaluate_single_exec_result_instance" in text
+
+
 def run_preflight(
     *,
     data_path: str | Path,
@@ -159,18 +164,31 @@ def run_preflight(
     )
     if snowflake_tasks and not report.checks["snowflake_credential_present"]:
         report.missing_resources.append("Snowflake credential JSON is required for selected Snowflake tasks.")
-    report.checks["official_evaluator_executes_snowflake"] = (
+    report.checks["official_evaluator_scores_csv_results"] = evaluator.is_file() and _official_evaluator_scores_csv_results(evaluator) if evaluator.is_file() else False
+    if not report.checks["official_evaluator_scores_csv_results"]:
+        report.missing_resources.append(
+            "The official evaluator does not expose exec_result CSV scoring."
+        )
+    # Direct Snowflake execution is informative, not a hard gate: the generic
+    # local executor writes CSV results and the official evaluator scores those
+    # exact files in exec_result mode.
+    report.checks["official_evaluator_executes_snowflake_sql"] = (
         not snowflake_tasks
         or (evaluator.is_file() and _official_evaluator_supports_snowflake(evaluator))
     )
-    if snowflake_tasks and not report.checks["official_evaluator_executes_snowflake"]:
+    if snowflake_tasks and not report.checks["official_evaluator_executes_snowflake_sql"]:
         report.warnings.append(
             "The bundled official evaluate.py has no Snowflake execution branch. "
-            "Use an official evaluator revision that supports Snowflake, or execute Snowflake "
-            "queries with the official credentials and score the resulting CSV files in exec_result mode."
+            "Use the generic credentialed executor to produce CSV files, then score them with "
+            "the official evaluator in exec_result mode."
         )
 
-    report.passed = all(report.checks.values()) and not report.missing_resources
+    required_checks = {
+        name: value
+        for name, value in report.checks.items()
+        if name != "official_evaluator_executes_snowflake_sql"
+    }
+    report.passed = all(required_checks.values()) and not report.missing_resources
     return report
 
 

@@ -59,8 +59,16 @@ class BirdServiceClient:
     def knowledge(self, task_id: str, name: str | None = None) -> str:
         return str(self._post(self.urls.database, "/knowledge", {"task_id": task_id, "knowledge_name": name}).get("knowledge") or "")
 
-    def ask_user(self, task_id: str, question: str) -> str:
-        return str(self._post(self.urls.user_simulator, "/ask", {"task_id": task_id, "question": question}).get("answer") or "")
+    def ask_user(self, task_id: str, question: str, *, timeout: float = 120.0) -> str:
+        return str(
+            self._post(
+                self.urls.user_simulator,
+                "/ask",
+                {"task_id": task_id, "question": question},
+                timeout=timeout,
+            ).get("answer")
+            or ""
+        )
 
     def execute(self, task_id: str, sql: str) -> dict[str, Any]:
         return self._post(self.urls.database, "/execute", {"task_id": task_id, "sql": sql})

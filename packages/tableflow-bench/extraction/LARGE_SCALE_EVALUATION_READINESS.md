@@ -40,6 +40,19 @@ does not mislabel all three backends as a single task run.
 - Current headless Claude Code and Codex installations. The preflight records
   the actual CLI version and rejects a resolved model different from the
   requested model.
+- A localhost LiteLLM protocol bridge for GPT/DeepSeek when used through
+  Claude Code. The team gateway exposes those models through its
+  OpenAI-compatible route, while Claude Code emits Anthropic Messages. This is
+  a transport-only conversion; prompts, MCP tools, public task view, action
+  budgets, and scoring remain unchanged. Set `BIRD_CLAUDE_API_BASE` to the
+  bridge and the runner will verify its advertised model list before spending
+  evaluation budget.
+- The BIRD `our` adapter retains the full interactive Direct + Repair pipeline
+  and uses the same 600-second per-turn timeout as Claude Code and Codex. Its
+  default prompt-enforced JSON transport is a gateway-compatibility choice,
+  not a capability reduction: schema/knowledge tools, `ask_user`, execution,
+  external rejection Repair, and submission remain available. Timeout and
+  transport mode are written to every result for audit.
 
 ### Spider 2.0-Lite
 
@@ -47,12 +60,13 @@ does not mislabel all three backends as a single task run.
 - The local SQLite database archive downloaded to
   `spider2-lite/resource/databases/spider2-localdb`.
 - BigQuery service-account credential with access to the Lite data.
-- Snowflake credential with access to the Lite data.
-- An official Snowflake-capable execution/evaluation path. The checked upstream
-  repository's current `evaluate.py` only executes BigQuery and SQLite SQL,
-  while 207/547 selected tasks are Snowflake tasks. Upstream also reports an
-  active Snowflake access outage dated 2026-08-12. Do not run this subset as a
-  fake local zero score.
+- Snowflake credential with access to the Lite data. This is the sole remaining
+  external blocker on the current machine.
+- The checked upstream evaluator does not directly execute Snowflake SQL, but
+  it does officially score CSV results in `exec_result` mode. The committed
+  generic executor therefore runs generated SQL through each credentialed
+  dialect and hands the resulting CSVs to the unmodified official scorer. It
+  has no gold-path access.
 
 ## Budget gate
 

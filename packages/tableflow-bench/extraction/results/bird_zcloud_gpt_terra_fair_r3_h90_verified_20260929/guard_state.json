@@ -1,0 +1,9 @@
+﻿{
+    "updated_at":  "2026-10-01T09:45:37.3352227+08:00",
+    "queue_status":  "running",
+    "live_workers":  1,
+    "live_supervisors":  1,
+    "healthy_services":  4,
+    "restart_count":  0,
+    "last_restart_at":  null
+}
