@@ -38,6 +38,7 @@ from ..sandbox.python_runner import (
     _run_command,
 )
 from .observation_contract import normalize_finite_range, normalize_observation_fields
+from .program_adapter import INPUTS_MAPPING_SOURCE, PYTHON_WORKBOOK_ACTIONS, copy_scratch_snapshot
 from .cell_fact_contract import (
     normalize_python_value as _normalize_python_value_shared,
     project_cell_fact as _project_cell_fact_shared,
@@ -67,6 +68,9 @@ _DEFAULT_CONTAINER_PIDS = "256"
 _FACTS_SUPPORTED_FIELDS = frozenset(
     {"value", "formula", "calculation", "format", "style", "context", "dependencies", "reference_facts"}
 )
+_TABULAR_INPUT_SUFFIXES = frozenset({
+    '.csv', '.tsv', '.json', '.jsonl', '.ndjson', '.parquet', *WORKBOOK_EVIDENCE_SUFFIXES,
+})
 
 
 def _short_id(prefix: str) -> str:
@@ -227,11 +231,13 @@ def _child_bootstrap() -> str:
 from __future__ import annotations
 import json, os, time, uuid
 from pathlib import Path
-from types import MappingProxyType
+''' + INPUTS_MAPPING_SOURCE + r'''
 
 _inputs_raw = json.loads(os.environ.get("TABLEFLOW_INVESTIGATION_INPUTS", "{}"))
 _inputs = {str(k): Path(str(v)) for k, v in _inputs_raw.items()}
-inputs = MappingProxyType(_inputs)
+inputs = ReadOnlyInputs(_inputs)
+_outputs_raw = json.loads(os.environ.get("TABLEFLOW_INVESTIGATION_OUTPUTS", "{}"))
+_outputs = {str(k): Path(str(v)) for k, v in _outputs_raw.items()}
 scratch = Path(os.environ["TABLEFLOW_INVESTIGATION_SCRATCH"])
 _requests = Path(os.environ["TABLEFLOW_INVESTIGATION_FACT_REQUESTS"])
 _responses = Path(os.environ["TABLEFLOW_INVESTIGATION_FACT_RESPONSES"])
@@ -254,6 +260,7 @@ class _ReadOnlyOutputs:
         raise PermissionError(self._message)
 
     __truediv__ = _deny
+    __getitem__ = _deny
     joinpath = _deny
     open = _deny
     mkdir = _deny
@@ -264,7 +271,17 @@ class _ReadOnlyOutputs:
     def __repr__(self):
         return "<read-only tableflow_task.outputs (inspect mode)>"
 
-outputs = _ReadOnlyOutputs()
+class _BoundReadOnlyOutputs(ReadOnlyInputs):
+    """Exact saved-file handles; the sandbox denies mutations of their paths."""
+    def __truediv__(self, name):
+        if not isinstance(name, str) or name not in _outputs:
+            raise ValueError("outputs requires an exact saved filename: " + repr(sorted(_outputs)))
+        return self[name]
+
+    def joinpath(self, name):
+        return self / name
+
+outputs = _BoundReadOnlyOutputs(_outputs) if _outputs else _ReadOnlyOutputs()
 
 def _fact_request(payload):
     request_id = "fact_" + uuid.uuid4().hex[:12]
@@ -289,24 +306,41 @@ def _fact_request(payload):
 
 class _Facts:
     def range(self, file=None, sheet=None, a1=None, fields=None):
-        if not isinstance(file, str) or file not in inputs:
-            raise ValueError("file is required and must name a bound read-only input: " + _bounded_input_names() +
-                             ". To inspect an output, pass candidate_id (and artifact_name if needed) "
-                             "to investigate_python; this call never selects the latest candidate implicitly.")
+        target = "inputs"
+        if isinstance(file, Path):
+            matches = [(kind, name) for kind, binding in (("inputs", _inputs), ("outputs", _outputs))
+                       for name, path in binding.items() if file == path]
+            if len(matches) != 1:
+                raise ValueError("file Path must be an exact bound inputs/outputs handle")
+            target, file = matches[0]
+        elif isinstance(file, str) and file not in _inputs and file in _outputs:
+            # Preserve an existing explicit, output-only filename. A name
+            # present in both namespaces always means original input; the
+            # outputs Path disambiguates the saved version without a guess.
+            target = "outputs"
+        binding = _inputs if target == "inputs" else _outputs
+        if not isinstance(file, str) or file not in binding:
+            raise ValueError("file is required and must be an exact bound filename or inputs/outputs Path. Input names: " +
+                             _bounded_input_names() + "; selected output names: " + repr(sorted(_outputs)) +
+                             ". Select a saved file with candidate_id (and artifact_name if needed) "
+                             "on this inspection call; no latest candidate is selected implicitly.")
         if not isinstance(sheet, str) or not sheet.strip():
             raise ValueError("sheet must be a non-empty string")
         if not isinstance(a1, str) or not a1.strip():
             raise ValueError("a1 must be a non-empty A1 range")
         if fields is not None and (not isinstance(fields, list) or any(not isinstance(x, str) for x in fields)):
             raise ValueError("fields must be a list of strings")
-        return _fact_request({"file": file, "sheet": sheet, "a1": a1, "fields": fields})
+        payload = {"file": file, "sheet": sheet, "a1": a1, "fields": fields}
+        if target == "outputs":
+            payload["target"] = "outputs"
+        return _fact_request(payload)
 
 facts = _Facts()
 
 # ``tableflow_investigation`` is retained only as a compatibility import.  The
 # public core surface and all new examples use ``tableflow_task``.
 __all__ = ["inputs", "scratch", "outputs", "facts"]
-'''
+''' + PYTHON_WORKBOOK_ACTIONS
 
 
 @dataclass(frozen=True)
@@ -405,6 +439,7 @@ class InvestigationSession:
         self.calls = 0
         self._session_root: Path | None = None
         self._session_id: str | None = None
+        self._scratch_root: Path | None = None
         self._session_unusable = False
         self._lock = threading.RLock()
 
@@ -413,6 +448,7 @@ class InvestigationSession:
         *,
         candidate_id: str,
         artifact_name: str,
+        allow_empty: bool = False,
     ) -> tuple[dict[str, Path], Path | None, str | None]:
         if (
             not self.workspace_root.is_dir()
@@ -426,14 +462,15 @@ class InvestigationSession:
             candidate, error = self.candidate_resolver(candidate_id, artifact_name)
             if candidate is None:
                 return {}, None, error or "candidate artifact is unavailable"
-            candidate = Path(candidate).resolve()
+            candidate = Path(candidate)
             if (
                 candidate.is_symlink()
                 or getattr(candidate, "is_junction", lambda: False)()
                 or not candidate.is_file()
-                or candidate.suffix.casefold() not in WORKBOOK_EVIDENCE_SUFFIXES
+                or candidate.suffix.casefold() not in _TABULAR_INPUT_SUFFIXES
             ):
-                return {}, None, "candidate artifact is not a supported workbook"
+                return {}, None, "candidate artifact is not a supported tabular file"
+            candidate = candidate.resolve()
             name = artifact_name.strip() if artifact_name.strip() else candidate.name
             return {name: candidate}, candidate, None
         files = {
@@ -444,12 +481,10 @@ class InvestigationSession:
                 and not path.is_symlink()
                 and not getattr(path, "is_junction", lambda: False)()
                 and path.resolve().parent == self.workspace_root
-                and path.suffix.casefold() in {
-                ".csv", ".tsv", ".json", ".jsonl", ".ndjson", ".parquet", *WORKBOOK_EVIDENCE_SUFFIXES
-                }
+                and path.suffix.casefold() in _TABULAR_INPUT_SUFFIXES
             )
         }
-        if not files:
+        if not files and not allow_empty:
             return {}, None, "no public tabular input is available"
         return files, None, None
 
@@ -527,13 +562,38 @@ class InvestigationSession:
             or getattr(self._session_root, "is_junction", lambda: False)()
         ):
             raise RuntimeError("investigation session root must not be a link")
-        scratch = self._session_root / "s"
+        scratch = self._scratch_root or self._session_root / "s"
         run_dir = self._session_root / _short_id("i")
         requests = run_dir / "rq"
         responses = run_dir / "rs"
         for path in (run_dir, scratch, requests, responses):
             path.mkdir(parents=True, exist_ok=True)
         return run_dir, scratch, requests, responses
+
+    def snapshot_scratch(self, destination: Path) -> dict[str, Any] | None:
+        """Freeze task files for one replayable edit, never a live write mount."""
+        with self._lock:
+            if self._session_unusable:
+                raise RuntimeError('investigation session cleanup is incomplete')
+            _, scratch, _, _ = self._make_dirs()
+            ticket = copy_scratch_snapshot(scratch, destination)
+            # Keep the old no-workspace wrapper byte-identical on the empty path.
+            return ticket if ticket['files'] or ticket['directories'] else None
+
+    def adopt_scratch(self, source: Path) -> None:
+        """Promote completed edits by copy, not by mutating a saved candidate.
+
+        A failed copy leaves the previous session root untouched. The caller
+        must first verify successful execution and the owner's cleanup gate.
+        """
+        with self._lock:
+            if self._session_unusable:
+                raise RuntimeError('investigation session cleanup is incomplete')
+            self._make_dirs()
+            assert self._session_root is not None
+            target = self._session_root / _short_id('s')
+            copy_scratch_snapshot(source, target)
+            self._scratch_root = target
 
     def _finish_fact_service(
         self,
@@ -668,6 +728,7 @@ class InvestigationSession:
         responses: Path,
         input_map: dict[str, Path],
         stop: threading.Event,
+        output_map: dict[str, Path] | None = None,
     ) -> None:
         seen: set[str] = set()
         while not stop.is_set():
@@ -682,7 +743,14 @@ class InvestigationSession:
                 seen.add(request_id)
                 try:
                     payload = json.loads(path.read_text(encoding="utf-8"))
-                    result = self._fact_payload(payload, input_map)
+                    target = payload.get("target", "inputs") if isinstance(payload, dict) else None
+                    if target not in {"inputs", "outputs"}:
+                        result = {"ok": False, "error": "fact target must be inputs or outputs"}
+                    else:
+                        binding = input_map if target == "inputs" else (output_map or {})
+                        result = self._fact_payload(payload, binding)
+                        if target == "outputs" and result.get("ok") is True:
+                            result["facts"]["source_kind"] = "candidate"
                     if isinstance(result, dict):
                         result["request_id"] = request_id
                 except Exception as exc:
@@ -751,12 +819,15 @@ class InvestigationSession:
         candidate_id: Any = None,
         artifact_name: Any = None,
         timeout_seconds: Any = None,
+        core_output_view: bool = False,
     ) -> dict[str, Any]:
         if (code is None) == (command is None):
             return self._error(
                 "exactly one of code or command is required",
                 code="invalid_request",
             )
+        if type(core_output_view) is not bool or (core_output_view and command is not None):
+            return self._error("core output inspection requires a Python invocation", code="invalid_request")
         if code is not None:
             text, error = _normal_text(code, name="code", maximum=_MAX_CODE_BYTES)
             mode = "python"
@@ -818,12 +889,22 @@ class InvestigationSession:
             )
             if resolution_error:
                 return self._error(resolution_error, code="input_resolution_failed")
+            output_map = {}
+            if core_output_view and candidate:
+                # The core namespace does not change the meaning of inputs
+                # between inspect and edit. The legacy investigation entrance
+                # keeps its selected-source aliases unchanged.
+                output_map = input_map
+                input_map, _, resolution_error = self._public_inputs(candidate_id="", artifact_name="", allow_empty=True)
+                if resolution_error:
+                    return self._error(resolution_error, code="input_resolution_failed")
             call_error = self._begin_call()
             if call_error:
                 return self._error(call_error, code="investigation_budget_exhausted")
             if mode == "python":
                 return self._run_python(
-                    text or "", input_map, effective_timeout, candidate, artifact
+                    text or "", input_map, effective_timeout, candidate, artifact,
+                    output_map=output_map,
                 )
             assert backend is not None
             return self._run_bash(
@@ -839,6 +920,8 @@ class InvestigationSession:
         timeout: int,
         candidate_id: str,
         artifact_name: str,
+        *,
+        output_map: dict[str, Path] | None = None,
     ) -> dict[str, Any]:
         try:
             run_dir, scratch, requests, responses = self._make_dirs()
@@ -870,6 +953,7 @@ class InvestigationSession:
                 for item in json.loads(env.get("DF_PROCESSING_SANDBOX_READ_ROOTS", "[]"))
             ]
             read_roots.extend(path.parent for path in input_map.values())
+            read_roots.extend(path.parent for path in (output_map or {}).values())
             env["DF_PROCESSING_SANDBOX_READ_ROOTS"] = json.dumps(
                 [str(path) for path in dict.fromkeys(read_roots)], ensure_ascii=False
             )
@@ -891,6 +975,9 @@ class InvestigationSession:
             env["TABLEFLOW_INVESTIGATION_INPUTS"] = json.dumps(
                 {name: str(path) for name, path in input_map.items()}, ensure_ascii=False
             )
+            env["TABLEFLOW_INVESTIGATION_OUTPUTS"] = json.dumps(
+                {name: str(path) for name, path in (output_map or {}).items()}, ensure_ascii=False
+            )
             env["TABLEFLOW_INVESTIGATION_SCRATCH"] = str(scratch)
             env["TABLEFLOW_INVESTIGATION_FACT_REQUESTS"] = str(requests)
             env["TABLEFLOW_INVESTIGATION_FACT_RESPONSES"] = str(responses)
@@ -904,7 +991,7 @@ class InvestigationSession:
             stop = threading.Event()
             service = threading.Thread(
                 target=self._serve_requests,
-                args=(requests, responses, input_map, stop),
+                args=(requests, responses, input_map, stop, output_map),
                 name="tableflow-investigation-facts",
                 daemon=True,
             )
@@ -955,6 +1042,7 @@ class InvestigationSession:
                 scratch=scratch,
                 capture=capture,
                 facts_service_stopped=facts_service_stopped,
+                output_map=output_map,
             )
         except Exception as exc:
             return self._error(
@@ -1347,10 +1435,12 @@ class InvestigationSession:
         facts_service_stopped: bool | None = None,
         container_cleanup: dict[str, Any] | None = None,
         container_resource_limits: dict[str, Any] | None = None,
+        output_map: dict[str, Path] | None = None,
     ) -> dict[str, Any]:
         event = getattr(result, "execution_event", {})
         event = dict(event) if isinstance(event, dict) else {}
-        redact_paths = tuple([self.workspace_root, self.private_root, scratch, *input_map.values()])
+        redact_paths = tuple([self.workspace_root, self.private_root, scratch,
+                              *input_map.values(), *(output_map or {}).values()])
         public_files = []
         try:
             public_files = sorted(
@@ -1407,6 +1497,10 @@ class InvestigationSession:
                 "termination_kind": event.get("termination_kind") or "error",
                 "stderr_classification": cause.get("stderr_classification") or "text_or_unknown",
             }
+        if output_map:
+            receipt["output_files"] = sorted(output_map)
+            receipt["outputs_read_only"] = True
+            receipt["inputs_binding"] = "original_public_inputs"
         if backend is not None:
             receipt["backend"] = backend.kind
             if backend.warning:

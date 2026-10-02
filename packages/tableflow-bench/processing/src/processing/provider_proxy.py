@@ -96,6 +96,7 @@ class TokenCostBudget:
     output_rate: float
     cache_read_rate: float
     cache_write_rate: float
+    reserve_requests: bool = False
 
     def __post_init__(self):
         for value in (self.limit, self.input_rate, self.output_rate,
@@ -106,11 +107,30 @@ class TokenCostBudget:
             raise ValueError('Cost budget requires a positive limit and explicit unit')
         if max(self.input_rate, self.output_rate, self.cache_read_rate, self.cache_write_rate) <= 0:
             raise ValueError('Cost budget cannot use all-zero rates')
+        if not isinstance(self.reserve_requests, bool):
+            raise ValueError('reserve_requests must be a bool')
 
     def cost(self, usage: UsageMetrics) -> float:
         return (usage.input_tokens * self.input_rate + usage.output_tokens * self.output_rate
                 + usage.cache_read_tokens * self.cache_read_rate
                 + usage.cache_write_tokens * self.cache_write_rate) / 1e6
+
+    def request_reservation(self, raw: bytes, encoding: str = '') -> float:
+        """Conservative configured-rate bound, not a gateway billing guarantee.
+
+        Four UTF-8 bytes-as-tokens allowances cover framing/cache accounting;
+        output reserves the full max_tokens. Unknown request shape fails closed.
+        Actual usage is retained and checked against this assumption on return.
+        """
+        if not self.reserve_requests:
+            return 0.0
+        body = gzip.decompress(raw) if encoding.casefold() == 'gzip' else raw
+        payload = json.loads(body)
+        maximum = payload.get('max_tokens') if isinstance(payload, dict) else None
+        if isinstance(maximum, bool) or not isinstance(maximum, int) or maximum <= 0:
+            raise ValueError('cost-reserved requests require a positive max_tokens')
+        rate = max(self.input_rate, self.cache_read_rate, self.cache_write_rate)
+        return (4 * len(body) * rate + maximum * self.output_rate) / 1e6
 
 
 @dataclass
@@ -147,8 +167,9 @@ class _CallState:
     cost_budget: TokenCostBudget | None = None
     cost_stop_reason: str | None = None
     cost_accounting_incomplete: bool = False
+    request_reservations: dict[int, float] = field(default_factory=dict)
 
-    def reserve(self) -> int | None:
+    def reserve(self, request_cost: float = 0.0) -> int | None:
         with self.lock:
             if self.closing or self.operational_halt_reason is not None:
                 if self.closing:
@@ -159,6 +180,10 @@ class _CallState:
                     self.cost_stop_reason = 'token_cost_accounting_incomplete'
                 elif self.cost_budget.cost(self.usage) >= self.cost_budget.limit:
                     self.cost_stop_reason = 'token_cost_limit_reached'
+                elif (self.cost_budget.reserve_requests and
+                      self.cost_budget.cost(self.usage) + sum(self.request_reservations.values())
+                      + request_cost > self.cost_budget.limit):
+                    self.cost_stop_reason = 'token_cost_reservation_insufficient'
                 if self.cost_stop_reason:
                     return None
             if self.reserved_total >= self.limit:
@@ -168,6 +193,8 @@ class _CallState:
             self.in_flight += 1
             self.reserved_total += 1
             self.reserved_calls[self.next_call_index] = "reserved"
+            if self.cost_budget is not None and self.cost_budget.reserve_requests:
+                self.request_reservations[self.next_call_index] = request_cost
             return self.next_call_index
 
     def begin_closing(self) -> None:
@@ -190,6 +217,10 @@ class _CallState:
     ) -> None:
         with self.lock:
             measured_wait = 0.0
+            reservation = self.request_reservations.pop(call_index, None)
+            if (reservation is not None and usage is not None and self.cost_budget is not None
+                    and self.cost_budget.cost(usage) > reservation):
+                self.cost_stop_reason = 'token_cost_reservation_assumption_exceeded'
             if call_index is not None:
                 self.reserved_calls.pop(call_index, None)
                 started = self.in_flight_started.pop(call_index, None)
@@ -272,9 +303,12 @@ class _CallState:
             if self.cost_budget is None:
                 return None
             return {**asdict(self.cost_budget), 'estimated_spend': self.cost_budget.cost(self.usage),
+                    'in_flight_reserved_cost': sum(self.request_reservations.values()),
                     'stop_reason': self.cost_stop_reason,
                     'accounting_complete': not self.cost_accounting_incomplete,
-                    'enforcement': 'between_request_admission; admitted_requests_may_overshoot',
+                    'enforcement': ('conservative_request_reservations; gateway_usage_assumption'
+                                    if self.cost_budget.reserve_requests else
+                                    'between_request_admission; admitted_requests_may_overshoot'),
                     'actual_billing': False}
 
     def append_trace(self, value: dict[str, Any]) -> None:
@@ -709,7 +743,8 @@ def _handler(
                         {
                             "type": "error",
                             "error": {
-                                "type": "invalid_request_error",
+                                "type": "tableflow_protocol_policy_error",
+                                "code": "native_messages_required",
                                 "message": (
                                     "Our benchmark adapter requires native "
                                     "Anthropic Messages for this model"
@@ -751,7 +786,17 @@ def _handler(
                 if model_call
                 else None
             )
-            call_index = state.reserve() if model_call else None
+            request_cost = 0.0
+            if model_call and state.cost_budget is not None:
+                try:
+                    request_cost = state.cost_budget.request_reservation(
+                        raw, self.headers.get('Content-Encoding', ''))
+                except (ValueError, OSError) as exc:
+                    state.append_trace({'event': 'token_cost_reservation_invalid', 'error': str(exc)})
+                    self._write_json(400, {'type': 'error', 'error': {
+                        'type': 'tableflow_cost_budget_stop', 'message': str(exc)}})
+                    return
+            call_index = state.reserve(request_cost) if model_call else None
             if model_call and call_index is None:
                 if state.cost_stop_reason:
                     state.append_trace({'event': 'token_cost_rejected',
@@ -982,6 +1027,9 @@ def _handler(
                         "stream_error": stream_error,
                         "response_error": response_error,
                         "usage": asdict(usage),
+                        "usage_audit": response_usage_audit(
+                            bytes(payload), upstream.headers.get("Content-Type", "")
+                        ),
                         "cache_read_token_rate": round(
                             usage.cache_read_tokens
                             / max(
@@ -1198,7 +1246,8 @@ def response_error_excerpt(payload: bytes, content_type: str) -> str | None:
 
 def extract_response_usage(payload: bytes, content_type: str) -> UsageMetrics:
     candidates: list[dict[str, Any]] = []
-    if "text/event-stream" in content_type.lower():
+    streaming = "text/event-stream" in content_type.lower()
+    if streaming:
         for line in payload.decode("utf-8", "replace").splitlines():
             if not line.startswith("data:"):
                 continue
@@ -1219,7 +1268,7 @@ def extract_response_usage(payload: bytes, content_type: str) -> UsageMetrics:
 
     result = UsageMetrics()
     for candidate in candidates:
-        usage = usage_from_provider_mapping(candidate)
+        usage = usage_from_provider_mapping(candidate, complete_snapshot=not streaming)
         result.input_tokens = max(result.input_tokens, usage.input_tokens)
         result.output_tokens = max(result.output_tokens, usage.output_tokens)
         result.cache_read_tokens = max(
@@ -1239,6 +1288,99 @@ def extract_response_usage(payload: bytes, content_type: str) -> UsageMetrics:
             )
             result.reported_credit_unit = usage.reported_credit_unit
     return result
+
+
+def _raw_usage_audit_fields(candidate: dict[str, Any]) -> dict[str, Any]:
+    """Token-only provenance, not arbitrary response content or credentials.
+
+    Keep zero and separate overlapping provider aliases. This is evidence for
+    diagnosis only; it does not reinterpret usage or change budget admission.
+    Unknown/detail keys and invalid counter values are deliberately excluded.
+    """
+    counters = (
+        "input_tokens", "input", "prompt_tokens", "output_tokens", "output",
+        "completion_tokens", "total_tokens", "cache_read_input_tokens",
+        "cached_input_tokens", "cache_creation_input_tokens", "cache_write_input_tokens",
+        "claude_cache_creation_1_h_tokens", "claude_cache_creation_5_m_tokens",
+    )
+    details = {
+        "prompt_tokens_details": ("cached_tokens", "cached_creation_tokens"),
+        "input_tokens_details": ("cached_tokens", "cached_creation_tokens"),
+        "completion_tokens_details": ("reasoning_tokens", "thinking_tokens"),
+        "output_tokens_details": ("reasoning_tokens", "thinking_tokens"),
+        "cache_creation": ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"),
+    }
+    raw = {key: candidate[key] for key in counters
+           if type(candidate.get(key)) is int and candidate[key] >= 0}
+    for key, allowed in details.items():
+        value = candidate.get(key)
+        if isinstance(value, dict):
+            raw[key] = {name: value[name] for name in allowed
+                        if type(value.get(name)) is int and value[name] >= 0}
+    for key in ("usage_semantic", "usage_source"):
+        value = candidate.get(key)
+        if (isinstance(value, str) and 0 < len(value) <= 96
+                and re.fullmatch(r"[A-Za-z0-9_.:/-]+", value)
+                and not value.lower().startswith(("sk-", "bearer", "secret", "token"))):
+            raw[key] = value
+    return raw
+
+
+def response_usage_audit(payload: bytes, content_type: str) -> dict[str, Any]:
+    """Record usage boundaries without changing the conservative budget ledger."""
+    snapshots: list[dict[str, Any]] = []
+    response_ids: list[str] = []
+    complete = False
+    values: list[Any] = []
+    streaming = "text/event-stream" in content_type.lower()
+    if streaming:
+        for line in payload.decode("utf-8", "replace").splitlines():
+            if not line.startswith("data:"):
+                continue
+            raw = line[5:].strip()
+            if raw == "[DONE]":
+                complete = True
+                continue
+            try:
+                values.append(json.loads(raw))
+            except (ValueError, TypeError):
+                continue
+    else:
+        try:
+            values.append(json.loads(payload.decode("utf-8", "replace")))
+        except (ValueError, TypeError):
+            pass
+    for value in values:
+        if not isinstance(value, dict):
+            continue
+        if value.get("type") in {"message_stop", "response.completed"}:
+            complete = True
+        if not streaming and value.get("stop_reason"):
+            complete = True
+        for container in [value, value.get("message"), value.get("response")]:
+            if isinstance(container, dict) and isinstance(container.get("id"), str):
+                if container["id"] not in response_ids:
+                    response_ids.append(container["id"])
+        for candidate in _usage_candidates(value):
+            snapshots.append({"event_type": value.get("type"),
+                              "usage": asdict(usage_from_provider_mapping(
+                                  candidate, complete_snapshot=not streaming)),
+                              "present_fields": sorted(candidate),
+                              "raw_usage_fields": _raw_usage_audit_fields(candidate)})
+    aliases = {"input_tokens": "input_tokens", "output_tokens": "output_tokens",
+               "cache_read_tokens": "cache_read_input_tokens",
+               "cache_write_tokens": "cache_creation_input_tokens"}
+    decreases = [field for field, raw_name in aliases.items() if any(
+        b["usage"][field] < a["usage"][field]
+        and raw_name in b["present_fields"] and raw_name in a["present_fields"]
+        for a, b in zip(snapshots, snapshots[1:])
+    )]
+    return {"schema": "tableflow.provider-usage-audit.v1",
+            "response_ids": response_ids, "stream_complete": complete,
+            "snapshots": snapshots, "fields_decreasing": decreases,
+            "admission_aggregation": "fieldwise_maximum_unchanged",
+            "billing_verified": False,
+            "raw_usage_policy": "allowlisted nonnegative token counters and bounded semantic markers; diagnostic only; no response content or admission change"}
 
 
 def extract_response_models(payload: bytes, content_type: str) -> list[str]:
@@ -1318,7 +1460,63 @@ def _usage_candidates(value: Any) -> list[dict[str, Any]]:
     return candidates
 
 
-def usage_from_provider_mapping(value: Any) -> UsageMetrics:
+def _explicit_openai_uncached_input(
+    data: dict[str, Any], *, raw_input: int, cached: int, created: int,
+) -> int | None:
+    """Subtract creation only from a proved total-input representation.
+
+    Native Anthropic input_tokens are already uncached. A model name, source
+    label, incomplete details or conflicting aliases must not change that
+    interpretation. Require the explicit gateway semantic marker and consistent
+    integer counters; otherwise the existing conservative projection remains.
+    """
+    if data.get("usage_semantic") != "openai":
+        return None
+    total = data.get("prompt_tokens")
+    if type(total) is not int or total < 0 or total != raw_input:
+        return None
+    detail_keys = ("prompt_tokens_details", "input_tokens_details")
+    if any(key in data and not isinstance(data[key], dict) for key in detail_keys):
+        return None
+    details = [data[key] for key in detail_keys
+               if isinstance(data.get(key), dict)]
+    if not any("cached_tokens" in item and "cached_creation_tokens" in item
+               for item in details):
+        return None
+    groups = [
+        (data, ("input_tokens", "input"), total),
+        (data, ("cache_read_input_tokens", "cached_input_tokens"), cached),
+        (data, ("cache_creation_input_tokens", "cache_write_input_tokens"), created),
+    ]
+    for item in details:
+        groups.extend(((item, ("cached_tokens",), cached),
+                       (item, ("cached_creation_tokens",), created)))
+    for container, keys, expected in groups:
+        for key in keys:
+            if key in container and (type(container[key]) is not int
+                                     or container[key] < 0 or container[key] != expected):
+                return None
+    # The optional TTL split is corroboration, not an additional charge.
+    ttl_keys = ("claude_cache_creation_1_h_tokens", "claude_cache_creation_5_m_tokens")
+    if any(key in data for key in ttl_keys):
+        ttl = [data.get(key) for key in ttl_keys]
+        if any(type(value) is not int or value < 0 for value in ttl):
+            return None
+        if sum(ttl) != created:
+            return None
+    if "cache_creation" in data:
+        split = data["cache_creation"]
+        if not isinstance(split, dict):
+            return None
+        ttl = [split.get(key) for key in ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens")]
+        if any(type(value) is not int or value < 0 for value in ttl) or sum(ttl) != created:
+            return None
+    if total < cached + created:
+        return None
+    return total - cached - created
+
+
+def usage_from_provider_mapping(value: Any, *, complete_snapshot: bool = True) -> UsageMetrics:
     data = value if isinstance(value, dict) else {}
     prompt_details = (
         data.get("prompt_tokens_details")
@@ -1339,7 +1537,18 @@ def usage_from_provider_mapping(value: Any) -> UsageMetrics:
     raw_input = _int(
         data.get("input_tokens") or data.get("input") or data.get("prompt_tokens")
     )
-    if cached and cached <= raw_input and (
+    created = _int(
+        data.get("cache_creation_input_tokens")
+        or data.get("cache_write_input_tokens")
+        or prompt_details.get("cached_creation_tokens")
+        or input_details.get("cached_creation_tokens")
+    )
+    uncached = (_explicit_openai_uncached_input(
+        data, raw_input=raw_input, cached=cached, created=created,
+    ) if complete_snapshot else None)
+    if uncached is not None:
+        raw_input = uncached
+    elif cached and cached <= raw_input and (
         prompt_details.get("cached_tokens") is not None
         or input_details.get("cached_tokens") is not None
     ):
@@ -1352,12 +1561,7 @@ def usage_from_provider_mapping(value: Any) -> UsageMetrics:
             or data.get("completion_tokens")
         ),
         cache_read_tokens=cached,
-        cache_write_tokens=_int(
-            data.get("cache_creation_input_tokens")
-            or data.get("cache_write_input_tokens")
-            or prompt_details.get("cached_creation_tokens")
-            or input_details.get("cached_creation_tokens")
-        ),
+        cache_write_tokens=created,
         reported_cost_usd=_float_or_none(
             data.get("total_cost_usd") or data.get("cost_usd")
         ),

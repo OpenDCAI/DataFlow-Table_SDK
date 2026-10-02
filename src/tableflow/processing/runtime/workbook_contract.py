@@ -21,6 +21,8 @@ from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 
 
 CONTRACT_SCHEMA_VERSION = "dataflow.processing.workbook_cell_fact.v2"
+PIVOT_AGGREGATES = {'sum': -4157, 'count': -4112, 'average': -4106, 'min': -4139, 'max': -4136}
+PIVOT_DISPLAY_MODES = {'normal': -4143, 'percent_row': 6, 'percent_column': 7, 'percent_total': 8}
 CHART_TYPES = {'column': 51, 'bar': 57, 'line': 4, 'scatter': -4169, 'pie': 5, 'area': 1}
 CHART_SUBTYPES = {
     'column': {'clustered': 51, 'stacked': 52, 'percent_stacked': 53},
@@ -51,6 +53,33 @@ CHART_OPTIONS = frozenset({'title', 'x_title', 'y_title', 'markers', 'smooth',
                            'left', 'top', 'width', 'height', 'legend',
                            'legend_position', 'x_axis', 'y_axis', 'subtype',
                            'data_labels', 'trendlines'})
+# One parameter allow-list is shared by IPC admission and on-demand model help.
+# Moving it here does not broaden the executor's accepted requests.
+WORKBOOK_PARAMETER_CONTRACTS = {
+    'open': ({'input_name', 'output_name'}, {'input_name', 'output_name'}),
+    'close': ({'commit'}, set()),
+    'read': ({'sheet', 'address', 'formulas'}, {'sheet', 'address'}),
+    'read_facts': ({'sheet', 'address', 'calculate', 'include_style', 'fields'}, {'sheet', 'address'}),
+    'write': ({'sheet', 'address', 'matrix', 'formulas'}, {'sheet', 'address', 'matrix'}),
+    'edit_axis': ({'sheet', 'axis', 'action', 'index', 'count'}, {'sheet', 'axis', 'action', 'index'}),
+    'sheets': (set(), set()),
+    'add_sheet': ({'name', 'position', 'copy_from'}, {'name', 'position'}),
+    'copy_range': ({'sheet', 'address', 'to_sheet', 'to_address', 'mode'},
+                   {'sheet', 'address', 'to_sheet', 'to_address'}),
+    'pivot': ({'sheet', 'name', 'source_sheet', 'source_range', 'destination', 'rows',
+               'columns', 'filters', 'values', 'refresh'}, {'sheet', 'name'}),
+    'chart': ({'sheet', 'name', 'kind', 'series'} | CHART_OPTIONS,
+              {'sheet', 'name', 'kind', 'series'}),
+    'update_chart': ({'sheet', 'name', 'kind', 'series'} | CHART_OPTIONS, {'sheet', 'name'}),
+    'chart_info': ({'sheet', 'name'}, {'sheet', 'name'}),
+    'format': ({'sheet', 'address', 'number_format', 'fill', 'bold', 'font_color',
+                'wrap', 'conditional_formula'}, {'sheet', 'address'}),
+    'objects': ({'sheet'}, {'sheet'}),
+    'format_info': ({'sheet', 'address'}, {'sheet', 'address'}),
+    'filter': ({'sheet', 'address', 'field', 'criteria', 'operator', 'criteria2'},
+               {'sheet', 'address', 'field'}),
+    'observe': ({'requests'}, {'requests'}),
+}
 _MISSING = object()
 _ERROR_MARKERS = frozenset({"#REF!", "#VALUE!", "#NAME?", "#DIV/0!", "#N/A", "#NUM!", "#NULL!"})
 

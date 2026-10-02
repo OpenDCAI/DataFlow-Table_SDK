@@ -100,7 +100,7 @@ def main() -> int:
         _install_requested_ablation()
         from tableflow.processing.config import ProcessingClaudeSDKConfig
         from tableflow.processing.entry import ProcessingClaudeSDKEntry, ProcessingTask
-
+        
         try:
             from tableflow.processing.entry import OutputArtifactContract
         except ImportError:
@@ -149,7 +149,8 @@ def main() -> int:
             }
         if OutputArtifactContract is not None:
             task_kwargs["output_artifact_contract"] = OutputArtifactContract(
-                kind=args.artifact_kind
+                kind=args.artifact_kind,
+                required_names=(args.output.name,) if args.artifact_kind == "csv" else (),
             )
         task = ProcessingTask(
             **task_kwargs,
@@ -445,12 +446,38 @@ def _install_requested_ablation() -> None:
 
 
 def _selected_output(payload: dict[str, Any], artifact_kind: str) -> Path | None:
-    if payload.get("success") is not True or not isinstance(payload.get("selected_attempt"), int):
-        return None
     for raw in payload.get("selected_artifacts") or []:
         candidate = Path(str(raw))
         if _readable(candidate, artifact_kind):
             return candidate
+    attempts = payload.get("attempts") if isinstance(payload.get("attempts"), list) else []
+    selected = payload.get("selected_attempt")
+    ordered: list[dict[str, Any]] = []
+    if isinstance(selected, int):
+        ordered.extend(
+            item
+            for item in attempts
+            if isinstance(item, dict) and item.get("attempt_index") == selected
+        )
+    ordered.extend(
+        item for item in reversed(attempts) if isinstance(item, dict) and item not in ordered
+    )
+    for attempt in ordered:
+        execution = (
+            attempt.get("execution_result")
+            if isinstance(attempt.get("execution_result"), dict)
+            else {}
+        )
+        for value in execution.get("output_files") or []:
+            candidate = Path(str(value))
+            if _readable(candidate, artifact_kind):
+                return candidate
+        candidate_dir = attempt.get("candidate_output_dir")
+        if candidate_dir:
+            suffix = "*.xlsx" if artifact_kind == "workbook" else "*.csv"
+            for candidate in Path(str(candidate_dir)).glob(suffix):
+                if _readable(candidate, artifact_kind):
+                    return candidate
     return None
 
 

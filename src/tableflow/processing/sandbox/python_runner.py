@@ -566,7 +566,9 @@ def _run_prepared_solution_script(
     from ..runtime.workbook_service import WorkbookServiceStartupError, workbook_service
     output = Path(output_dir).resolve(); output.mkdir(parents=True, exist_ok=True)
     (output.parent / '.t').mkdir(exist_ok=True)
-    service_kwargs = {}
+    # The executor knows the exact prepared script and its sandbox write root.
+    # Bind only its tableflow_task scratch; never infer a sibling task/adapter.
+    service_kwargs = {"scratch_root": Path(script_path).resolve().parent / '.t' / 'scratch'}
     if str(workbook_recalculation_mode or "off").strip().casefold() != "off":
         service_kwargs["excel_recalculation_mode"] = workbook_recalculation_mode
     try:
@@ -585,6 +587,15 @@ def _run_prepared_solution_script(
     service_failures = records.pop("__service_failures__", [])
     if not isinstance(service_failures, list):
         service_failures = []
+    scratch_drafts = records.pop('__scratch_drafts__', [])
+    if scratch_drafts:
+        result.execution_evidence = {
+            **(getattr(result, 'execution_evidence', None) or {}),
+            'native_scratch_drafts': [
+                {key: draft.get(key) for key in ('path', 'source', 'sha256', 'workbook_version')}
+                for draft in scratch_drafts
+            ],
+        }
     _finalize_native_drafts(records, output)
     if service_failures:
         records["__service_failures__"] = service_failures

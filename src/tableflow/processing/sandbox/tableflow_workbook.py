@@ -121,7 +121,11 @@ def _call(method, **params):
     folder = os.environ.get('DF_WORKBOOK_MAILBOX')
     if not folder:
         raise WorkbookOperationError(
-            'Run this complete script with the TableFlow SDK runner',
+            "Native workbook service is not active. In run_python edit/finish, put "
+            "`import tableflow_workbook` directly in the submitted code before calling "
+            "a saved script/helper; imports only inside helpers are not detected. "
+            "Inspect mode cannot start this service. Standalone entry scripts need "
+            "the same explicit import and the TableFlow SDK runner.",
             method=method,
             details={
                 'code': 'workbook_runtime_unavailable',

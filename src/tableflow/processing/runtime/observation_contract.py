@@ -45,13 +45,18 @@ OBSERVABLE_OBJECT_KINDS = frozenset(
     }
 )
 
+# Cell readers expose number_format inside the existing format group. Accept
+# its familiar property name without creating a second projection contract.
+# Object-property projections have their own validator and are not rewritten.
+OBSERVATION_FIELD_ALIASES = {"number_format": "format"}
+
 
 def normalize_observation_fields(
     raw_fields: Any,
     *,
     default: tuple[str, ...] | None = None,
 ) -> tuple[list[str] | None, str | None]:
-    """Normalize common cell/range/object field projections."""
+    """Normalize cell/range field groups, including documented aliases."""
 
     if raw_fields is None:
         return (list(default) if default is not None else None), None
@@ -67,6 +72,7 @@ def normalize_observation_fields(
     normalized: list[str] = []
     for raw in raw_fields:
         field = str(raw or "").strip().casefold()
+        field = OBSERVATION_FIELD_ALIASES.get(field, field)
         if field not in OBSERVATION_FIELDS:
             return None, (
                 f"invalid field {raw!r}; allowed fields: "
@@ -364,7 +370,13 @@ def normalize_observe_requests(
                 continue
             item[key] = canonical
         else:
-            object_kind = raw.get("object_kind")
+            # An unqualified objects request means the catalog, not an
+            # arbitrary object type. Named/id lookups still require a kind.
+            object_kind = raw.get("object_kind", "directory")
+            if "object_kind" not in raw and (raw.get("object_id") or raw.get("object_name")):
+                item.update({"status": "invalid_request", "reason": "object_kind is required for an object_id/object_name lookup"})
+                normalized.append(item)
+                continue
             if not isinstance(object_kind, str):
                 item.update({"status": "invalid_request", "reason": "object_kind must be a string"})
                 normalized.append(item)

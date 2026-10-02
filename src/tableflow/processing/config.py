@@ -228,6 +228,18 @@ def _use_codex_auth() -> bool:
 @dataclass
 class ProcessingClaudeSDKConfig:
     model_name: str = field(default_factory=_get_model)
+    provider_protocol: str = field(default_factory=lambda: os.getenv(
+        "DF_PROCESSING_SDK_PROVIDER_PROTOCOL", "claude_agent_sdk",
+    ).strip().lower())
+    chat_max_output_tokens: int = field(default_factory=lambda: int(os.getenv(
+        "DF_PROCESSING_SDK_CHAT_MAX_OUTPUT_TOKENS", "16000",
+    )))
+    chat_temperature: float = field(default_factory=lambda: float(os.getenv(
+        "DF_PROCESSING_SDK_CHAT_TEMPERATURE", "0",
+    )))
+    chat_reasoning_effort: str | None = field(default_factory=lambda: os.getenv(
+        "DF_PROCESSING_SDK_CHAT_REASONING_EFFORT", "",
+    ).strip() or None)
     fallback_model: str | None = field(default_factory=lambda: os.getenv("DF_PROCESSING_SDK_FALLBACK_MODEL") or None)
     analysis_model: str = field(
         default_factory=lambda: os.getenv("DF_PROCESSING_SDK_ANALYSIS_MODEL") or _get_model()
@@ -366,7 +378,7 @@ class ProcessingClaudeSDKConfig:
     incremental_max_fused_nodes: int = field(
         default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_INCREMENTAL_MAX_FUSED_NODES", "3"))
     )
-    # The core tool surface is the default. ``legacy`` and
+    # Core R1 selects its single model surface by default.  ``legacy`` and
     # ``unified`` remain explicit compatibility choices for offline A/B tests;
     # they are never silently mixed with core tool registrations.
     tool_surface: str = field(
@@ -377,6 +389,12 @@ class ProcessingClaudeSDKConfig:
         self.public_finalizer_mode = normalize_public_finalizer_mode(self.public_finalizer_mode)
         if self.tool_surface not in {"core", "unified", "legacy"}:
             raise ValueError("tool_surface must be core, unified, or legacy")
+        if self.provider_protocol not in {"claude_agent_sdk", "openai_chat", "anthropic_messages_direct"}:
+            raise ValueError("Unsupported processing provider_protocol")
+        if not 1 <= self.chat_max_output_tokens <= 65536:
+            raise ValueError("chat_max_output_tokens must be in 1..65536")
+        if not 0 <= self.chat_temperature <= 2:
+            raise ValueError("chat_temperature must be in 0..2")
 
     def sdk_env(self) -> dict[str, str]:
         # Disable the CLI's non-essential traffic (telemetry / config probes);

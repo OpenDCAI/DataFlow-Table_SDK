@@ -154,3 +154,4 @@ def annotate_issue(issue: dict[str, Any], claim: EvidenceClaim) -> dict[str, Any
 
 def hard_failures(claims: Iterable[EvidenceClaim]) -> tuple[EvidenceClaim, ...]:
     return tuple(claim for claim in authorize_claims(claims) if claim.is_hard_failure)
+

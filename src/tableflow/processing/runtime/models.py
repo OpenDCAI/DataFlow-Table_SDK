@@ -19,7 +19,7 @@ class SDKCompletionAction:
     a model-authored permission or artifact path.
     """
 
-    kind: Literal["execute_script", "publish_candidate", "incomplete", "invalid"]
+    kind: Literal["execute_script", "publish_candidate", "incomplete", "invalid", "needs_clarification", "unsupported"]
     selection_origin: Literal["model", "recovery", "none"] = "none"
     candidate_id: str = ""
     script_path: str = ""
@@ -42,6 +42,9 @@ class SDKCompletionAction:
 
 class SDKProcessingPayload(BaseModel):
     summary: str = ""
+    completion_status: Literal["completed", "needs_clarification", "unsupported"] = "completed"
+    questions: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
     task_contract: dict[str, Any] = Field(default_factory=dict)
     operation_plan: list[dict[str, Any]] = Field(default_factory=list)
     operation_plan_source: str = "model"

@@ -217,10 +217,21 @@ class OurAdapter:
         cache_ttl = request.runtime_env.get(
             "TABLEFLOW_BENCH_PROMPT_CACHE_TTL", "5m"
         ).strip() or "5m"
-        native_messages_policy = native_messages_policy_for_model(
-            request.model,
-            effort=effort,
-            cache_ttl=cache_ttl,
+        sdk_protocol = request.runtime_env.get(
+            "DF_PROCESSING_SDK_PROVIDER_PROTOCOL", "claude_agent_sdk"
+        ).strip() or "claude_agent_sdk"
+        if sdk_protocol not in {"claude_agent_sdk", "openai_chat", "anthropic_messages_direct"}:
+            return AdapterOutcome(
+                status="infra_failure", duration_sec=0.0, retryable=False,
+                error="Unsupported explicit SDK provider protocol; no provider request started",
+                metadata={"model_call_count": 0, "provider_request_attempt_count": 0},
+            )
+        # Select transport policy from the explicit caller protocol, not the
+        # model name. A Chat caller must not inherit Anthropic-only fields or
+        # the native /messages endpoint requirement. Native callers retain it.
+        native_messages_policy = (
+            native_messages_policy_for_model(request.model, effort=effort, cache_ttl=cache_ttl)
+            if sdk_protocol == "claude_agent_sdk" else None
         )
         adapter_started_monotonic = time.perf_counter()
         budget_json = request.runtime_env.get('TABLEFLOW_BENCH_TOKEN_COST_BUDGET', '')
@@ -418,7 +429,8 @@ class OurAdapter:
         )
         outcome.metadata["response_models"] = observed_models
         outcome.metadata["provider_protocol"] = (
-            "anthropic_messages_native"
+            "anthropic_messages_direct" if sdk_protocol == "anthropic_messages_direct" else
+            "openai_chat_direct" if sdk_protocol == "openai_chat" else "anthropic_messages_native"
             if request_policy is not None
             else "provider_passthrough"
         )
@@ -474,9 +486,33 @@ def _apply_token_cost_stop(outcome: AdapterOutcome, budget: dict[str, Any] | Non
     outcome.error = f"{reason}: {budget['estimated_spend']:.6f}/{budget['limit']:.6f} {budget['unit']}"
 
 
+def _selected_attempt_record(result: dict[str, Any]) -> dict[str, Any] | None:
+    """Bind nested evidence to an explicit attempt index, never the first file."""
+    selected = result.get("selected_attempt")
+    attempts = result.get("attempts")
+    if type(selected) is not int or not isinstance(attempts, list):
+        return None
+    matching = [item for item in attempts if isinstance(item, dict)
+                and type(item.get("attempt_index")) is int and item["attempt_index"] == selected]
+    return matching[0] if len(matching) == 1 else None
+
+
 def _candidate_attempt_evidence(result: dict[str, Any]) -> dict[str, Any]:
     """Audit rejected private candidates separately from accepted delivery."""
-    report = result.get('candidate_probe_report') or {}
+    report = result.get('candidate_probe_report')
+    if report is None:
+        # Public SDK success serializes probe evidence inside its attempt.
+        # Failed runs have no selected attempt; the last *indexed* attempt's
+        # session report is useful audit evidence, never submission authority.
+        selected = _selected_attempt_record(result)
+        attempts = result.get("attempts")
+        indexed = [item for item in attempts if isinstance(item, dict)
+                   and type(item.get("attempt_index")) is int] if isinstance(attempts, list) else []
+        latest_items = [item for item in indexed
+                        if item["attempt_index"] == max(entry["attempt_index"] for entry in indexed)]
+        latest = latest_items[0] if len(latest_items) == 1 else None
+        source = selected if selected is not None else latest
+        report = source.get("candidate_probe_report") if source is not None else {}
     if not isinstance(report, dict):
         return {}
     candidates = [c for c in report.get('candidates', []) if isinstance(c, dict)]
@@ -1677,6 +1713,22 @@ def _runtime_delivery_facts(
         )
     )
     publication_verified = publication.get("status") == "published"
+    if not publication and (selected_evidence := _selected_attempt_record(result)) is not None:
+        nested_publication = selected_evidence.get("candidate_publication")
+        nested_action = selected_evidence.get("completion_action")
+        if isinstance(nested_publication, dict) and isinstance(nested_action, dict):
+            # This only corrects an audit flag; completion/submission admission
+            # above stays unchanged. A different/unselected candidate or a mere
+            # existing file cannot be reported as verified publication.
+            candidate_id = nested_publication.get("candidate_id")
+            publication_verified = bool(
+                runtime_success and nested_publication.get("status") == "published"
+                and isinstance(candidate_id, str) and candidate_id
+                and candidate_id == nested_action.get("candidate_id")
+                and nested_action.get("kind") == "publish_candidate"
+                and nested_action.get("selection_origin") in {"model", "recovery"}
+                and selected_evidence.get("model_confirmed_submission") is True
+            )
     if runtime_success and explicit_submission and artifact_available:
         completion_status = "delivered"
     elif artifact_available:

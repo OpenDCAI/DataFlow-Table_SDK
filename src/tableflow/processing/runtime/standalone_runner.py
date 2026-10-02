@@ -11,6 +11,7 @@ import sys
 import time
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
+from functools import lru_cache
 from typing import Any
 
 import pandas as pd
@@ -187,6 +188,7 @@ class StandaloneRunResult:
     latency_breakdown: dict[str, Any] = field(default_factory=dict)
     termination_report: dict[str, Any] = field(default_factory=dict)
     request_events: list[dict[str, Any]] = field(default_factory=list)
+    task_outcome: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -218,6 +220,7 @@ class StandaloneRunResult:
             "latency_breakdown": self.latency_breakdown,
             "termination_report": self.termination_report,
             "request_events": list(self.request_events),
+            "task_outcome": dict(self.task_outcome),
         }
 
 
@@ -1015,7 +1018,7 @@ def _publish_selected_candidate(
         )
     return PythonExecutionResult(
         0,
-        "candidate publication reused the model-selected executed artifact\n",
+        "candidate publication reused an executed artifact; submission intent is recorded separately\n",
         "",
         [],
         published,
@@ -1331,6 +1334,21 @@ def _workbook_evidence_valid(workbook_evidence_report: dict[str, Any]) -> bool:
     return True
 
 
+@lru_cache(maxsize=128)
+def _validate_complete_csv(path_text: str, content_sha256: str) -> int:
+    """Bounded-memory validation cached by exact file content, not filename."""
+    path = Path(path_text)
+    rows = 0
+    with pd.read_csv(path, chunksize=65536, on_bad_lines="error") as chunks:
+        for frame in chunks:
+            if len(frame.columns) == 0:
+                raise ValueError("CSV has no columns")
+            rows += len(frame)
+    if _sha256_file(path) != content_sha256:
+        raise ValueError("CSV changed during delivery validation")
+    return rows
+
+
 def _output_artifact_contract_report(
     *,
     execution: PythonExecutionResult,
@@ -1364,9 +1382,9 @@ def _output_artifact_contract_report(
                 raise ValueError("empty artifact")
             suffix = path.suffix.casefold()
             if suffix == ".csv":
-                frame = pd.read_csv(path, nrows=5)
-                if len(frame.columns) == 0:
-                    raise ValueError("CSV has no columns")
+                # Delivery validation must consume every record, not a preview.
+                # Chunking bounds memory; malformed later rows remain errors.
+                _validate_complete_csv(str(path.resolve()), _sha256_file(path))
             elif suffix in {".xlsx", ".xlsm", ".xltx", ".xltm"}:
                 validate_workbook_package(path)
                 workbook = load_workbook(path, read_only=True, data_only=False, keep_links=False)
@@ -1993,12 +2011,10 @@ def _resolve_output_artifact_contract(
     required_names = tuple(getattr(contract, "required_names", ()) or ())
     minimum_count = max(1, int(getattr(contract, "minimum_count", 1) or 1))
     if kind == "auto":
-        modality = _infer_run_modality(manifest, task.task_objective)
-        # Preserve the historical CSV filename contract only for legacy
-        # callers that have not supplied a typed output contract.
-        if modality == "csv" and not required_names:
-            required_names = (getattr(task, "default_output_name", "gt.csv") or "gt.csv",)
-        return modality, required_names, minimum_count
+        # Input format is a suggestion, not authority to reject a conversion.
+        # Explicit names/counts remain binding. Bench adapters supply a typed
+        # contract instead of depending on guessed filename/format requirements.
+        return "any", required_names, minimum_count
     if kind == "workbook":
         return "xlsx", required_names, minimum_count
     if kind == "csv":
@@ -2014,6 +2030,8 @@ def _public_output_artifact_contract(
     required_names: tuple[str, ...],
     minimum_count: int,
     default_output_name: str,
+    authority: str = "caller",
+    preferred_modality: str | None = None,
 ) -> dict[str, Any]:
     kind = {
         "xlsx": "workbook",
@@ -2027,13 +2045,14 @@ def _public_output_artifact_contract(
     }.get(modality, [])
     preferred_name = Path(default_output_name or "").name
     preferred_suffix = Path(preferred_name).suffix.casefold()
-    if modality == "xlsx" and preferred_suffix not in accepted_extensions:
+    suggestion = preferred_modality if authority == "runtime_default" else modality
+    if suggestion == "xlsx" and preferred_suffix not in {".xlsx", ".xlsm", ".xltx", ".xltm"}:
         preferred_name = "output.xlsx"
-    elif modality == "csv" and preferred_suffix != ".csv":
+    elif suggestion == "csv" and preferred_suffix != ".csv":
         preferred_name = "gt.csv"
     return {
         "schema_version": "dataflow.processing.output_artifact_contract.v1",
-        "authority": "caller",
+        "authority": authority,
         "kind": kind,
         "modality": modality,
         "preferred_name": preferred_name,
@@ -2043,8 +2062,11 @@ def _public_output_artifact_contract(
         "filename_policy": (
             "required_names_exact"
             if required_names
+            else "preferred_name_advisory_format_unspecified"
+            if modality == "any"
             else "preferred_name_advisory_modality_required"
         ),
+        **({"preferred_modality": preferred_modality} if preferred_modality else {}),
     }
 
 
@@ -2102,6 +2124,10 @@ def _sdk_config(config: ProcessingClaudeSDKConfig) -> SDKProcessingConfig:
     }
     return SDKProcessingConfig(
         model_name=config.model_name,
+        provider_protocol=config.provider_protocol,
+        chat_max_output_tokens=config.chat_max_output_tokens,
+        chat_temperature=config.chat_temperature,
+        chat_reasoning_effort=config.chat_reasoning_effort,
         fallback_model=config.fallback_model,
         analysis_model=config.analysis_model,
         fast_model=config.fast_model,
@@ -3462,11 +3488,16 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         output_required_names,
         output_minimum_count,
     ) = _resolve_output_artifact_contract(task, manifest)
+    declared_output_contract = getattr(task, "output_artifact_contract", None)
+    declared_kind = getattr(declared_output_contract, "kind", "auto")
+    declared_kind = str(getattr(declared_kind, "value", declared_kind)).casefold()
     public_output_artifact_contract = _public_output_artifact_contract(
         modality=output_modality,
         required_names=output_required_names,
         minimum_count=output_minimum_count,
         default_output_name=default_output_name,
+        authority="runtime_default" if declared_kind == "auto" and not output_required_names and output_minimum_count == 1 else "caller",
+        preferred_modality=_infer_run_modality(manifest, task.task_objective) if output_modality == "any" else None,
     )
     output_path_budget = _assert_private_run_path_budget(
         run_dir,
@@ -3589,6 +3620,7 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
     sdk_env = config.sdk_env()
     attempts: list[AttemptResult] = []
     combined_artifacts = SDKProcessingArtifacts()
+    task_outcome: dict[str, Any] = {}
     # The candidate session owns the durable submission-event file. Keep a
     # reference to that owner across the outer publication loop so the event
     # is acknowledged only after the exact candidate has actually published.
@@ -3874,6 +3906,22 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
                 break
             consecutive_provider_timeouts = 0
         combined_artifacts.merge(sdk_artifacts)
+        if payload.completion_status != "completed":
+            task_outcome = {
+                "status": payload.completion_status,
+                "summary": payload.summary,
+                "questions": list(payload.questions),
+                "limitations": list(payload.limitations),
+            }
+            # No generated program, publication, or implicit candidate choice.
+            semantic_early_stop = {
+                "schema_version": "dataflow.sdk_run_termination.v1",
+                "reason": payload.completion_status,
+                "origin": "model",
+                "requires_user_input": payload.completion_status == "needs_clarification",
+                "attempt_count": len(attempts),
+            }
+            break
         probe_owner = getattr(sdk_artifacts, "_candidate_probe_session", None)
         if probe_owner is not None:
             submission_probe_session = probe_owner
@@ -4616,7 +4664,9 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         },
     )
     candidate_ledger_report: dict[str, Any] = {}
-    if dual_candidate_enabled:
+    if task_outcome:
+        selected = None
+    elif dual_candidate_enabled:
         selected = dual_selected_attempt
     else:
         ledger_candidates = [
@@ -4732,7 +4782,7 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         None,
     )
     recovery_record = None
-    if selected_record is None:
+    if selected_record is None and not task_outcome:
         for attempt in attempts:
             contract = next(
                 (
@@ -4863,6 +4913,7 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
         latency_breakdown=latency_breakdown,
         termination_report=termination_report,
         request_events=list(request_events),
+        task_outcome=task_outcome or {"status": "completed" if selected is not None else "failed"},
     )
     _write_json(run_dir / "run_summary.json", result.to_dict())
     _write_json(
@@ -4884,7 +4935,7 @@ async def run_processing_task(*, task: Any, config: ProcessingClaudeSDKConfig) -
     )
     run_manifest.update(
         {
-            "status": "completed",
+            "status": result.task_outcome.get("status", "completed"),
             "success": result.success,
             "selected_attempt": result.selected_attempt,
             "selected_output_dir": result.selected_output_dir,

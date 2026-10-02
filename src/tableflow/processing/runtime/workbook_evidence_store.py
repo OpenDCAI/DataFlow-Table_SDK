@@ -1667,7 +1667,12 @@ class WorkbookEvidenceStore:
                         "source_kind": source_kind,
                         "literal_point_count": len(points),
                         "literal_points_truncated": len(points) > 50,
-                        "literal_points": [{'index': p.idx, 'value': p.v} for p in points[:50]],
+                        # c:pt carries c:idx and c:v.  Read both defensively: a bare
+                        # attribute access on an openpyxl chart element raises
+                        # AttributeError when the element omits the child, which would
+                        # fail the whole observation instead of reporting one field.
+                        "literal_points": [{'index': getattr(p, 'idx', None),
+                                            'value': getattr(p, 'v', None)} for p in points[:50]],
                     }
             return None
 
@@ -1719,11 +1724,31 @@ class WorkbookEvidenceStore:
                     'show_legend_key': 'showLegendKey', 'number_format': 'numFmt',
                     'position': 'dLblPos', 'separator': 'separator'}
             points = getattr(labels, 'dLbl', None) or []
-            return {'status': 'definition_observed',
-                    **{k: getattr(labels, v, None) for k, v in keys.items()},
-                    'point_overrides': [{'index': p.idx, 'delete': p.delete,
-                        **{k: getattr(p, v, None) for k, v in keys.items()}} for p in points[:40]],
-                    'point_overrides_truncated': len(points) > 40}
+            # A per-point c:dLbl carries c:idx and an optional c:delete.  openpyxl's
+            # DataLabel does not implement every child, so a bare ``p.delete`` raises
+            # AttributeError and fails the entire observation.  Read defensively and,
+            # when the reader cannot prove a field, say so instead of reporting a
+            # null that is indistinguishable from "absent in the file".
+            overrides = []
+            unavailable: set[str] = set()
+            for point in points[:40]:
+                row = {'index': getattr(point, 'idx', None),
+                       'delete': getattr(point, 'delete', None),
+                       **{k: getattr(point, v, None) for k, v in keys.items()}}
+                for attribute, reported in (('idx', 'index'), ('delete', 'delete')):
+                    if row[reported] is None and not hasattr(point, attribute):
+                        unavailable.add(reported)
+                overrides.append(row)
+            payload = {'status': 'definition_observed',
+                       **{k: getattr(labels, v, None) for k, v in keys.items()},
+                       'point_overrides': overrides,
+                       'point_overrides_truncated': len(points) > 40}
+            if unavailable:
+                payload['point_override_unavailable_fields'] = sorted(unavailable)
+                payload['point_override_field_source'] = (
+                    'the reader does not expose these DataLabel attributes; a null there '
+                    'means unavailable, not absent from the saved workbook')
+            return payload
 
         def _chart_title(title):
             if title is None:

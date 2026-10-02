@@ -8,7 +8,7 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
-from ..runtime.observation_contract import normalize_observe_requests
+from ..runtime.observation_contract import normalize_observe_requests, OBSERVATION_FIELD_ALIASES
 from ..runtime.context_lifecycle_r2.query_protocol import (
     QueryNormalizationError,
     normalize_query_request,
@@ -30,8 +30,9 @@ def _field_schema(*, object_fields: bool = False) -> dict[str, Any]:
         'items': {
             'type': 'string',
             'enum': ['value', 'formula', 'calculation', 'format', 'style',
-                     'context', 'dependencies', 'reference_facts'],
+                     'context', 'dependencies', 'reference_facts', *OBSERVATION_FIELD_ALIASES],
         },
+        'description': 'number_format is an alias for the format group, not a narrower projection.',
     }
 
 
@@ -104,7 +105,7 @@ QUERY_REGISTRY: dict[str, dict[str, Any]] = {
         allowed=TARGET_KEYS | {'sheet', 'rows', 'cols', 'start_row', 'start_col',
                                 'include_cell_facts', 'fields'},
         required=('sheet',),
-        description='Inspect one explicit sheet page; fields select returned cell facts without changing the page.',
+        description='Inspect one explicit sheet page; fields select value/formula/calculation/format/style. Use cells for context/dependencies/reference_facts.',
         example={'kind': 'sheet', 'sheet': 'Model', 'fields': ['value', 'formula']},
         properties={
             'sheet': {'type': 'string'},
@@ -172,7 +173,7 @@ QUERY_REGISTRY: dict[str, dict[str, Any]] = {
     ),
     'ranges': _query_definition(
         reader='inspect_ranges', allowed=TARGET_KEYS | {'sheet', 'ranges', 'fields', 'include_cell_facts'}, required=('ranges',),
-        description='Read up to eight exact ranges; each range may choose the shared cell fields.',
+        description='Read up to eight exact ranges; fields select value/formula/calculation/format/style. Use cells for context/dependencies/reference_facts.',
         example={'kind': 'ranges', 'sheet': 'Model', 'ranges': ['A1:D8'],
                  'fields': ['value', 'formula']},
         properties={
@@ -207,10 +208,10 @@ QUERY_REGISTRY: dict[str, dict[str, Any]] = {
         reader='inspect_workbook_objects',
         allowed=TARGET_KEYS | {'object_kind', 'object_id', 'object_name', 'sheet', 'fields',
                                 'offset', 'limit', 'property_offset', 'property_limit'},
-        description='Inspect an exact workbook object after a directory query.',
+        description='Inspect an exact workbook object after a directory query; omitted object_kind returns the directory only.',
         example={'kind': 'objects', 'object_kind': 'chart', 'sheet': 'Model'},
         properties={
-            'object_kind': {'type': 'string', 'enum': [
+            'object_kind': {'type': 'string', 'default': 'directory', 'enum': [
                 'directory', 'workbook', 'sheet', 'layout', 'filter', 'chart', 'pivot',
                 'conditional_formatting', 'table', 'validation', 'name',
             ]},
@@ -533,7 +534,47 @@ INSPECTION_SCHEMA = {
 }
 
 
-def query_contract(kind: str) -> dict[str, Any]:
+def _core_query_schema() -> dict[str, Any]:
+    """Advertise common arguments, not the union of every specialized query.
+
+    This is presentation only. QUERY_REGISTRY/query_arguments remain the exact
+    validator and help source. Additional fields and malformed batch members
+    still reach that validator, preserving partial-success/error semantics.
+    No tool discovery or mandatory help call is introduced.
+    """
+    full = _compact_query_schema(list(QUERY_REGISTRY), include_target=True)
+    common = {'kind', 'artifact_name', 'sheet', 'cells', 'ranges', 'fields',
+              'object_kind', 'object_id', 'object_name', 'path', 'candidate_id',
+              'queries', 'sheets', 'rows', 'cols', 'start_row', 'start_col'}
+    properties = {key: value for key, value in full['properties'].items() if key in common}
+    # Exact nesting/limits are still in query_contract. Keep common address
+    # forms discoverable without repeating nested schema dictionaries twice.
+    properties['cells'] = {'type': 'array', 'items': {},
+                           'description': 'A1 strings with sheet, or {sheet,cell} objects.'}
+    properties['ranges'] = {'type': 'array', 'items': {},
+                            'description': 'A1:B3 strings require sheet; for multiple sheets use {sheet,range,fields?} objects.'}
+    properties['fields']['description'] = (
+        'Cell/range groups: value, formula, calculation, format (alias number_format), style; '
+        'cells also context, dependencies, reference_facts. Objects: property names. Not a search parameter.'
+    )
+    return {'anyOf': [
+        {'type': 'object', 'properties': properties, 'required': ['kind'],
+         'additionalProperties': True,
+         'description': "Other per-kind parameters: processing_help(topic='query', name=kind)."},
+        deepcopy(_QUERY_ITEM_FALLBACK),
+    ]}
+
+
+CORE_INSPECTION_SCHEMA = deepcopy(INSPECTION_SCHEMA)
+CORE_INSPECTION_SCHEMA['properties']['requests']['anyOf'][0]['items'] = _core_query_schema()
+CORE_OPTIONAL_OBSERVE_SCHEMA = deepcopy(OPTIONAL_OBSERVE_SCHEMA)
+CORE_OPTIONAL_OBSERVE_SCHEMA['anyOf'][0]['items'] = {
+    'type': 'object',
+    'description': 'Same query objects as inspect_table; kinds: cells, ranges, objects.',
+}
+
+
+def query_contract(kind: str, *, candidate_python_hint: str | None = None) -> dict[str, Any]:
     """Return a detached public contract for one registered query kind."""
 
     if kind not in QUERY_REGISTRY:
@@ -544,13 +585,19 @@ def query_contract(kind: str) -> dict[str, Any]:
         'reader': definition['reader'],
         'allowed': sorted(definition['allowed']),
         'required': ['kind', *definition['required']],
-        'description': definition['description'],
+        'description': (
+            ('Describe a public tabular input.' if kind == 'table' else definition['description'])
+            + f' Input targets only; saved tabular data uses {candidate_python_hint}.'
+            if kind in {'table', 'rows', 'stats', 'counts', 'join_keys'} and candidate_python_hint else definition['description']
+        ),
         'example': deepcopy(definition['example']),
         'schema': deepcopy(definition['schema']),
     }
 
 
-def query_arguments(raw: dict[str, Any], target: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]:
+def query_arguments(
+    raw: dict[str, Any], target: dict[str, Any], *, candidate_python_hint: str | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
     """Return backend calls for an explicit request; no semantic routing."""
     if not isinstance(raw, dict):
         raise ValueError('Each request must be an object with kind')
@@ -585,7 +632,8 @@ def query_arguments(raw: dict[str, Any], target: dict[str, Any]) -> tuple[str, l
     if kind in {'table', 'rows', 'stats', 'counts', 'join_keys'} and args.get('candidate_id'):
         # These legacy pandas helpers resolve input paths only. Never silently
         # fall back to the input when a caller explicitly requests a candidate.
-        raise ValueError('For candidate tabular data use investigate_python(candidate_id=...)')
+        raise ValueError('For candidate tabular data use ' + (
+            candidate_python_hint or 'investigate_python(candidate_id=...)'))
     missing = [
         key for key in definition['required']
         if key not in args or args[key] in (None, '')
@@ -669,11 +717,12 @@ def unify_continuations(value):
     return result
 
 
-INSPECTION_DESCRIPTION = """Read public input or one saved candidate without executing code or Excel.
-Set path to an exact public input name, or candidate_id to a saved candidate; do not combine them.
-Send an array of up to 8 requests (the runtime also accepts the legacy single-object shorthand); the same
-query grammar is valid in execute_candidate.observe. Common requests are workbook/sheet/search/cells/ranges/objects;
-use fields=[value,formula,calculation,format,style,context,dependencies,reference_facts] when a projection is needed.
-Search returns bounded matches, never a target decision. Use processing_help(topic='query',name=kind) for exact
-low-frequency parameters and examples. Typical requests are `{"kind":"cells","sheet":"Model","cells":["B2"]}` or
-`{"kind":"ranges","sheet":"Model","ranges":["A1:D8"]}`. Unavailable calculation is not a number; large replies have exact continuations. In paged replies, a block's `cell_fact_defaults` applies only to that block's cell facts; an explicit field on a cell takes precedence. If a context key such as `kind` or `status` differs between an observation and its result or range, the observation's own value is also carried in that block as `observation_<key>`."""
+INSPECTION_DESCRIPTION = """Read without code/Excel. Target exact input path OR candidate_id, never both.
+Batch up to 8 requests; the execution tool's optional observe argument uses the same grammar. Example:
+{"kind":"ranges","sheet":"Model","ranges":["A1:D8"],"fields":["value"]}.
+Use fields=[value] for values; add formula/calculation/format/style as needed.
+context/dependencies/reference_facts require cells, not sheet/ranges.
+Tabular table/rows/stats/counts/join_keys accept inputs only; use Python for saved tabular results.
+Search yields matches, not write targets. processing_help(topic='query',name=kind) gives exact parameters.
+Unavailable calculation is not a number. Replies explain their view and exact continuation.
+cell_fact_defaults applies only to that block's cell facts, with explicit cell overrides; observation_<key> preserves conflicting outer context."""

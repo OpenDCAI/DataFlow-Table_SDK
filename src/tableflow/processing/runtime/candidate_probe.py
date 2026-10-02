@@ -39,6 +39,7 @@ from .excel_recalculation import (
 from .workbook_evidence_store import WorkbookEvidenceStore
 from .formula_semantics import _formula_references, _split_reference
 from .workbook_structure import structure_plan_from_script, relocate_cell_id, uses_workbook_api
+from .program_adapter import scratch_manifest, copy_scratch_snapshot
 
 
 _SIMPLE_CELL_REFERENCE_RE = re.compile(
@@ -54,6 +55,21 @@ _BARE_A1_RANGE_RE = re.compile(
 _FORMULA_ERROR_MARKERS = ("#REF!", "#VALUE!", "#NAME?", "#DIV/0!")
 _MISSING = object()
 
+
+def _execution_seed_from_wrapper(script: str, name: str = "_EXECUTION_SEED") -> dict[str, Any] | None:
+    """Read only the owner adapter's top-level literal snapshot ticket."""
+    try:
+        tree = ast.parse(script)
+        for node in tree.body:
+            if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                    and isinstance(node.targets[0], ast.Name)
+                    and node.targets[0].id == name):
+                value = ast.literal_eval(node.value)
+                return value if isinstance(value, dict) else None
+    except (SyntaxError, ValueError, TypeError):
+        pass
+    return None
+
 # Upper bound on the Excel recalculation deadline, in seconds per workbook.
 #
 # Why a cap exists at all. `recalculate_workbook_copies` derives its per-workbook
@@ -62,15 +78,15 @@ _MISSING = object()
 # (excel_recalculation.py L1098-1109). A stalled workbook therefore burns the
 # whole deadline and then fails.
 #
-# Evidence that the cap is free. Across runs/spreadsheetbench2/claude-sonnet-5,
-# of 458 excel reservations 406 finished in under 60 s (median 17.3 s) while 36
-# sat in a razor-thin 370-382 s band - exactly two workbooks x the 180 s deadline
-# plus ~15 s of Excel startup, i.e. a deadline being burned rather than work
-# being done. Nothing landed between 200 and 340 s. And those stalled calls end
-# in `excel_recalculation_failed`, which reaches the model as
+# Evidence that the cap is free. Across 458 observed Excel reservations, 406
+# finished in under 60 s (median 17.3 s) while 36 sat in a razor-thin 370-382 s
+# band - exactly two workbooks x the 180 s deadline plus ~15 s of Excel startup,
+# i.e. a deadline being burned rather than work being done. Nothing landed
+# between 200 and 340 s. And those stalled calls end in
+# `excel_recalculation_failed`, which reaches the model as
 # `excel_recalculation_unknown:<file>:excel_recalculation_failed`
-# (L4088-4091 above); that string occurs 21 times across sota-r2-20-a and
-# sota-r2-retry5-a. So the long deadline buys a guaranteed failure, slowly.
+# (L4088-4091 above); that string occurs 21 times in the affected runs. So the
+# long deadline buys a guaranteed failure, slowly.
 # With the cap, the same failure surfaces at ~195 s, saving ~180 s per stalled
 # call (~1.2 such calls per task).
 #
@@ -960,6 +976,40 @@ class CandidateProbeSession:
                     return None
             except (OSError, UnicodeDecodeError):
                 return None
+        seed = item.get("execution_seed")
+        if seed:
+            # A partial edit is replayable only with its exact private snapshot.
+            # Never reinterpret a missing snapshot as a full original-input run.
+            if (not isinstance(seed, dict) or not isinstance(seed.get("artifacts"), list)
+                    or not 1 <= len(seed["artifacts"]) <= 8
+                    or _execution_seed_from_wrapper(script) != seed):
+                return None
+            seed_dir = probe_dir / ".s"
+            if _is_linklike(seed_dir) or not seed_dir.is_dir():
+                return None
+            for artifact in seed.get("artifacts", []):
+                if (not isinstance(artifact, dict) or not isinstance(artifact.get("name"), str)
+                        or not artifact["name"] or artifact["name"] in {".", ".."}
+                        or any(c in artifact["name"] for c in ("/", "\\", ":", "\x00"))
+                        or not isinstance(artifact.get("sha256"), str)):
+                    return None
+                path = seed_dir / artifact["name"]
+                if _is_linklike(path) or not path.is_file():
+                    return None
+                try:
+                    with path.open("rb") as stream:
+                        if hashlib.file_digest(stream, "sha256").hexdigest() != artifact["sha256"]:
+                            return None
+                except OSError:
+                    return None
+        scratch_seed = item.get('scratch_seed')
+        if scratch_seed is not None:
+            try:
+                if (_execution_seed_from_wrapper(script, '_SCRATCH_SEED') != scratch_seed
+                        or scratch_manifest(probe_dir / '.w') != scratch_seed):
+                    return None
+            except (OSError, ValueError):
+                return None
         return script, str(item.get("candidate_id") or "")
 
     def candidate_submission(self, candidate_id: str) -> dict[str, Any]:
@@ -1665,6 +1715,73 @@ class CandidateProbeSession:
             return None, "candidate_artifact_path_invalid"
         return selected, ""
 
+    def execution_seed_for_candidate(
+        self, candidate_id: str, artifact_name: str = "",
+    ) -> tuple[dict[str, Any] | None, str]:
+        """Bind explicit saved files, not chronology or submission permission.
+
+        A readable artifact from a model-program failure may be repaired after
+        owner cleanup; unknown effects remain blocked by the execution gate.
+        The ordinary input mapping and original-input diff baseline never change.
+        """
+        wanted = str(candidate_id or "").strip()
+        candidate = next((x for x in self.executions if x.get("candidate_id") == wanted), None)
+        if candidate is None:
+            return None, "unknown_candidate_id"
+        if self.script_for_candidate(wanted) is None:
+            return None, "candidate_script_identity_changed_or_missing"
+        artifacts = candidate.get("artifacts") or []
+        if artifact_name:
+            artifacts = [x for x in artifacts if isinstance(x, dict) and x.get("name") == artifact_name]
+        elif candidate.get("artifact_count", len(artifacts)) != len(artifacts):
+            return None, "candidate_artifact_inventory_incomplete"
+        if not artifacts:
+            return None, "candidate_has_no_readable_artifact"
+        records = []
+        names = set()
+        for artifact in artifacts:
+            if not isinstance(artifact, dict) or not artifact.get("readable"):
+                return None, "candidate_has_unreadable_artifact"
+            name = artifact.get("name")
+            if (not isinstance(name, str) or not name or name in {".", ".."}
+                    or any(c in name for c in ("/", "\\", ":", "\x00")) or name.casefold() in names):
+                return None, "candidate_artifact_name_invalid"
+            names.add(name.casefold())
+            source, error = self.resolve_candidate_artifact(wanted, name)
+            if error or source is None:
+                return None, error or "candidate_artifact_missing"
+            expected = str(artifact.get("artifact_sha256") or "")
+            try:
+                with source.open("rb") as stream:
+                    actual = hashlib.file_digest(stream, "sha256").hexdigest()
+            except OSError:
+                return None, "candidate_artifact_unreadable"
+            if not expected or actual != expected:
+                return None, "candidate_artifact_identity_changed"
+            records.append({"name": name, "sha256": expected})
+        return {"candidate_id": wanted, "artifacts": records}, ""
+
+    def _stage_execution_seed(
+        self, seed: dict[str, Any], probe_dir: Path, *, snapshot_dir: Path | None = None,
+    ) -> None:
+        """Copy registered immutable bytes into a fresh private execution unit."""
+        directory = probe_dir / ".s"
+        directory.mkdir(exist_ok=False)
+        for artifact in seed["artifacts"]:
+            if snapshot_dir is None:
+                source, error = self.resolve_candidate_artifact(seed["candidate_id"], artifact["name"])
+                if error or source is None:
+                    raise OSError(error or "candidate snapshot missing")
+            else:
+                source = snapshot_dir / artifact["name"]
+                if _is_linklike(snapshot_dir) or _is_linklike(source) or not source.is_file():
+                    raise OSError("candidate snapshot missing or unsafe")
+            target = directory / artifact["name"]
+            shutil.copyfile(source, target)
+            with target.open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != artifact["sha256"]:
+                    raise OSError("candidate snapshot identity changed during copy")
+
     def _refresh_active_contract_snapshot(self) -> dict[str, Any]:
         """Freeze the current advisory declaration for the next candidate."""
 
@@ -1920,6 +2037,8 @@ class CandidateProbeSession:
         revision_reason: str = "",
         timeout_seconds: int | None = None,
         source_for_validation: str | None = None,
+        execution_seed: dict[str, Any] | None = None,
+        scratch_snapshot: dict[str, Any] | None = None,
         confirm_preservation: bool = False,
         confirm_observed_risks: bool = False,
         confirmation_evidence: Any = None,
@@ -1933,6 +2052,8 @@ class CandidateProbeSession:
         advisory evidence only. ``base_candidate_id`` is retained for legacy
         callers and exact-script confirmation, not as the input source for
         complete script execution.
+        Only the core owner may supply ``execution_seed``: exact copied
+        artifacts for an explicitly selected continuation, never mutable state.
         """
 
         text = str(script or "")
@@ -1990,7 +2111,40 @@ class CandidateProbeSession:
         # duplicate detection and all source-derived diagnostics must inspect
         # the actual model program.  Otherwise every wrapper has a different
         # digest and a repeated model program is treated as new work.
-        duplicate_error = self._duplicate_script_error(validation_text)
+        seed = None
+        if execution_seed:
+            if not isinstance(execution_seed, dict) or source_for_validation is None:
+                return _non_consuming_rejection("invalid_execution_seed")
+            requested_artifacts = execution_seed.get("artifacts") or []
+            selected_names = [x.get("name") for x in requested_artifacts if isinstance(x, dict)]
+            selected_name = selected_names[0] if len(selected_names) == 1 else ""
+            seed, error = self.execution_seed_for_candidate(
+                str(execution_seed.get("candidate_id") or ""), selected_name,
+            )
+            if error or seed != execution_seed or _execution_seed_from_wrapper(text) != seed:
+                return _non_consuming_rejection(error or "execution_seed_identity_mismatch")
+        scratch_seed = None
+        scratch_source = None
+        if scratch_snapshot is not None:
+            try:
+                if source_for_validation is None or not isinstance(scratch_snapshot, dict):
+                    raise ValueError('scratch snapshot requires the core execution owner')
+                scratch_source = Path(scratch_snapshot['source'])
+                adapter_root = self.probe_root / 'core-adapter'
+                # Inspect links BEFORE resolving; no arbitrary caller read path.
+                if (any(_is_linklike(p) for p in (scratch_source, *scratch_source.parents))
+                        or not scratch_source.resolve().is_relative_to(adapter_root.resolve())):
+                    raise ValueError('scratch snapshot is outside the owning adapter')
+                scratch_seed = scratch_snapshot['manifest']
+                if (not isinstance(scratch_seed, dict)
+                        or _execution_seed_from_wrapper(text, '_SCRATCH_SEED') != scratch_seed
+                        or scratch_manifest(scratch_source) != scratch_seed):
+                    raise ValueError('scratch snapshot identity mismatch')
+            except (OSError, ValueError, KeyError, TypeError):
+                return _non_consuming_rejection('scratch_snapshot_unavailable')
+        elif _execution_seed_from_wrapper(text, '_SCRATCH_SEED') is not None:
+            return _non_consuming_rejection('scratch_snapshot_owner_required')
+        duplicate_error = self._duplicate_script_error(validation_text, execution_seed=seed, scratch_seed=scratch_seed)
         if duplicate_error is not None:
             return duplicate_error
         try:
@@ -2002,6 +2156,13 @@ class CandidateProbeSession:
                 "error": f"{type(exc).__name__}: {exc}",
             }
         artifact_checkpoint_advisories = _artifact_checkpoint_advisories(tree)
+        if seed and structure_plan_from_script(validation_text):
+            # Legacy preparation explicitly transforms ORIGINAL inputs before
+            # Python starts. It cannot be silently applied to saved outputs.
+            return _non_consuming_rejection(
+                "continuation_does_not_accept_legacy_structure_preparation",
+                message="Use the saved output files directly, or start a complete program from original inputs for legacy structure preparation.",
+            )
         # ``source_for_validation`` is an internal owner bridge set only by the
         # core adapter.  Do not trust a marker embedded in model-controlled
         # text as proof that the source passed the real checks.
@@ -2084,6 +2245,18 @@ class CandidateProbeSession:
             # Keep the actual model source beside the wrapper so traceback line
             # numbers and offline static checks refer to the same file.
             (probe_dir / "model_program.py").write_bytes(validation_text.encode("utf-8"))
+        if seed:
+            try:
+                self._stage_execution_seed(seed, probe_dir)
+            except OSError as exc:
+                return _non_consuming_rejection(
+                    "execution_snapshot_unavailable", error=f"{type(exc).__name__}: snapshot copy failed",
+                )
+        if scratch_seed is not None:
+            try:
+                copy_scratch_snapshot(scratch_source, probe_dir / '.w', expected=scratch_seed)
+            except (OSError, ValueError):
+                return _non_consuming_rejection('scratch_snapshot_unavailable')
 
         if terminal_intent:
             # Persist this before starting the potentially long local process.
@@ -2157,6 +2330,26 @@ class CandidateProbeSession:
                 # Admission failed before user code ran. Restore the complete
                 # execution unit, not a wrapper whose sibling source is lost.
                 (probe_dir / "model_program.py").write_bytes(validation_text.encode("utf-8"))
+            if scratch_seed is not None:
+                original_scratch = Path(self.physical_executions[-1]['probe_dir']) / '.w'
+                try:
+                    copy_scratch_snapshot(original_scratch, probe_dir / '.w', expected=scratch_seed)
+                except (OSError, ValueError):
+                    return _non_consuming_rejection('scratch_snapshot_unavailable',
+                        execution={'execution_event': first_event}, logical_candidate_consumed=False)
+            if seed:
+                # Retry admission from the already validated snapshot, not a
+                # newly resolved workbook that may have changed in the meantime.
+                # The first physical directory can have a collision suffix.
+                original_snapshot = Path(self.physical_executions[-1]["probe_dir"]) / ".s"
+                try:
+                    self._stage_execution_seed(seed, probe_dir, snapshot_dir=original_snapshot)
+                except OSError:
+                    return _non_consuming_rejection(
+                        "execution_snapshot_unavailable", error="Snapshot restore failed before model execution",
+                        execution={"execution_event": first_event},
+                        logical_candidate_consumed=False,
+                    )
             if terminal_intent and candidate_id in self.terminal_intents:
                 intent = self.terminal_intents[candidate_id]
                 intent.setdefault("original_probe_dir", intent.get("probe_dir"))
@@ -2187,6 +2380,20 @@ class CandidateProbeSession:
                     item['executed_structure_plan'] = {native_record['source']: [
                         {key: operation[key] for key in ('sheet', 'axis', 'action', 'index', 'count')}
                         for operation in native_record['operations'] if operation['operation'] == 'edit_axis']}
+            if seed:
+                base = next(x for x in self.executions if x.get("candidate_id") == seed["candidate_id"])
+                original_artifact = next((x for x in base.get("artifacts", [])
+                                          if x.get("name") == item.get("name")), None)
+                if original_artifact:
+                    inherited = deepcopy(original_artifact.get("executed_structure_plan") or {})
+                    original_name = str((original_artifact.get("workbook_diff") or {}).get("source") or "")
+                    for name, edits in (item["executed_structure_plan"] or {}).items():
+                        # Native continuation may open a scratch copy of the
+                        # saved output. Its relative operation coordinates now
+                        # follow the already executed whole-axis operations.
+                        key = original_name if name == item["name"] and original_name else name
+                        inherited.setdefault(key, []).extend(deepcopy(edits))
+                    item["executed_structure_plan"] = inherited
         _attach_workbook_diffs(
             artifact_observations,
             output_files=[Path(path) for path in result.output_files[:8]],
@@ -2221,6 +2428,8 @@ class CandidateProbeSession:
             "source_script_identity_sha256": source_script_identity,
             "model_program_sha256": (hashlib.sha256(validation_text.encode("utf-8")).hexdigest()
                                      if source_for_validation is not None else None),
+            **({"execution_seed": seed, "execution_base_candidate_id": seed["candidate_id"]} if seed else {}),
+            **({'scratch_seed': scratch_seed} if scratch_seed is not None else {}),
             "excel_recalculation_mode": self.excel_recalculation_mode,
             "candidate_recalculation": {
                 "configured_mode": self.excel_recalculation_mode,
@@ -3153,7 +3362,10 @@ class CandidateProbeSession:
             return str(item.get("candidate_id") or ""), script, reason
         return None
 
-    def _duplicate_script_error(self, script: str) -> dict[str, Any] | None:
+    def _duplicate_script_error(
+        self, script: str, *, execution_seed: dict[str, Any] | None = None,
+        scratch_seed: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
         if not self.executions:
             return None
         latest = self.executions[-1]
@@ -3162,7 +3374,8 @@ class CandidateProbeSession:
         prior_identity = latest.get("source_script_identity_sha256") or latest.get(
             "script_identity_sha256"
         )
-        if script_identity == prior_identity:
+        if (script_identity == prior_identity and (latest.get("execution_seed") or None) == execution_seed
+                and latest.get('scratch_seed') == scratch_seed):
             return _non_consuming_rejection(
                 "revision_script_is_unchanged",
                 candidate_id=latest_id,

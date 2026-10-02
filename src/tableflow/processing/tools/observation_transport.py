@@ -7,6 +7,7 @@ Reading a page never invokes Excel, a query, a candidate, or a model request.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 from collections import Counter, deque
@@ -15,7 +16,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from openpyxl.utils import get_column_letter
-from openpyxl.utils.cell import range_boundaries
+from openpyxl.utils.cell import range_boundaries, coordinate_from_string, column_index_from_string
 
 
 _PAGE_BYTES = 40_000  # Below the observed host's 50,000-character spill ceiling.
@@ -47,6 +48,294 @@ _FACT_DEFAULT_PATHS = (
     "storage.raw_value_type", "storage.raw_value_exact",
 )
 _MISSING = object()
+_RECORD_FACT_DEFAULT_SCOPE = (
+    " A record's cell_fact_defaults apply only to its cells: block defaults "
+    "then record defaults then explicit cell fields, overriding per field."
+)
+_COORDINATE_MODEL_VIEW = (
+    "Cells are keyed by exact addresses. Arrays follow cell_fields; exceptions "
+    "use named facts (no absent field is invented). cell_fact_defaults apply only "
+    "to cells in that range/block unless explicitly overridden. All other "
+    "fields and continuation refer to the original response."
+)
+_VALUE_ROWS_VIEW = (
+    " value_rows give row numbers, start_column and successive values; objects in values are cell facts. "
+    "cell_details adds exact facts to its listed cells; the same defaults still apply."
+)
+
+
+def _coordinate_fact_map(facts: Any) -> dict[str, Any] | None:
+    """Move an explicit A1 coordinate to the key, without coercing a fact.
+
+    Unknown/duplicate coordinates cannot be put in a map safely. In particular,
+    A1 and $A$1 must not turn one source fact into an apparent override. Do not
+    deduce a cell's value, type, cache or formula from its displayed text.
+    """
+    if not isinstance(facts, list) or not facts:
+        return None
+    result: dict[str, Any] = {}
+    normalized: set[str] = set()
+    for fact in facts:
+        if not isinstance(fact, dict) or not isinstance(fact.get("cell"), str):
+            return None
+        cell = fact["cell"]
+        coordinate = cell.replace("$", "").upper()
+        if not re.fullmatch(r"\$?[A-Za-z]{1,3}\$?[1-9][0-9]*", cell):
+            return None
+        try:
+            column, row, end_column, end_row = range_boundaries(coordinate)
+        except (ValueError, TypeError):
+            return None
+        if (column is None or row is None or column > 16384 or row > 1048576
+                or end_column != column or end_row != row or coordinate in normalized):
+            return None
+        normalized.add(coordinate)
+        result[cell] = {key: deepcopy(value) for key, value in fact.items() if key != "cell"}
+    return result
+
+
+def _coordinate_fact_columns(cells: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """A labeled table for repeated field sets, not an absent-value sentinel.
+
+    Only facts with exactly the same keys use column arrays. Exceptions remain
+    named objects, so omitted metadata never becomes an invented null/blank.
+    JSON value types and nested public facts are unmodified.
+    """
+    signatures = Counter(tuple(sorted(fact)) for fact in cells.values())
+    signature, count = signatures.most_common(1)[0]
+    if count < 4 or len(signature) < 2:
+        return cells, []
+    first = next(fact for fact in cells.values() if tuple(sorted(fact)) == signature)
+    priority = ("value", "formula", "calculated_value", "value_available", "calculation_status")
+    fields = [key for key in priority if key in first]
+    fields += [key for key in first if key not in fields]
+    packed = {cell: [fact[field] for field in fields] if tuple(sorted(fact)) == signature else fact
+              for cell, fact in cells.items()}
+    if _size(packed) + _size(fields) + len('"cell_fields":,') >= _size(cells):
+        return cells, []
+    return packed, fields
+
+
+def _readable_value_rows(node: dict[str, Any]) -> dict[str, Any]:
+    """Lossless value-first display, only when substantially smaller.
+
+    This does not choose fields or read a workbook. Every existing metadata
+    field remains either next to its value or in an exact equal-fact group.
+    Nonordinary values retain formula/cache/error state beside the value.
+    """
+    cells = node.get("cells_by_address")
+    if (not isinstance(cells, dict) or len(cells) < 16
+            or "value_rows" in node or "cell_details" in node):
+        return node
+    fields = node.get("cell_fields")
+    decoded = {}
+    for address, fact in cells.items():
+        if isinstance(fact, list):
+            if (not isinstance(fields, list) or not all(isinstance(f, str) for f in fields)
+                    or len(fields) != len(fact) or len(set(fields)) != len(fields)):
+                return node
+            fact = dict(zip(fields, fact))
+        if (not isinstance(fact, dict) or "value" not in fact or isinstance(fact["value"], dict)
+                or not isinstance(fact.get("storage", {}), dict)):
+            return node
+        decoded[address] = fact
+    rows = []
+    groups = {}
+    defaults = node.get("cell_fact_defaults", {})
+    if not isinstance(defaults, dict):
+        return node
+    for address, fact in decoded.items():
+        try:
+            col, row = coordinate_from_string(address)
+            colnum = column_index_from_string(col)
+        except (ValueError, TypeError):
+            return node
+        if address != f"{col}{row}" or not 1 <= colnum <= 16384 or not 1 <= row <= 1048576:
+            return node
+        detail = {k: v for k, v in fact.items() if k != "value"}
+        exceptional = (
+            fact.get("formula") is not None
+            or fact.get("value_available", defaults.get("value_available")) is False
+            or fact.get("content_kind", defaults.get("content_kind")) in ("formula", "error", "date", "datetime")
+            or fact.get("data_type", defaults.get("data_type")) in ("e", "d")
+            or fact.get("storage", {}).get("raw_value_exact") is False
+        )
+        displayed = fact["value"]
+        if exceptional:
+            inline = {"value", "formula", "value_available", "calculation_status", "content_kind", "data_type"}
+            displayed = {k: v for k, v in fact.items() if k in inline}
+            detail = {k: v for k, v in fact.items() if k not in inline}
+        if rows and rows[-1]["row"] == row and rows[-1]["_last"] + 1 == colnum:
+            rows[-1]["values"].append(deepcopy(displayed))
+            rows[-1]["_last"] = colnum
+        else:
+            rows.append({"row": row, "start_column": col, "values": [deepcopy(displayed)], "_last": colnum})
+        if detail:
+            # No precedence/heuristic grouping: only byte-equal named facts share a group.
+            key = _encode(detail)
+            if key not in groups:
+                groups[key] = {"cells": [], "facts": deepcopy(detail)}
+            groups[key]["cells"].append(address)
+    for row in rows:
+        row.pop("_last")
+    result = {k: deepcopy(v) for k, v in node.items() if k not in ("cells_by_address", "cell_fields")}
+    result["value_rows"] = rows
+    if groups:
+        result["cell_details"] = list(groups.values())
+    # Avoid adding a second display form for tiny or unrepetitive observations.
+    return result if _size(result) + 240 < _size(node) * 0.8 else node
+
+
+def _coordinate_page_record(record: dict[str, Any], block: Any) -> tuple[dict[str, Any], bool]:
+    """The SAME lossless display operation used for rendering and page sizing.
+
+    Never mutate source records. Unknown/ambiguous shapes keep their raw size.
+    This changes neither record indices nor slice semantics; it is not a reader.
+    """
+    if (not isinstance(block, dict) or not isinstance(block.get("sheet"), str)
+            or "cells_by_address" in record or "sheet" in record or "cell_fields" in record
+            or "cell_fact_defaults" in record
+            or not str(record.get("pointer") or "").endswith("/cell_facts")):
+        return record, False
+    mapped = _coordinate_fact_map(record.get("value"))
+    if mapped is None:
+        return record, False
+    facts = record["value"]
+    rendered = {key: value for key, value in record.items() if key != "value"}
+    rendered["sheet"] = block["sheet"]
+    cells, fields = _coordinate_fact_columns(mapped)
+    rendered["cells_by_address"] = cells
+    if fields:
+        rendered["cell_fields"] = fields
+    compacted, defaults = _compact_cell_fact_defaults(facts)
+    if defaults:
+        packed, columns = _coordinate_fact_columns(_coordinate_fact_map(compacted))
+        candidate = {**rendered, "cells_by_address": packed, "cell_fact_defaults": defaults}
+        candidate.pop("cell_fields", None)
+        if columns:
+            candidate["cell_fields"] = columns
+        if _size(rendered) - _size(candidate) > len(_RECORD_FACT_DEFAULT_SCOPE.encode("utf-8")):
+            return _readable_value_rows(candidate), True
+    return _readable_value_rows(rendered), False
+
+
+def coordinate_model_text(text: str) -> str:
+    """Thin direct-controller presentation over the SAME delivered response.
+
+    Only recognized cell-fact collections change shape: each explicit address
+    becomes its fact's key. Inline repeated metadata uses the existing block
+    defaults implementation. Paged records may factor metadata locally without
+    changing the shared block defaults. Immutable snapshots, ranges, paging offsets,
+    continuations, errors and source read completeness are unchanged. It never
+    reads additional pages or a workbook, executes code, or deletes history.
+
+    This is model text, not a replacement for the public/MCP ABI. Non-JSON,
+    unknown shapes, coordinate ambiguity and an increased byte size retain
+    the original response. Values/formulas and every other field are retained.
+    """
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            if key in result:
+                raise ValueError("Duplicate key in tool response")
+            result[key] = value
+        return result
+
+    def non_finite(value):
+        raise ValueError("Non-finite tool response")
+
+    try:
+        source = json.loads(text, object_pairs_hook=pairs, parse_constant=non_finite)
+    except (ValueError, TypeError):
+        return text
+    if not isinstance(source, dict):
+        return text
+    rendered = deepcopy(source)
+    changed = False
+    record_defaults_used = False
+    rows_used = False
+
+    def inline_range(node):
+        nonlocal changed, rows_used
+        if not isinstance(node, dict):
+            return
+        if (isinstance(node.get("sheet"), str) and isinstance(node.get("returned_range"), str)
+                and "cell_facts" in node and "cells_by_address" not in node
+                and "cell_fact_defaults" not in node and "cell_fields" not in node):
+            # Do not transfer cell facts from an invalid rectangle to a header
+            # that would misidentify those cells. Reader coverage flags stay exact.
+            try:
+                c1, r1, c2, r2 = range_boundaries(node["returned_range"].replace("$", ""))
+                valid = (all(type(v) is int for v in (c1, r1, c2, r2))
+                         and 1 <= c1 <= c2 <= 16384 and 1 <= r1 <= r2 <= 1048576)
+            except (ValueError, TypeError):
+                valid = False
+            facts = node.get("cell_facts")
+            mapped = _coordinate_fact_map(facts) if valid else None
+            if mapped is not None:
+                valid = all(c1 <= range_boundaries(cell.replace("$", ""))[0] <= c2
+                            and r1 <= range_boundaries(cell.replace("$", ""))[1] <= r2
+                            for cell in mapped)
+            if mapped is not None and valid:
+                compacted, defaults = _compact_cell_fact_defaults(facts)
+                node.pop("cell_facts")
+                cells, fields = _coordinate_fact_columns(_coordinate_fact_map(compacted))
+                node["cells_by_address"] = cells
+                if fields:
+                    node["cell_fields"] = fields
+                if defaults:
+                    node["cell_fact_defaults"] = defaults
+                row_view = _readable_value_rows(node)
+                if row_view is not node:
+                    node.clear()
+                    node.update(row_view)
+                    rows_used = True
+                changed = True
+        # Only known query envelopes, never arbitrary user cell values/text.
+        for key in ("observations", "results", "ranges"):
+            items = node.get(key)
+            if isinstance(items, list):
+                for item in items:
+                    inline_range(item)
+
+    inline_range(rendered)
+    blocks = rendered.get("blocks")
+    records = rendered.get("records")
+    if (rendered.get("delivery_encoding") in _REQUEST_FACTS_ENCODINGS
+            and isinstance(blocks, list) and isinstance(records, list)):
+        identities = {block["id"]: block for block in blocks
+                      if isinstance(block, dict) and isinstance(block.get("id"), str)}
+        # Duplicate block identities are ambiguous; leave page records untouched.
+        if len(identities) == len(blocks):
+            for record in records:
+                if not isinstance(record, dict):
+                    continue
+                block = identities.get(record.get("block_id"))
+                packed, defaults_used = _coordinate_page_record(record, block)
+                if packed is not record:
+                    record.clear()
+                    record.update(packed)
+                    rows_used |= "value_rows" in record
+                    record_defaults_used |= defaults_used
+                    changed = True
+            # Complete inline range objects may occur inside a record's value.
+            for record in records:
+                if isinstance(record, dict):
+                    inline_range(record.get("value"))
+    if not changed:
+        return text
+    if "model_view" in rendered:
+        return text  # Never overwrite a source/extension field.
+    rendered["model_view"] = _COORDINATE_MODEL_VIEW
+    if record_defaults_used:
+        rendered["model_view"] += _RECORD_FACT_DEFAULT_SCOPE
+    if rows_used:
+        rendered["model_view"] += _VALUE_ROWS_VIEW
+    try:
+        result = _encode(rendered)
+    except (ValueError, TypeError):
+        return text
+    return result if len(result.encode("utf-8")) <= len(text.encode("utf-8")) else text
 
 
 def _encode(value: Any) -> str:
@@ -778,11 +1067,21 @@ def _page_text_coordinates(records: list[dict[str, Any]]) -> list[dict[str, Any]
     return found
 
 
+class _ModelPresentationSizingError(Exception):
+    """A display/budget failure may fall back, never invalidate execution."""
+
+
 class ObservationTransport:
     """One store per runtime; durable under the existing private probe root."""
 
-    def __init__(self, directory: Path | None = None):
+    def __init__(self, directory: Path | None = None, *, model_text_budget: bool = False):
+        if type(model_text_budget) is not bool:
+            raise ValueError("model_text_budget must be a boolean")
         self.directory = directory
+        # Only direct controllers use the known coordinate renderer. Public MCP
+        # retains the raw 40KB contract. Snapshots and the record generator are
+        # identical: continuation indices retain their meaning across modes.
+        self.model_text_budget = model_text_budget
         self._snapshots: dict[str, str] = {}
         self._warnings: dict[str, str] = {}
         self._delivery_modes: dict[str, str | None] = {}
@@ -791,6 +1090,10 @@ class ObservationTransport:
         self._lock = threading.Lock()
 
     def publish(self, payload: Any) -> dict[str, Any]:
+        return self.read(self.store(payload)["observation_id"])
+
+    def store(self, payload: Any) -> dict[str, Any]:
+        """Save an immutable public snapshot without materializing its first page."""
         compacted, _removed_bytes = _compact_redundant_range_views(payload)
         snapshot = _encode(compacted)
         delivery_mode = (
@@ -836,9 +1139,28 @@ class ObservationTransport:
                 self._snapshots[identity] = snapshot
                 self._delivery_modes[identity] = delivery_mode
                 break
-        return self.read(identity)
+        reference = {"observation_id": identity}
+        if identity in self._warnings:
+            reference["persistence_warning"] = self._warnings[identity]
+        return reference
 
     def read(self, observation_id: str, *, pointer: str = "", offset: int = 0) -> dict[str, Any]:
+        try:
+            return self._read(observation_id, pointer=pointer, offset=offset,
+                              model_text_budget=self.model_text_budget)
+        except _ModelPresentationSizingError:
+            logging.getLogger(__name__).warning(
+                "observation_presentation_raw_page_fallback id=%s pointer=%s offset=%s",
+                observation_id, pointer, offset, exc_info=True,
+            )
+            # The same immutable record indices permit a lossless raw-budget
+            # replay. No workbook read, execution, provider request or submission
+            # is repeated. Cursor.seek restores the original requested offset.
+            return self._read(observation_id, pointer=pointer, offset=offset,
+                              model_text_budget=False)
+
+    def _read(self, observation_id: str, *, pointer: str, offset: int,
+              model_text_budget: bool) -> dict[str, Any]:
         if not isinstance(observation_id, str) or not re.fullmatch(r"obs_[1-9][0-9]*", observation_id):
             raise ValueError("invalid observation_id")
         if not isinstance(pointer, str):
@@ -912,7 +1234,14 @@ class ObservationTransport:
                 # Requested facts remain first in serialized order. A bounded
                 # notification prevents later failed requests becoming silent.
                 page["request_errors"] = summary
+        presented_budget = model_text_budget and delivery_mode == _REQUEST_FACTS_ENCODING and not pointer
         page_bytes = _size(page)
+        raw_page_bytes = page_bytes
+        if presented_budget:
+            # Reserve the largest possible renderer explanation ONCE. Individual
+            # record sizes are additive, so no O(page_size**2) full-page rendering
+            # is needed while packing. Unknown records retain their raw size.
+            page_bytes += _size({"model_view": _COORDINATE_MODEL_VIEW + _RECORD_FACT_DEFAULT_SCOPE}) - 1
         found = 0
         record_iterator = None if delivery_mode in _REQUEST_FACTS_ENCODINGS and not pointer else (
             (record, None) for record in _records(selected, pointer)
@@ -926,20 +1255,32 @@ class ObservationTransport:
         used_blocks: dict[str, dict[str, Any]] = {}
 
         def append_record(index: int, pair: tuple[dict[str, Any], dict[str, Any] | None]) -> bool:
-            nonlocal page_bytes, found
+            nonlocal page_bytes, raw_page_bytes, found
             found = max(found, index + 1)
             record, block = pair
             block_id = block.get("id") if isinstance(block, dict) else None
             if block_id:
                 record = {**record, "block_id": block_id}
             new_block = block if block_id and block_id not in used_blocks else None
+            try:
+                presented_record = _coordinate_page_record(record, block)[0] if presented_budget else record
+            except Exception as exc:
+                raise _ModelPresentationSizingError("Cannot size the displayed record") from exc
             # Compact JSON adds exactly one comma between records. Do not
             # repeatedly serialize all records already accepted on this page.
+            raw_record_bytes = _size(record)
+            overhead_bytes = bool(page["records"]) + (
+                _size(block) + bool(used_blocks) if new_block is not None else 0)
             trial_bytes = (
-                page_bytes + _size(record) + bool(page["records"])
-                + (_size(block) + bool(used_blocks) if new_block is not None else 0)
+                page_bytes + (raw_record_bytes if presented_record is record else _size(presented_record))
+                + overhead_bytes
             )
-            if trial_bytes > _PAGE_BYTES - 512:
+            raw_trial_bytes = raw_page_bytes + raw_record_bytes + overhead_bytes
+            # coordinate_model_text itself never grows the raw text. Reserving
+            # its explanation must not shrink uncompressible/object pages.
+            # Either representation fitting is therefore sufficient.
+            budget_bytes = min(trial_bytes, raw_trial_bytes) if presented_budget else trial_bytes
+            if budget_bytes > _PAGE_BYTES - 512:
                 if not page["records"]:
                     raise ValueError("observation identity exceeds the page budget")
                 page["delivery_complete"] = False
@@ -953,6 +1294,7 @@ class ObservationTransport:
             if new_block is not None:
                 used_blocks[block_id] = block
             page_bytes = trial_bytes
+            raw_page_bytes = raw_trial_bytes
             return True
 
         if cursor is not None:
@@ -988,7 +1330,17 @@ class ObservationTransport:
             page["requested_facts_complete"] = bool(page["delivery_complete"])
         if offset > found:
             raise ValueError("offset exceeds observation record count")
-        if _size(page) > _PAGE_BYTES:
+        def delivered_size(value: dict[str, Any]) -> int:
+            if not presented_budget:
+                return _size(value)
+            try:
+                return len(coordinate_model_text(_encode(value)).encode("utf-8"))
+            except Exception as exc:
+                raise _ModelPresentationSizingError("Cannot size the displayed page") from exc
+
+        if delivered_size(page) > _PAGE_BYTES:
+            if presented_budget:
+                raise _ModelPresentationSizingError("Displayed page exceeds budget")
             raise ValueError("observation page exceeds budget")
         # Append only AFTER the page and continuation are fixed. If the full
         # aid does not fit, omit it wholesale; never truncate source facts or
@@ -996,7 +1348,7 @@ class ObservationTransport:
         coordinates = _page_text_coordinates(page["records"])
         if coordinates and _size(coordinates) <= 4096:
             trial = {**page, "preview_text_coordinates": coordinates}
-            if _size(trial) <= _PAGE_BYTES:
+            if delivered_size(trial) <= _PAGE_BYTES:
                 page = trial
         return page
 

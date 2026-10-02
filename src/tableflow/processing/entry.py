@@ -31,11 +31,15 @@ class OutputArtifactContract:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "kind", OutputArtifactKind(self.kind))
-        names = tuple(dict.fromkeys(str(item).strip() for item in self.required_names if str(item).strip()))
-        if any(Path(name).name != name for name in names):
+        if not isinstance(self.required_names, (list, tuple)) or any(
+            not isinstance(name, str) or not name.strip() or name in {".", ".."}
+            or "/" in name or "\\" in name or Path(name).name != name
+            for name in self.required_names
+        ):
             raise ValueError("required output names must be basenames")
-        if int(self.minimum_count) < 1:
-            raise ValueError("minimum_count must be at least 1")
+        names = tuple(dict.fromkeys(self.required_names))
+        if type(self.minimum_count) is not int or self.minimum_count < 1:
+            raise ValueError("minimum_count must be a positive integer")
         object.__setattr__(self, "required_names", names)
         object.__setattr__(self, "minimum_count", int(self.minimum_count))
 
@@ -49,10 +53,9 @@ class ProcessingTask:
     score_rule: str = ""
     workbook_task_contract: dict[str, Any] = field(default_factory=dict)
     data_profiling: dict[str, Any] = field(default_factory=dict)
-    # Filename used when the task text doesn't request one. Benchmark callers
-    # (RITBench/SpreadsheetBench) rely on this staying "gt.csv" since their
-    # offline scorers read that exact name; product callers (the system
-    # router, the webapp) can pass a more descriptive default instead.
+    # Advisory filename when the public task does not request one. A Bench
+    # needing a fixed filename must declare it in OutputArtifactContract;
+    # product callers may supply a different suggestion without forcing format.
     default_output_name: str = "gt.csv"
     output_artifact_contract: OutputArtifactContract = field(
         default_factory=OutputArtifactContract

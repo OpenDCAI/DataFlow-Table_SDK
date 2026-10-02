@@ -14,6 +14,7 @@ from .workbook_contract import (
     CHART_SUBTYPES, DATA_LABEL_PROPERTIES, DATA_LABEL_POSITIONS,
     TRENDLINE_TYPES, TRENDLINE_PROPERTIES,
     CONTRACT_SCHEMA_VERSION,
+    PIVOT_AGGREGATES, PIVOT_DISPLAY_MODES,
     WorkbookProtocolError,
     build_cell_fact,
     normalize_enum,
@@ -559,6 +560,20 @@ class WorkbookOperations:
                     'transport_error': _looks_like_transport_error(exc),
                 },
             ) from exc
+
+    def _ensure_range_values_current(self, target, stage):
+        """Reuse the service's per-revision value-read calculation barrier.
+
+        Value-consuming operations must not snapshot formula caches while the
+        private Excel session is in manual calculation mode. Formula text,
+        formats and proved constant-only ranges need no calculation. Off mode
+        is still owned by the existing callback; do not add another calculator.
+        """
+        if self._before_read is None:
+            return
+        has_formula = self._safe_read_call(stage, lambda: getattr(target, 'HasFormula', None))
+        if has_formula is not False:
+            self._before_read(self.workbook_revision)
 
     @staticmethod
     def _a1_address(value):
@@ -1303,6 +1318,8 @@ class WorkbookOperations:
         target, nr, nc = self._range(to_sheet, to_address)
         saved_formats = (_capture_number_formats(target, nr, nc, self._safe_read_call)
                          if mode in {'values', 'formulas'} else [])
+        if mode == 'values':
+            self._ensure_range_values_current(source, 'operation_copy_has_formula')
         values = (normalize_matrix(self._safe_read_call('operation_copy_read_values', lambda: source.Value2), rows, columns)
                   if mode == 'values' else None)
         self._begin_mutation()
@@ -1362,6 +1379,8 @@ class WorkbookOperations:
         if criteria is not None: args['Criteria1'] = criteria
         if operator is not None: args['Operator'] = operators[operator]
         if criteria2 is not None: args['Criteria2'] = criteria2
+        if criteria is not None:
+            self._ensure_range_values_current(target, 'operation_filter_has_formula')
         self._begin_mutation()
         target.AutoFilter(**args)
         self._record_mutation({'operation': 'filter', 'sheet': sheet, 'range': address,
@@ -1389,31 +1408,27 @@ class WorkbookOperations:
             # Resolve the existing object before marking a mutation.  A typo
             # in a refresh request is a pure validation failure and must leave
             # the current workbook usable for the next request.
-            try:
-                pivot_table = target_sheet.PivotTables(name)
-            except Exception as exc:
-                if not _is_missing_worksheet_error(exc):
-                    raise WorkbookProtocolError(
-                        'pivot_lookup_failed',
-                        'Pivot lookup failed before a reliable object match could be made',
-                        operation='pivot',
-                        phase='read',
-                        side_effects='unknown',
-                        origin='unknown', model_actionable=None,
-                        details={
-                            'sheet': sheet, 'name': name,
-                            'reason': type(exc).__name__,
-                            'exception': str(exc)[:240],
-                            'transport_error': _looks_like_transport_error(exc),
-                        },
-                    ) from exc
+            # Enumerate the actual collection instead of guessing whether a
+            # localized COM Item(name) exception means "not found". Collection
+            # read failures retain their existing infrastructure/unknown proof.
+            count = int(self._safe_read_call('operation_pivot_count', lambda: target_sheet.PivotTables().Count))
+            pivot_table = None
+            for index in range(1, count + 1):
+                item = self._safe_read_call('operation_pivot_item', lambda index=index: target_sheet.PivotTables(index))
+                actual_name = str(self._safe_read_call('operation_pivot_name', lambda item=item: item.Name))
+                if actual_name.casefold() == name.casefold():
+                    pivot_table = item
+                    break
+            if pivot_table is None:
                 raise WorkbookProtocolError(
                     'unknown_pivot',
                     f'Pivot table {name!r} was not found on worksheet {sheet!r}',
                     operation='pivot',
                     phase='validation',
                     details={'sheet': sheet, 'name': name},
-                ) from exc
+                )
+            if self._before_read is not None:
+                self._before_read(self.workbook_revision)
             self._begin_mutation()
             pivot_table.RefreshTable()
             table = pivot_table
@@ -1446,13 +1461,17 @@ class WorkbookOperations:
             source_sheet = require_string(source_sheet, 'source_sheet')
             source_range = require_string(source_range, 'source_range')
             destination = require_string(destination, 'destination')
-            aggregates = {'sum': -4157, 'count': -4112, 'average': -4106, 'min': -4139, 'max': -4136}
-            displays = {'normal': -4143, 'percent_row': 6, 'percent_column': 7, 'percent_total': 8}
+            aggregates = PIVOT_AGGREGATES
+            displays = PIVOT_DISPLAY_MODES
             source, _, _ = self._range(source_sheet, source_range)
             anchor, nr, nc = self._range(sheet, destination)
             if (nr, nc) != (1, 1): raise WorkbookProtocolError('invalid_operation', 'Pivot destination must be one anchor cell')
             source_left, source_top, source_right, source_bottom = range_boundaries(source_range)
             source_columns = source_right - source_left + 1
+            # Headers may themselves be formulas. The cache captures values,
+            # not formula text, so consistency precedes reading either headers
+            # or the source rows. No cache/mutation has happened at this point.
+            self._ensure_range_values_current(source, 'operation_pivot_source_has_formula')
             header_value = self._safe_read_call('operation_pivot_headers', lambda: source.Rows(1).Value2)
             headers = normalize_matrix(header_value, 1, source_columns)[0]
             if any(not isinstance(h, str) or not h for h in headers) or len(set(headers)) != len(headers):
@@ -2377,9 +2396,10 @@ class WorkbookOperations:
         # Formula text plus literal constants does not depend on calculation.
         # Only value reads need the calculation barrier; a formula inspection
         # must not block on unrelated circular/expensive workbook calculation.
-        has_formula = self._safe_read_call('operation_read_has_formula', lambda: getattr(target, 'HasFormula', None))
-        if self._before_read is not None and not formulas and has_formula is not False:
-            self._before_read(self.workbook_revision)
+        if formulas:
+            has_formula = self._safe_read_call('operation_read_has_formula', lambda: getattr(target, 'HasFormula', None))
+        else:
+            self._ensure_range_values_current(target, 'operation_read_has_formula')
         result = self._safe_read_call('operation_read', lambda: target.Value2)
         # COM returns a scalar for one cell, a flat vector for a one-dimensional
         # range on some Excel versions, and a tuple-of-tuples otherwise.  One

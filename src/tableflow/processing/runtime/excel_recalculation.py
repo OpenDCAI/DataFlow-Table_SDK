@@ -561,6 +561,34 @@ def _excel_process_id(application: Any) -> int:
     return int(pid.value)
 
 
+def _register_product_job(pid: int) -> None:
+    """Attach an already-proven private Excel PID to its product run's job.
+
+    COM servers are not necessarily child processes. Without explicit job
+    membership, killing the router's process tree can leave Excel running.
+    Historical/standalone runs have no job name and remain unchanged.
+    """
+    job_name = os.environ.get("DF_PRODUCT_PROCESS_JOB_NAME", "")
+    if not job_name or os.name != "nt":
+        return
+    import win32api
+    import win32con
+    import win32job
+    job = win32job.OpenJobObject(win32job.JOB_OBJECT_ALL_ACCESS, False, job_name)
+    process = None
+    try:
+        process = win32api.OpenProcess(
+            win32con.PROCESS_SET_QUOTA | win32con.PROCESS_TERMINATE
+            | win32con.PROCESS_QUERY_INFORMATION, False, int(pid)
+        )
+        if not win32job.IsProcessInJob(process, job):
+            win32job.AssignProcessToJobObject(job, process)
+    finally:
+        if process is not None:
+            process.Close()
+        job.Close()
+
+
 class _OwnedPID(int):
     """PID plus immutable OS identity. An integer alone is not kill authority."""
     def __new__(cls, pid, created, image):
@@ -1033,6 +1061,7 @@ def _open_excel_application(
                     # Persist proof before any further COM call can block. The
                     # parent watchdog may clean up only this verified identity.
                     _write_owned_pid_file(owned_pid_file, [owned_pid])
+                    _register_product_job(owned_pid)
                     registered_path = str(application.Path).strip()
                     registered_root = Path(registered_path).resolve()
                     if registered_root != executable.parent or Path(owned_pid.image) != executable:
@@ -1112,6 +1141,7 @@ def _open_excel_application(
         launched = _capture_owned_pid(process.pid)
         if Path(launched.image) != executable:
             raise _PrivateExcelOwnershipError('Launched process image does not match configured Excel')
+        _register_product_job(launched)
     except BaseException:
         # Popen holds this exact child process handle on Windows, unlike a
         # later taskkill by a potentially recycled numeric PID.

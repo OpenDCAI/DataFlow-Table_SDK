@@ -34,6 +34,12 @@ DEFAULT_DISALLOWED_TOOLS = [
 @dataclass
 class SDKProcessingConfig:
     model_name: str
+    provider_protocol: str = "claude_agent_sdk"
+    chat_max_output_tokens: int = 16000
+    chat_temperature: float = 0.0
+    # Omitted unless explicitly configured. Native Claude thinking/effort is
+    # not silently translated into a vendor-specific Chat Completions option.
+    chat_reasoning_effort: str | None = None
     fallback_model: str | None = None
     # One model/session owns task semantics by default. Optional node routing
     # is explicit because a weaker planner must not outrank the main model.
@@ -88,6 +94,14 @@ class SDKProcessingConfig:
         .lower()
         in {"1", "true", "yes", "on", "enabled"}
     )
+
+    def __post_init__(self) -> None:
+        if self.provider_protocol not in {"claude_agent_sdk", "openai_chat", "anthropic_messages_direct"}:
+            raise ValueError("Unsupported processing provider_protocol")
+        if not 1 <= self.chat_max_output_tokens <= 65536:
+            raise ValueError("chat_max_output_tokens must be in 1..65536")
+        if not 0 <= self.chat_temperature <= 2:
+            raise ValueError("chat_temperature must be in 0..2")
 
     _ANALYSIS_NODES: ClassVar[frozenset[str]] = frozenset(
         {
@@ -156,6 +170,10 @@ class SDKProcessingConfig:
             allowed_tools = [tool for tool in allowed_tools if tool != "Task"]
         return cls(
             model_name=model_name,
+            provider_protocol=os.getenv("DF_PROCESSING_SDK_PROVIDER_PROTOCOL", "claude_agent_sdk").strip().lower(),
+            chat_max_output_tokens=int(os.getenv("DF_PROCESSING_SDK_CHAT_MAX_OUTPUT_TOKENS", "16000")),
+            chat_temperature=float(os.getenv("DF_PROCESSING_SDK_CHAT_TEMPERATURE", "0")),
+            chat_reasoning_effort=os.getenv("DF_PROCESSING_SDK_CHAT_REASONING_EFFORT", "").strip() or None,
             fallback_model=fallback_model,
             analysis_model=(
                 os.getenv("DF_PROCESSING_SDK_ANALYSIS_MODEL", "claude-opus-4-8").strip() or model_name

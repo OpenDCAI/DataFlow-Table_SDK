@@ -441,6 +441,67 @@ def safe_name(root, name):
     return resolved
 
 
+def safe_source_name(inputs, outputs, name, *, scratch_root=None):
+    """Read an input or this execution's scratch draft, never another task.
+
+    Basenames still resolve only against inputs. A scratch source must be an
+    explicit absolute path; no file-order or basename fallback is introduced.
+    Validate against the owning execution root so links at .t/scratch itself
+    are checked too, not just links below that directory. Outputs and all other
+    private/runtime directories remain forbidden as sources.
+    """
+    try:
+        text = os.fspath(name)
+    except TypeError:
+        return safe_name(inputs, name)
+    if not isinstance(text, str):
+        return safe_name(inputs, name)
+    requested = Path(text)
+    scratch_root = Path(scratch_root) if scratch_root is not None else outputs.parent / '.t' / 'scratch'
+    if requested.is_absolute():
+        try:
+            requested.relative_to(scratch_root)
+        except ValueError:
+            pass
+        else:
+            # The executor supplies its exact script-owned scratch root;
+            # service requests cannot select or widen it. Checking from that
+            # script directory also detects links at .t or scratch itself.
+            return safe_name(scratch_root.parent.parent, requested)
+    return safe_name(inputs, name)
+
+
+def safe_destination_name(outputs, name, *, scratch_root=None):
+    """Save a published output or an explicit execution-owned scratch draft.
+
+    Reuse the same exact-root/link/traversal validator as source admission.
+    Only outputs are eligible final artifacts; scratch remains intermediate.
+    """
+    return safe_source_name(outputs, outputs, name, scratch_root=scratch_root)
+
+
+def _normalize_private_sheet_selection(book, retry_call):
+    """Ungroup saved sheet selections on the service's private workbook only.
+
+    OOXML producers may preserve tabSelected on the old sheet while adding a
+    selected new sheet. Excel opens that as group-edit mode, where PivotTable
+    creation is forbidden. Selection is UI state, not an operation requested
+    from the model; do not change data or ask it to reconstruct its draft.
+    """
+    windows = retry_call(lambda: book.Windows, stage='selection_windows')
+    count = int(retry_call(lambda: windows.Count, stage='selection_window_count'))
+    for index in range(1, count + 1):
+        window = retry_call(lambda index=index: windows.Item(index), stage='selection_window')
+        selected = int(retry_call(lambda: window.SelectedSheets.Count, stage='selection_group_count'))
+        if selected <= 1:
+            continue
+        retry_call(lambda: window.Activate(), stage='selection_activate_private_window')
+        retry_call(lambda: book.ActiveSheet.Select(Replace=True), stage='selection_ungroup')
+        remaining = int(retry_call(lambda: window.SelectedSheets.Count, stage='selection_group_verify'))
+        if remaining != 1:
+            raise RuntimeError('Private Excel workbook remains in grouped-sheet edit mode')
+
+
 def _read_calculation_barrier(
     app,
     book,
@@ -477,7 +538,7 @@ def _read_calculation_barrier(
 
 
 @contextmanager
-def workbook_service(input_root, output_root, timeout, *, excel_recalculation_mode="off"):
+def workbook_service(input_root, output_root, timeout, *, excel_recalculation_mode="off", scratch_root=None):
     from .excel_recalculation import _read_owned_pid_file, _confirm_owned_cleanup, _quarantine_owned_excel
     mailbox_parent = output_root.parent / '.t'
     mailbox_parent.mkdir(parents=True, exist_ok=True)
@@ -498,7 +559,8 @@ def workbook_service(input_root, output_root, timeout, *, excel_recalculation_mo
         )
         command = [sys.executable, str(Path(__file__).resolve()), str(mailbox),
                    str(input_root), str(output_root), str(private), str(timeout),
-                   str(excel_recalculation_mode or "off"), str(state_path)]
+                   str(excel_recalculation_mode or "off"), str(state_path),
+                   str(scratch_root or output_root.parent / '.t' / 'scratch')]
         log = (output_root.parent / 'workbook-service.log').open('w', encoding='utf-8')
         process_kwargs = {
             "stdout": log,
@@ -747,7 +809,7 @@ def _terminate_workbook_service_process(process: subprocess.Popen) -> None:
             pass
 
 
-def serve(mailbox, inputs, outputs, private, timeout, excel_recalculation_mode="off", state_path=None):
+def serve(mailbox, inputs, outputs, private, timeout, excel_recalculation_mode="off", state_path=None, scratch_root=None):
     import tableflow
     tableflow.__path__.insert(0, str(Path(__file__).resolve().parents[2]))
     from tableflow.processing.runtime.workbook_contract import (
@@ -798,7 +860,7 @@ def serve(mailbox, inputs, outputs, private, timeout, excel_recalculation_mode="
     # mode while it owns the transaction.
     read_calculation_state = {"last_revision": -1}
     read_calculation_barriers = []
-    from tableflow.processing.runtime.workbook_contract import CHART_OPTIONS
+    from tableflow.processing.runtime.workbook_contract import WORKBOOK_PARAMETER_CONTRACTS
     allowed = {'read', 'read_facts', 'write', 'edit_axis', 'sheets', 'add_sheet', 'copy_range',
                'pivot', 'chart', 'update_chart', 'chart_info', 'format', 'format_info', 'objects', 'filter',
                'observe'}
@@ -806,31 +868,7 @@ def serve(mailbox, inputs, outputs, private, timeout, excel_recalculation_mode="
     # the parameter table next to the dispatch allow-list so a typo is
     # rejected before the backend can perform any work. Operation-specific
     # validation (range/shape/Excel semantics) remains in WorkbookOperations.
-    parameter_contracts = {
-        'open': ({'input_name', 'output_name'}, {'input_name', 'output_name'}),
-        'close': ({'commit'}, set()),
-        'read': ({'sheet', 'address', 'formulas'}, {'sheet', 'address'}),
-        'read_facts': ({'sheet', 'address', 'calculate', 'include_style', 'fields'}, {'sheet', 'address'}),
-        'write': ({'sheet', 'address', 'matrix', 'formulas'}, {'sheet', 'address', 'matrix'}),
-        'edit_axis': ({'sheet', 'axis', 'action', 'index', 'count'}, {'sheet', 'axis', 'action', 'index'}),
-        'sheets': (set(), set()),
-        'add_sheet': ({'name', 'position', 'copy_from'}, {'name', 'position'}),
-        'copy_range': ({'sheet', 'address', 'to_sheet', 'to_address', 'mode'},
-                       {'sheet', 'address', 'to_sheet', 'to_address'}),
-        'pivot': ({'sheet', 'name', 'source_sheet', 'source_range', 'destination', 'rows',
-                   'columns', 'filters', 'values', 'refresh'}, {'sheet', 'name'}),
-        'chart': ({'sheet', 'name', 'kind', 'series'} | CHART_OPTIONS,
-                  {'sheet', 'name', 'kind', 'series'}),
-        'update_chart': ({'sheet', 'name', 'kind', 'series'} | CHART_OPTIONS, {'sheet', 'name'}),
-        'chart_info': ({'sheet', 'name'}, {'sheet', 'name'}),
-        'format': ({'sheet', 'address', 'number_format', 'fill', 'bold', 'font_color',
-                    'wrap', 'conditional_formula'}, {'sheet', 'address'}),
-        'objects': ({'sheet'}, {'sheet'}),
-        'format_info': ({'sheet', 'address'}, {'sheet', 'address'}),
-        'filter': ({'sheet', 'address', 'field', 'criteria', 'operator', 'criteria2'},
-                   {'sheet', 'address', 'field'}),
-        'observe': ({'requests'}, {'requests'}),
-    }
+    parameter_contracts = WORKBOOK_PARAMETER_CONTRACTS
     try:
         # The service lifetime follows its owning script. Individual native
         # requests are bounded by the parent watchdog; idle time between valid
@@ -961,8 +999,8 @@ def serve(mailbox, inputs, outputs, private, timeout, excel_recalculation_mode="
                     if method == 'open':
                         if book is not None:
                             raise WorkbookProtocolError('workbook_already_open', 'Close the current workbook first')
-                        source = safe_name(inputs, params['input_name'])
-                        destination = safe_name(outputs, params['output_name'])
+                        source = safe_source_name(inputs, outputs, params['input_name'], scratch_root=scratch_root)
+                        destination = safe_destination_name(outputs, params['output_name'], scratch_root=scratch_root)
                         if source == destination:
                             raise WorkbookProtocolError(
                                 'input_output_same_file',
@@ -1016,6 +1054,7 @@ def serve(mailbox, inputs, outputs, private, timeout, excel_recalculation_mode="
                                 stage='manual_mode',
                             )
                         book = _timed_excel_action("open", lambda: app.Workbooks.Open(_excel_open_path(staged), UpdateLinks=0))
+                        _normalize_private_sheet_selection(book, _retry_excel_call)
                         _reassert_hidden(app, book)
                         _write_service_state(
                             state_path, stage="workbook_operation",
@@ -1118,7 +1157,7 @@ def serve(mailbox, inputs, outputs, private, timeout, excel_recalculation_mode="
                             # CandidateProbe publishes only after the whole script.
                             # Same-volume temporary followed by exclusive hard-link
                             # publication: never expose a partly copied XLSX.
-                            with tempfile.NamedTemporaryFile(dir=outputs, suffix='.tmp', delete=False) as stream:
+                            with tempfile.NamedTemporaryFile(dir=destination.parent, suffix='.tmp', delete=False) as stream:
                                 pending = Path(stream.name)
                                 with staged.open('rb') as origin: shutil.copyfileobj(origin, stream)
                             try: os.link(pending, destination)
@@ -1149,7 +1188,7 @@ def serve(mailbox, inputs, outputs, private, timeout, excel_recalculation_mode="
                                     'message': f'state read unavailable: {type(exc).__name__}',
                                 }
                             operation_events = list(api.receipts)
-                            records[destination.name] = {
+                            draft_record = {
                                 'source': source.name,
                                 'workbook_version': (
                                     f'session:{workbook_generation}:rev:{api.workbook_revision}'
@@ -1165,6 +1204,15 @@ def serve(mailbox, inputs, outputs, private, timeout, excel_recalculation_mode="
                                 'excel_recalculation': recalculation,
                                 'sha256': hashlib.sha256(destination.read_bytes()).hexdigest(),
                             }
+                            if destination.is_relative_to(outputs.resolve()):
+                                records[destination.name] = draft_record
+                            else:
+                                # Internal drafts are not output candidates and
+                                # cannot lend cached state to a same-named final
+                                # file. Retain their evidence privately only.
+                                records.setdefault('__scratch_drafts__', []).append({
+                                    'path': str(destination), **draft_record,
+                                })
                             (private / 'records.json').write_text(json.dumps(records), encoding='utf-8')
                         result = {
                             'published': commit,
@@ -1182,10 +1230,10 @@ def serve(mailbox, inputs, outputs, private, timeout, excel_recalculation_mode="
                             'operations': list(api.receipts),
                         }
                         if commit:
-                            result['state'] = records.get(destination.name, {}).get('state')
-                            result['excel_recalculation'] = records.get(destination.name, {}).get('excel_recalculation', {})
+                            result['state'] = draft_record.get('state')
+                            result['excel_recalculation'] = draft_record.get('excel_recalculation', {})
                             result['read_calculation_barriers'] = list(read_calculation_barriers)
-                            result['workbook_version'] = records.get(destination.name, {}).get('workbook_version')
+                            result['workbook_version'] = draft_record.get('workbook_version')
                         api = None  # Release the closed workbook's COM reference.
                     elif method in allowed:
                         if book is None:
@@ -1793,7 +1841,8 @@ if __name__ == '__main__':
     try:
         mode = sys.argv[6] if len(sys.argv) > 6 else "off"
         state_path = Path(sys.argv[7]) if len(sys.argv) > 7 else None
-        serve(*(Path(v) for v in sys.argv[1:5]), int(sys.argv[5]), mode, state_path)
+        scratch_root = Path(sys.argv[8]) if len(sys.argv) > 8 else None
+        serve(*(Path(v) for v in sys.argv[1:5]), int(sys.argv[5]), mode, state_path, scratch_root)
     except Exception as exc:
         (Path(sys.argv[1]) / 'fatal').write_text(f'Workbook service failed: {type(exc).__name__}: {exc}', encoding='utf-8')
         raise

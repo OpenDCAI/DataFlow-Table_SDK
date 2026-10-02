@@ -1,4 +1,4 @@
-"""Normalize public workbook fact queries before execution.
+"""Offline query-protocol normalization for context-lifecycle-r2.
 
 The production query surface has historically accepted both ``sheet`` and
 ``sheets`` in different paths.  This module makes the boundary deterministic:
@@ -105,6 +105,17 @@ def normalize_query_request(request: Mapping[str, Any]) -> NormalizedQuery:
     normalized, aliases = _normalize_selector_fields(
         request, canonical_field="sheets", aliases=_SHEET_ALIASES
     )
+    if normalized.get("kind") == "search" and "pattern" in normalized:
+        # A literal search term has the same semantics under either spelling.
+        # Never infer regexp semantics from the spelling "pattern".
+        value = normalized["pattern"]
+        if not isinstance(value, str) or not value:
+            raise QueryNormalizationError("invalid_search_term", "pattern must be a non-empty string")
+        if "queries" in normalized and normalized["queries"] != [value]:
+            raise QueryNormalizationError("conflicting_search_terms", "pattern and queries disagree")
+        normalized["queries"] = [value]
+        normalized.pop("pattern")
+        aliases += ("pattern",)
 
     # ``inspect_table`` embeds requests with different historical contracts:
     # search uses a list (``sheets``), while range reads use one ``sheet``.

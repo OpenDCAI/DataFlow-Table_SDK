@@ -6,6 +6,7 @@ import logging
 import inspect
 import os
 import re
+import uuid
 from contextvars import ContextVar
 from copy import deepcopy, copy
 from datetime import date, datetime
@@ -14,6 +15,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 import pandas as pd
+from pydantic import ValidationError
 from openpyxl import load_workbook
 from openpyxl.cell.cell import MergedCell
 from openpyxl.utils import get_column_letter
@@ -29,6 +31,8 @@ from .tool_surface import (
     INSPECTION_SCHEMA,
     OBSERVATION_REQUEST_SCHEMA,
     OPTIONAL_OBSERVE_SCHEMA,
+    CORE_INSPECTION_SCHEMA,
+    CORE_OPTIONAL_OBSERVE_SCHEMA,
     query_arguments,
     query_contract,
     unify_continuations,
@@ -51,6 +55,10 @@ from ..runtime.workbook_public_profile import compact_sheet_structure
 from ..runtime.workbook_streaming import StreamingWorkbook, is_large_workbook_package
 from ..runtime.workbook_sheet_roles import SheetRole, formula_shape, normalize_sheet_role_name
 from ..runtime.workbook_contract import (
+    WORKBOOK_PARAMETER_CONTRACTS,
+    PIVOT_AGGREGATES, PIVOT_DISPLAY_MODES,
+    CHART_TYPES, CHART_SUBTYPES, MARKER_STYLES, LEGEND_POSITIONS,
+    DATA_LABEL_PROPERTIES, DATA_LABEL_POSITIONS, TRENDLINE_TYPES, TRENDLINE_PROPERTIES,
     WorkbookProtocolError,
     json_safe,
     normalize_enum,
@@ -267,7 +275,7 @@ _NATIVE_HELP_EXAMPLES = {
     "read_facts": 'w.read_facts("Sheet1", "A1:C8", fields=["value", "formula"])',
     "write": (
         '# Synthetic example only; choose a task-authorized sheet/range in real work.\n'
-        'name = w.add_sheet("WriteExample")\n'
+        'name = w.add_sheet("WriteExample", 0)\n'
         'w.write(name, "A1:B2", [[1, 2], [3, 4]])\n'
         'w.write(name, "C1", [["=SUM(A1:B1)"]], formulas=True)'
     ),
@@ -2225,7 +2233,7 @@ def _exact_fact_value_equal(left: Any, right: Any) -> bool:
         return left == right
 
 
-def _deduplicate_default_cell_fact(fact: Any) -> dict[str, Any]:
+def _deduplicate_default_cell_fact(fact: Any, *, requested_fields=None) -> dict[str, Any]:
     """Remove only type-exact nested copies from one model-facing cell fact.
 
     The evidence-store/Python contract is deliberately untouched.  This
@@ -2272,6 +2280,23 @@ def _deduplicate_default_cell_fact(fact: Any) -> dict[str, Any]:
         ):
             compact_display.pop("number_format", None)
         projected["display"] = compact_display
+    if requested_fields and "value" in requested_fields and "value" in fact:
+        # Explicit projection: internal Python storage labels are not an extra
+        # requested field. Remove only labels proved by the public literal;
+        # precision exceptions, typed dates, errors and unknown labels survive.
+        value = fact["value"]
+        kind = {str: "text", bool: "boolean", int: "number", float: "number",
+                type(None): "blank"}.get(type(value))
+        storage = projected.get("storage")
+        if (kind and fact.get("content_kind") == kind and fact.get("data_type") != "f"
+                and fact.get("value_available") is True and isinstance(storage, dict)):
+            redundant = {"type": kind, "raw_value_type": type(value).__name__}
+            compact_storage = {k: v for k, v in storage.items()
+                               if k not in redundant or not _exact_fact_value_equal(v, redundant[k])}
+            if compact_storage:
+                projected["storage"] = compact_storage
+            else:
+                projected.pop("storage", None)
     return projected
 
 
@@ -2321,11 +2346,13 @@ def _deduplicate_model_response_facts(payload: Any) -> Any:
     marker_removed = 0
     facts_compacted = 0
 
-    def visit_response(value: Any, *, compact_facts: bool = True) -> Any:
+    def visit_response(value: Any, *, compact_facts: bool = True, requested_fields=None) -> Any:
         nonlocal marker_seen, marker_removed, facts_compacted
         if isinstance(value, list):
-            return [visit_response(item, compact_facts=compact_facts) for item in value]
+            return [visit_response(item, compact_facts=compact_facts,
+                                   requested_fields=requested_fields) for item in value]
         if isinstance(value, dict):
+            requested_fields = value.get("observation_fields", requested_fields)
             updated: dict[str, Any] = {}
             for key, child in value.items():
                 if (
@@ -2347,7 +2374,7 @@ def _deduplicate_model_response_facts(payload: Any) -> Any:
                     compacted_items = []
                     for item in child:
                         if _is_public_cell_fact(item):
-                            compact = _deduplicate_default_cell_fact(item)
+                            compact = _deduplicate_default_cell_fact(item, requested_fields=requested_fields)
                             if _public_json_size(compact) < _public_json_size(item):
                                 compacted_items.append(compact)
                                 facts_compacted += 1
@@ -2357,7 +2384,8 @@ def _deduplicate_model_response_facts(payload: Any) -> Any:
                             compacted_items.append(item)
                     updated[key] = compacted_items
                 elif key in _MODEL_RESPONSE_CONTAINER_KEYS:
-                    updated[key] = visit_response(child, compact_facts=compact_facts)
+                    updated[key] = visit_response(child, compact_facts=compact_facts,
+                                                  requested_fields=requested_fields)
                 else:
                     updated[key] = child
             return updated
@@ -2642,6 +2670,9 @@ def _compact_observe_result(item: dict[str, Any], *, max_bytes: int) -> dict[str
             "sheet",
             "object_kind",
             "reason",
+            "failure_code",
+            "origin",
+            "model_actionable",
             "allowed_fields",
             "observation_fields",
             "candidate_id",
@@ -2819,6 +2850,9 @@ def _compact_observe_result(item: dict[str, Any], *, max_bytes: int) -> dict[str
                 "sheet",
                 "object_kind",
                 "reason",
+                "failure_code",
+                "origin",
+                "model_actionable",
                 "candidate_id",
                 "coordinate_read_complete",
                 "fields_complete",
@@ -2850,7 +2884,7 @@ def _compact_observe_results(
 
     The historical packer tried to fit the first large range, then popped the
     newest entries when the shared byte budget was still exceeded.  That made
-    a later, small but decisive range invisible on the first page. This keeps
+    a later, small but decisive range invisible on the first page.  R2 keeps
     the old public receipt shape but uses the fair-page planner as the
     admission check: every request receives a compact entry, while details
     remain behind its existing continuation.  No business answer is inferred
@@ -2873,13 +2907,13 @@ def _compact_observe_results(
     ]
     if len(json.dumps(complete, ensure_ascii=False, default=str).encode("utf-8")) <= budget:
         return complete
-    return _fair_compact_observations(raw_items, budget)
+    return _r2_fair_compact_observations(raw_items, budget)
 
 
-def _fair_compact_observations(
+def _r2_fair_compact_observations(
     raw_items: list[dict[str, Any]], budget: int
 ) -> list[dict[str, Any]]:
-    """Build a bounded, request-complete receipt for the runtime.
+    """Build a bounded, request-complete receipt for the R2 runtime path.
 
     ``plan_fair_first_page`` is intentionally only a transport planner.  The
     existing observation receipt remains the public ABI, so we use the plan to
@@ -3651,7 +3685,7 @@ def _fit_candidate_receipt_content(
         "infrastructure_issues": list(receipt.get("infrastructure_issues") or [])[:2],
         "receipt_truncated": True,
     }
-    for key in ("input_version", "previous_usable_candidate_id", "remaining_executions", "check_transition"):
+    for key in ("input_version", "execution_base_candidate_id", "previous_usable_candidate_id", "remaining_executions", "check_transition"):
         if key in receipt:
             minimal[key] = receipt[key]
     if receipt.get("declared_contract_delta") is not None:
@@ -3690,7 +3724,7 @@ def _fit_candidate_receipt_content(
         "infrastructure_issues": minimal["infrastructure_issues"][:1],
         "receipt_truncated": True,
     }
-    for key in ("input_version", "previous_usable_candidate_id", "remaining_executions", "check_transition"):
+    for key in ("input_version", "execution_base_candidate_id", "previous_usable_candidate_id", "remaining_executions", "check_transition"):
         if key in minimal:
             final[key] = minimal[key]
     if isinstance(watched, dict):
@@ -4009,6 +4043,7 @@ def _public_candidate_receipt(
     *,
     workbook_evidence: dict[str, Any] | None = None,
     observations: list[dict[str, Any]] | None = None,
+    calculation_query_hint: str | None = None,
 ) -> dict[str, Any]:
     """Project private audit data into one small, path-free decision delta."""
 
@@ -4203,6 +4238,8 @@ def _public_candidate_receipt(
         receipt["input_version"] = observation["input_version"]
         if not execution.get("ok"):
             receipt["previous_usable_candidate_id"] = observation.get("previous_usable_candidate_id", "")
+    if observation.get("execution_base_candidate_id"):
+        receipt["execution_base_candidate_id"] = observation["execution_base_candidate_id"]
     else:
         # Old saved observations retain their original public contract.
         receipt["base_candidate_id"] = str(observation.get("base_candidate_id") or "")
@@ -4229,7 +4266,62 @@ def _public_candidate_receipt(
         fitted["observations"] = _strip_observation_private_fields(
             fitted.get("observations")
         )
+    if calculation_query_hint:
+        # Only change this projector's own continuation guidance. Keep every
+        # value, state, error, identity and truncation fact intact; old public
+        # callers that do not bind a tool surface retain their existing ABI.
+        for artifact in fitted.get("artifacts") or []:
+            recalculation = artifact.get("excel_recalculation") if isinstance(artifact, dict) else None
+            if isinstance(recalculation, dict) and "calculated_values_continuation" in recalculation:
+                recalculation["calculated_values_continuation"] = calculation_query_hint
     return fitted
+
+
+def _select_receipt_detail(receipt: dict[str, Any], detail: str,
+                           transport: ObservationTransport) -> dict[str, Any]:
+    """Only auto-added artifact context is optional; requested facts never are."""
+    if detail == "full" or not receipt.get("accepted"):
+        return receipt
+    if (receipt.get("execution") or {}).get("ok") is False:
+        return receipt
+    if receipt.get("factual_blockers") or receipt.get("infrastructure_issues"):
+        return receipt
+    for artifact in receipt.get("artifacts", []):
+        calc = artifact.get("excel_recalculation") or {}
+        diff = artifact.get("workbook_diff") or {}
+        if (artifact.get("readable") is False or artifact.get("error")
+                or artifact.get("new_chart_axis_reference_issues")
+                or diff.get("proven_formula_issues")
+                or calc.get("new_formula_error_cells")
+                or calc.get("status") in {"failed", "unavailable"}):
+            return receipt
+    summary = deepcopy(receipt)
+    for artifact in summary.get("artifacts", []):
+        artifact.pop("workbook_state", None)
+        diff = artifact.get("workbook_diff") or {}
+        for change in diff.get("changed_cells", []):
+            # Concrete before/after and changed facets remain inline. The
+            # supplementary formula/source comparison is selectable in full.
+            change.pop("formula_comparison", None)
+        ranges = diff.get("changed_ranges", [])
+        if len(ranges) > 12:
+            diff["changed_ranges"] = ranges[:12]
+            diff["changed_ranges_truncated"] = True
+            diff["changed_ranges_complete"] = False
+    if summary == receipt:
+        return receipt
+    reference = transport.store({
+        **{key: receipt[key] for key in ("candidate_id", "input_version") if key in receipt},
+        "artifacts": receipt["artifacts"],
+    })
+    if "persistence_warning" in reference:
+        # Do not replace inline evidence with a non-durable reference.
+        return {**receipt, "persistence_warning": reference["persistence_warning"]}
+    summary["automatic_details"] = {
+        "tool": "read_observation",
+        "arguments": {"observation_id": reference["observation_id"], "pointer": "/artifacts"},
+    }
+    return summary if _public_json_size(summary) < _public_json_size(receipt) else receipt
 
 
 async def _stop_after_explicit_submission(session):
@@ -4258,8 +4350,31 @@ def build_processing_mcp_server(
     candidate_probe_session: CandidateProbeSession | None = None,
     tool_surface: str = "legacy",
     activity_tracker: Any = None,
+    as_tool_definitions: bool = False,
 ):
+    """Build the single tool registry for MCP or a direct provider loop.
+
+    Direct callers receive the very same schema/handler objects; they do not
+    recreate readers, execution admission, candidate owners or submission.
+    """
+    def finish_tools(tools):
+        tracked = _track_tool_activity(
+            tools, activity_tracker if activity_tracker is not None else candidate_probe_session,
+        )
+        if as_tool_definitions:
+            return tracked
+        return create_sdk_mcp_server(name="table_processing", tools=tracked)
+
     root = Path(workspace_root).resolve()
+    # Guidance follows the registered surface, not a legacy tool alias. These
+    # strings change no schema, query dispatch, read scope or execution policy.
+    candidate_python_hint = (
+        "run_python(mode='inspect', candidate_id=...)" if tool_surface == 'core' else None
+    )
+    calculation_query_hint = (
+        "Query exact cells or ranges with inspect_table(candidate_id=...) using cells/ranges requests."
+        if tool_surface in {'core', 'unified'} else None
+    )
     sheet_role_overrides = _load_sheet_role_overrides(root)
     # Candidate execution registers immutable, hash-bound calculated copies in
     # its evidence store. Queries must reuse that same store; a fresh store
@@ -4270,7 +4385,10 @@ def build_processing_mcp_server(
         workbook_evidence_store = WorkbookEvidenceStore()
     inspected_workbook_sheets: set[tuple[str, str, str]] = set()
     probe_root = getattr(candidate_probe_session, "probe_root", None)
-    observation_transport = ObservationTransport(Path(probe_root) / "observations" if probe_root else None)
+    observation_transport = ObservationTransport(
+        Path(probe_root) / "observations" if probe_root else None,
+        model_text_budget=as_tool_definitions,
+    )
     # Reader handlers normally encode their result for a direct MCP call.  A
     # unified inspect_table fan-out calls those handlers internally; use this
     # context flag to keep that internal hop as raw JSON and let the outer
@@ -4291,6 +4409,25 @@ def build_processing_mcp_server(
     core_terminal_intent: ContextVar[bool] = ContextVar(
         "tableflow_core_terminal_intent", default=False
     )
+    core_execution_seed: ContextVar[dict[str, Any] | None] = ContextVar(
+        "tableflow_core_execution_seed", default=None
+    )
+    core_scratch_snapshot: ContextVar[dict[str, Any] | None] = ContextVar(
+        "tableflow_core_scratch_snapshot", default=None
+    )
+    core_receipt_detail: ContextVar[str] = ContextVar(
+        "tableflow_core_receipt_detail", default="full"
+    )
+    core_python_lock = asyncio.Lock()
+
+    def _serialize_core_python(handler):
+        @wraps(handler)
+        async def serialized(args):
+            # Mutable task files have one owner. Independent sessions remain
+            # parallel; one session's inspect/edit calls cannot race a commit.
+            async with core_python_lock:
+                return await handler(args)
+        return serialized
 
     def _resolve_investigation_candidate(
         candidate_id: str,
@@ -4392,6 +4529,32 @@ def build_processing_mcp_server(
             "isError": True,
             "structuredContent": _json_public(error),
         }
+
+    def _owner_err(operation: str, exc: Exception) -> dict[str, Any]:
+        """Expose an owner exception without blaming the generated program.
+
+        Script and formula failures normally arrive as execution facts. A
+        thrown owner exception is a separate boundary: only the established
+        typed protocol error can prove caller responsibility here. This
+        response does not grant a retry or assume side effects were absent.
+        """
+        if isinstance(exc, WorkbookProtocolError):
+            return _err(
+                _public_runtime_text(str(exc), limit=800),
+                code=exc.code,
+                details=exc.to_dict(),
+            )
+        return _err(
+            _public_runtime_text(
+                f"{operation} failed: {type(exc).__name__}: {exc}", limit=800,
+            ),
+            code="tool_handler_failed",
+            details={
+                "origin": "harness", "model_actionable": False,
+                "phase": "execution_owner", "operation": operation,
+                "exception_type": type(exc).__name__, "side_effects": "unknown",
+            },
+        )
 
     def _validate_args(args: Any, allowed: set[str]) -> dict[str, Any] | None:
         """Reject unknown top-level fields before a handler can ignore them.
@@ -4524,12 +4687,13 @@ def build_processing_mcp_server(
             if artifact_name:
                 return None, "", "artifact_name requires candidate_id"
             if not explicit_path:
-                return (
-                    None,
-                    "",
-                    "path is required for a public input; available files: "
-                    + ", ".join(_available_bound_files()),
-                )
+                files = _available_bound_files()
+                # No latest-candidate inference: an omitted input selector is
+                # resolved only when exactly one public tabular file is bound.
+                if len(files) != 1:
+                    return (None, "", "path is required for a public input; available files: "
+                            + ", ".join(files))
+                explicit_path = files[0]
             resolved = _safe_path(explicit_path)
             if resolved is None:
                 return (
@@ -5239,6 +5403,9 @@ def build_processing_mcp_server(
                     result.update(
                         {
                             "status": "unavailable",
+                            "failure_code": "reader_failure",
+                            "origin": "harness",
+                            "model_actionable": False,
                             "reason": f"cannot inspect observed ranges: {type(exc).__name__}: {exc}",
                         }
                     )
@@ -5276,10 +5443,33 @@ def build_processing_mcp_server(
                 continue
 
             if item.get("kind") == "objects":
+                # `object_id`/`object_name` without `object_kind` previously fell through a
+                # silent ``or "directory"`` default, so the call answered a *different*
+                # question -- a directory listing -- instead of reporting the missing
+                # parameter. To the model that reads as "the object I asked about is not
+                # here", which sends it looking for a problem that does not exist.
+                object_kind_requested = item.get("object_kind")
+                if (item.get("object_id") or item.get("object_name")) and not (
+                    isinstance(object_kind_requested, str) and object_kind_requested.strip()
+                ):
+                    result.update(
+                        {
+                            "status": "invalid_request",
+                            "reason": (
+                                "objects requires object_kind when object_id or object_name is "
+                                "given; without it the request would silently answer a "
+                                "directory query instead. Example: object_id 'Sheet1!chart_1' "
+                                "implies object_kind 'chart'."
+                            ),
+                            "parameter": "object_kind",
+                        }
+                    )
+                    results.append(result)
+                    continue
                 try:
                     payload = workbook_evidence_store.inspect_objects(
                         after_path,
-                        kind=str(item.get("object_kind") or "directory"),
+                        kind=str(object_kind_requested or "directory"),
                         sheet=str(item.get("sheet") or ""),
                         object_id=str(item.get("object_id") or ""),
                         object_name=str(item.get("object_name") or ""),
@@ -5290,6 +5480,9 @@ def build_processing_mcp_server(
                     result.update(
                         {
                             "status": "unavailable",
+                            "failure_code": "reader_failure",
+                            "origin": "harness",
+                            "model_actionable": False,
                             "reason": f"cannot inspect observed objects: {type(exc).__name__}: {exc}",
                         }
                     )
@@ -5303,7 +5496,7 @@ def build_processing_mcp_server(
                     "arguments": {
                         "candidate_id": candidate_id,
                         "artifact_name": requested_artifact,
-                        "kind": str(item.get("object_kind") or "directory"),
+                        "kind": str(object_kind_requested or "directory"),
                         "sheet": str(item.get("sheet") or ""),
                         "object_id": str(item.get("object_id") or ""),
                         "object_name": str(item.get("object_name") or ""),
@@ -5562,6 +5755,10 @@ def build_processing_mcp_server(
                 "source_for_validation": core_model_source.get(),
                 "terminal_intent": core_terminal_intent.get(),
             }
+            if core_execution_seed.get():
+                execute_kwargs["execution_seed"] = core_execution_seed.get()
+            if core_scratch_snapshot.get() is not None:
+                execute_kwargs['scratch_snapshot'] = core_scratch_snapshot.get()
             # A few legacy/unit owners implement the pre-core execute ABI.
             # Preserve that compatibility without catching a TypeError raised
             # by the program itself (which would risk a second execution).
@@ -5573,6 +5770,10 @@ def build_processing_mcp_server(
                     for parameter in parameters.values()
                 )
                 if not accepts_kwargs:
+                    if "execution_seed" in execute_kwargs and "execution_seed" not in parameters:
+                        return _err("candidate continuation is unavailable for this execution owner", code="capability_unavailable")
+                    if 'scratch_snapshot' in execute_kwargs and 'scratch_snapshot' not in parameters:
+                        return _err('task scratch reuse is unavailable for this execution owner', code='capability_unavailable')
                     execute_kwargs = {
                         key: value
                         for key, value in execute_kwargs.items()
@@ -5583,16 +5784,15 @@ def build_processing_mcp_server(
                 # keeps the old call shape rather than forcing a retry.
                 execute_kwargs.pop("timeout_seconds", None)
                 execute_kwargs.pop("source_for_validation", None)
+                if "execution_seed" in execute_kwargs:
+                    return _err("candidate continuation owner ABI is unavailable", code="capability_unavailable")
+                if 'scratch_snapshot' in execute_kwargs:
+                    return _err('task scratch owner ABI is unavailable', code='capability_unavailable')
             observation = candidate_probe_session.execute(
                 args["script"], **execute_kwargs
             )
         except Exception as exc:
-            return _err(
-                _public_runtime_text(
-                    f"candidate execution failed: {type(exc).__name__}: {exc}",
-                    limit=800,
-                )
-            )
+            return _owner_err("candidate execution", exc)
         cell_cache: list[dict[str, Any]] = []
         observation_fields = [
             list(item.get("fields") or ())
@@ -5644,6 +5844,9 @@ def build_processing_mcp_server(
                     "candidate_id": str(observation.get("candidate_id") or ""),
                     "status": "unavailable",
                     "reason": f"observation failed: {type(exc).__name__}",
+                    "failure_code": "reader_failure",
+                    "origin": "harness",
+                    "model_actionable": False,
                 }
                 for item in (observe_requests or [])
             ]
@@ -5680,54 +5883,60 @@ def build_processing_mcp_server(
                 post_execution_observations = [{"status": "unavailable", "reason":
                     "Execution did not publish a candidate; see execution error. No query or execution was repeated."}]
         return _ok(
-            _public_candidate_receipt(
+            _select_receipt_detail(_public_candidate_receipt(
                 observation,
                 workbook_evidence=watch_evidence,
                 observations=(post_execution_observations if "observe" in args else None),
-            )
+                calculation_query_hint=calculation_query_hint,
+            ), core_receipt_detail.get(), observation_transport)
         )
 
     @tool(
         "run_python",
         (
-            "Run one ordinary Python program in the requested mode. mode=inspect is read-only and may use "
-            "the public input mapping, scratch, and facts; it never creates a candidate. mode=edit runs the "
-            "complete program from the original inputs and saves one immutable candidate. mode=finish is the "
-            "same execution with explicit final intent; a valid finish is a terminal submission event and does not "
-            "wait for a second JSON answer. It still does not guess business correctness. Use `from tableflow_task "
-            "import inputs, scratch, outputs, facts`; inputs are exact read-only filenames, scratch is private, "
-            "outputs is the private artifact directory, and facts is available only for inspect. Do not write argparse or "
-            "--input/--output_path_dir plumbing. Optional observe is valid for edit only and uses the same "
-            "inspect_table request grammar to read the candidate produced by that exact run; finish is terminal "
-            "and cannot observe in the same call. A failed observation never reruns a valid program."
+            "Ordinary Python, no argparse. `from tableflow_task import inputs, scratch, outputs, facts`. "
+            "inputs['name.xlsx'] is an original read-only Path. inspect: print selected rows/calculations; for counts/sums/filters/matches "
+            "compute in Python and print needed results. facts is inspect-only. With candidate_id, outputs['name.xlsx'] is its read-only Path. "
+            "edit: save to outputs/'name.xlsx'; returns a candidate. candidate_id copies its files into outputs to continue; "
+            "inputs still means originals. finish: execute and submit terminally. "
+            "Scratch files persist (failed edits roll back); Python variables do not. "
+            "Native Excel operations use tableflow_workbook in edit/finish; processing_help(topic='native',name=method) gives signatures."
         ),
         {
             "type": "object",
             "properties": {
                 "mode": {"type": "string", "enum": ["inspect", "edit", "finish"]},
-                "code": {"type": "string", "description": "Ordinary Python source; no argparse wrapper is required."},
-                "candidate_id": {"type": "string", "description": "Optional immutable candidate for inspect mode only."},
-                "artifact_name": {"type": "string", "description": "Required only when candidate_id has multiple artifacts."},
+                "code": {"type": "string"},
+                "candidate_id": {"type": "string", "description": "Saved result to inspect/continue; omit for originals."},
+                "artifact_name": {"type": "string", "description": "Requires candidate_id; selects an existing artifact, NOT a new output filename. Inspect: required if multiple artifacts. Edit/finish: omit to copy all; save new files via outputs/'name.xlsx'."},
                 "observe": {
                     **OPTIONAL_OBSERVE_SCHEMA,
                     "description": "Optional post-edit reads for edit mode; finish must submit without observe.",
                 },
                 "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 120},
+                "receipt_detail": {"type": "string", "enum": ["summary", "full"],
+                    "default": "summary", "description": "Edit/finish automatic diagnostics ONLY. Both retain requested observe facts and errors. summary keeps changes/calculation; full adds source comparisons/workbook state, NOT more precise requested cells. Deferred details: read_observation."},
             },
             "required": ["mode", "code"],
             "additionalProperties": False,
         },
     )
+    @_serialize_core_python
     async def run_python(args: dict[str, Any]) -> dict[str, Any]:
         invalid = _validate_args(
             args,
-            {"mode", "code", "candidate_id", "artifact_name", "observe", "timeout_seconds"},
+            {"mode", "code", "candidate_id", "artifact_name", "observe", "timeout_seconds", "receipt_detail"},
         )
         if invalid is not None:
             return invalid
         mode = args.get("mode")
         if mode not in {"inspect", "edit", "finish"}:
             return _err("mode must be inspect, edit, or finish", code="invalid_mode")
+        detail = args.get("receipt_detail", "summary")
+        if detail not in ("summary", "full"):
+            return _err("receipt_detail must be summary or full", code="invalid_request")
+        if mode == "inspect" and "receipt_detail" in args:
+            return _err("receipt_detail applies only to edit/finish", code="invalid_request")
         invalid = _validate_text_args(
             args,
             required=("code",),
@@ -5747,33 +5956,63 @@ def build_processing_mcp_server(
         if mode == "inspect":
             if args.get("observe") is not None:
                 return _err(
-                    "inspect mode uses facts from the Python program; observe is only valid for edit",
+                    "observe is only valid for edit. To read a saved candidate, use inspect_table(candidate_id=..., requests=[...]); "
+                    "or run_python(mode='inspect', candidate_id=...) and read outputs['name.xlsx'] in code. No execution occurred.",
                     code="observe_not_valid_for_inspect",
                 )
-            return await investigate_python.handler({
-                "code": args["code"],
-                "candidate_id": args.get("candidate_id"),
-                "artifact_name": args.get("artifact_name"),
-                "timeout_seconds": timeout,
-            })
+            result = investigation_session.run(
+                code=args["code"],
+                candidate_id=args.get("candidate_id"),
+                artifact_name=args.get("artifact_name"),
+                timeout_seconds=timeout,
+                core_output_view=True,
+            )
+            return _investigation_reply(result)
         if mode == "finish" and args.get("observe") is not None:
             return _err(
                 "finish does not accept observe; use edit to inspect the exact candidate, then submit_candidate",
                 code="observe_not_valid_for_finish",
             )
-        if args.get("candidate_id") or args.get("artifact_name"):
+        if args.get("artifact_name") and not args.get("candidate_id"):
             return _err(
-                "edit and finish always replay from the original input; candidate_id is only for inspect",
-                code="candidate_id_not_valid_for_edit",
+                "artifact_name requires an explicit candidate_id; it selects an existing artifact. "
+                "For a new file omit artifact_name and save under outputs/'name.xlsx'.",
+                code="candidate_id_required",
             )
         if candidate_probe_session is None:
             return _err("candidate execution is unavailable in this session", code="capability_unavailable")
+        execution_seed = None
+        if args.get("candidate_id"):
+            resolver = getattr(candidate_probe_session, "execution_seed_for_candidate", None)
+            if not callable(resolver):
+                return _err("candidate continuation is unavailable for this execution owner", code="capability_unavailable")
+            execution_seed, seed_error = resolver(args["candidate_id"], args.get("artifact_name") or "")
+            if seed_error:
+                return _err(f"cannot continue saved candidate: {seed_error}", code=seed_error)
         adapter_root = Path(candidate_probe_session.probe_root) / "core-adapter"
-        # A fresh directory per call prevents a later program from importing a
-        # prior model source or scratch state by accident.
-        adapter_root = adapter_root / f"r{len(candidate_probe_session.physical_executions) + 1}"
+        # Source and replay snapshots remain per-call. Only explicit scratch
+        # files cross calls; no old model source or Python globals are reused.
+        adapter_root = adapter_root / f"r{len(candidate_probe_session.physical_executions) + 1}-{uuid.uuid4().hex[:8]}"
+        scratch_snapshot = None
+        scratch_ticket = None
         try:
-            wrapper, _helper = write_adapter_files(adapter_root, args["code"])
+            # Keep the established owner interruption/limit response primary.
+            # A blocked owner never needs workspace copying or a new process.
+            if (getattr(candidate_probe_session, 'execution_gate', {}).get('status') != 'blocked'
+                    and getattr(candidate_probe_session, 'remaining_executions', 1) > 0):
+                scratch_ticket = investigation_session.snapshot_scratch(adapter_root / '.w')
+            if scratch_ticket is not None:
+                scratch_snapshot = {'source': str(adapter_root / '.w'), 'manifest': scratch_ticket}
+        except (OSError, ValueError, RuntimeError) as exc:
+            logging.getLogger(__name__).exception('Task scratch snapshot failed before execution')
+            return _err(
+                f'task scratch snapshot failed: {type(exc).__name__}; no program was started or files omitted',
+                code='scratch_snapshot_unavailable',
+                details={'origin': 'harness', 'model_actionable': False},
+            )
+        try:
+            wrapper, _helper = write_adapter_files(adapter_root, args["code"], execution_seed=execution_seed,
+                scratch_seed=scratch_ticket)
         except (OSError, ValueError) as exc:
             return _err(
                 f"ordinary Python adaptation failed: {type(exc).__name__}: {exc}",
@@ -5786,13 +6025,42 @@ def build_processing_mcp_server(
         source_token = core_model_source.set(args["code"])
         timeout_token = core_execution_timeout.set(timeout)
         terminal_token = core_terminal_intent.set(mode == "finish")
+        seed_token = core_execution_seed.set(execution_seed)
+        scratch_token = core_scratch_snapshot.set(scratch_snapshot)
+        detail_token = core_receipt_detail.set(detail)
         try:
             response = await execute_candidate.handler(mapped)
         finally:
             core_model_source.reset(source_token)
             core_execution_timeout.reset(timeout_token)
             core_terminal_intent.reset(terminal_token)
+            core_execution_seed.reset(seed_token)
+            core_scratch_snapshot.reset(scratch_token)
+            core_receipt_detail.reset(detail_token)
         created = candidate_probe_session.executions[before:]
+        if (created and (created[-1].get('execution') or {}).get('ok') is True
+                and getattr(candidate_probe_session, 'execution_gate', {}).get('status') != 'blocked'):
+            try:
+                completed_scratch = Path(created[-1]['probe_dir']) / '.t' / 'scratch'
+                investigation_session.adopt_scratch(completed_scratch)
+            except (OSError, ValueError, RuntimeError):
+                # Scratch is not a delivery artifact. A promotion failure must
+                # not erase an execution error, rerun code, or invalidate a valid
+                # workbook/submission. Previous session files remain available.
+                logging.getLogger(__name__).exception('Completed task scratch promotion failed')
+                for block in response.get('content', []) if isinstance(response, dict) else []:
+                    if block.get('type') != 'text':
+                        continue
+                    try:
+                        encoded = json.loads(block['text'])
+                    except (ValueError, TypeError, KeyError):
+                        continue
+                    if isinstance(encoded, dict):
+                        encoded['scratch_warning'] = {'code': 'scratch_promotion_failed',
+                            'origin': 'harness', 'model_actionable': False,
+                            'previous_scratch_retained': True, 'candidate_execution_unchanged': True}
+                        block['text'] = json.dumps(encoded, ensure_ascii=False, separators=(',', ':'))
+                        break
         if mode == "finish" and created:
             candidate_id = str(created[-1].get("candidate_id") or "")
             if candidate_id and created[-1].get("artifact_usable"):
@@ -5912,9 +6180,9 @@ def build_processing_mcp_server(
             )
         try:
             observation = candidate_probe_session.refresh_excel_recalculation(args["candidate_id"])
-            return _ok(_public_candidate_receipt(observation))
+            return _ok(_public_candidate_receipt(observation, calculation_query_hint=calculation_query_hint))
         except Exception as exc:
-            return _err(_public_runtime_text(f"candidate calculation failed: {type(exc).__name__}: {exc}", limit=800))
+            return _owner_err("candidate calculation", exc)
 
     @tool(
         "apply_cell_patch",
@@ -6051,8 +6319,8 @@ def build_processing_mcp_server(
                 output_name=args.get("output_name") or "output.xlsx",
             )
         except Exception as exc:
-            return _err(f"cell patch failed: {type(exc).__name__}: {exc}")
-        return _ok(_public_candidate_receipt(observation))
+            return _owner_err("cell patch", exc)
+        return _ok(_public_candidate_receipt(observation, calculation_query_hint=calculation_query_hint))
 
     def _investigation_reply(result: dict[str, Any]) -> dict[str, Any]:
         """Expose investigation facts through the normal MCP envelope.
@@ -6264,8 +6532,15 @@ def build_processing_mcp_server(
             return _err("graph must be a JSON object")
         try:
             validation = operation_graph_session.submit(raw_graph)
+        except ValidationError as exc:
+            return _err(
+                _public_runtime_text(f"invalid operation graph: {exc}", limit=800),
+                code="invalid_request",
+                details={"origin": "model_program", "model_actionable": True,
+                         "phase": "validation", "parameter": "graph"},
+            )
         except Exception as exc:
-            return _err(f"invalid operation graph: {type(exc).__name__}: {exc}")
+            return _owner_err("operation graph submission", exc)
         return _ok(
             {
                 "accepted_as_proposal": validation.accepted_as_proposal,
@@ -6650,7 +6925,10 @@ def build_processing_mcp_server(
                 offset=int(offset),
             )
         except Exception as exc:
-            return _err(f"cannot search workbook: {type(exc).__name__}: {exc}")
+            return _err(
+                f"cannot search workbook: {type(exc).__name__}: {exc}",
+                code="reader_failure", details={"origin": "harness", "model_actionable": False},
+            )
         if candidate_id:
             payload["candidate_id"] = candidate_id
         include_context, bool_error = _request_bool(args, "include_context", default=True)
@@ -6953,7 +7231,10 @@ def build_processing_mcp_server(
                 max_nodes=int(max_nodes),
             )
         except Exception as exc:
-            return _err(f"cannot trace workbook dependencies: {type(exc).__name__}: {exc}")
+            return _err(
+                f"cannot trace workbook dependencies: {type(exc).__name__}: {exc}",
+                code="reader_failure", details={"origin": "harness", "model_actionable": False},
+            )
         if candidate_id:
             payload["candidate_id"] = candidate_id
         return _ok(payload)
@@ -7079,7 +7360,10 @@ def build_processing_mcp_server(
                 version_bound_to=candidate_id or "input",
             )
         except Exception as exc:
-            return _err(f"cannot inspect workbook objects: {type(exc).__name__}: {exc}")
+            return _err(
+                f"cannot inspect workbook objects: {type(exc).__name__}: {exc}",
+                code="reader_failure", details={"origin": "harness", "model_actionable": False},
+            )
         if candidate_id:
             payload["candidate_id"] = candidate_id
         return _ok(payload)
@@ -7125,7 +7409,10 @@ def build_processing_mcp_server(
                 evidence_store=workbook_evidence_store,
             )
         except Exception as exc:
-            return _err(f"cannot inspect workbook: {type(exc).__name__}: {exc}")
+            return _err(
+                f"cannot inspect workbook: {type(exc).__name__}: {exc}",
+                code="reader_failure", details={"origin": "harness", "model_actionable": False},
+            )
         if candidate_id:
             summary["candidate_id"] = candidate_id
         else:
@@ -7278,7 +7565,10 @@ def build_processing_mcp_server(
         except KeyError:
             return _err(f"missing sheet: {sheet_name}")
         except Exception as exc:
-            return _err(f"cannot inspect sheet: {type(exc).__name__}: {exc}")
+            return _err(
+                f"cannot inspect sheet: {type(exc).__name__}: {exc}",
+                code="reader_failure", details={"origin": "harness", "model_actionable": False},
+            )
         inspected_workbook_sheets.add(observation_key)
         if candidate_id:
             preview["candidate_id"] = candidate_id
@@ -7463,7 +7753,10 @@ def build_processing_mcp_server(
         except KeyError as exc:
             return _err(f"missing sheet: {exc.args[0]}")
         except Exception as exc:
-            return _err(f"cannot inspect ranges: {type(exc).__name__}: {exc}")
+            return _err(
+                f"cannot inspect ranges: {type(exc).__name__}: {exc}",
+                code="reader_failure", details={"origin": "harness", "model_actionable": False},
+            )
         if candidate_id:
             payload["candidate_id"] = candidate_id
         for preview in payload.get("ranges") or []:
@@ -7559,7 +7852,10 @@ def build_processing_mcp_server(
         except KeyError:
             return _err(f"missing sheet: {sheet_name}")
         except Exception as exc:
-            return _err(f"cannot list formulas: {type(exc).__name__}: {exc}")
+            return _err(
+                f"cannot list formulas: {type(exc).__name__}: {exc}",
+                code="reader_failure", details={"origin": "harness", "model_actionable": False},
+            )
         if candidate_id:
             payload["candidate_id"] = candidate_id
         else:
@@ -7615,7 +7911,7 @@ def build_processing_mcp_server(
                       **target}
             payloads = []
             try:
-                name, calls = query_arguments(raw, target)
+                name, calls = query_arguments(raw, target, candidate_python_hint=candidate_python_hint)
                 errors = []
                 successful = 0
                 for call_index, arguments in enumerate(calls):
@@ -7736,6 +8032,36 @@ def build_processing_mcp_server(
     async def _inspection_requests(requests, target):
         """Pin every nested reader in one inspect/observe call to one version."""
 
+        if isinstance(requests, str):
+            # Some providers serialize an optional nested query as JSON text.
+            # Decode exactly one object/array; never guess a request, strip a
+            # fence, recursively decode, or let duplicate target keys win.
+            def pairs(items):
+                result = {}
+                for key, value in items:
+                    if key in result:
+                        raise ValueError("duplicate query key")
+                    result[key] = value
+                return result
+
+            def non_finite(value):
+                raise ValueError("non-finite query constant")
+
+            try:
+                requests = json.loads(requests, object_pairs_hook=pairs, parse_constant=non_finite)
+                if not isinstance(requests, (dict, list)):
+                    raise ValueError("JSON query must be one object or an array of objects")
+            except (ValueError, RecursionError) as exc:
+                message = f"Invalid JSON query container: {exc}"
+                return [{
+                    **(target if isinstance(target, dict) else {}),
+                    "status": "invalid_request", "reason": message,
+                    "error": {"code": "invalid_request", "message": message,
+                              "details": {"phase": "observation", "execution_repeated": False}},
+                    "coordinate_read_complete": False, "fields_complete": False,
+                    "read_complete": False,
+                }]
+
         scope = _ACTIVE_WORKBOOK_READ_SCOPE.get()
         owns_scope = scope is None
         token = _ACTIVE_WORKBOOK_READ_SCOPE.set(_WorkbookReadVersionScope()) if owns_scope else None
@@ -7775,7 +8101,14 @@ def build_processing_mcp_server(
             if owns_scope and token is not None:
                 _ACTIVE_WORKBOOK_READ_SCOPE.reset(token)
 
-    @tool('inspect_table', INSPECTION_DESCRIPTION, INSPECTION_SCHEMA)
+    @tool('inspect_table', (
+        "Exact typed values, formula/cache states, formats and objects; no Excel. Target path OR candidate_id. "
+        "Batch up to 8 requests. Example: {kind:'ranges',sheet:'S',ranges:['A1:C8'],fields:['value','formula']}. "
+        "Omitted fields retain defaults. "
+        "Table/rows/stats/counts/join_keys: inputs only. Search matches are not write targets. "
+        "More arguments: processing_help(topic='query',name=kind). Reply documents encoding and continuation."
+        if tool_surface == 'core' else INSPECTION_DESCRIPTION
+    ), INSPECTION_SCHEMA)
     async def inspect_table(args):
         invalid = _validate_args(args, TARGET_KEYS | {'requests'})
         if invalid is not None:
@@ -7811,6 +8144,34 @@ def build_processing_mcp_server(
             )
         name = name.strip().casefold()
         if topic == 'planning':
+            if tool_surface == 'core':
+                # This surface does not expose legacy planning/final-JSON
+                # fields. On-demand help must describe the registered actions,
+                # not teach a second protocol the caller cannot invoke.
+                return _ok({
+                    'optional': True,
+                    'description': (
+                        'Planning is model-owned; no separate plan, coverage '
+                        'checklist or declaration is required by the tools.'
+                    ),
+                    'execution': {
+                        'tool': 'run_python',
+                        'modes': ['inspect', 'edit', 'finish'],
+                        'observe': 'Optional inspect_table requests after an edit.',
+                    },
+                    'completion': {
+                        'saved_result': {'tool': 'submit_candidate', 'parameter': 'candidate_id'},
+                        'new_result': {'tool': 'run_python', 'mode': 'finish'},
+                        'contract': (
+                            'A successful explicit submission ends the session; '
+                            'do not emit a second completion JSON. Execution '
+                            'success alone is not submission. For non-delivery '
+                            'outcomes use the completion protocol exposed in '
+                            'this session.'
+                        ),
+                    },
+                    'contract_source': 'registered core tools',
+                })
             return _ok({
                 'optional': True,
                 'description': (
@@ -7820,8 +8181,13 @@ def build_processing_mcp_server(
                 ),
                 'final_output_fields': [
                     'summary', 'selected_candidate_id', 'final_script',
-                    'output_files', 'assumptions',
+                    'output_files', 'assumptions', 'completion_status', 'questions', 'limitations',
                 ],
+                'non_delivery': {
+                    'needs_clarification': 'Return a summary and nonempty questions when necessary caller inputs or decisions are missing.',
+                    'unsupported': 'Return a summary and nonempty limitations when this environment cannot satisfy a requirement.',
+                    'artifacts': 'Both statuses require empty final_script, selected_candidate_id and output_files. No previous candidate is automatically submitted.',
+                },
                 'task_contract': deepcopy(_TASK_CONTRACT_SCHEMA),
                 'task_formula_graph': {
                     'type': ['object', 'null'],
@@ -7849,7 +8215,7 @@ def build_processing_mcp_server(
                     code='unknown_query_kind',
                     details={'parameter': 'name'},
                 )
-            contract = query_contract(name)
+            contract = query_contract(name, candidate_python_hint=candidate_python_hint)
             return _ok({
                 'kind': name,
                 'reader': contract['reader'],
@@ -7869,29 +8235,114 @@ def build_processing_mcp_server(
             tree = ast.parse(source.read_text(encoding='utf8'))
             cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'Workbook')
             methods = {n.name:n for n in cls.body if isinstance(n, ast.FunctionDef) and not n.name.startswith('_')}
+            factory = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'open_workbook')
             if not name:
-                return _ok({'methods':list(methods), 'usage':
+                return _ok({'methods':list(methods), 'factory': 'open_workbook', 'usage':
                     "from tableflow_workbook import open_workbook; with open_workbook(input_path, output_path) as w: ...",
                     'not_a_com_handle': True,
                     'contract_source': 'tableflow_workbook facade'})
+            if name == 'open_workbook':
+                return _ok({'method': name, 'signature': _native_method_signature(factory, ast),
+                    'documentation': 'Input/output must identify workbook files, not directories. Input: inputs or an explicit absolute Path in this execution\'s scratch. Destination: outputs / filename for final artifacts, or an explicit scratch / filename for intermediate drafts; never the input directory. Close one library before opening the file with another. Save the final file under outputs; scratch is never submitted. Clean context exit saves; an uncaught error rolls back. Native service activation requires an explicit tableflow_workbook import in the submitted edit/finish code or standalone entry script, even when native calls live in saved scratch scripts/helpers. Put import tableflow_workbook before invoking the helper. Imports only inside helpers or dynamic imports do not activate the service; inspect mode does not start it.',
+                    'usage': ["with open_workbook(inputs['input.xlsx'], outputs / 'output.xlsx') as w: ...", "# After saving and closing an openpyxl draft:\nwith open_workbook(scratch / 'draft.xlsx', outputs / 'output.xlsx') as w: ..."],
+                    'accepted_parameters': ['input_name', 'output_name'],
+                    'required_parameters': ['input_name', 'output_name'],
+                    'contract_source': 'tableflow_workbook facade and workbook_contract'})
             if name not in methods:
                 return _err('Unknown native method; available: ' + ', '.join(methods))
             node = methods[name]
             example = _NATIVE_HELP_EXAMPLES.get(name)
-            return _ok({
+            payload = {
                 'method': name,
                 'signature': _native_method_signature(node, ast),
                 'documentation': ast.get_docstring(node) or '',
                 'usage': [example] if example else [],
-                'contract_source': 'tableflow_workbook facade',
-            })
+                'contract_source': 'tableflow_workbook facade and workbook_contract',
+            }
+            allowed, required = WORKBOOK_PARAMETER_CONTRACTS[name]
+            payload['accepted_parameters'] = sorted(allowed)
+            payload['required_parameters'] = sorted(required)
+            # The thin facade has **parameters. Show the real backend's named
+            # options/defaults on demand, without importing COM or inventing a
+            # second allow-list. Private engine methods are never exposed.
+            backend_source = Path(__file__).parents[1] / 'runtime' / 'workbook_operations.py'
+            backend_tree = ast.parse(backend_source.read_text(encoding='utf8'))
+            backend = next(n for n in backend_tree.body if isinstance(n, ast.ClassDef) and n.name == 'WorkbookOperations')
+            implementation = next((n for n in backend.body if isinstance(n, ast.FunctionDef) and n.name == name), None)
+            if implementation is not None:
+                payload['execution_signature'] = _native_method_signature(implementation, ast)
+            if name == 'format':
+                payload['parameter_notes'] = {
+                    'fill': 'A #RRGGBB string, e.g. #FFFF00; not a dict.',
+                    'font_color': 'A #RRGGBB string, e.g. #FFFFFF.',
+                    'bold/wrap': 'Boolean; omitted properties are unchanged.',
+                    'conditional_formula': 'An Excel expression starting with =; adds a conditional rule, not a static fill.',
+                    'number_format': 'An Excel number-format string.',
+                }
+                payload['capability_boundary'] = 'Merging cells is not a native format parameter. Use openpyxl merge_cells before entering the native transaction, or after the native context has closed.'
+            elif name in {'chart', 'update_chart'}:
+                payload['parameter_notes'] = {
+                    'x_title/y_title': 'Axis title strings; empty string removes the title. Not x_axis_title/y_axis_title.',
+                    'left/top/width/height': 'Individual numeric dimensions in points, not a position dict.',
+                    'legend': 'Boolean; omitted leaves Excel default/existing state.',
+                    'series': 'List of {sheet, x: A1 range, y: A1 range, name?: string}.',
+                    'x_axis/y_axis': 'Dict: minimum/maximum (finite number or auto), number_format (string), reverse_order (bool). Numeric x bounds require scatter; pie has no axes.',
+                    'data_labels': 'Boolean, or a label-property dict. show_percentage is pie-only; enabled=False cannot specify appearance.',
+                    'trendlines': 'List of type and one-based series plus supported properties. Non-stacked column/bar/line/scatter/area only. Polynomial requires order 2..6; moving_average requires period >=2 and has no equation/R-squared.',
+                }
+                payload['option_values'] = {
+                    'kind': sorted(CHART_TYPES),
+                    'subtype_by_kind': {kind: sorted(subtypes) for kind, subtypes in CHART_SUBTYPES.items()},
+                    'markers': sorted(MARKER_STYLES),
+                    'legend_position': sorted(LEGEND_POSITIONS),
+                    'data_labels': {'fields': sorted(set(DATA_LABEL_PROPERTIES) | {'enabled', 'series'}),
+                                    'position': sorted(DATA_LABEL_POSITIONS)},
+                    'trendlines': {'fields': sorted(set(TRENDLINE_PROPERTIES) | {'series', 'type'}),
+                                  'type': sorted(TRENDLINE_TYPES)},
+                }
+                payload['capability_boundary'] = 'No native 3-D, combo charts or secondary-axis editing. Unspecified options keep existing/default appearance; do not copy optional appearance unless the task requires it.'
+            elif name == 'pivot':
+                payload['parameter_notes'] = {
+                    'refresh': 'False creates a new pivot using source/destination/field arguments. True refreshes an already existing named pivot; it does not create one.',
+                    'rows/columns/filters': 'Lists of exact source header names; omission means no fields in that axis.',
+                    'values': 'List of field/aggregate specifications. Both are required; show_as defaults to normal; caption is optional and must be nonempty and unique.',
+                }
+                payload['values_schema'] = {
+                    'type': 'array', 'items': {'type': 'object',
+                    'required': ['field', 'aggregate'], 'additionalProperties': False,
+                    'properties': {'field': {'type': 'string', 'minLength': 1},
+                        'aggregate': {'enum': sorted(PIVOT_AGGREGATES), 'aliases': {'avg': 'average'}},
+                        'show_as': {'enum': sorted(PIVOT_DISPLAY_MODES), 'default': 'normal',
+                                    'aliases': {'percentrow': 'percent_row', 'percentcolumn': 'percent_column', 'percenttotal': 'percent_total'}},
+                        'caption': {'type': 'string', 'minLength': 1}}},
+                }
+            elif name == 'edit_axis':
+                payload['parameter_notes'] = {'axis': 'row or column', 'action': 'insert or delete',
+                    'index/count': 'One-based index in the current workbook; positive integer count, default 1. Do not repeat an already successful insertion/deletion.'}
+            elif name == 'copy_range':
+                payload['parameter_notes'] = {'mode': 'all (default), values, formulas or formats',
+                    'to_address': 'An anchor preserves source shape; an explicit rectangle must be an integer repetition of the source shape. Excel translates relative references.'}
+            elif name == 'filter':
+                payload['parameter_notes'] = {'operator': 'omitted, and, or, or values',
+                    'field': 'One-based column offset inside the header-bearing range, not the worksheet column number.',
+                    'criteria': 'Excel string, e.g. =Open or >10; None clears only this field. values requires a nonempty string list. and/or require criteria and criteria2.',
+                    'effect': 'Filters the list in place; it does not delete rows or create a subset table.'}
+            return _ok(payload)
         return _err('topic must be query, native, or planning')
 
     if tool_surface == 'core':
-        # The core surface exposes one model-facing execution language. The existing
+        # Core R1 exposes one model-facing execution language.  The existing
         # execute_candidate implementation remains the single backend, while
         # run_python adapts ordinary source and submit_candidate only records
         # explicit selection.  Legacy aliases are intentionally not listed.
+        # Display a smaller contract; handlers, registry validation and full
+        # on-demand help are unchanged. Do not mutate the legacy schemas.
+        inspect_table.input_schema = deepcopy(CORE_INSPECTION_SCHEMA)
+        run_python.input_schema = deepcopy(run_python.input_schema)
+        run_python.input_schema['properties']['observe'] = {
+            **deepcopy(CORE_OPTIONAL_OBSERVE_SCHEMA),
+            'description': 'Edit-only: cells/ranges/objects on this saved result, using inspect_table grammar. No target override. Failure never reruns execution; independent of receipt_detail.',
+        }
         core_tools = [
             inspect_table,
             run_python,
@@ -7903,7 +8354,7 @@ def build_processing_mcp_server(
             core_tools.append(recalculate_candidate)
         if BashBackend.from_environment() is not None:
             core_tools.append(run_bash)
-        return create_sdk_mcp_server(name="table_processing", tools=_track_tool_activity(core_tools, activity_tracker if activity_tracker is not None else candidate_probe_session))
+        return finish_tools(core_tools)
 
     if tool_surface == 'unified':
         from copy import copy
@@ -7925,7 +8376,7 @@ def build_processing_mcp_server(
             unified.append(recalculate_candidate)
         if BashBackend.from_environment() is not None:
             unified.append(run_bash)
-        return create_sdk_mcp_server(name='table_processing', tools=_track_tool_activity(unified, activity_tracker if activity_tracker is not None else candidate_probe_session))
+        return finish_tools(unified)
 
     all_tools = [
         read_observation,
@@ -7998,4 +8449,4 @@ def build_processing_mcp_server(
                 }
             )
         selected_tools = [tool_definition for tool_definition in all_tools if tool_definition.name in selected_names]
-    return create_sdk_mcp_server(name="table_processing", tools=_track_tool_activity(selected_tools, activity_tracker if activity_tracker is not None else candidate_probe_session))
+    return finish_tools(selected_tools)

@@ -34,6 +34,12 @@ from ..runtime.operation_graph import (
     validate_operation_graph,
 )
 from ..runtime.model_router import (
+    ChatProviderError,
+    call_openai_compatible_chat,
+    call_anthropic_compatible_messages,
+    messages_options,
+    chat_tool_definitions,
+    chat_usage_token_total,
     call_openai_compatible_text,
     is_openai_compatible_model,
     provider_base_url_from_env,
@@ -43,7 +49,8 @@ from ..prompts.system_prompts import (
     CSV_RULE_BINDER_SYSTEM,
     CSV_NUMERIC_ORDER_REVIEWER_SYSTEM,
     CSV_SCHEMA_PROJECTOR_SYSTEM,
-    CORE_ORCHESTRATOR_SYSTEM,
+    CORE_R1_ORCHESTRATOR_SYSTEM,
+    CORE_CHAT_ORCHESTRATOR_SYSTEM,
     ORCHESTRATOR_SYSTEM,
     PROCESSING_OUTPUT_SCHEMA,
     REPAIR_PROMPT_TEMPLATE,
@@ -54,12 +61,16 @@ from ..prompts.system_prompts import (
 )
 from .subagents import build_subagents
 from ..tools import build_processing_mcp_server
+from ..tools.observation_transport import coordinate_model_text, _json_equal
 
 logger = logging.getLogger(__name__)
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 _FENCE_RE = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL)
-_LOOSE_RE = re.compile(r"(\{.*\"(?:final_script|selected_candidate_id)\".*\})", re.DOTALL)
+_LOOSE_RE = re.compile(
+    r"(\{.*\"(?:final_script|selected_candidate_id|completion_status)\".*\})",
+    re.DOTALL,
+)
 _PYTHON_FENCE_RE = re.compile(r"```(?:python|py)\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
 _PLAN_ONLY_PAYLOAD_MARKERS = (
     '"operation_plan"',
@@ -439,7 +450,9 @@ class SDKProcessingArtifacts:
         if other.parse_error:
             self.parse_error = other.parse_error
         for key, value in (other.usage or {}).items():
-            if isinstance(value, (int, float)):
+            if key == "accounting_complete":
+                self.usage[key] = self.usage.get(key, True) is True and value is True
+            elif isinstance(value, (int, float)) and not isinstance(value, bool):
                 self.usage[key] = self.usage.get(key, 0) + value
 
 
@@ -471,6 +484,13 @@ def _try_parse_payload(text: str) -> SDKProcessingPayload | None:
 def _completion_action_error(payload: SDKProcessingPayload) -> str:
     has_script = bool(str(payload.final_script or "").strip())
     has_candidate = bool(str(payload.selected_candidate_id or "").strip())
+    if payload.completion_status != "completed":
+        if has_script or has_candidate or payload.output_files:
+            return "non_delivery_status_must_not_submit_artifacts"
+        details = payload.questions if payload.completion_status == "needs_clarification" else payload.limitations
+        if not payload.summary.strip() or not details or any(not text.strip() for text in details):
+            return "non_delivery_status_requires_summary_and_details"
+        return ""
     if has_script and has_candidate:
         return "completion_action_must_not_include_both_script_and_candidate"
     if not has_script and not has_candidate:
@@ -1626,6 +1646,16 @@ def _compact_data_profile(value: Any) -> dict[str, Any]:
                     else {column: dtypes.get(column) for column in columns[:80] if column in dtypes}
                 ),
                 "head": _compact_rows(profile.get("head"), max_rows=2, max_cols=24),
+                **({"raw_head": _compact_rows(profile["raw_head"], max_rows=2, max_cols=24),
+                    "parse_policy": profile.get("parse_policy", {})}
+                   if "raw_head" in profile else {}),
+                **({"raw_columns": list(profile["raw_columns"])[:24],
+                    "raw_rows": [[_compact_cell(value) for value in row[:24]]
+                                 for row in profile.get("raw_rows", [])[:2]],
+                    "raw_sample_truncated": len(profile["raw_columns"]) > 24 or len(profile.get("raw_rows", [])) > 2}
+                   if "raw_columns" in profile else {}),
+                **({"read_error": _compact_cell(profile["read_error"]), "status": "read_failed"}
+                   if profile.get("read_error") else {}),
                 "nonzero_null_counts": {
                     str(column): int(count)
                     for column, count in (null_counts or {}).items()
@@ -1868,6 +1898,7 @@ def _compact_output_artifact_contract(value: Any) -> dict[str, Any]:
             "kind",
             "modality",
             "preferred_name",
+            "preferred_modality",
             "required_names",
             "minimum_count",
             "accepted_extensions",
@@ -1950,6 +1981,7 @@ def _public_execution_contract(
             "# Read/transform the explicitly selected paths, then write the required artifact under outputs."
         )
     native_examples: list[str] = []
+    from ..runtime.workbook_contract import WORKBOOK_PARAMETER_CONTRACTS
     if len(workbook_names) == 1 and output_name and Path(output_name).suffix.casefold() == Path(workbook_names[0]).suffix.casefold():
         workbook_name = workbook_names[0]
         native_examples.append(
@@ -1968,23 +2000,21 @@ def _public_execution_contract(
             for name in names[:1]
         ],
         "inspection_target": (
-            "inspect_table requires path for a public input, or candidate_id for a saved candidate; "
-            "do not combine them. The example selects only its named input, not all inputs."
+            "inspect_table: path selects one input; candidate_id selects saved output. Mutually exclusive."
         ),
         "input_access": (
-            "Use inputs as a read-only Mapping keyed by one of input_names; "
-            "never use integer indexing or invent a basename."
+            "inputs is a read-only Mapping keyed by input_names, not integer indices."
         ),
         "output_access": (
-            "Write only under outputs in edit or finish mode and use the "
-            "required/preferred artifact name from output_artifact_contract; "
-            "temporary files belong in scratch. Inspect mode cannot write a candidate."
+            "edit/finish: outputs / output_artifact_contract name; temporary files in scratch. "
+            "Inspect cannot write a candidate."
         ),
         "python_examples": python_examples,
         "native_examples": native_examples,
         "native_contract": (
-            "tableflow_workbook is a Python facade around a workbook service, not an "
-            "openpyxl Workbook or COM handle. read returns a 2-D matrix; use "
+            "Optional edit/finish workbook-service methods (not openpyxl/COM): "
+            + ", ".join(name for name in WORKBOOK_PARAMETER_CONTRACTS if name not in {'open', 'close'})
+            + ". format supports conditional_formula rules as well as static fill. read returns a 2-D matrix; use "
             "processing_help(topic='native', name=...) for exact method signatures."
         ),
     }
@@ -2149,14 +2179,14 @@ def _build_options(
         or os.getenv("DF_PROCESSING_SDK_TOOL_SURFACE", "unified")
     ).strip().lower() or "unified"
     if surface == "core":
-        default_system_prompt = CORE_ORCHESTRATOR_SYSTEM
+        default_system_prompt = CORE_R1_ORCHESTRATOR_SYSTEM
     elif _env_flag("DF_PROCESSING_SDK_ULTRA_COMPACT_PROMPT"):
         default_system_prompt = ULTRA_COMPACT_ORCHESTRATOR_SYSTEM
     else:
         default_system_prompt = SHORT_CONTEXT_ORCHESTRATOR_SYSTEM if cfg.short_context_mode else ORCHESTRATOR_SYSTEM
     system_prompt = select_orchestrator_system_prompt(default_system_prompt)
     process_cwd = str(_PROJECT_ROOT.resolve())
-    # The core agent uses one model session and one public tool surface. It
+    # Core R1 intentionally uses one model/session and one public surface. It
     # keeps the specialist machinery available to legacy/unified runs only.
     default_agents = {} if cfg.short_context_mode or surface == "core" else build_subagents(cfg)
     agents = {} if cfg.short_context_mode or surface == "core" else select_agent_definitions(cfg, default_agents)
@@ -2525,6 +2555,51 @@ def _stop_incomplete_result(result, artifacts, session) -> None:
     })
 
 
+def _stop_provider_admission_response(text, result, artifacts) -> None:
+    """Recognize the local proxy's closed budget-stop protocol, not model code.
+
+    The CLI renders this HTTP 400 as assistant text rather than a max-budget
+    ResultMessage subtype. It is not an answer-format error. Only the exact
+    transport prefix, known code and terminal suffix authorize this boundary.
+    Unknown HTTP errors and quoted diagnostics retain their existing routing.
+    """
+    details = [text]
+    if result is not None:
+        details.extend([getattr(result, "result", None),
+                        *(getattr(result, "errors", None) or [])])
+    pattern = (
+        r"^API Error:\s*400\s+"
+        r"(token_cost_reservation_insufficient|token_cost_limit_reached|"
+        r"token_cost_accounting_incomplete|token_cost_reservation_assumption_exceeded)"
+        r"; task budget stopped; do not retry\s*$"
+    )
+    match = next((found for detail in details if isinstance(detail, str)
+                  if (found := re.fullmatch(pattern, detail.strip(), re.IGNORECASE))), None)
+    if match is None:
+        return
+    reason = match.group(1).casefold()
+    limited = reason in {"token_cost_reservation_insufficient", "token_cost_limit_reached"}
+    _merge_result_usage(artifacts, result)
+    session = getattr(artifacts, "_candidate_probe_session", None)
+    _record_candidate_probe_usage(artifacts, session)
+    from ..runtime.execution_events import make_execution_event
+    event = make_execution_event(
+        stage="provider_admission", code=reason, state="interrupted",
+        origin="none" if limited else "harness", model_actionable=False,
+        termination_kind="resource_limit" if limited else "interruption",
+        recovery_action="none" if limited else "wait_operator", safe_to_retry=False,
+        cause_evidence={"source": "local_proxy_budget_stop_protocol"},
+    )
+    artifacts.transcript.append({"role": "runtime", "text": "provider admission stopped; no answer-format repair",
+                                 "execution_event": event})
+    raise ProcessingRuntimePause({
+        "decision": "stop_resource_limit" if limited else "pause_diagnosis",
+        "execution_event": event, "sdk_usage": dict(artifacts.usage),
+        "transcript": list(artifacts.transcript),
+        "candidate_probe_report": dict(artifacts.candidate_probe_report or {}),
+    })
+
+
 def _recover_incomplete_session_candidate(
     *,
     session: CandidateProbeSession | None,
@@ -2691,6 +2766,10 @@ def _materialize_selected_candidate(
     publication action, not a request to regenerate or replay it.
     """
 
+    if payload.completion_status != "completed":
+        artifacts.completion_action = SDKCompletionAction(kind=payload.completion_status, selection_origin="model")
+        artifacts.candidate_submission = {}
+        return payload
     candidate_id = str(payload.selected_candidate_id or "").strip()
     if not candidate_id:
         return payload
@@ -2857,6 +2936,10 @@ async def _confirm_probed_final_script(
     requested_candidate = bool(str(payload.selected_candidate_id or "").strip())
     explicit_invalid_candidate = False
     payload = _materialize_selected_candidate(payload, session, artifacts)
+    if payload.completion_status != "completed":
+        # Asking the caller is a terminal non-delivery action, not a failed
+        # candidate and not permission to recover a previous candidate.
+        return payload
     if artifacts.completion_action is not None and artifacts.completion_action.kind == "invalid":
         failure = (payload.candidate_probe_validation or {}).get("submission_failure")
         failure_stage = str((failure or {}).get("stage") or "")
@@ -2952,7 +3035,7 @@ async def _confirm_probed_final_script(
         # initial orchestrator turn already handles it -- but this confirmation
         # turn did not, so the exception escaped run_processing_orchestrator and
         # the whole task failed with no artifact at all.  Observed on 4 of 8
-        # zero-artifact slots; see audit_a_rescore/RERUN_REQUIRED.md.
+        # zero-artifact slots in benchmark runs.
         submission_payload = _materialize_persisted_submission_event(
             stop.submission_event,
             artifacts,
@@ -3215,7 +3298,7 @@ def _pause_sdk_context(code: str, message: str, artifacts=None, *, session_id=No
         origin="external_infrastructure" if code == "context_state_write_failed" else "harness",
         model_actionable=False, termination_kind="interruption",
         recovery_action="wait_operator", safe_to_retry=False,
-        cause_evidence={"message": message[:4000], "session_id": session_id},
+        cause_evidence={"message": str(message or "no diagnostic text returned")[:4000], "session_id": session_id},
     )
     control = {"decision": "pause_diagnosis", "execution_event": event}
     if artifacts is not None:
@@ -3244,11 +3327,17 @@ def _prepare_sdk_state_env(workspace_root, env):
         "a.write_text('ok'); a.replace(b); assert b.read_text()=='ok'; b.unlink(); d.cleanup()"
     )
     try:
-        check = subprocess.run([sys.executable, "-B", "-c", probe], env=child_env,
-                               capture_output=True, text=True, timeout=20,
+        # Parent -X utf8 is not inherited by children. Capture bytes rather
+        # than letting a reader thread lose localized Windows error text.
+        check = subprocess.run([sys.executable, "-X", "utf8", "-B", "-c", probe], env=child_env,
+                               capture_output=True, timeout=20,
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if check.returncode:
-            _pause_sdk_context("context_state_write_failed", check.stderr)
+            diagnostic = (check.stderr or b"")
+            if isinstance(diagnostic, bytes):
+                diagnostic = diagnostic.decode("utf-8", errors="replace")
+            _pause_sdk_context("context_state_write_failed",
+                               diagnostic or f"state preflight exited {check.returncode} without stderr")
     except (OSError, subprocess.TimeoutExpired) as exc:
         _pause_sdk_context("context_state_write_failed", f"state preflight: {type(exc).__name__}: {exc}")
     return {**env, "CLAUDE_CONFIG_DIR": str(state)}
@@ -3427,6 +3516,7 @@ async def _query_and_drain_with_provider_retry(
             if base_delay:
                 await asyncio.sleep(base_delay * (attempt_index + 1))
             continue
+        _stop_provider_admission_response(last_text, last_result, artifacts)
         if (not _is_transient_provider_text(last_text) or attempt_index >= retries
                 or len(artifacts.tool_calls) != progress_before[1]):
             return last_text, last_result
@@ -3521,6 +3611,318 @@ def _provider_runtime_budget_snapshot(
     }
 
 
+def _chat_stop(artifacts, session, code, *, origin="provider", limited=False, evidence=None):
+    """Persist truthful responsibility without asking the model to fix the host."""
+    from ..runtime.execution_events import make_execution_event
+
+    _record_candidate_probe_usage(artifacts, session)
+    control = {
+        "decision": "stop_resource_limit" if limited else "pause_diagnosis",
+        "execution_event": make_execution_event(
+            stage="provider_request" if origin == "provider" else "model_session",
+            code=code, state="interrupted", origin="none" if limited else origin,
+            model_actionable=False,
+            termination_kind="resource_limit" if limited else "interruption",
+            recovery_action="none" if limited else "wait_operator", safe_to_retry=False,
+            cause_evidence=dict(evidence or {}),
+        ),
+        "sdk_usage": dict(artifacts.usage), "transcript": list(artifacts.transcript),
+        "candidate_probe_report": dict(artifacts.candidate_probe_report),
+    }
+    artifacts.runtime_control_event = control
+    raise ProcessingRuntimePause(control)
+
+
+def _chat_tool_text(response: dict[str, Any]) -> str:
+    """Return actual tool text, not a second JSON/MCP wrapper around it."""
+    blocks = response.get("content") or []
+    if any(not isinstance(block, dict) or block.get("type") != "text" for block in blocks):
+        raise ValueError("Chat processing tools must return text content")
+    text = "\n".join(str(block.get("text") or "") for block in blocks)
+    structured = response.get("structuredContent")
+    if structured is not None:
+        try:
+            represented = _json_equal(json.loads(text), structured)
+        except (ValueError, TypeError):
+            represented = False
+        if not represented:
+            text += "\n" + json.dumps({"structuredContent": structured}, ensure_ascii=False, allow_nan=False)
+    if response.get("isError"):
+        text = "ERROR: " + text
+    return text or "Tool returned no content."
+
+
+def _chat_json_arguments(raw: str) -> dict[str, Any]:
+    def pairs(values):
+        result = {}
+        for key, value in values:
+            if key in result:
+                raise ValueError("Duplicate argument key")
+            result[key] = value
+        return result
+
+    def bad_constant(value):
+        raise ValueError("Non-finite JSON argument")
+
+    result = json.loads(raw, object_pairs_hook=pairs, parse_constant=bad_constant)
+    if not isinstance(result, dict):
+        raise ValueError("Tool arguments must be one JSON object")
+    return result
+
+
+def _chat_completion_contract(wire_tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Extend the existing terminal action, not the execution backend.
+
+    A normal submission still delegates to the unchanged candidate owner.
+    Legitimate non-delivery outcomes use the same payload validation as the
+    existing runner, without restoring a second final-JSON protocol.
+    """
+    result = copy.deepcopy(wire_tools)
+    for item in result:
+        function = item["function"]
+        if function["name"] != "submit_candidate":
+            continue
+        function["description"] = (
+            "Finish by submitting a saved candidate_id, without running code again. "
+            "Alternatively finish without a file: completion_status=needs_clarification "
+            "requires summary and questions; unsupported requires summary and limitations. "
+            "Never combine a candidate with a non-delivery status."
+        )
+        function["parameters"] = {
+            "type": "object", "additionalProperties": False,
+            "properties": {
+                "candidate_id": {"type": "string"},
+                "completion_status": {"type": "string", "enum": ["needs_clarification", "unsupported"]},
+                "summary": {"type": "string"},
+                "questions": {"type": "array", "items": {"type": "string"}},
+                "limitations": {"type": "array", "items": {"type": "string"}},
+            },
+            "anyOf": [{"required": ["candidate_id"]}, {"required": ["completion_status", "summary"]}],
+        }
+    return result
+
+
+def _chat_non_delivery_payload(arguments: dict[str, Any]):
+    if "completion_status" not in arguments:
+        return None, ""
+    status = arguments.get("completion_status")
+    if not isinstance(status, str) or status not in {"needs_clarification", "unsupported"}:
+        return None, "Use needs_clarification or unsupported, or submit only candidate_id."
+    allowed = {"completion_status", "summary", "questions", "limitations"}
+    if set(arguments) - allowed:
+        return None, "Non-delivery must not include a candidate or execution/delivery fields."
+    if (not isinstance(arguments.get("summary"), str)
+            or any(not isinstance(arguments.get(key, []), list)
+                   or any(not isinstance(value, str) for value in arguments.get(key, []))
+                   for key in ("questions", "limitations"))):
+        return None, "Provide a text summary and a list of text questions or limitations."
+    payload = SDKProcessingPayload(**arguments)
+    error = _completion_action_error(payload)
+    return (None, error) if error else (payload, "")
+
+
+async def _run_chat_orchestrator(
+    *, workspace_root, cfg, env, prompt, artifacts, graph_session,
+    candidate_probe_session, activity_tracker, task_deadline_monotonic,
+):
+    """Provider-neutral interaction loop over the existing execution owner.
+
+    Reads/writes are serial, tool results are preserved, and only a validated
+    persisted model submission can end successfully. No format-repair session,
+    inferred candidate selection, semantic ranking or provider auto-retry.
+    """
+    tools = build_processing_mcp_server(
+        workspace_root, operation_graph_session=graph_session,
+        candidate_probe_session=candidate_probe_session, tool_surface="core",
+        activity_tracker=activity_tracker, as_tool_definitions=True,
+    )
+    allowed = set(cfg.allowed_tools)
+    denied = set(cfg.disallowed_tools)
+    tools = [tool for tool in tools
+             if (tool.name in allowed or "mcp__table_processing__" + tool.name in allowed)
+             and tool.name not in denied and "mcp__table_processing__" + tool.name not in denied]
+    if not tools:
+        raise ValueError("No processing tools authorized for Chat protocol")
+    by_name = {tool.name: tool for tool in tools}
+    wire_tools = _chat_completion_contract(chat_tool_definitions(tools))
+    system = select_orchestrator_system_prompt(CORE_CHAT_ORCHESTRATOR_SYSTEM)
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
+    _record_model_visible(system_prompt=system, phase="options")
+    _record_model_visible(user_message=prompt, phase="provider_query")
+    native = cfg.provider_protocol == "anthropic_messages_direct"
+    raw_options = env.get("DF_PROCESSING_SDK_MESSAGES_OPTIONS") or os.getenv("DF_PROCESSING_SDK_MESSAGES_OPTIONS")
+    native_options = messages_options(_chat_json_arguments(raw_options) if raw_options else None) if native else None
+    contract = {
+        "provider_protocol": cfg.provider_protocol, "model": cfg.model_name,
+        "tool_names": list(by_name), "temperature": cfg.chat_temperature,
+        "max_tokens": cfg.chat_max_output_tokens, "stream": False,
+        "parallel_tool_calls": False, "reasoning_effort": cfg.chat_reasoning_effort,
+        "native_thinking_mapping": "not_applied", "dollar_cost_source": "caller_provider_accounting",
+        "tool_result_presentation": "coordinate_model_text_v1_size_bounded",
+    }
+    if native:
+        contract.update({"temperature": None, "reasoning_effort": None,
+                         "native_messages_options": native_options,
+                         "native_thinking_mapping": "explicit_options_only"})
+    artifacts.transcript.append({"role": "runtime", "request_contract": contract})
+    missing_submission_notices = 0
+    limit = min(50, max(0, int(cfg.max_turns)))
+    for _ in range(limit):
+        remaining = (float(task_deadline_monotonic) - time.monotonic()
+                     if task_deadline_monotonic is not None else float("inf"))
+        if remaining <= 0:
+            _chat_stop(artifacts, candidate_probe_session, "task_deadline_exhausted", limited=True)
+        provider_timeout = float(env.get("DF_PROCESSING_SDK_PROVIDER_TIMEOUT_SEC")
+                                 or os.getenv("DF_PROCESSING_SDK_PROVIDER_TIMEOUT_SEC", "300"))
+        timeout = min(remaining, provider_timeout if provider_timeout > 0 else 300)
+        artifacts.num_turns += 1  # Attempts, not only successful responses.
+        try:
+            request_args = dict(base_url=provider_base_url_from_env(env), api_key=provider_key_from_env(env),
+                model=cfg.model_name, messages=messages, tools=wire_tools,
+                timeout_sec=timeout, max_tokens=cfg.chat_max_output_tokens)
+            if native:
+                returned = await asyncio.to_thread(call_anthropic_compatible_messages,
+                                                   **request_args, options=native_options)
+            else:
+                returned = await asyncio.to_thread(call_openai_compatible_chat,
+                    **request_args, temperature=cfg.chat_temperature, reasoning_effort=cfg.chat_reasoning_effort)
+        except ChatProviderError as exc:
+            _chat_stop(artifacts, candidate_probe_session, exc.code,
+                       origin="harness" if exc.code == "local_provider_protocol_mismatch" else "provider",
+                       limited=exc.code in {"model_call_limit_reached", "token_cost_reservation_insufficient",
+                           "token_cost_limit_reached", "token_cost_accounting_incomplete",
+                           "token_cost_reservation_assumption_exceeded"},
+                       evidence={"http_status": exc.status, "model_request_attempt": artifacts.num_turns})
+        artifacts.duration_ms += returned.duration_ms
+        total = chat_usage_token_total(returned.usage)
+        artifacts.transcript.append({
+            "role": "assistant", "message": returned.message,
+            "usage": dict(returned.usage), "response_id": returned.response_id,
+            "finish_reason": returned.finish_reason,
+            "provider_duration_ms": returned.duration_ms,
+        })
+        if total is None:
+            artifacts.usage["accounting_complete"] = False
+            _chat_stop(artifacts, candidate_probe_session, "provider_usage_unavailable")
+        # Aggregated totals are non-overlapping. Raw provider usage stays in
+        # the transcript; cache fields are never inferred from prompt tokens.
+        artifacts.usage["total_tokens"] = int(artifacts.usage.get("total_tokens", 0)) + total
+        artifacts.usage["accounting_complete"] = True
+        if cfg.task_budget_tokens and artifacts.usage["total_tokens"] > cfg.task_budget_tokens:
+            _chat_stop(artifacts, candidate_probe_session, "task_token_limit_reached", limited=True)
+        if returned.finish_reason in {"length", "max_tokens", "content_filter"}:
+            _chat_stop(artifacts, candidate_probe_session, "provider_response_incomplete",
+                       evidence={"finish_reason": returned.finish_reason})
+        message = returned.message
+        calls = message.get("tool_calls") or []
+        messages.append(message)
+        if not calls:
+            artifacts.final_text = str(message.get("content") or "")
+            # One factual completion notice, not a new session or a demand for
+            # plans/JSON/review. Repeated prose is a genuine no-submit failure.
+            missing_submission_notices += 1
+            if missing_submission_notices > 1:
+                artifacts.parse_error = "model_ended_without_explicit_submission"
+                _record_candidate_probe_usage(artifacts, candidate_probe_session)
+                return SDKProcessingPayload(summary=artifacts.final_text, final_script=""), artifacts
+            messages.append({"role": "user", "content":
+                "No output has been submitted. Continue with tools if needed, or explicitly "
+                "submit your intended saved result with submit_candidate/run_python(mode='finish')."})
+            continue
+        if len(calls) > 16:
+            _chat_stop(artifacts, candidate_probe_session, "invalid_tool_call_batch")
+        ids = []
+        for call in calls:
+            function = call.get("function") if isinstance(call, dict) else None
+            if (not isinstance(call, dict) or call.get("type") != "function"
+                    or not isinstance(call.get("id"), str) or not call["id"]
+                    or not isinstance(function, dict) or not isinstance(function.get("name"), str)
+                    or not isinstance(function.get("arguments"), str)):
+                _chat_stop(artifacts, candidate_probe_session, "malformed_tool_call")
+            ids.append(call["id"])
+        if len(ids) != len(set(ids)):
+            _chat_stop(artifacts, candidate_probe_session, "duplicate_tool_call_id")
+        for call in calls:
+            if task_deadline_monotonic is not None and time.monotonic() >= task_deadline_monotonic:
+                _chat_stop(artifacts, candidate_probe_session, "task_deadline_exhausted", limited=True)
+            name, raw = call["function"]["name"], call["function"]["arguments"]
+            raw_tool_text = None
+            try:
+                arguments = _chat_json_arguments(raw)
+            except (ValueError, TypeError):
+                arguments = None
+            artifacts.tool_calls.append({"name": name, "tool_call_id": call["id"],
+                                         "input": arguments if arguments is not None else raw})
+            if arguments is None:
+                text = '{"error":{"code":"invalid_json_arguments","message":"Use one valid JSON object with unique keys and finite values."}}'
+            elif name not in by_name:
+                text = '{"error":{"code":"unknown_tool","message":"Use a registered tool name from the supplied schema."}}'
+            else:
+                started = time.perf_counter()
+                non_delivery, completion_error = (
+                    _chat_non_delivery_payload(arguments) if name == "submit_candidate" else (None, "")
+                )
+                if non_delivery is not None:
+                    artifacts.completion_action = SDKCompletionAction(
+                        kind=non_delivery.completion_status, selection_origin="model")
+                    artifacts.transcript.append({"role": "tool", "name": name,
+                        "tool_call_id": call["id"], "text": json.dumps({
+                            "completion_status": non_delivery.completion_status,
+                            "terminal": True, "artifacts_submitted": False,
+                        })})
+                    _record_candidate_probe_usage(artifacts, candidate_probe_session)
+                    return non_delivery, artifacts
+                if completion_error:
+                    text = json.dumps({"error": {"code": "invalid_completion", "message": completion_error}})
+                    messages.append({"role": "tool", "tool_call_id": call["id"], "content": text})
+                    artifacts.transcript.append({"role": "tool", "name": name,
+                                                "tool_call_id": call["id"], "text": text})
+                    continue
+                try:
+                    response = await by_name[name].handler(arguments)
+                    raw_tool_text = _chat_tool_text(response)
+                except Exception as exc:
+                    # Handler bugs are harness faults, never invalid_request
+                    # feedback that induces the model to rewrite valid code.
+                    _chat_stop(artifacts, candidate_probe_session, "tool_handler_failed", origin="harness",
+                               evidence={"tool": name, "exception_type": type(exc).__name__})
+                text = raw_tool_text
+                if name in {"inspect_table", "read_observation", "run_python", "recalculate_candidate"}:
+                    try:
+                        text = coordinate_model_text(raw_tool_text)
+                    except Exception as exc:
+                        # Presentation must not invalidate a successful execution.
+                        # Keep the full original result and an explicit private
+                        # audit event; never ask the model to repair our renderer.
+                        artifacts.transcript.append({"role": "runtime", "tool": name,
+                            "presentation_fallback": "original_complete_tool_text",
+                            "exception_type": type(exc).__name__})
+                artifacts.transcript.append({"role": "runtime", "tool": name,
+                                             "local_tool_seconds": time.perf_counter() - started})
+            messages.append({"role": "tool", "tool_call_id": call["id"], "content": text})
+            entry = {"role": "tool", "name": name,
+                     "tool_call_id": call["id"], "text": text}
+            if raw_tool_text is not None and raw_tool_text != text:
+                entry["source_text"] = raw_tool_text  # Private audit, NOT provider history.
+                entry["presentation"] = "coordinate_model_text_v1"
+            artifacts.transcript.append(entry)
+            event = candidate_probe_session.pending_submission()
+            if event:
+                payload = _materialize_persisted_submission_event(event, artifacts)
+                if payload is None:
+                    _chat_stop(artifacts, candidate_probe_session, "invalid_persisted_submission", origin="harness")
+                _record_candidate_probe_usage(artifacts, candidate_probe_session)
+                return payload, artifacts
+            control = candidate_probe_session.pending_control_event
+            if control:
+                _record_candidate_probe_usage(artifacts, candidate_probe_session)
+                artifacts.runtime_control_event = dict(control)
+                raise ProcessingRuntimePause({**control, "sdk_usage": dict(artifacts.usage),
+                                              "transcript": list(artifacts.transcript),
+                                              "candidate_probe_report": dict(artifacts.candidate_probe_report)})
+    _chat_stop(artifacts, candidate_probe_session, "model_call_limit_reached", limited=True)
+
+
 async def run_processing_orchestrator(
     *,
     workspace_root: str | Path,
@@ -3540,6 +3942,14 @@ async def run_processing_orchestrator(
     task_deadline_monotonic: float | None = None,
     **kwargs: Any,  # Accept but ignore extra kwargs (e.g., effort from Best-of-N diversity)
 ) -> tuple[SDKProcessingPayload, SDKProcessingArtifacts]:
+    if cfg.provider_protocol in {"openai_chat", "anthropic_messages_direct"}:
+        surface = env.get("DF_PROCESSING_SDK_TOOL_SURFACE") or os.getenv("DF_PROCESSING_SDK_TOOL_SURFACE", "core")
+        if surface != "core" or cfg.explicit_subagent_prepass or cfg.best_of_n != 1:
+            raise ValueError("Direct provider loop requires the core single-model tool surface")
+        if not cfg.candidate_probe_enabled or cfg.candidate_probe_max_executions <= 0:
+            raise ValueError("Direct provider loop requires an execution/submission owner")
+        if cfg.max_budget_usd:
+            raise ValueError("Direct provider dollar guards require caller-side provider admission; no vendor price is assumed")
     prompt_payload = _build_prompt_payload(
         task_objective=task_objective,
         score_rule=score_rule,
@@ -3633,6 +4043,14 @@ async def run_processing_orchestrator(
                 return resumed, artifacts
     activity_tracker = SimpleNamespace(active_tool_calls=0)
     setattr(artifacts, "_tool_activity_tracker", activity_tracker)
+    if cfg.provider_protocol in {"openai_chat", "anthropic_messages_direct"}:
+        return await _run_chat_orchestrator(
+            workspace_root=workspace_root, cfg=cfg, env=env, prompt=prompt,
+            artifacts=artifacts, graph_session=graph_session,
+            candidate_probe_session=candidate_probe_session,
+            activity_tracker=activity_tracker,
+            task_deadline_monotonic=task_deadline_monotonic,
+        )
     options = _build_options(
         workspace_root=workspace_root,
         cfg=cfg,

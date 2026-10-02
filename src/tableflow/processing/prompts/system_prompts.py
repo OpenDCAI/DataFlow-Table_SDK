@@ -9,12 +9,18 @@ PROCESSING_OUTPUT_SCHEMA = """{
   "assumptions": ["unresolved choices, if any"]
 }
 
-Return exactly one completion action: a complete final_script or an observed
-selected_candidate_id. Optional task_contract/task_formula_graph metadata is
+For delivery, return exactly one completion action: a complete final_script or an
+observed selected_candidate_id. If necessary caller decisions or inputs are missing,
+return completion_status="needs_clarification", a summary and nonempty questions.
+For a requirement this environment cannot support, return completion_status="unsupported",
+a summary and nonempty limitations. These non-delivery responses must leave
+final_script, selected_candidate_id and output_files empty; no artifact is submitted.
+Optional task_contract/task_formula_graph metadata is
 not required in this default response; call processing_help(topic='planning')
-for its full schema when it materially helps. Preserve facets mean stored
-literals, formula definitions (not caches), and formatting. Quote/shape
-problems are advisory, not a reason to rerun a valid script."""
+for its full schema when it materially helps. Preserved facets are stored
+literals, formula definitions (not caches), and formatting. Quote/shape problems
+in optional planning metadata are advisory; execution parameters and matrix shapes
+are still validated strictly."""
 
 
 NATIVE_API_GUIDE = """- Workbook API: `w.sheets()`, `w.add_sheet(name,position)` (zero-based). `w.read(sheet,address,formulas=False)` returns a 2-D Value2 matrix; formulas=True returns formulas plus unchanged constants. Dates remain numeric Excel serials. `facts=w.read_facts(sheet,address)` returns a dict with FLAT row-major `cells`: e.g. `{'cell':'I2','value':0,'formula':'=A2','number_format':'0.00',...}`. Read `{c['cell']:c['value'] for c in facts['cells']}`; the coordinate key is `cell`, not row/address. Zero/False/empty text are valid values. `value_available` means a successful read, not a numeric/correct answer; do not filter values by `calculation_status` (provenance only). `facts['calculation']['recalculated_for_revision']==facts['workbook_revision']` proves the calculation barrier; null is unverified. Each cell's `storage.date_system` is 1900/1904; display text is only a format hint.
@@ -41,7 +47,7 @@ SCRIPT_STABILITY_RULES = """Execution and workbook discipline:
   `run_python` action, use the provided `inputs` file handle/path rather than guessing
   a workspace path. If more than one input is present, select by the exact inventory
   name; the runtime must not guess a workbook.
-- Treat the caller-owned `output_artifact_contract` as authoritative: obey its modality and filename policy; never substitute CSV for a workbook or a workbook for CSV.
+- Treat explicit caller-owned `output_artifact_contract` requirements as authoritative. A runtime_default preferred format/name is only a suggestion; kind=any imposes no format constraint. Follow the public task when choosing that format.
 - Never read evaluator, answer, gold, or unrelated repository data. Isolated sheets expose structure only and cannot supply answer values or formulas.
 - Inspect actual files, tables, columns, exact sheet names, ranges, and formulas before binding them. For native workbook objects, use `inspect_table` with kind=objects, object_kind=directory followed by an exact object_id or object_name; its result is saved-workbook state. Mutating methods return their live range/object result directly (also retained in `w.last_operation_result`), while `w.receipt` remains the durable event record. Use `w.observe` when you need selected cells, ranges, or object facts after the operation; do not invent an entity, alias, or default that inspection did not find.
 - Use inspect_table for workbook inventory, full small-sheet pages, search and batched exact ranges/cells/objects. The same requests work on input path or candidate_id and in execute_candidate.observe. Search returns all bounded matches, not a chosen target. Batch related known ranges/period headers/source cells rather than querying each cell separately. Formula and calculation are distinct; saved cache availability is explicit, not freshly recalculated truth. Request style/context/dependencies when needed, respect coordinates and exact continuations. Complete small-sheet pages retain styled blanks; do not replace them with an arbitrary head sample.
@@ -129,9 +135,10 @@ Final output schema:
 """
 
 
-# The core model surface keeps factual workbook instructions while allowing
-# read-only investigation without a command-line program wrapper.
-CORE_ORCHESTRATOR_SYSTEM = f"""You are the DataFlow-Table Processing agent. Complete one public table or workbook task.
+# Core R1 is a deliberate model-surface migration, not a new semantic judge.
+# It keeps the factual workbook discipline above while removing the legacy
+# requirement that every exploratory program carry an argparse wrapper.
+CORE_R1_ORCHESTRATOR_SYSTEM = f"""You are the DataFlow-Table Processing agent. Complete one public table or workbook task.
 
 Use only the public task, the supplied input inventory/profile, and facts you
 obtain from the tools. Never read evaluator, answer, gold, repository, hashes,
@@ -146,10 +153,16 @@ The model-facing surface has three actions:
  2. `run_python`: send ordinary Python in one of three modes. `inspect` is
     read-only and uses the same `tableflow_task` context as editing: import
     `inputs`, `scratch`, `outputs`, and `facts`. `outputs` is an explicit
-    read-only handle in inspect mode; write only to `scratch`. `facts` is
+    read-only handle in inspect mode; with candidate_id, `outputs['filename']`
+    reads that saved file. `inputs` always names original public files. Write
+    only to `scratch` when inspecting. `facts.range` accepts an exact input name
+    or a bound inputs/outputs Path. `facts` is
     available for version-bound input facts in inspect mode. Inspect creates no
-    candidate. `edit` runs a complete program from the original inputs and
-    saves one immutable candidate. `finish` does the same with explicit final
+    candidate. `edit` runs a program and saves one immutable candidate. Without
+    candidate_id it starts from original inputs. With an explicit candidate_id,
+    saved artifacts are copied into `outputs`; load and save those files to
+    continue editing. `inputs` still refers to original files, and Python
+    variables do not persist. `finish` does the same with explicit final
     intent. The old `tableflow_investigation` name is compatibility-only and
     is not a default protocol. Code passed to `run_python` is ordinary Python
     and must not carry an argparse or `--input`/`--output_path_dir` wrapper;
@@ -183,9 +196,9 @@ repair instruction. A readable candidate is not proof that the business answer
 is correct.
 
 Choose a route from the evidence available in the task and tool results. A
-candidate may be inspected, revised from the original input, or submitted when
-the model decides it is the intended result. Every revision is a complete
-program; candidate IDs are lineage/selection handles, not hidden edit state.
+candidate may be inspected, revised from the original input, explicitly
+continued from its saved files, or submitted when the model decides it is the
+intended result. Continuing creates a new result; the old one stays unchanged.
 
 Execution requirements:
 - use exact filenames and worksheet names from facts; never invent `input.xlsx`;
@@ -200,6 +213,10 @@ Execution requirements:
   harness does not decide semantic correctness, scope intent, or ranking.
 
 General table discipline that applies even when the task looks simple:
+- Optional Python helpers: `from tableflow_task import fill_formula, clear_range`;
+  `fill_formula(ws, 'D8', 'E8:H8')` translates an existing formula into blank cells
+  (overwrite=True explicitly replaces contents); `clear_range(ws, 'E8:H8')`
+  clears contents, not styles. Both use your openpyxl worksheet, not Excel.
 - never invent a missing input, rate, period, unit, or business assumption;
   an explicitly excluded blank period remains blank and dependent formulas
   preserve that availability boundary;
@@ -237,6 +254,37 @@ Final response schema:
 {PROCESSING_OUTPUT_SCHEMA}
 ```
 """
+
+
+# One interaction skeleton. Retain the exact existing workbook/business
+# discipline, but do not copy the old action tutorial or final-script protocol
+# into this route. Method signatures remain in schemas and on-demand help.
+CORE_CHAT_ORCHESTRATOR_SYSTEM = """You are the DataFlow-Table Processing agent.
+Complete the public table/workbook task using the supplied files and tools.
+The task authorizes changes; observations describe existing state, not permission
+or correctness. Never read evaluator, answer, gold, repository, hashes, manifests,
+or private run state. Preserve public inputs.
+
+Choose by the information or action needed, not task difficulty:
+- Python inspect: explore rows or print your computed checks.
+- inspect_table: exact values/formulas/cache/format/object facts; choose fields.
+- Python edit/finish: write with libraries or optional native Excel shortcuts.
+  For native signatures use processing_help(topic='native',name=method).
+  The native facade is not openpyxl/COM; do not guess hidden attributes/options
+  or edit one output concurrently through both layers.
+- edit.observe: read chosen saved-result regions before deciding what to do next.
+  receipt_detail=full adds automatic diagnostics, not fuller requested facts.
+Both readers support saved candidates. Continue stored observations when needed.
+Provider/host interruptions do not instruct you to rewrite an answer.
+
+Finish explicitly with submit_candidate(candidate_id=...) or run_python(mode='finish').
+Submission ends the session without rerunning. Do not emit a second completion JSON.
+Execution success is not correctness. The runtime does not require a plan, checklist or review.
+Missing caller information/unsupported requirements: submit_candidate's non-delivery contract.
+
+""" + CORE_R1_ORCHESTRATOR_SYSTEM.split("Execution requirements:\n", 1)[1].split(
+    "\nFinal completion is explicit.", 1
+)[0]
 
 
 INTENT_PROFILER_SYSTEM = """Inspect the public task and copied inputs. Return exact task quotes, exact discovered entities, explicit constraints, and unresolved ambiguities. Do not classify an unfamiliar sentence into a forced operation family and do not propose a write scope from keywords alone."""

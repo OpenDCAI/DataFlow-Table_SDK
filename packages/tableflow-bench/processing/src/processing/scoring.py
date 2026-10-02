@@ -518,7 +518,8 @@ def _read_scoring_proof(path: Path) -> dict[str, Any]:
 
 
 def _atomic_scoring_proof(path: Path, proof: dict[str, Any]) -> None:
-    temporary = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
+    # Same-directory atomic replacement, without inflating a long proof basename.
+    temporary = path.with_name(".proof-" + uuid.uuid4().hex + ".tmp")
     temporary.write_text(json.dumps(proof, ensure_ascii=False, indent=2), encoding="utf-8")
     temporary.replace(path)
 
@@ -638,7 +639,7 @@ def _refresh_with_isolated_benchmark_excel(paths: list[Path]) -> dict[str, Any] 
     executable = runtime.find_microsoft_excel(os.getenv("TABLEFLOW_BENCH_EXCEL_EXE", ""))
     if executable is None:
         return {"ok": False, "processed": 0, "error": "Microsoft Excel executable is unavailable"}
-    script = Path(__file__).with_name("refresh_excel_selection_isolated.py")
+    script = Path(__file__).resolve().parents[2] / "scripts" / "refresh_excel_selection_isolated.py"
     spec = importlib.util.spec_from_file_location("tableflow_scoring_cache_coverage", script)
     coverage = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(coverage)
@@ -697,7 +698,11 @@ def _refresh_with_interactive_task(
         "off",
     }:
         return None
-    helper = Path(__file__).with_name("refresh_excel_via_interactive_task.ps1")
+    helper = (
+        Path(__file__).resolve().parents[2]
+        / "scripts"
+        / "refresh_excel_via_interactive_task.ps1"
+    )
     if not helper.is_file():
         return {
             "ok": False,
