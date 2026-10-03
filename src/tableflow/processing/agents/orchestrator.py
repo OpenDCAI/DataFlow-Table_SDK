@@ -12,7 +12,8 @@ from pathlib import Path
 from typing import Any
 
 from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
-from claude_agent_sdk.types import AssistantMessage, ResultMessage, TextBlock, ToolUseBlock
+from claude_agent_sdk.types import ResultMessage
+from tableflow.core.agent_runtime import drain_response, merge_result_usage
 from ..runtime.agent_selection import (
     select_agent_definitions,
     select_disallowed_tools,
@@ -261,26 +262,6 @@ class SDKProcessingArtifacts:
         for key, value in (other.usage or {}).items():
             if isinstance(value, (int, float)):
                 self.usage[key] = self.usage.get(key, 0) + value
-
-
-def _collect_text(message: AssistantMessage) -> str:
-    parts: list[str] = []
-    for block in message.content:
-        if isinstance(block, TextBlock):
-            parts.append(block.text)
-    return "\n".join(parts)
-
-
-def _merge_result_usage(artifacts: SDKProcessingArtifacts, result: ResultMessage | None) -> None:
-    if result is None:
-        return
-    artifacts.duration_ms += int(getattr(result, "duration_ms", 0) or 0)
-    artifacts.num_turns += int(getattr(result, "num_turns", 0) or 0)
-    artifacts.total_cost_usd += float(getattr(result, "total_cost_usd", 0.0) or 0.0)
-    usage = getattr(result, "usage", None) or {}
-    for key, value in usage.items():
-        if isinstance(value, (int, float)):
-            artifacts.usage[key] = artifacts.usage.get(key, 0) + value
 
 
 def _try_parse_payload_with_report(text: str) -> tuple[SDKProcessingPayload | None, dict[str, Any]]:
@@ -1602,7 +1583,7 @@ async def _run_explicit_subagent_prepasses(
                 async with ClaudeSDKClient(options=options) as client:
                     text, result = await _query_and_drain_with_provider_retry(client, sub_prompt, sub_artifacts)
                     sub_artifacts.final_text = text
-                    _merge_result_usage(sub_artifacts, result)
+                    merge_result_usage(sub_artifacts, result)
         except Exception as exc:
             text = ""
             sub_artifacts.parse_error = repr(exc)
@@ -1651,29 +1632,6 @@ async def _run_explicit_subagent_prepasses(
             raise raise_exc
         reports.append(item)
     return reports
-
-
-async def _drain(client: ClaudeSDKClient, artifacts: SDKProcessingArtifacts) -> tuple[str, ResultMessage | None]:
-    last_text = ""
-    result: ResultMessage | None = None
-    async for message in client.receive_response():
-        if isinstance(message, AssistantMessage):
-            text = _collect_text(message)
-            if text:
-                last_text = text
-                artifacts.transcript.append({"role": "assistant", "text": text})
-            for block in message.content:
-                if isinstance(block, ToolUseBlock):
-                    artifacts.tool_calls.append(
-                        {
-                            "name": block.name,
-                            "id": block.id,
-                            "input": getattr(block, "input", None),
-                        }
-                    )
-        elif isinstance(message, ResultMessage):
-            result = message
-    return last_text, result
 
 
 async def _query_and_drain_with_provider_retry(
@@ -1772,7 +1730,7 @@ async def _query_and_drain_once(
     artifacts: SDKProcessingArtifacts,
 ) -> tuple[str, ResultMessage | None]:
     await client.query(prompt)
-    return await _drain(client, artifacts)
+    return await drain_response(client, artifacts)
 
 
 def _provider_runtime_budget_snapshot(
@@ -1877,7 +1835,7 @@ async def run_processing_orchestrator(
     async with ClaudeSDKClient(options=options) as client:
         last_text, result = await _query_and_drain_with_provider_retry(client, prompt, artifacts)
         artifacts.final_text = last_text
-        _merge_result_usage(artifacts, result)
+        merge_result_usage(artifacts, result)
         _raise_if_transient_provider_text(last_text)
         parsed, parse_report = _try_parse_payload_with_report(last_text)
         parse_report["stage"] = "initial"
@@ -1903,7 +1861,7 @@ async def run_processing_orchestrator(
         repair_text, repair_result = await _query_and_drain_with_provider_retry(client, repair_prompt, artifacts)
         if repair_text:
             artifacts.final_text = repair_text
-        _merge_result_usage(artifacts, repair_result)
+        merge_result_usage(artifacts, repair_result)
         _raise_if_transient_provider_text(artifacts.final_text)
         parsed, parse_report = _try_parse_payload_with_report(artifacts.final_text)
         parse_report["stage"] = "format_repair"
@@ -1925,7 +1883,7 @@ async def run_processing_orchestrator(
             strict_text, strict_result = await _query_and_drain_with_provider_retry(client, strict_repair_prompt, artifacts)
             if strict_text:
                 artifacts.final_text = strict_text
-            _merge_result_usage(artifacts, strict_result)
+            merge_result_usage(artifacts, strict_result)
             _raise_if_transient_provider_text(artifacts.final_text)
             parsed, strict_parse_report = _try_parse_payload_with_report(artifacts.final_text)
             strict_parse_report["stage"] = "strict_python_only_format_repair"

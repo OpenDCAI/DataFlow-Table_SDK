@@ -17,14 +17,12 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 from claude_agent_sdk.types import (
-    AssistantMessage,
     HookMatcher,
     ResultMessage,
     StreamEvent,
-    TextBlock,
-    ToolUseBlock,
 )
 
+from tableflow.core.agent_runtime import drain_response
 from tableflow.core.config import (
     claude_sdk_env,
     claude_setting_sources,
@@ -319,12 +317,6 @@ class AnalysisRecoveryRequired(RuntimeError):
         super().__init__(message)
         self.kind = kind
         self.artifacts = artifacts
-
-
-def _collect_text(message: AssistantMessage) -> str:
-    return "\n".join(
-        block.text for block in message.content if isinstance(block, TextBlock)
-    )
 
 
 def _safe_tool_input(value: Any) -> Dict[str, Any]:
@@ -943,10 +935,23 @@ async def _drain(
     artifacts: RunArtifacts,
     emitter: _ProgressEmitter,
 ) -> Tuple[str, Optional[ResultMessage]]:
-    last_text = ""
-    result: Optional[ResultMessage] = None
     synthesis_announced = False
-    async for message in client.receive_response():
+
+    def _announce_synthesis() -> None:
+        nonlocal synthesis_announced
+        synthesis_announced = True
+        emitter.synthesis_started_at = time.perf_counter()
+        emitter.emit(
+            phase="synthesize",
+            status="started",
+            title=(
+                "正在组织面向问题的回答"
+                if emitter.response_language == "zh-CN"
+                else "Preparing the answer to your question"
+            ),
+        )
+
+    def on_message(message: Any) -> None:
         if artifacts.ttft_ms is None:
             artifacts.ttft_ms = int((time.perf_counter() - emitter.started) * 1000)
         if isinstance(message, StreamEvent):
@@ -954,49 +959,19 @@ async def _drain(
             if event.get("type") == "content_block_delta":
                 delta = event.get("delta") or {}
                 if delta.get("type") == "text_delta" and not synthesis_announced:
-                    synthesis_announced = True
-                    emitter.synthesis_started_at = time.perf_counter()
-                    emitter.emit(
-                        phase="synthesize",
-                        status="started",
-                        title=(
-                            "正在组织面向问题的回答"
-                            if emitter.response_language == "zh-CN"
-                            else "Preparing the answer to your question"
-                        ),
-                    )
-        elif isinstance(message, AssistantMessage):
-            text = _collect_text(message)
-            if text:
-                has_tool_use = any(
-                    isinstance(block, ToolUseBlock) for block in message.content
-                )
-                if not synthesis_announced and not has_tool_use:
-                    synthesis_announced = True
-                    emitter.synthesis_started_at = time.perf_counter()
-                    emitter.emit(
-                        phase="synthesize",
-                        status="started",
-                        title=(
-                            "正在组织面向问题的回答"
-                            if emitter.response_language == "zh-CN"
-                            else "Preparing the answer to your question"
-                        ),
-                    )
-                last_text = text
-                artifacts.transcript.append({"role": "assistant", "text": text})
-            for block in message.content:
-                if isinstance(block, ToolUseBlock):
-                    artifacts.tool_calls.append(
-                        {
-                            "name": block.name,
-                            "id": block.id,
-                            "input": _safe_tool_input(getattr(block, "input", {})),
-                        }
-                    )
-        elif isinstance(message, ResultMessage):
-            result = message
-    return last_text, result
+                    _announce_synthesis()
+
+    def on_assistant_text(_text: str, has_tool_use: bool) -> None:
+        if not synthesis_announced and not has_tool_use:
+            _announce_synthesis()
+
+    return await drain_response(
+        client,
+        artifacts,
+        tool_input_transform=_safe_tool_input,
+        on_message=on_message,
+        on_assistant_text=on_assistant_text,
+    )
 
 
 def _merge_result(artifacts: RunArtifacts, result: Optional[ResultMessage]) -> None:

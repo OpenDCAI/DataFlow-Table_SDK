@@ -1,5 +1,12 @@
 from .data_loader import load_table
 from .dataframe_profiler import profile_dataframe
+from .file_types import (
+    IMAGE_SUFFIXES,
+    SQLITE_SUFFIXES,
+    TABULAR_SUFFIXES,
+    TEXT_SUFFIXES,
+    classify_path,
+)
 from .naming import new_artifact_name, new_run_dir_name, short_id, timestamp_prefix
 from .path_utils import resolve_path
 from .config import (
@@ -16,6 +23,11 @@ from .config import (
 __all__ = [
     "load_table",
     "profile_dataframe",
+    "classify_path",
+    "TABULAR_SUFFIXES",
+    "SQLITE_SUFFIXES",
+    "TEXT_SUFFIXES",
+    "IMAGE_SUFFIXES",
     "new_artifact_name",
     "new_run_dir_name",
     "short_id",

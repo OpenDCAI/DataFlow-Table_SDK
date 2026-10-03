@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from tableflow.core.config import get_model
+from tableflow.core.file_types import IMAGE_SUFFIXES
 from tableflow.core.vision import VISION_MODEL
 
 
@@ -45,7 +46,7 @@ ALLOWED_TOOLS_DEFAULT: List[str] = [
 ]
 
 # File extensions recognised as images by the extraction pipeline.
-IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
+IMAGE_EXTS = IMAGE_SUFFIXES
 
 
 @dataclass

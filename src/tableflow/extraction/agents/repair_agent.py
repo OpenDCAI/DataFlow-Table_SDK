@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Optional, Sequence
 
+from tableflow.core.agent_runtime import message_usage
+
 from ..config import ExtractionConfig
 from ..tools.repair_tools import (
     RepairToolContext,
@@ -17,7 +19,6 @@ from .sql_agent import (
     ClaudeSQLAgent,
     _cost_for_model,
     _load_sdk_symbols,
-    _message_usage,
     _sum_usage,
 )
 
@@ -181,7 +182,7 @@ class ClaudeRepairAgent:
                 prompt=self._prompt(question, context),
                 options=sdk["ClaudeAgentOptions"](**options),
             ):
-                usage = _message_usage(message)
+                usage = message_usage(message)
                 if usage:
                     usage_history.append(usage)
         except Exception as exc:

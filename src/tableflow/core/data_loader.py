@@ -10,11 +10,10 @@ from typing import Any
 
 import pandas as pd
 
+from .file_types import TABULAR_SUFFIXES
 from .path_utils import resolve_path
 
 logger = logging.getLogger(__name__)
-
-_TABULAR_SUFFIXES = {".csv", ".tsv", ".xlsx", ".xls", ".json", ".jsonl", ".ndjson", ".parquet"}
 
 
 class TableReadError(ValueError):
@@ -192,4 +191,4 @@ def _load_json(path: Path) -> pd.DataFrame | None:
 
 def is_tabular(path: str | Path) -> bool:
     """Return True if the file extension is a supported tabular format."""
-    return Path(path).suffix.lower() in _TABULAR_SUFFIXES
+    return Path(path).suffix.lower() in TABULAR_SUFFIXES

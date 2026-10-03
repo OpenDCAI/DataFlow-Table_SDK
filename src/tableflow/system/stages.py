@@ -22,12 +22,11 @@ import pandas as pd
 
 from .registry import StageSpec
 from tableflow.core.config import get_model
+from tableflow.core.file_types import IMAGE_SUFFIXES, SQLITE_SUFFIXES, TABULAR_SUFFIXES
 from tableflow.core.naming import new_run_dir_name
 
 logger = logging.getLogger(__name__)
 
-_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif"}
-_TABULAR_SUFFIXES = {".csv", ".tsv", ".xlsx", ".xls", ".json", ".jsonl", ".ndjson", ".parquet"}
 _EXTRACTION_DATASOURCE_TYPES = {"csv", "parquet", "sqlite", "image"}
 
 
@@ -44,13 +43,13 @@ def _specs_from_paths(paths: list[str]) -> list[dict[str, Any]]:
         p = Path(raw)
         suffix = p.suffix.lower()
         name = p.stem or p.name
-        if suffix in _IMAGE_SUFFIXES:
+        if suffix in IMAGE_SUFFIXES:
             specs.append({
                 "name": name,
                 "type": "image",
                 "connection_config": {"file_path": str(p.resolve())},
             })
-        elif suffix in {".sqlite", ".db", ".sqlite3"}:
+        elif suffix in SQLITE_SUFFIXES:
             specs.append({
                 "name": name,
                 "type": "sqlite",
@@ -215,7 +214,7 @@ def processing_output_folder(processing_result: dict[str, Any]) -> Path:
 def _first_tabular(paths: list[str]) -> str | None:
     for raw in paths:
         p = Path(raw)
-        if p.is_file() and p.suffix.lower() in _TABULAR_SUFFIXES:
+        if p.is_file() and p.suffix.lower() in TABULAR_SUFFIXES:
             return str(p)
     return None
 
@@ -228,7 +227,7 @@ def _newest_tabular_in_folder(folder: str | Path | None) -> str | None:
         return None
     candidates = [
         p for p in base.rglob("*")
-        if p.is_file() and p.suffix.lower() in _TABULAR_SUFFIXES
+        if p.is_file() and p.suffix.lower() in TABULAR_SUFFIXES
     ]
     if not candidates:
         return None

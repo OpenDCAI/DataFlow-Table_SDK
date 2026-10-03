@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
+from tableflow.core.agent_runtime import message_usage
 from tableflow.core.config import claude_sdk_env
 
 from ..config import ExtractionConfig
@@ -35,30 +36,6 @@ def _load_sdk_symbols() -> Dict[str, Any]:
             "Claude extraction requires claude-agent-sdk. Install the SDK before running."
         ) from exc
     return {"ClaudeAgentOptions": ClaudeAgentOptions, "query": query}
-
-
-def _message_usage(message: Any) -> Dict[str, Any]:
-    usage = getattr(message, "usage", None)
-    if not isinstance(usage, dict) or not usage:
-        return {}
-
-    cache_tokens = int(usage.get("cache_creation_input_tokens") or 0) + int(
-        usage.get("cache_read_input_tokens") or 0
-    )
-    input_tokens = int(usage.get("input_tokens") or usage.get("prompt_tokens") or cache_tokens or 0)
-    output_tokens = int(usage.get("output_tokens") or usage.get("completion_tokens") or 0)
-    total_tokens = int(usage.get("total_tokens") or input_tokens + output_tokens)
-    payload: Dict[str, Any] = {
-        "input_tokens": input_tokens,
-        "output_tokens": output_tokens,
-        "total_tokens": total_tokens,
-        "raw": usage,
-    }
-    for attr in ("total_cost_usd", "duration_ms", "num_turns"):
-        value = getattr(message, attr, None)
-        if value is not None:
-            payload[attr] = value
-    return payload
 
 
 def _structured_output(message: Any) -> Dict[str, Any]:
@@ -197,7 +174,7 @@ class ClaudeSQLAgent:
                 ),
                 options=options,
             ):
-                usage = _message_usage(message)
+                usage = message_usage(message)
                 if usage:
                     usage_history.append(usage)
                 payload = _result_payload(message)

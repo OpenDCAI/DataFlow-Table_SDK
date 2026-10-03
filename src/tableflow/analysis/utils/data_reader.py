@@ -12,14 +12,23 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
+
+from tableflow.core.file_types import (
+    IMAGE_SUFFIXES,
+    SQLITE_SUFFIXES,
+    TABULAR_SUFFIXES,
+    TEXT_SUFFIXES,
+    classify_path,
+)
 
 from ..config import META_FILENAMES, OUTPUT_SUBDIR
 
-TABULAR_EXTS = {".csv", ".tsv", ".xlsx", ".xls", ".json", ".jsonl", ".ndjson", ".parquet"}
-SQLITE_EXTS = {".db", ".sqlite", ".sqlite3"}
-TEXT_EXTS = {".txt", ".md"}
-IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
+# Backwards-compatible aliases for the previous module-local names.
+TABULAR_EXTS = TABULAR_SUFFIXES
+SQLITE_EXTS = SQLITE_SUFFIXES
+TEXT_EXTS = TEXT_SUFFIXES
+IMAGE_EXTS = IMAGE_SUFFIXES
 
 
 @dataclass
@@ -38,19 +47,6 @@ class InputItem:
             "size_bytes": self.size_bytes,
             "extra": self.extra,
         }
-
-
-def classify_path(path: str) -> Optional[str]:
-    ext = Path(path).suffix.lower()
-    if ext in TABULAR_EXTS:
-        return "tabular"
-    if ext in SQLITE_EXTS:
-        return "sqlite"
-    if ext in TEXT_EXTS:
-        return "text"
-    if ext in IMAGE_EXTS:
-        return "image"
-    return None
 
 
 def resolve_flag_dir(data_folder: str) -> Path:

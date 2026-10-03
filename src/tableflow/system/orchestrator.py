@@ -14,6 +14,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
+from tableflow.core.agent_runtime import sdk_result_error
 from tableflow.core.config import (
     claude_sdk_env,
     claude_setting_sources,
@@ -173,7 +174,7 @@ async def run_router(
 
 def _capture(message: Any, artifacts: RouterArtifacts) -> None:
     """Pull text, tool calls, and usage out of a streamed SDK message."""
-    result_error = _sdk_result_error(message)
+    result_error = sdk_result_error(message)
     if result_error:
         artifacts.error = result_error
 
@@ -199,28 +200,3 @@ def _capture(message: Any, artifacts: RouterArtifacts) -> None:
                 artifacts.cost_usd = float(value)
             else:
                 artifacts.num_turns = int(value)
-
-
-def _sdk_result_error(message: Any) -> str:
-    if not bool(getattr(message, "is_error", False)):
-        return ""
-    errors = [str(item) for item in (getattr(message, "errors", None) or []) if item]
-    result_text = getattr(message, "result", None)
-    message_error = getattr(message, "error", None)
-    subtype = getattr(message, "subtype", None)
-    api_status = getattr(message, "api_error_status", None)
-    details = []
-    if isinstance(result_text, str) and result_text.strip():
-        details.append(result_text.strip())
-    if message_error:
-        details.append(f"error={message_error}")
-    details.extend(errors)
-    if api_status:
-        details.append(f"api_error_status={api_status}")
-    if subtype and subtype != "success":
-        details.append(f"subtype={subtype}")
-    if not details:
-        details.append("is_error=true but Claude Code returned no error details")
-        if subtype:
-            details.append(f"subtype={subtype}")
-    return f"Claude Code returned an error result: {'; '.join(details)}"
