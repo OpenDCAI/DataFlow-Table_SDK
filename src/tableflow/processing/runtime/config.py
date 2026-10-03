@@ -9,15 +9,16 @@ from tableflow.core.config import get_model
 
 DEFAULT_ALLOWED_TOOLS = [
     "Task",
-    "mcp__table_processing__list_input_files",
-    "mcp__table_processing__describe_tabular_input",
-    "mcp__table_processing__preview_rows",
-    "mcp__table_processing__column_stats",
-    "mcp__table_processing__value_counts",
-    "mcp__table_processing__infer_join_keys",
-    "mcp__table_processing__inspect_workbook",
-    "mcp__table_processing__inspect_sheet",
-    "mcp__table_processing__formula_cells",
+    "mcp__table_processing__inspect_table",
+    "mcp__table_processing__processing_help",
+    "mcp__table_processing__apply_cell_patch",
+    "mcp__table_processing__recalculate_candidate",
+    "mcp__table_processing__read_observation",
+    "mcp__table_processing__execute_candidate",
+    "mcp__table_processing__run_python",
+    "mcp__table_processing__submit_candidate",
+    "mcp__table_processing__investigate_python",
+    "mcp__table_processing__run_bash",
 ]
 
 DEFAULT_DISALLOWED_TOOLS = [
@@ -33,16 +34,21 @@ DEFAULT_DISALLOWED_TOOLS = [
 @dataclass
 class SDKProcessingConfig:
     model_name: str
+    provider_protocol: str = "claude_agent_sdk"
+    chat_max_output_tokens: int = 16000
+    chat_temperature: float = 0.0
+    # Omitted unless explicitly configured. Native Claude thinking/effort is
+    # not silently translated into a vendor-specific Chat Completions option.
+    chat_reasoning_effort: str | None = None
     fallback_model: str | None = None
-    # Node routing keeps the main orchestrator fast while reserving a stronger
-    # model for semantic planning and optimizer decisions.  The feature is
-    # opt-out so historical single-model runs remain reproducible.
+    # One model/session owns task semantics by default. Optional node routing
+    # is explicit because a weaker planner must not outrank the main model.
     analysis_model: str | None = None
     fast_model: str | None = None
-    node_model_routing: bool = True
-    max_turns: int = 40  # Phase 4: increased from 24 for more reasoning time
-    subagent_max_turns: int = 16  # Phase 4: increased from 10 for better planning
-    repair_rounds: int = 3  # Phase 4: increased from 1 for more repair attempts
+    node_model_routing: bool = False
+    max_turns: int = 24
+    subagent_max_turns: int = 10
+    repair_rounds: int = 1
     max_budget_usd: float | None = None
     task_budget_tokens: int | None = None
     permission_mode: str = "bypassPermissions"
@@ -53,13 +59,27 @@ class SDKProcessingConfig:
     isolate_claude_config: bool = True
     short_context_mode: bool = False
     stable_python_sandbox: bool = True
+    candidate_probe_enabled: bool = True
+    # One initial artifact plus bounded model-chosen revisions.  Five is an
+    # allowance, not a requirement: the model may finish after the first
+    # candidate and the runtime never forces review of a satisfactory result.
+    candidate_probe_max_executions: int = 5
+    candidate_probe_timeout_sec: int = 180
+    excel_recalculation_mode: str = "auto"
+    excel_executable: str = ""
     allowed_tools: list[str] = field(default_factory=lambda: list(DEFAULT_ALLOWED_TOOLS))
     disallowed_tools: list[str] = field(default_factory=lambda: list(DEFAULT_DISALLOWED_TOOLS))
     extra_env: dict[str, str] = field(default_factory=dict)
     workspace_copy_limit_mb: int = 25
     execution_timeout_sec: int = 600
-    max_repeated_semantic_blockers: int = 1
-    explicit_subagent_prepass: bool = True
+    task_total_timeout_sec: int = 0  # Optional total deadline, independent of one script.
+    # Historical rule/IR/memory diagnostics are offline observability only.
+    # Production defaults must not spend latency or fail a task by running them.
+    legacy_shadow_diagnostics: bool = False
+    # Optional cost guard. Disabled by default so it cannot reduce capability;
+    # deployments may enable it when repeated identical blockers are terminal.
+    max_repeated_semantic_blockers: int = 0
+    explicit_subagent_prepass: bool = False
     # Phase E: Best-of-N candidate generation (generates N scripts, scores, picks best)
     best_of_n: int = 1  # Default off for clean deterministic runs; set DF_PROCESSING_SDK_BEST_OF_N=2 to enable.
     candidate_temperature_diversity: float = 0.5  # Higher = more diverse candidates
@@ -74,6 +94,14 @@ class SDKProcessingConfig:
         .lower()
         in {"1", "true", "yes", "on", "enabled"}
     )
+
+    def __post_init__(self) -> None:
+        if self.provider_protocol not in {"claude_agent_sdk", "openai_chat", "anthropic_messages_direct"}:
+            raise ValueError("Unsupported processing provider_protocol")
+        if not 1 <= self.chat_max_output_tokens <= 65536:
+            raise ValueError("chat_max_output_tokens must be in 1..65536")
+        if not 0 <= self.chat_temperature <= 2:
+            raise ValueError("chat_temperature must be in 0..2")
 
     _ANALYSIS_NODES: ClassVar[frozenset[str]] = frozenset(
         {
@@ -142,6 +170,10 @@ class SDKProcessingConfig:
             allowed_tools = [tool for tool in allowed_tools if tool != "Task"]
         return cls(
             model_name=model_name,
+            provider_protocol=os.getenv("DF_PROCESSING_SDK_PROVIDER_PROTOCOL", "claude_agent_sdk").strip().lower(),
+            chat_max_output_tokens=int(os.getenv("DF_PROCESSING_SDK_CHAT_MAX_OUTPUT_TOKENS", "16000")),
+            chat_temperature=float(os.getenv("DF_PROCESSING_SDK_CHAT_TEMPERATURE", "0")),
+            chat_reasoning_effort=os.getenv("DF_PROCESSING_SDK_CHAT_REASONING_EFFORT", "").strip() or None,
             fallback_model=fallback_model,
             analysis_model=(
                 os.getenv("DF_PROCESSING_SDK_ANALYSIS_MODEL", "claude-opus-4-8").strip() or model_name
@@ -149,11 +181,11 @@ class SDKProcessingConfig:
             fast_model=(
                 os.getenv("DF_PROCESSING_SDK_FAST_MODEL", "claude-sonnet-4-6").strip() or model_name
             ),
-            node_model_routing=os.getenv("DF_PROCESSING_SDK_NODE_MODEL_ROUTING", "1").strip().lower()
+            node_model_routing=os.getenv("DF_PROCESSING_SDK_NODE_MODEL_ROUTING", "0").strip().lower()
             not in {"0", "false", "no", "off"},
-            max_turns=int(os.getenv("DF_PROCESSING_SDK_MAX_TURNS", "40")),  # Phase 4: default 40
-            subagent_max_turns=int(os.getenv("DF_PROCESSING_SDK_SUBAGENT_MAX_TURNS", "16")),  # Phase 4: default 16
-            repair_rounds=int(os.getenv("DF_PROCESSING_SDK_REPAIR_ROUNDS", "3")),  # Phase 4: default 3
+            max_turns=int(os.getenv("DF_PROCESSING_SDK_MAX_TURNS", "24")),
+            subagent_max_turns=int(os.getenv("DF_PROCESSING_SDK_SUBAGENT_MAX_TURNS", "10")),
+            repair_rounds=int(os.getenv("DF_PROCESSING_SDK_REPAIR_ROUNDS", "1")),
             max_budget_usd=_optional_float_env("DF_PROCESSING_SDK_MAX_BUDGET_USD"),
             task_budget_tokens=_optional_int_env("DF_PROCESSING_SDK_TASK_BUDGET_TOKENS"),
             permission_mode=os.getenv("DF_PROCESSING_SDK_PERMISSION_MODE", "bypassPermissions"),
@@ -165,12 +197,35 @@ class SDKProcessingConfig:
             isolate_claude_config=os.getenv("DF_PROCESSING_SDK_ISOLATE_CONFIG", "1") not in {"0", "false", "False"},
             short_context_mode=short_context_mode,
             stable_python_sandbox=os.getenv("DF_PROCESSING_STABLE_SANDBOX", "1") not in {"0", "false", "False"},
+            candidate_probe_enabled=os.getenv("DF_PROCESSING_SDK_CANDIDATE_PROBE", "1")
+            not in {"0", "false", "False", "no", "off"},
+            candidate_probe_max_executions=max(
+                0, int(os.getenv("DF_PROCESSING_SDK_CANDIDATE_PROBE_MAX", "5"))
+            ),
+            candidate_probe_timeout_sec=max(
+                1, int(os.getenv("DF_PROCESSING_SDK_CANDIDATE_PROBE_TIMEOUT_SEC", "180"))
+            ),
+            excel_recalculation_mode=(
+                os.getenv("DF_PROCESSING_SDK_EXCEL_RECALC", "auto").strip().lower()
+                or "auto"
+            ),
+            excel_executable=os.getenv("DF_PROCESSING_SDK_EXCEL_EXE", "").strip(),
             allowed_tools=allowed_tools,
             extra_env={},
             workspace_copy_limit_mb=int(os.getenv("DF_PROCESSING_SDK_COPY_LIMIT_MB", "25")),
             execution_timeout_sec=int(os.getenv("DF_PROCESSING_SDK_EXEC_TIMEOUT_SEC", "600")),
-            max_repeated_semantic_blockers=int(os.getenv("DF_PROCESSING_SDK_MAX_REPEATED_SEMANTIC_BLOCKERS", "1")),
-            explicit_subagent_prepass=os.getenv("DF_PROCESSING_SDK_EXPLICIT_SUBAGENT_PREPASS", "1") not in {"0", "false", "False"},
+            task_total_timeout_sec=int(os.getenv(
+                "DF_PROCESSING_SDK_TASK_TOTAL_TIMEOUT_SEC",
+                "0",
+            )),
+            legacy_shadow_diagnostics=os.getenv(
+                "DF_PROCESSING_SDK_LEGACY_SHADOW_DIAGNOSTICS", "0"
+            )
+            .strip()
+            .lower()
+            in {"1", "true", "yes", "on", "enabled"},
+            max_repeated_semantic_blockers=int(os.getenv("DF_PROCESSING_SDK_MAX_REPEATED_SEMANTIC_BLOCKERS", "0")),
+            explicit_subagent_prepass=os.getenv("DF_PROCESSING_SDK_EXPLICIT_SUBAGENT_PREPASS", "0") not in {"0", "false", "False"},
             best_of_n=int(os.getenv("DF_PROCESSING_SDK_BEST_OF_N", "1")),
             candidate_temperature_diversity=float(os.getenv("DF_PROCESSING_SDK_CANDIDATE_TEMP_DIVERSITY", "0.5")),
             dual_candidate_mode=(

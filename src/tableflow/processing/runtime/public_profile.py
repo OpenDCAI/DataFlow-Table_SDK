@@ -7,6 +7,7 @@ resource cost without consulting evaluator or gold artifacts.
 
 from __future__ import annotations
 
+import csv
 import math
 import re
 from difflib import SequenceMatcher
@@ -202,10 +203,27 @@ def _compound_key_profiles(frame: pd.DataFrame, column_profiles: list[dict[str, 
 
 
 def profile_csv(path: Path) -> dict[str, Any]:
+    delimiter = "\t" if path.suffix.casefold() == ".tsv" else ","
+    policy = {"encoding": "utf-8", "delimiter": delimiter,
+              "type_inference": True, "default_na": True,
+              "raw_sample": "CSV lexical strings before pandas inference; not inferred cell types"}
+    raw_head = []
+    header, raw_rows = [], []
     try:
-        frame = pd.read_csv(path, low_memory=False)
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            rows = csv.reader(stream, delimiter=delimiter)
+            header = next(rows, [])
+            for _ in range(8):
+                row = next(rows, None)
+                if row is None:
+                    break
+                raw_rows.append(row)
+                raw_head.append(dict(zip(header, row)))
+        frame = pd.read_csv(path, sep=delimiter, low_memory=False)
     except Exception as exc:
-        return {"path": str(path), "read_error": repr(exc)}
+        return {"path": str(path), "read_error": repr(exc), "parse_policy": policy,
+                "raw_head": raw_head, "raw_columns": header, "raw_rows": raw_rows,
+                "status": "read_failed"}
     row_count = int(frame.shape[0])
     head = frame.head(8).astype(object).where(pd.notna(frame.head(8)), None)
     profiles = [_column_profile(frame[column], str(column), row_count) for column in frame.columns]
@@ -216,6 +234,12 @@ def profile_csv(path: Path) -> dict[str, Any]:
         "columns": [str(column) for column in frame.columns],
         "dtypes": {str(column): str(dtype) for column, dtype in frame.dtypes.items()},
         "head": head.to_dict(orient="records"),
+        "raw_head": raw_head,
+        **({"raw_columns": header, "raw_rows": raw_rows}
+           if len(set(header)) != len(header) or any(len(row) != len(header) for row in raw_rows)
+           else {}),
+        "parse_policy": policy,
+        "status": "read_complete",
         "null_counts": {str(column): int(value) for column, value in frame.isna().sum().items()},
         "blank_counts": {
             str(column): int(frame[column].dropna().astype(str).str.strip().eq("").sum())
@@ -402,7 +426,7 @@ def build_public_profile(
                 profile["sheet_role_policy"] = item["sheet_role_policy"]
             profiles.append(profile)
             continue
-        if suffix != ".csv":
+        if suffix not in {".csv", ".tsv"}:
             profiles.append({"path": str(path), "suffix": suffix, "profile": "binary_or_unsupported_tabular"})
             continue
         profile = profile_csv(path)
@@ -412,7 +436,7 @@ def build_public_profile(
         if "read_error" in profile:
             continue
         try:
-            frame = pd.read_csv(path, low_memory=False)
+            frame = pd.read_csv(path, sep=profile["parse_policy"]["delimiter"], low_memory=False)
         except Exception:
             continue
         frames.append((profile["input_name"], frame))

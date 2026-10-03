@@ -604,9 +604,10 @@ def _task_explicitly_drops_column(task_text: str, column: str) -> bool:
 def _infer_workspace_dir(executable_script_path: str | Path) -> Path | None:
     path = Path(executable_script_path)
     for parent in [path.parent, *path.parents]:
-        candidate = parent / "workspace"
-        if candidate.is_dir():
-            return candidate
+        for directory_name in ("w", "workspace"):
+            candidate = parent / directory_name
+            if candidate.is_dir():
+                return candidate
     return None
 
 

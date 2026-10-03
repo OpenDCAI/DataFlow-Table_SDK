@@ -10,6 +10,12 @@ import re
 
 import ast
 
+import io
+
+import tokenize
+
+import os
+
 from dataclasses import asdict, dataclass, field
 
 from pathlib import Path
@@ -285,13 +291,6 @@ def _apply_safe_patches(code: str, issues: list[CodeHygieneIssue]) -> str:
             patched = updated
             for issue in escaped_quote_issues:
                 issue.patch_applied = True
-    literal_case_issues = [issue for issue in issues if issue.code == "public_new_literal_case_mismatch"]
-    if literal_case_issues:
-        updated = _patch_public_new_literal_case(patched)
-        if updated != patched:
-            patched = updated
-            for issue in literal_case_issues:
-                issue.patch_applied = True
     malformed_rename_issues = [issue for issue in issues if issue.code == "malformed_rename_columns_missing_brace"]
     if malformed_rename_issues:
         updated = _patch_malformed_rename_columns_missing_brace(patched)
@@ -392,6 +391,59 @@ def _apply_safe_patches(code: str, issues: list[CodeHygieneIssue]) -> str:
         if updated != patched:
             patched = updated
             for issue in merged_cell_issues:
+                issue.patch_applied = True
+    defined_name_issues = [issue for issue in issues if issue.code == "openpyxl_defined_names_legacy_api"]
+    if defined_name_issues:
+        updated = _patch_openpyxl_defined_names_legacy_api(patched)
+        if updated != patched:
+            patched = updated
+            for issue in defined_name_issues:
+                issue.patch_applied = True
+    coordinate_import_issues = [issue for issue in issues if issue.code == "openpyxl_coordinate_from_string_import"]
+    if coordinate_import_issues:
+        updated = _patch_openpyxl_coordinate_from_string_import(patched)
+        if updated != patched:
+            patched = updated
+            for issue in coordinate_import_issues:
+                issue.patch_applied = True
+    workbook_get_issues = [issue for issue in issues if issue.code == "openpyxl_workbook_get"]
+    if workbook_get_issues:
+        updated = _patch_openpyxl_workbook_get(patched)
+        if updated != patched:
+            patched = updated
+            for issue in workbook_get_issues:
+                issue.patch_applied = True
+    accounting_format_issues = [
+        issue
+        for issue in issues
+        if issue.code == "openpyxl_missing_accounting_number_format_constant"
+    ]
+    if accounting_format_issues:
+        updated = _patch_openpyxl_missing_accounting_number_format_constant(patched)
+        if updated != patched:
+            patched = updated
+            for issue in accounting_format_issues:
+                issue.patch_applied = True
+    chart_api_issues = [issue for issue in issues if issue.code == "openpyxl_chart_api_compatibility"]
+    if chart_api_issues:
+        updated = _patch_openpyxl_chart_api_compatibility(patched)
+        if updated != patched:
+            patched = updated
+            for issue in chart_api_issues:
+                issue.patch_applied = True
+    series_title_issues = [issue for issue in issues if issue.code == "openpyxl_series_literal_title"]
+    if series_title_issues:
+        updated = _patch_openpyxl_series_literal_title(patched)
+        if updated != patched:
+            patched = updated
+            for issue in series_title_issues:
+                issue.patch_applied = True
+    series_labels_issues = [issue for issue in issues if issue.code == "openpyxl_series_reference_labels"]
+    if series_labels_issues:
+        updated = _patch_openpyxl_series_reference_labels(patched)
+        if updated != patched:
+            patched = updated
+            for issue in series_labels_issues:
                 issue.patch_applied = True
     current_frame_none_issues = [issue for issue in issues if issue.code == "current_frame_set_none_before_later_use"]
     if current_frame_none_issues:
@@ -796,15 +848,17 @@ def _apply_safe_patches(code: str, issues: list[CodeHygieneIssue]) -> str:
             patched = updated
             for issue in duplicate_payload_merge_issues:
                 issue.patch_applied = True
-    unknown_fill_issues = [issue for issue in issues if issue.code == "categorical_unknown_missing_values_not_filled"]
-    if unknown_fill_issues:
-        updated = _patch_categorical_unknown_fillna(
+    missing_literal_fill_issues = [
+        issue for issue in issues if issue.code == "public_missing_literal_fill_absent"
+    ]
+    if missing_literal_fill_issues:
+        updated = _patch_public_missing_literal_fill(
             patched,
-            unknown_fill_issues[0].evidence,
+            missing_literal_fill_issues[0].evidence,
         )
         if updated != patched:
             patched = updated
-            for issue in unknown_fill_issues:
+            for issue in missing_literal_fill_issues:
                 issue.patch_applied = True
     concat_guard_issues = [issue for issue in issues if issue.code == "concat_without_unique_columns_guard"]
     if concat_guard_issues:

@@ -11,6 +11,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .intent_classification import public_directive_text
+
 
 OPERATOR_PATTERNS: tuple[tuple[str, str], ...] = (
     ("pivot", r"\b(?:pivot|cross[- ]?tabulation|crosstab|row\s+dimension|column\s+dimension|reshape)\b"),
@@ -30,7 +32,12 @@ OPERATOR_PATTERNS: tuple[tuple[str, str], ...] = (
     ("map_values", r"\b(?:mapping|map\s+relationship|standardize|standardization|normalize|normalization|replace|transform\s+.+values?)\b"),
     ("filter", r"\b(?:filter|select\s+(?:all\s+)?records?|keep\s+(?:only\s+)?(?:rows?|records?)|remove\s+(?:rows?|records?))\b"),
     ("sort", r"\b(?:sort|order\s+by|ascending|descending|alphabetical(?:ly)?)\b"),
-    ("derive", r"\b(?:calculate|compute|create|generate|add\s+(?:a\s+)?(?:new\s+)?column|concatenate|combine\s+.+columns?)\b"),
+    (
+        "derive",
+        r"\b(?:calculate|compute|create|generate|add\s+(?:a\s+)?(?:new\s+)?column|"
+        r"add\s+(?:a\s+)?(?:new\s+)?[A-Za-z_][A-Za-z0-9_.]*\s+(?:column|field)|"
+        r"concatenate|combine\s+.+columns?)\b",
+    ),
     (
         "project",
         r"\b(?:retain\s+only|select\s+only\b(?=[^.\n]{0,180}\bcolumns?\b)|"
@@ -40,6 +47,37 @@ OPERATOR_PATTERNS: tuple[tuple[str, str], ...] = (
     ("format", r"\b(?:format|decimal\s+places?|round|style|number\s+format)\b"),
     ("workbook_edit", r"\b(?:workbook|worksheet|sheet|cell|excel\s+formula|formula\s+cells?|cell\s+formula|(?:excel|target|source)\s+range|range\s+[A-Z]+\d+)\b"),
 )
+
+
+_CRITICAL_OPERATOR_DIRECTIVES = {
+    "pivot": re.compile(
+        r"(?:\b(?:create|build|generate|make|insert|produce|reshape)\b"
+        r"[^.\n]{0,120}\b(?:pivot|cross[- ]?tabulation|crosstab)\b|"
+        r"^\s*(?:please\s+)?(?:pivot|cross[- ]?tabulate)\b)",
+        re.IGNORECASE,
+    ),
+    "join": re.compile(
+        r"\b(?:join|merge|match|lookup|combine)\b[^.\n]{0,120}"
+        r"\b(?:with|to|on|into|from|tables?|files?|datasets?|records?|rows?)\b",
+        re.IGNORECASE,
+    ),
+    "aggregate": re.compile(
+        r"\b(?:group(?:ed)?\b[^.\n]{0,160}\bby|aggregate|summari[sz]e|"
+        r"calculate\b[^.\n]{0,160}\b(?:average|mean|sum|count|minimum|"
+        r"maximum|median|ratio|proportion))\b",
+        re.IGNORECASE,
+    ),
+    "append": re.compile(
+        r"\b(?:append|union\s+all|stack|vertically\s+concatenate|"
+        r"concatenate\s+rows?)\b",
+        re.IGNORECASE,
+    ),
+    "concat_columns": re.compile(
+        r"\b(?:horizontally\s+concatenate|horizontal\s+concatenation|"
+        r"concatenate\b[^.\n]{0,120}\bby\s+column\s+order)\b",
+        re.IGNORECASE,
+    ),
+}
 
 
 @dataclass
@@ -171,12 +209,17 @@ def _is_group_ordering(text: str) -> bool:
 
 
 def _operations(text: str) -> list[str]:
-    found = [name for name, pattern in OPERATOR_PATTERNS if re.search(pattern, text, re.IGNORECASE)]
-    if _is_column_composition(text):
+    directive = public_directive_text(text)
+    found = [
+        name
+        for name, pattern in OPERATOR_PATTERNS
+        if re.search(pattern, directive, re.IGNORECASE)
+    ]
+    if _is_column_composition(directive):
         found = [item for item in found if item != "join"]
         if "derive" not in found:
             found.insert(0, "derive")
-    if _is_group_ordering(text):
+    if _is_group_ordering(directive):
         found = [item for item in found if item != "aggregate"]
         if "sort" not in found:
             found.insert(0, "sort")
@@ -205,6 +248,22 @@ def _operations(text: str) -> list[str]:
     # A pivot includes aggregation internally, but keeping both exposes its
     # value/index grain requirements to validators.
     return found
+
+
+def _operation_classification_confidence(text: str, operations: list[str]) -> str:
+    """Score deterministic classification without treating nouns as commands."""
+
+    directive = public_directive_text(text)
+    if not directive or operations == ["transform"]:
+        return "low"
+    substantive = [item for item in operations if item != "workbook_edit"]
+    if not substantive:
+        return "medium"
+    for operation in substantive:
+        action_pattern = _CRITICAL_OPERATOR_DIRECTIVES.get(operation)
+        if action_pattern is not None and action_pattern.search(directive) is None:
+            return "medium"
+    return "high"
 
 
 def _workbook_mutation_scope(text: str, operations: list[str]) -> dict[str, Any]:
@@ -900,6 +959,7 @@ def _created_removed_columns(text: str, mentioned: list[str]) -> tuple[list[str]
         r"(?:obtain|produce|yield|adding|add)\s+(?:as\s+)?(?:a\s+)?new\s+(?:columns?|fields?)\s+([A-Za-z_][A-Za-z0-9_.]*)\b",
         r"(?:obtain|produce|yield|adding|add)\s+(?:as\s+)?(?:a\s+)?new\s+([A-Za-z_][A-Za-z0-9_.]*)\s+(?:columns?|fields?)\b",
         r"(?:into|as|named?|generate|create|add)\s+(?:a\s+)?(?:new\s+)?(?:columns?|fields?)\s+['\"]?([A-Za-z_][A-Za-z0-9_.]*)['\"]?\b",
+        r"\badd\s+(?:a\s+)?(?:new\s+)?([A-Za-z_][A-Za-z0-9_.]*)\s+(?:column|field)\b",
     )
     for pattern in creation_patterns:
         for match in re.finditer(pattern, text, re.IGNORECASE):
@@ -979,12 +1039,16 @@ def _ambiguities(node: TabularIRNode) -> list[dict[str, Any]]:
                 "resolution_gate": "profiled_key_pair_and_cardinality_check",
             }
         )
-    if node.primary_operation == "transform":
+    if node.confidence != "high":
         result.append(
             {
                 "node_id": node.node_id,
                 "kind": "operation_classification",
-                "message": "No high-confidence core operator was extracted; the model planner must classify this rule explicitly.",
+                "message": (
+                    "No high-confidence action/object operator was extracted; "
+                    "the model planner must classify this rule explicitly and "
+                    "cite the public instruction."
+                ),
                 "resolution_gate": "model_operation_plan",
             }
         )
@@ -1010,31 +1074,32 @@ def build_tabular_ir(
     nodes: list[TabularIRNode] = []
     ambiguities: list[dict[str, Any]] = []
     for index, (rule_id, text) in enumerate(segments, start=1):
-        operations = _operations(text)
+        directive = public_directive_text(text)
+        operations = _operations(directive)
         if not workbook_inputs and "workbook_edit" in operations:
             operations = [item for item in operations if item != "workbook_edit"] or ["transform"]
-        dependencies, input_tables = _dependencies(text, rule_id)
+        dependencies, input_tables = _dependencies(directive, rule_id)
         if numbered and not dependencies and index > 1:
             dependencies = [nodes[-1].node_id]
-        mentioned = _mentioned_columns(text, columns)
-        created, removed = _created_removed_columns(text, mentioned)
-        rowset, grain_after, cardinality = _row_semantics(operations, text)
-        join_parameters = _resolve_join_key_mode(_join_parameters(text, mentioned), data_profiling)
+        mentioned = _mentioned_columns(directive, columns)
+        created, removed = _created_removed_columns(directive, mentioned)
+        rowset, grain_after, cardinality = _row_semantics(operations, directive)
+        join_parameters = _resolve_join_key_mode(_join_parameters(directive, mentioned), data_profiling)
         aggregate_parameters = (
-            _aggregate_parameters(text, mentioned)
+            _aggregate_parameters(directive, mentioned)
             if any(item in operations for item in ("aggregate", "pivot"))
             else {}
         )
         parameters = {
             "join": join_parameters,
             "aggregate": aggregate_parameters,
-            "sort": _sort_parameters(text, mentioned),
-            "bucketize": _bucketize_parameters(text, mentioned, created),
-            "split": _split_parameters(text, created),
-            "derive": _derive_parameters(text, mentioned, created),
-            "positional": _positional_parameters(text),
-            "projection": _projection_parameters(text, mentioned),
-            "workbook_mutation_scope": _workbook_mutation_scope(text, operations),
+            "sort": _sort_parameters(directive, mentioned),
+            "bucketize": _bucketize_parameters(directive, mentioned, created),
+            "split": _split_parameters(directive, created),
+            "derive": _derive_parameters(directive, mentioned, created),
+            "positional": _positional_parameters(directive),
+            "projection": _projection_parameters(directive, mentioned),
+            "workbook_mutation_scope": _workbook_mutation_scope(directive, operations),
             "sequential_rule_position": index,
         }
         parameters = {key: value for key, value in parameters.items() if value not in ({}, [], "")}
@@ -1056,8 +1121,8 @@ def build_tabular_ir(
             null_policy="changes_missing_values" if "fill_missing" in operations else "preserve_unless_public_rule_changes_nulls",
             cardinality_expectation=cardinality,
             can_reorder=False if numbered else operations == ["project"],
-            confidence="high" if operations != ["transform"] else "low",
-            public_evidence=[text],
+            confidence=_operation_classification_confidence(directive, operations),
+            public_evidence=[directive] if directive else [],
         )
         nodes.append(node)
         for column in created:
@@ -1076,7 +1141,8 @@ def build_tabular_ir(
             }
         )
     output_name = default_output_name or "gt.csv"
-    output_match = re.search(r"Output\s+file\s*:\s*([^\s(,;]+)", task_objective or "", re.IGNORECASE)
+    active_task = public_directive_text(task_objective or "")
+    output_match = re.search(r"Output\s+file\s*:\s*([^\s(,;]+)", active_task, re.IGNORECASE)
     if output_match:
         output_name = output_match.group(1)
     ordered_output_columns: list[str] = []
@@ -1086,7 +1152,7 @@ def build_tabular_ir(
         r"|column\s+order"
         r"|output\s+all\s+columns\s+in\s+the\s+order"
         r")\s*:\s*(?P<columns>[^.\n]+)",
-        task_objective or "",
+        active_task,
         re.IGNORECASE,
     )
     if output_columns_match:
@@ -1138,6 +1204,8 @@ def required_operation_sequence(tabular_ir: dict[str, Any] | None) -> list[str]:
     raw = tabular_ir if isinstance(tabular_ir, dict) else {}
     for node in raw.get("nodes") or []:
         if not isinstance(node, dict):
+            continue
+        if str(node.get("confidence") or "high") != "high":
             continue
         primary = str(node.get("primary_operation") or "").strip()
         if primary and primary != "transform":

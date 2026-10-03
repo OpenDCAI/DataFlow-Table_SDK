@@ -3,9 +3,18 @@
 from __future__ import annotations
 
 import ast
+import os
 import re
 from pathlib import Path
 from typing import Any
+
+from .evidence_policy import (
+    EvidenceClaim,
+    EvidenceDisposition,
+    EvidencePhase,
+    EvidenceSource,
+    annotate_issue,
+)
 
 from .tabular_ir import required_operation_sequence
 
@@ -1008,6 +1017,7 @@ def _script_operations(script: str) -> tuple[list[dict[str, Any]], list[dict[str
     call_to_operation = {
         "read_csv": "load",
         "read_excel": "load",
+        "load_workbook": "load",
         "merge": "join",
         "groupby": "aggregate",
         "agg": "aggregate",
@@ -1375,6 +1385,27 @@ def _normalized_model_actions(operation_plan: list[dict[str, Any]] | None) -> li
     return result
 
 
+def _grounded_graph_actions(operation_plan: list[dict[str, Any]] | None) -> list[str]:
+    """Normalize only the graph's typed action field, never free-form rationale."""
+
+    result: list[str] = []
+    for item in operation_plan or []:
+        if not isinstance(item, dict):
+            continue
+        raw = str(item.get("operation") or item.get("action") or "").casefold()
+        normalized = next(
+            (
+                value
+                for token, value in _ACTION_ALIASES.items()
+                if re.search(rf"\b{re.escape(token)}\b", raw)
+            ),
+            "",
+        )
+        if normalized and normalized not in result:
+            result.append(normalized)
+    return result
+
+
 def _critical_relationships(optimizer_plan: dict[str, Any] | None) -> list[dict[str, Any]]:
     raw = optimizer_plan if isinstance(optimizer_plan, dict) else {}
     selected: dict[tuple[str, str, str, str], dict[str, Any]] = {}
@@ -1500,6 +1531,7 @@ def review_plan_conformance(
     operation_plan: list[dict[str, Any]] | None,
     tabular_ir: dict[str, Any] | None,
     optimizer_plan: dict[str, Any] | None,
+    operation_plan_source: str = "",
 ) -> dict[str, Any]:
     path = Path(script_path)
     script = path.read_text(encoding="utf-8", errors="ignore") if path.exists() else ""
@@ -1519,6 +1551,33 @@ def review_plan_conformance(
                 "repair_scope": "code_lowering",
             }
         )
+    if str(operation_plan_source or "").casefold() == "model_grounded_operation_graph":
+        observable_actions = {
+            "load",
+            "join",
+            "aggregate",
+            "pivot",
+            "append",
+            "concat_columns",
+            "sort",
+            "write",
+        }
+        for operation in _grounded_graph_actions(operation_plan):
+            if operation not in observable_actions or operation in observed_actions:
+                continue
+            issues.append(
+                {
+                    "code": "model_graph_action_not_lowered",
+                    "message": (
+                        f"The submitted operation graph declares `{operation}`, but the static script "
+                        "structure does not contain that lowering. This requests model review; it does "
+                        "not prove the executed artifact is wrong."
+                    ),
+                    "severity": "repair",
+                    "repair_scope": "operation_graph_lowering",
+                    "operation": operation,
+                }
+            )
     split_postprocessing = _split_fragment_postprocessing_sites(script, tabular_ir)
     if split_postprocessing:
         issues.append(
@@ -2044,10 +2103,23 @@ def review_plan_conformance(
                 )
                 break
 
+    issues, advisories = _downgrade_workbook_static_coverage(
+        issues=issues,
+        advisories=advisories,
+        tabular_ir=tabular_ir,
+    )
+
+    hard_issues, repair_issues, shadow_diagnostics = _authorize_plan_issues(
+        issues,
+        operation_plan_source=operation_plan_source,
+    )
+
     return {
-        "schema_version": "dataflow.sdk_plan_conformance.v1",
-        "valid": not issues,
-        "issues": issues,
+        "schema_version": "dataflow.sdk_plan_conformance.v2",
+        "valid": not hard_issues,
+        "issues": hard_issues,
+        "repair_issues": repair_issues,
+        "shadow_diagnostics": shadow_diagnostics,
         "advisories": advisories,
         "required_operations": required,
         "model_plan_operations": model_actions,
@@ -2056,12 +2128,105 @@ def review_plan_conformance(
         "optimizer_plan_sha256": (optimizer_plan or {}).get("plan_sha256") if isinstance(optimizer_plan, dict) else None,
         "policy": {
             "public_only": True,
-            "blocks_resource_explosion_before_execution": True,
-            "blocks_statically_provable_lifecycle_and_precision_loss": True,
+            "hard_blocks_only_syntax_or_execution_facts": True,
+            "model_graph_static_absence_is_shadow": True,
+            "deterministic_ir_and_optimizer_findings_are_shadow": True,
             "semantic_rewrites_are_not_applied_by_guard": True,
             "supports_pandas_and_duckdb_sql_lowering": True,
+            "workbook_static_coverage_v2": _workbook_guard_v2_enabled(),
+            "evidence_authority_v1": True,
+            "semantic_static_checks_block_execution": False,
         },
     }
+
+
+def _authorize_plan_issues(
+    issues: list[dict[str, Any]],
+    *,
+    operation_plan_source: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Lower legacy plan diagnostics through the central evidence policy.
+
+    A syntax error is an executable fact. All other findings in this module
+    depend on incomplete static source matching, even when the comparison
+    starts from a model proposal, so they remain shadow diagnostics and may
+    not force an otherwise successful candidate to regenerate.
+    """
+
+    _ = operation_plan_source
+    hard: list[dict[str, Any]] = []
+    repair: list[dict[str, Any]] = []
+    shadow: list[dict[str, Any]] = []
+    for issue in issues:
+        code = str(issue.get("code") or "plan_conformance_issue")
+        if code == "optimizer_script_syntax_error":
+            claim = EvidenceClaim(
+                code=code,
+                source=EvidenceSource.EXECUTION_FACT,
+                phase=EvidencePhase.PRE_EXECUTION,
+                failed=True,
+                directly_observed=True,
+                message=str(issue.get("message") or ""),
+            )
+        else:
+            claim = EvidenceClaim(
+                code=code,
+                # The graph is model-grounded, but claiming that an action is
+                # absent still depends on an incomplete static call matcher.
+                # The weakest evidence in that comparison controls authority.
+                source=EvidenceSource.HEURISTIC_HYPOTHESIS,
+                phase=EvidencePhase.PRE_EXECUTION,
+                failed=True,
+                message=str(issue.get("message") or ""),
+            )
+        annotated = annotate_issue(issue, claim)
+        disposition = annotated["runtime_disposition"]
+        if disposition == EvidenceDisposition.HARD_BLOCK.value:
+            hard.append(annotated)
+        elif disposition == EvidenceDisposition.REPAIR.value:
+            repair.append(annotated)
+        else:
+            shadow.append(annotated)
+    return hard, repair, shadow
+
+
+def _workbook_guard_v2_enabled() -> bool:
+    return os.getenv("DF_PROCESSING_SDK_WORKBOOK_GUARD_V2", "1").strip().casefold() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+        "enabled",
+    }
+
+
+def _downgrade_workbook_static_coverage(
+    *,
+    issues: list[dict[str, Any]],
+    advisories: list[dict[str, Any]],
+    tabular_ir: dict[str, Any] | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    if not _workbook_guard_v2_enabled() or str(
+        (tabular_ir or {}).get("modality") or ""
+    ).casefold() != "workbook":
+        return issues, advisories
+    # The model plan remains a binding semantic declaration.  Only the
+    # source-code pattern matcher is advisory because equivalent workbook
+    # implementations need not use one recognizable library call.
+    static_codes = {"script_missing_critical_ir_operator"}
+    downgraded = [
+        item for item in issues if str(item.get("code") or "") in static_codes
+    ]
+    remaining = [
+        item for item in issues if str(item.get("code") or "") not in static_codes
+    ]
+    updated_advisories = list(advisories)
+    for item in downgraded:
+        advisory = dict(item)
+        advisory["severity"] = "advisory"
+        advisory["runtime_disposition"] = "execute_then_validate_workbook"
+        updated_advisories.append(advisory)
+    return remaining, updated_advisories
 
 
 def _merge_obeys_public_keys(

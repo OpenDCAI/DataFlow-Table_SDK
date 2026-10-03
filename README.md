@@ -5,12 +5,12 @@ table workflows. It combines four specialized routes behind one natural-language
 entry point:
 
 - **extraction** — query structured data out of datasources (CSV / SQLite / Parquet) with SQL
-- **processing** — clean / reshape / transform tabular files by generating and executing Python
+- **processing** — inspect, transform, and preserve tabular/workbook artifacts with an evidence-driven Python agent
 - **analysis** — answer analytical questions over heterogeneous data with adaptive direct, focused, or deep routes
 - **visualization** — render charts (bar / line / scatter / histogram) from tabular data with an LLM planner
 
-Each route is a self-contained pipeline with its own orchestrator agent,
-sub-agents, and tools, and can be used independently. A thin **router agent**
+Each route is a self-contained pipeline with its own runtime and tools, and can
+be used independently. A thin **router agent**
 sits on top: it reads the task, decides which routes to run and in what order,
 then chains them automatically. The router also handles simple tasks and
 out-of-scope questions directly without invoking any stage.
@@ -23,7 +23,7 @@ User task (natural language)
        │  ├─ out-of-scope / simple → handle directly with Bash or text reply
        │  └─ complex data task → route to stages:
        ├─ run_extraction     → ExtractionEntry             (single agent + SQL tools)
-       ├─ run_processing     → ProcessingClaudeSDKEntry    (9 sub-agents + hygiene/sandbox/finalizers)
+       ├─ run_processing     → ProcessingClaudeSDKEntry    (profile + one semantic owner + sandbox/evidence)
        ├─ run_analysis       → InsightEntry                (direct / focused / deep adaptive routes)
        └─ run_visualization  → render_chart / ECharts      (LLM planner + deterministic renderer)
 ```
@@ -225,7 +225,7 @@ Each route has its own README with pipeline details, agent/tool breakdowns,
 and configuration knobs:
 
 - [`src/tableflow/extraction/README.md`](src/tableflow/extraction/README.md) — SQL extraction (NL→SQL, single agent)
-- [`src/tableflow/processing/README.md`](src/tableflow/processing/README.md) — table/workbook processing (planner + code-gen + sandbox + finalizers)
+- [`src/tableflow/processing/README.md`](src/tableflow/processing/README.md) — table/workbook processing (bounded inspection + code generation + sandboxed evidence loop)
 - [`src/tableflow/analysis/README.md`](src/tableflow/analysis/README.md) — heterogeneous-data insight (quick / standard / expanded routes)
 - [`src/tableflow/visualization/README.md`](src/tableflow/visualization/README.md) — chart rendering (fast preview lane + LLM-planned conversation lane)
 - [`webapp/README.md`](webapp/README.md) — chat web UI architecture

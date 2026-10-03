@@ -111,9 +111,10 @@ def _resolve_workspace(workspace_dir: str | Path | None, executable_script_path:
         return None
     script_path = Path(executable_script_path)
     for parent in [script_path.parent, *script_path.parents]:
-        candidate = parent / "workspace"
-        if candidate.is_dir():
-            return candidate
+        for directory_name in ("w", "workspace"):
+            candidate = parent / directory_name
+            if candidate.is_dir():
+                return candidate
     return None
 
 

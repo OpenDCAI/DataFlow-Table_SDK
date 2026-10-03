@@ -57,6 +57,28 @@ def resolve_public_finalizer_mode() -> str:
     )
 
 
+def _optional_positive_float_env(name: str) -> float | None:
+    value = os.getenv(name)
+    if value is None or not value.strip():
+        return None
+    try:
+        parsed = float(value)
+    except ValueError:
+        return None
+    return parsed if parsed > 0 else None
+
+
+def _optional_positive_int_env(name: str) -> int | None:
+    value = os.getenv(name)
+    if value is None or not value.strip():
+        return None
+    try:
+        parsed = int(value)
+    except ValueError:
+        return None
+    return parsed if parsed > 0 else None
+
+
 def resolve_api_key() -> str:
     direct = _env_first(*API_KEY_ENV_ORDER)
     if direct:
@@ -108,6 +130,18 @@ def _use_codex_auth() -> bool:
 @dataclass
 class ProcessingClaudeSDKConfig:
     model_name: str = field(default_factory=_get_model)
+    provider_protocol: str = field(default_factory=lambda: os.getenv(
+        "DF_PROCESSING_SDK_PROVIDER_PROTOCOL", "claude_agent_sdk",
+    ).strip().lower())
+    chat_max_output_tokens: int = field(default_factory=lambda: int(os.getenv(
+        "DF_PROCESSING_SDK_CHAT_MAX_OUTPUT_TOKENS", "16000",
+    )))
+    chat_temperature: float = field(default_factory=lambda: float(os.getenv(
+        "DF_PROCESSING_SDK_CHAT_TEMPERATURE", "0",
+    )))
+    chat_reasoning_effort: str | None = field(default_factory=lambda: os.getenv(
+        "DF_PROCESSING_SDK_CHAT_REASONING_EFFORT", "",
+    ).strip() or None)
     fallback_model: str | None = field(default_factory=lambda: os.getenv("DF_PROCESSING_SDK_FALLBACK_MODEL") or None)
     analysis_model: str = field(
         default_factory=lambda: os.getenv("DF_PROCESSING_SDK_ANALYSIS_MODEL") or _get_model()
@@ -116,7 +150,7 @@ class ProcessingClaudeSDKConfig:
         default_factory=lambda: os.getenv("DF_PROCESSING_SDK_FAST_MODEL") or _get_model()
     )
     node_model_routing: bool = field(
-        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_NODE_MODEL_ROUTING", "1")
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_NODE_MODEL_ROUTING", "0")
         not in {"0", "false", "False", "no", "off"}
     )
     api_key: str = field(default_factory=resolve_api_key)
@@ -125,7 +159,21 @@ class ProcessingClaudeSDKConfig:
     max_turns: int = field(default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_MAX_TURNS", "24")))
     subagent_max_turns: int = field(default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_SUBAGENT_MAX_TURNS", "10")))
     repair_rounds: int = field(default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_REPAIR_ROUNDS", "1")))
+    max_budget_usd: float | None = field(
+        default_factory=lambda: _optional_positive_float_env("DF_PROCESSING_SDK_MAX_BUDGET_USD")
+    )
+    task_budget_tokens: int | None = field(
+        default_factory=lambda: _optional_positive_int_env("DF_PROCESSING_SDK_TASK_BUDGET_TOKENS")
+    )
     execution_timeout_sec: int = field(default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_EXEC_TIMEOUT_SEC", "600")))
+    # One monotonic deadline shared by preparation, provider turns, repairs and
+    # final delivery.  A candidate/script timeout remains a per-operation cap.
+    task_total_timeout_sec: int = field(
+        default_factory=lambda: int(os.getenv(
+            "DF_PROCESSING_SDK_TASK_TOTAL_TIMEOUT_SEC",
+            "0",
+        ))
+    )
     thinking_enabled: bool = field(default_factory=lambda: os.getenv("DF_PROCESSING_SDK_THINKING", "1") not in {"0", "false", "False"})
     max_thinking_tokens: int = field(default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_MAX_THINKING_TOKENS", "4096")))
     effort: str = field(default_factory=lambda: os.getenv("DF_PROCESSING_SDK_EFFORT", "medium"))
@@ -157,12 +205,64 @@ class ProcessingClaudeSDKConfig:
         not in {"0", "false", "False", "no", "off"}
     )
     explicit_subagent_prepass: bool = field(
-        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_EXPLICIT_SUBAGENT_PREPASS", "1")
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_EXPLICIT_SUBAGENT_PREPASS", "0")
         not in {"0", "false", "False", "no"}
     )
-    incremental_execution: str = field(
-        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_INCREMENTAL_EXECUTION", "auto").strip().lower()
+    stable_python_sandbox: bool = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_STABLE_SANDBOX", "1")
+        not in {"0", "false", "False", "no", "off"}
+    )
+    candidate_probe_enabled: bool = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_CANDIDATE_PROBE", "1")
+        not in {"0", "false", "False", "no", "off"}
+    )
+    candidate_probe_max_executions: int = field(
+        default_factory=lambda: max(
+            0, int(os.getenv("DF_PROCESSING_SDK_CANDIDATE_PROBE_MAX", "5"))
+        )
+    )
+    candidate_probe_timeout_sec: int = field(
+        default_factory=lambda: max(
+            1, int(os.getenv("DF_PROCESSING_SDK_CANDIDATE_PROBE_TIMEOUT_SEC", "180"))
+        )
+    )
+    excel_recalculation_mode: str = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_EXCEL_RECALC", "auto").strip().lower()
         or "auto"
+    )
+    excel_executable: str = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_EXCEL_EXE", "").strip()
+    )
+    workspace_copy_limit_mb: int = field(
+        default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_COPY_LIMIT_MB", "25"))
+    )
+    sheet_role_isolation: bool = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_SHEET_ROLE_ISOLATION", "0")
+        in {"1", "true", "True", "yes", "on", "enabled"}
+    )
+    legacy_shadow_diagnostics: bool = field(
+        default_factory=lambda: os.getenv(
+            "DF_PROCESSING_SDK_LEGACY_SHADOW_DIAGNOSTICS", "0"
+        )
+        in {"1", "true", "True", "yes", "on", "enabled"}
+    )
+    best_of_n: int = field(
+        default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_BEST_OF_N", "1"))
+    )
+    candidate_temperature_diversity: float = field(
+        default_factory=lambda: float(os.getenv("DF_PROCESSING_SDK_CANDIDATE_TEMP_DIVERSITY", "0.5"))
+    )
+    dual_candidate_mode: str = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_DUAL_CANDIDATE", "off").strip().lower()
+        or "off"
+    )
+    dual_candidate_abstain_repair_seed: bool = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_DUAL_CANDIDATE_ABSTAIN_REPAIR", "0")
+        in {"1", "true", "True", "yes", "on", "enabled"}
+    )
+    incremental_execution: str = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_INCREMENTAL_EXECUTION", "off").strip().lower()
+        or "off"
     )
     incremental_step_repairs: int = field(
         default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_INCREMENTAL_STEP_REPAIRS", "2"))
@@ -180,9 +280,23 @@ class ProcessingClaudeSDKConfig:
     incremental_max_fused_nodes: int = field(
         default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_INCREMENTAL_MAX_FUSED_NODES", "3"))
     )
+    # Core R1 selects its single model surface by default.  ``legacy`` and
+    # ``unified`` remain explicit compatibility choices for offline A/B tests;
+    # they are never silently mixed with core tool registrations.
+    tool_surface: str = field(
+        default_factory=lambda: os.getenv("DF_PROCESSING_SDK_TOOL_SURFACE", "core").strip().lower() or "core"
+    )
 
     def __post_init__(self) -> None:
         self.public_finalizer_mode = normalize_public_finalizer_mode(self.public_finalizer_mode)
+        if self.tool_surface not in {"core", "unified", "legacy"}:
+            raise ValueError("tool_surface must be core, unified, or legacy")
+        if self.provider_protocol not in {"claude_agent_sdk", "openai_chat", "anthropic_messages_direct"}:
+            raise ValueError("Unsupported processing provider_protocol")
+        if not 1 <= self.chat_max_output_tokens <= 65536:
+            raise ValueError("chat_max_output_tokens must be in 1..65536")
+        if not 0 <= self.chat_temperature <= 2:
+            raise ValueError("chat_temperature must be in 0..2")
 
     def sdk_env(self) -> dict[str, str]:
         # Disable the CLI's non-essential traffic (telemetry / config probes);
@@ -197,4 +311,5 @@ class ProcessingClaudeSDKConfig:
             env["ANTHROPIC_BASE_URL"] = self.base_url
         if self.prompt_cache_key:
             env["PROMPT_CACHE_KEY"] = self.prompt_cache_key
+        env["DF_PROCESSING_SDK_TOOL_SURFACE"] = self.tool_surface
         return env

@@ -10,9 +10,14 @@ requires-python = ">=3.10"
 dependencies = [
   "dataflow-table-sdk",
   "pandas",
-  "Pillow",
+  "Pillow>=10",
   "openpyxl",
   "xlrd",
+  "openai>=1.0",
+  "PyYAML>=6",
+  "tqdm",
+  "requests",
+  "pywin32>=311; platform_system == 'Windows'",
 ]
 
 [project.optional-dependencies]
@@ -26,6 +31,12 @@ bird = [
   "starlette==1.3.1",
 ]
 
+[project.scripts]
+tableflow-processing-bench = "tableflow_bench.processing.cli:main"
+tableflow-sheetcopilot-bench = "tableflow_bench.processing.sheetcopilot_cli:main"
+tableflow-citbench-bench = "tableflow_bench.processing.citbench_cli:main"
+tableflow-citbench-pilot = "tableflow_bench.processing.citbench_pilot_cli:main"
+
 [tool.setuptools]
 packages = [
   "tableflow_bench.extraction",
@@ -36,6 +47,9 @@ packages = [
   "tableflow_bench.visualization",
   "tableflow_bench.pipeline",
 ]
+
+[tool.setuptools.package-data]
+"tableflow_bench.processing" = ["*.ps1"]
 
 [tool.setuptools.package-dir]
 "tableflow_bench.extraction" = "extraction/src/extraction"

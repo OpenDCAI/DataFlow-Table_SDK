@@ -10,6 +10,12 @@ from typing import Any
 from ..hygiene.code.loader import namespace
 from .semantic_merge_checks import check_public_single_key_merge_uses_extra_keys
 from .semantic_risk import SemanticRiskReport, _add_block
+from .evidence_policy import (
+    EvidenceClaim,
+    EvidencePhase,
+    EvidenceSource,
+    annotate_issue,
+)
 
 
 def review_pre_final_lesson_guard(
@@ -19,13 +25,12 @@ def review_pre_final_lesson_guard(
     raw_paths: list[str | Path] | None,
     experience_replay_summary: dict[str, Any],
 ) -> dict[str, Any]:
-    """Block high-confidence code that contradicts a selected runtime lesson.
+    """Run old lesson matchers as shadow diagnostics.
 
-    This guard is intentionally narrow: it does not search for every possible
-    bug. It only upgrades a static issue to blocking when the initial lesson
-    recall already selected the matching lesson from public task/profile
-    evidence. The repair loop can then fix the named block online instead of
-    silently relying on a post-hoc hygiene patch.
+    Lesson selection and the detectors below are heuristic. They can be useful
+    when auditing a completed run, but selecting a lesson does not turn a
+    regular expression into proof of task meaning. Consequently this report
+    cannot block sandbox execution or inject repair instructions by default.
     """
 
     selected_lesson_ids = _selected_lesson_ids(experience_replay_summary)
@@ -33,11 +38,9 @@ def review_pre_final_lesson_guard(
         "schema_version": "dataflow.sdk_pre_final_lesson_guard.v1",
         "valid": True,
         "issues": [],
+        "shadow_diagnostics": [],
         "selected_lesson_ids": sorted(selected_lesson_ids),
-        "policy": (
-            "high-confidence static blockers are enabled only for lessons already selected "
-            "by public evidence; gold/evaluator/task-id signals are not used"
-        ),
+        "policy": "lesson matchers are non-authoritative shadow evidence",
     }
     if _env_flag("DF_PROCESSING_SDK_DISABLE_PRE_FINAL_LESSON_GUARD"):
         report["disabled"] = True
@@ -84,8 +87,20 @@ def review_pre_final_lesson_guard(
             )
         )
 
-    report["issues"] = issues
-    report["valid"] = not issues
+    report["shadow_diagnostics"] = [
+        annotate_issue(
+            issue,
+            EvidenceClaim(
+                code=str(issue.get("code") or "lesson_hypothesis"),
+                source=EvidenceSource.HEURISTIC_HYPOTHESIS,
+                phase=EvidencePhase.PRE_EXECUTION,
+                failed=True,
+                message=str(issue.get("message") or ""),
+            ),
+        )
+        for issue in issues
+    ]
+    report["legacy_detected_issue_count"] = len(issues)
     return report
 
 

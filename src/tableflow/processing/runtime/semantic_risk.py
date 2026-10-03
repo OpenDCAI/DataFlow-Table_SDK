@@ -1134,6 +1134,33 @@ def _check_source_column_retention(
             match.group("first") or match.group("first_after"),
             match.group("second") or match.group("second_after"),
         ]
+        source_reference = rf"(?:{re.escape(source)}|source|original)"
+        remove_source = bool(
+            re.search(
+                rf"\b(?:delete|drop|remove|discard)\b[^.\n]{{0,100}}"
+                rf"\b{source_reference}\b[^.\n]{{0,40}}\bcolumn\b",
+                sentence,
+                re.IGNORECASE,
+            )
+            or re.search(
+                rf"\b(?:delete|drop|remove|discard)\b[^.\n]{{0,40}}"
+                rf"\b(?:the\s+)?{source_reference}\b",
+                sentence,
+                re.IGNORECASE,
+            )
+            or re.search(
+                rf"\breplac(?:e|es|ed|ing)\b[^.\n]{{0,80}}"
+                rf"\b{re.escape(source)}\b",
+                sentence,
+                re.IGNORECASE,
+            )
+        )
+        # Creating derived fields does not, by itself, authorise deletion of
+        # the public source field.  Enforce removal only when the instruction
+        # says so; absence of "keep" is not evidence for destructive schema
+        # projection.
+        if not remove_source:
+            continue
         if source.casefold() not in columns or not all(column.casefold() in columns for column in derived):
             continue
         _add_block(
@@ -1838,9 +1865,10 @@ def _check_unreferenced_input_payload_leak(
 def _infer_workspace_dir(executable_script_path: str | Path) -> Path | None:
     path = Path(executable_script_path)
     for parent in [path.parent, *path.parents]:
-        candidate = parent / "workspace"
-        if candidate.is_dir():
-            return candidate
+        for directory_name in ("w", "workspace"):
+            candidate = parent / directory_name
+            if candidate.is_dir():
+                return candidate
     return None
 
 

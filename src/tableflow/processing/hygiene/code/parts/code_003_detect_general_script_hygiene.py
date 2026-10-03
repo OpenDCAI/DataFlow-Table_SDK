@@ -162,7 +162,7 @@ def _detect_generated_workbook_self_assertions(code: str) -> list[CodeHygieneIss
             severity="error",
             message="Generated workbook script contains self-check assertions that can prevent output creation.",
             evidence=f"assert_line_count={len(assert_lines)}",
-            recommendation="Comment out generated workbook self-assertions and rely on post-finalization workbook scoring/validation.",
+            recommendation="Comment out generated workbook self-assertions and rely on external post-finalization workbook validation.",
         )
     ]
 
@@ -351,11 +351,7 @@ def _patch_excel_formula_format_row_brace_collision(code: str) -> str:
 def _detect_openpyxl_merged_cell_value_write(code: str) -> list[CodeHygieneIssue]:
     if "load_workbook" not in code or ".cell(" not in code:
         return []
-    if not re.search(
-        r"^[ \t]*(?:cell|dst|target|target_cell|out_cell)\.value\s*=",
-        code,
-        flags=re.MULTILINE,
-    ):
+    if not _openpyxl_direct_value_write_lines(code):
         return []
     return [
         CodeHygieneIssue(
@@ -386,13 +382,516 @@ def _dataflow_write_cell_value(cell, value):
         if matches:
             insert_at = matches[-1].end()
         patched = patched[:insert_at] + helper + patched[insert_at:]
+    if not _workbook_hygiene_v2_enabled():
+        return re.sub(
+            r"^(?P<indent>[ \t]*)(?P<var>cell|dst|target|target_cell|out_cell)\.value\s*=\s*(?P<expr>.+)$",
+            r"\g<indent>_dataflow_write_cell_value(\g<var>, \g<expr>)",
+            patched,
+            flags=re.MULTILINE,
+        )
+    direct_write_lines = _openpyxl_direct_value_write_lines(patched)
+    lines = patched.splitlines(keepends=True)
+    assignment = re.compile(
+        r"^(?P<indent>[ \t]*)(?P<target>"
+        r"(?:cell|dst|target|target_cell|out_cell)|"
+        r"[A-Za-z_]\w*\.cell\([^\n]+\))"
+        r"\.value\s*=\s*(?P<rhs>.+)$"
+    )
+    for line_number in direct_write_lines:
+        line = lines[line_number - 1]
+        newline = "\r\n" if line.endswith("\r\n") else "\n" if line.endswith("\n") else ""
+        match = assignment.match(line[: -len(newline)] if newline else line)
+        if match is None:
+            continue
+        expression, comment_suffix = _split_python_comment(match.group("rhs"))
+        lines[line_number - 1] = (
+            f"{match.group('indent')}_dataflow_write_cell_value("
+            f"{match.group('target')}, {expression}){comment_suffix}{newline}"
+        )
+    return "".join(lines)
+
+
+def _split_python_comment(rhs: str) -> tuple[str, str]:
+    """Split a trailing Python comment without treating ``#`` in strings as one."""
+
+    try:
+        tokens = tokenize.generate_tokens(io.StringIO(rhs).readline)
+        comment = next((token for token in tokens if token.type == tokenize.COMMENT), None)
+    except (IndentationError, tokenize.TokenError):
+        comment = None
+    if comment is None:
+        return rhs.rstrip(), ""
+    column = int(comment.start[1])
+    expression = rhs[:column].rstrip()
+    return expression, rhs[len(expression) :]
+
+
+def _openpyxl_direct_value_write_lines(code: str) -> list[int]:
+    """Find direct writes outside the sanitizer helper itself.
+
+    Model-generated scripts sometimes already contain
+    ``_dataflow_write_cell_value``. Rewriting the helper's own assignment into
+    a call to itself creates unbounded recursion, so its body is a protected
+    implementation boundary.
+    """
+
+    target_pattern = r"(?:cell|dst|target|target_cell|out_cell)"
+    if _workbook_hygiene_v2_enabled():
+        target_pattern = (
+            rf"(?:{target_pattern}|[A-Za-z_]\w*\.cell\([^\n]+\))"
+        )
+    pattern = re.compile(
+        rf"^[ \t]*{target_pattern}\.value\s*=",
+        flags=re.MULTILINE,
+    )
+    matches = list(pattern.finditer(code))
+    if not _workbook_hygiene_v2_enabled():
+        return [code.count("\n", 0, match.start()) + 1 for match in matches]
+
+    protected: set[int] = set()
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        tree = None
+    if tree is not None:
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "_dataflow_write_cell_value":
+                protected.update(range(node.lineno, (node.end_lineno or node.lineno) + 1))
+
+    return [
+        code.count("\n", 0, match.start()) + 1
+        for match in matches
+        if code.count("\n", 0, match.start()) + 1 not in protected
+    ]
+
+
+def _workbook_hygiene_v2_enabled() -> bool:
+    return os.getenv("DF_PROCESSING_SDK_WORKBOOK_HYGIENE_V2", "1").strip().casefold() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+        "enabled",
+    }
+
+
+def _detect_openpyxl_defined_names_legacy_api(code: str) -> list[CodeHygieneIssue]:
+    if not _workbook_hygiene_v2_enabled():
+        return []
+    patterns = (
+        r"\.defined_names\.definedName\b",
+        r"\[\s*(?P<item>[A-Za-z_]\w*)\.name\s+for\s+(?P=item)\s+in\s+"
+        r"[A-Za-z_]\w*\.defined_names\s*\]",
+        r"for\s+(?P<loop>[A-Za-z_]\w*)\s+in\s+[A-Za-z_]\w*\.defined_names\s*:"
+        r"\s*\n[ \t]+[^\n]*\b(?P=loop)\.(?:name|value|destinations)\b",
+    )
+    if not any(re.search(pattern, code) for pattern in patterns):
+        return []
+    return [
+        CodeHygieneIssue(
+            code="openpyxl_defined_names_legacy_api",
+            severity="error",
+            message="Generated code assumes the pre-3.1 openpyxl defined-name collection API.",
+            evidence="defined_names.definedName or iteration treating mapping keys as DefinedName objects",
+            recommendation="Iterate workbook.defined_names.values() for definition objects, or the mapping keys for names.",
+        )
+    ]
+
+
+def _patch_openpyxl_defined_names_legacy_api(code: str) -> str:
     patched = re.sub(
-        r"^(?P<indent>[ \t]*)(?P<var>cell|dst|target|target_cell|out_cell)\.value\s*=\s*(?P<expr>.+)$",
-        r"\g<indent>_dataflow_write_cell_value(\g<var>, \g<expr>)",
+        r"\.defined_names\.definedName\b",
+        ".defined_names.values()",
+        code,
+    )
+    patched = re.sub(
+        r"\[\s*(?P<item>[A-Za-z_]\w*)\.name\s+for\s+(?P=item)\s+in\s+"
+        r"(?P<workbook>[A-Za-z_]\w*)\.defined_names\s*\]",
+        r"list(\g<workbook>.defined_names)",
+        patched,
+    )
+
+    loop_pattern = re.compile(
+        r"(?P<header>for\s+(?P<item>[A-Za-z_]\w*)\s+in\s+"
+        r"(?P<workbook>[A-Za-z_]\w*)\.defined_names)(?P<colon>\s*:)"
+        r"(?P<body>\s*\n[ \t]+[^\n]*\b(?P=item)\.(?:name|value|destinations)\b)"
+    )
+    return loop_pattern.sub(
+        lambda match: (
+            f"for {match.group('item')} in "
+            f"{match.group('workbook')}.defined_names.values()"
+            f"{match.group('colon')}{match.group('body')}"
+        ),
+        patched,
+    )
+
+
+def _detect_openpyxl_coordinate_from_string_import(code: str) -> list[CodeHygieneIssue]:
+    if not _workbook_hygiene_v2_enabled():
+        return []
+    if not re.search(
+        r"^from\s+openpyxl\.utils\s+import\s+[^\n]*\bcoordinate_from_string\b",
+        code,
+        flags=re.MULTILINE,
+    ):
+        return []
+    return [
+        CodeHygieneIssue(
+            code="openpyxl_coordinate_from_string_import",
+            severity="error",
+            message="coordinate_from_string is imported from openpyxl.utils instead of openpyxl.utils.cell.",
+            evidence="invalid openpyxl.utils import",
+            recommendation="Import coordinate_from_string from openpyxl.utils.cell.",
+        )
+    ]
+
+
+def _patch_openpyxl_coordinate_from_string_import(code: str) -> str:
+    lines = code.splitlines(keepends=True)
+    patched: list[str] = []
+    for line in lines:
+        match = re.match(
+            r"^(?P<indent>[ \t]*)from\s+openpyxl\.utils\s+import\s+(?P<names>[^\n]+)(?P<newline>\r?\n)?$",
+            line,
+        )
+        if match is None:
+            patched.append(line)
+            continue
+        names = [item.strip() for item in match.group("names").split(",")]
+        if "coordinate_from_string" not in names:
+            patched.append(line)
+            continue
+        remaining = [item for item in names if item != "coordinate_from_string"]
+        newline = match.group("newline") or ""
+        if remaining:
+            patched.append(
+                f"{match.group('indent')}from openpyxl.utils import {', '.join(remaining)}{newline}"
+            )
+        patched.append(
+            f"{match.group('indent')}from openpyxl.utils.cell import coordinate_from_string{newline}"
+        )
+    return "".join(patched)
+
+
+def _detect_openpyxl_workbook_get(code: str) -> list[CodeHygieneIssue]:
+    if not _workbook_hygiene_v2_enabled():
+        return []
+    if not re.search(
+        r"\b(?:wb|workbook)\.get\(\s*(['\"])[^'\"\n]+\1\s*\)",
+        code,
+    ):
+        return []
+    return [
+        CodeHygieneIssue(
+            code="openpyxl_workbook_get",
+            severity="error",
+            message="Generated code calls dict.get on an openpyxl Workbook.",
+            evidence="wb.get(<literal sheet name>)",
+            recommendation="Use a sheet-name membership check followed by workbook[sheet_name].",
+        )
+    ]
+
+
+def _patch_openpyxl_workbook_get(code: str) -> str:
+    return re.sub(
+        r"\b(?P<workbook>wb|workbook)\.get\(\s*(?P<name>(?P<quote>['\"])[^'\"\n]+(?P=quote))\s*\)",
+        r"(\g<workbook>[\g<name>] if \g<name> in \g<workbook>.sheetnames else None)",
+        code,
+    )
+
+
+_OPENPYXL_ACCOUNTING_USD_FORMAT = (
+    '_("$"* #,##0.00_);_("$"* \\(#,##0.00\\);_("$"* "-"??_);_(@_)'
+)
+
+
+def _detect_openpyxl_missing_accounting_number_format_constant(
+    code: str,
+) -> list[CodeHygieneIssue]:
+    if not _workbook_hygiene_v2_enabled():
+        return []
+    if re.search(r"\bnumbers\.FORMAT_ACCOUNTING_USD\b", code) is None:
+        return []
+    return [
+        CodeHygieneIssue(
+            code="openpyxl_missing_accounting_number_format_constant",
+            severity="error",
+            message=(
+                "Generated code references FORMAT_ACCOUNTING_USD, which is not "
+                "exported by supported openpyxl releases."
+            ),
+            evidence="numbers.FORMAT_ACCOUNTING_USD",
+            recommendation=(
+                "Use an explicit Excel accounting number-format string so the "
+                "script is independent of a nonexistent library constant."
+            ),
+        )
+    ]
+
+
+def _patch_openpyxl_missing_accounting_number_format_constant(code: str) -> str:
+    return re.sub(
+        r"\bnumbers\.FORMAT_ACCOUNTING_USD\b",
+        lambda _match: repr(_OPENPYXL_ACCOUNTING_USD_FORMAT),
+        code,
+    )
+
+
+def _detect_openpyxl_chart_api_compatibility(code: str) -> list[CodeHygieneIssue]:
+    if not _workbook_hygiene_v2_enabled():
+        return []
+    patterns = (
+        r"^from\s+openpyxl\.drawing\.colors\s+import\s+RGBColor\s*$",
+        r"^from\s+openpyxl\.chart\.series\s+import\s+[^\n]*\b(?:SeriesFactory|Series)\b",
+        r"^from\s+openpyxl\.chart\.data_table\s+import\s+DataTable\s*$",
+        r"\.majorGridlines\s*=\s*True\b",
+        r"\.solidFill\s*=\s*SolidColorFillProperties\(\)\s*\n"
+        r"[ \t]*[^\n]+\.solidFill\.schemeClr\s*=\s*ColorChoice\(",
+        r"\.solidFill\s*=\s*SolidColorFillProperties\(\s*ColorChoice\(",
+        r"=\s*GraphicalProperties\(\)\s*\n[ \t]*[A-Za-z_]\w*\.idx\s*=",
+    )
+    matched = [
+        pattern
+        for pattern in patterns
+        if re.search(pattern, code, flags=re.MULTILINE)
+    ]
+    if not matched:
+        return []
+    return [
+        CodeHygieneIssue(
+            code="openpyxl_chart_api_compatibility",
+            severity="error",
+            message="Generated chart code imports an API from an incompatible openpyxl module.",
+            evidence=f"incompatible_import_count={len(matched)}",
+            recommendation="Use the public chart factory and the openpyxl 3.1 module locations.",
+        )
+    ]
+
+
+def _patch_openpyxl_chart_api_compatibility(code: str) -> str:
+    lines: list[str] = []
+    for line in code.splitlines(keepends=True):
+        match = re.match(
+            r"^(?P<indent>[ \t]*)from\s+openpyxl\.chart\.series\s+import\s+"
+            r"(?P<names>[^\r\n]+)(?P<newline>\r?\n)?$",
+            line,
+        )
+        if match is None:
+            lines.append(line)
+            continue
+        names = [item.strip() for item in match.group("names").split(",")]
+        moved = [item for item in names if item in {"Series", "SeriesFactory"}]
+        if not moved:
+            lines.append(line)
+            continue
+        newline = match.group("newline") or ""
+        remaining = [item for item in names if item not in moved]
+        if remaining:
+            lines.append(
+                f"{match.group('indent')}from openpyxl.chart.series import "
+                f"{', '.join(remaining)}{newline}"
+            )
+        if "Series" in moved:
+            lines.append(f"{match.group('indent')}from openpyxl.chart import Series{newline}")
+        if "SeriesFactory" in moved:
+            lines.append(
+                f"{match.group('indent')}from openpyxl.chart.series_factory "
+                f"import SeriesFactory{newline}"
+            )
+    patched = "".join(lines)
+    patched = re.sub(
+        r"^from\s+openpyxl\.chart\.data_table\s+import\s+DataTable\s*$",
+        "from openpyxl.chart.plotarea import DataTable",
         patched,
         flags=re.MULTILINE,
     )
+    data_point_pattern = re.compile(
+        r"^(?P<indent>[ \t]*)(?P<var>[A-Za-z_]\w*)\s*=\s*"
+        r"GraphicalProperties\(\)\s*\r?\n"
+        r"(?P=indent)(?P=var)\.idx\s*=\s*(?P<index>[^\r\n]+)\r?\n"
+        r"(?P=indent)(?P=var)\.solidFill\s*=\s*(?P<color>[^\r\n]+)$",
+        flags=re.MULTILINE,
+    )
+    if data_point_pattern.search(patched):
+        patched = data_point_pattern.sub(
+            r"\g<indent>\g<var> = DataPoint(idx=\g<index>)\n"
+            r"\g<indent>\g<var>.graphicalProperties.solidFill = \g<color>",
+            patched,
+        )
+        if not re.search(
+            r"^from\s+openpyxl\.chart\.marker\s+import\s+[^\n]*\bDataPoint\b",
+            patched,
+            flags=re.MULTILINE,
+        ):
+            patched = "from openpyxl.chart.marker import DataPoint\n" + patched
+    patched = re.sub(
+        r"(?P<prefix>\.solidFill\s*=\s*)SolidColorFillProperties\(\s*"
+        r"ColorChoice\((?P<choice>[^\n]*)\)\s*\)",
+        r"\g<prefix>ColorChoice(\g<choice>)",
+        patched,
+    )
+    if re.search(r"\.majorGridlines\s*=\s*True\b", patched):
+        patched = re.sub(
+            r"(\.majorGridlines\s*=\s*)True\b",
+            r"\1ChartLines()",
+            patched,
+        )
+        if not re.search(
+            r"^from\s+openpyxl\.chart\.axis\s+import\s+[^\n]*\bChartLines\b",
+            patched,
+            flags=re.MULTILINE,
+        ):
+            patched = "from openpyxl.chart.axis import ChartLines\n" + patched
+    patched = re.sub(
+        r"^(?P<indent>[ \t]*)(?P<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)"
+        r"\.solidFill\s*=\s*SolidColorFillProperties\(\)\s*\r?\n"
+        r"(?P=indent)(?P=owner)\.solidFill\.schemeClr\s*=\s*"
+        r"ColorChoice\((?P<choice>[^\n]*)\)\s*$",
+        r"\g<indent>\g<owner>.solidFill = ColorChoice(\g<choice>)",
+        patched,
+        flags=re.MULTILINE,
+    )
+    rgb_import = re.compile(
+        r"^from\s+openpyxl\.drawing\.colors\s+import\s+RGBColor\s*$",
+        flags=re.MULTILINE,
+    )
+    if rgb_import.search(patched):
+        helper = (
+            "def RGBColor(red, green, blue):\n"
+            "    return f'{int(red):02X}{int(green):02X}{int(blue):02X}'"
+        )
+        patched = rgb_import.sub(helper, patched)
     return patched
+
+
+def _openpyxl_series_title_assignment_lines(code: str) -> list[int]:
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []
+    result: list[int] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+            continue
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        if len(targets) != 1 or not isinstance(targets[0], ast.Attribute):
+            continue
+        target = targets[0]
+        if target.attr != "title":
+            continue
+        owner = target.value
+        is_chart_series = (
+            isinstance(owner, ast.Subscript)
+            and isinstance(owner.value, ast.Attribute)
+            and owner.value.attr == "series"
+        )
+        is_named_series = isinstance(owner, ast.Name) and bool(
+            re.search(r"series", owner.id, flags=re.IGNORECASE)
+        )
+        if is_chart_series or is_named_series:
+            result.append(int(node.lineno))
+    return result
+
+
+def _detect_openpyxl_series_literal_title(code: str) -> list[CodeHygieneIssue]:
+    if not _workbook_hygiene_v2_enabled():
+        return []
+    lines = _openpyxl_series_title_assignment_lines(code)
+    if not lines:
+        return []
+    return [
+        CodeHygieneIssue(
+            code="openpyxl_series_literal_title",
+            severity="error",
+            message="Generated code assigns a string directly to an openpyxl chart Series title.",
+            evidence=f"line_count={len(lines)}",
+            recommendation="Wrap literal series titles in SeriesLabel.",
+        )
+    ]
+
+
+def _patch_openpyxl_series_literal_title(code: str) -> str:
+    target_lines = set(_openpyxl_series_title_assignment_lines(code))
+    if not target_lines:
+        return code
+    assignment = re.compile(
+        r"^(?P<indent>[ \t]*)(?P<receiver>[A-Za-z_]\w*"
+        r"(?:\.[A-Za-z_]\w*|\[[^\]\n]+\])*)\.title\s*=\s*(?P<rhs>.+)$"
+    )
+    lines = code.splitlines(keepends=True)
+    for line_number in target_lines:
+        line = lines[line_number - 1]
+        newline = "\r\n" if line.endswith("\r\n") else "\n" if line.endswith("\n") else ""
+        match = assignment.match(line[: -len(newline)] if newline else line)
+        if match is None or "SeriesLabel(" in match.group("rhs"):
+            continue
+        expression, comment_suffix = _split_python_comment(match.group("rhs"))
+        lines[line_number - 1] = (
+            f"{match.group('indent')}{match.group('receiver')}.title = "
+            f"SeriesLabel(v=str({expression})){comment_suffix}{newline}"
+        )
+    patched = "".join(lines)
+    if patched != code and not re.search(
+        r"^from\s+openpyxl\.chart\.series\s+import\s+[^\n]*\bSeriesLabel\b",
+        patched,
+        flags=re.MULTILINE,
+    ):
+        patched = "from openpyxl.chart.series import SeriesLabel\n" + patched
+    return patched
+
+
+def _detect_openpyxl_series_reference_labels(code: str) -> list[CodeHygieneIssue]:
+    if not _workbook_hygiene_v2_enabled():
+        return []
+    matches = re.findall(
+        r"^(?P<indent>[ \t]*)(?P<series>[A-Za-z_]\w*)\.labels\s*=\s*"
+        r"(?P<labels>[A-Za-z_]\w*)\s*$",
+        code,
+        flags=re.MULTILINE,
+    )
+    invalid = [
+        series
+        for _indent, series, _labels in matches
+        if re.search(
+            rf"^[ \t]*{re.escape(series)}\.dLbls\s*=",
+            code,
+            flags=re.MULTILINE,
+        )
+    ]
+    if not invalid:
+        return []
+    return [
+        CodeHygieneIssue(
+            code="openpyxl_series_reference_labels",
+            severity="error",
+            message="Generated code assigns a cell Reference to Series.labels before configuring dLbls.",
+            evidence="series=" + ",".join(sorted(set(invalid))),
+            recommendation="Keep the valid DataLabelList configuration and remove the unsupported Reference assignment.",
+        )
+    ]
+
+
+def _patch_openpyxl_series_reference_labels(code: str) -> str:
+    configured = set(
+        re.findall(
+            r"^[ \t]*(?P<series>[A-Za-z_]\w*)\.dLbls\s*=",
+            code,
+            flags=re.MULTILINE,
+        )
+    )
+    if not configured:
+        return code
+    return re.sub(
+        r"^(?P<indent>[ \t]*)(?P<series>[A-Za-z_]\w*)\.labels\s*=\s*"
+        r"[A-Za-z_]\w*\s*$",
+        lambda match: (
+            f"{match.group('indent')}pass  # dataflow_hygiene_removed_invalid_series_labels"
+            if match.group("series") in configured
+            else match.group(0)
+        ),
+        code,
+        flags=re.MULTILINE,
+    )
 
 def _detect_markdown_fenced_python_script(code: str) -> list[CodeHygieneIssue]:
     stripped = (code or "").strip()
@@ -724,29 +1223,6 @@ def _detect_nonpositive_anomaly_mean_includes_anomalies(
             recommendation="Compute the replacement average from valid positive rows, then assign it to non-positive abnormal rows.",
         )
     ]
-
-def _detect_split_source_column_retained(code: str, task_objective: str = "") -> list[CodeHygieneIssue]:
-    del task_objective
-    issues: list[CodeHygieneIssue] = []
-    split_patterns = [
-        ("Neighborhood", ("District", "SubArea")),
-        ("Bldg.Type", ("BuildingCategory", "BuildingSubtype")),
-    ]
-    for source, targets in split_patterns:
-        source_mentioned = source in code
-        targets_mentioned = all(target in code for target in targets)
-        source_in_final = re.search(r"final_cols\s*=\s*\[.*?['\"]" + re.escape(source) + r"['\"]", code, flags=re.DOTALL) is not None
-        if source_mentioned and targets_mentioned and source_in_final:
-            issues.append(
-                CodeHygieneIssue(
-                    code="split_source_column_retained_in_final_projection",
-                    severity="warning",
-                    message="Final projection keeps a source column that was split into derived columns; this is often a schema-exactness risk unless the task explicitly says to keep it.",
-                    evidence=f"{source} retained with derived columns {list(targets)}",
-                    recommendation="If the split operation replaces the source column, remove the source column from final projection; if the task explicitly says keep it, document that assumption.",
-                )
-            )
-    return issues
 
 def _detect_malformed_rename_columns_missing_brace(code: str) -> list[CodeHygieneIssue]:
     if "rename" not in code or "columns={" not in code:

@@ -41,6 +41,12 @@ packages/
 # exchanges. Commit only data-free manifests and aggregated reports deliberately.
 /packages/tableflow-bench/*/results/
 /packages/tableflow-bench/*/preflight/
+# Local Processing research snapshots and paid-evaluation workspaces are not
+# part of the publishable benchmark package.
+/packages/tableflow-bench/processing/_experiment/
+/packages/tableflow-bench/processing/_research/
+/packages/tableflow-bench/processing/_versions/
+/packages/tableflow-bench/processing/_workbench/
 
 # Tool-specific local state
 .claude/
