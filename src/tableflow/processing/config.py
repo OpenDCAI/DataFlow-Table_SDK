@@ -1,33 +1,17 @@
 from __future__ import annotations
 
 import os
-import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from tableflow.core.config import (
+    claude_base_url_for,
     claude_sdk_env,
+    get_api_key,
+    get_base_url,
     get_model as _get_model,
 )
 
-
-API_KEY_ENV_ORDER = (
-    "DF_LAB_API_KEY",
-    "DF_API_KEY",
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "OPENAI_API_KEY",
-)
-BASE_URL_ENV_ORDER = ("DF_LAB_API_URL", "DF_API_URL", "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL")
-_API_KEY_FILE_FIELDS = (
-    "DF_LAB_API_KEY",
-    "DF_API_KEY",
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "OPENAI_API_KEY",
-    "api_key",
-    "key",
-)
 
 PRODUCTION_PUBLIC_FINALIZER_MODES = ("contract_only", "off")
 
@@ -43,12 +27,14 @@ def normalize_public_finalizer_mode(value: str | None) -> str:
     return mode
 
 
-def _env_first(*names: str) -> str:
-    for name in names:
-        value = os.getenv(name)
-        if value:
-            return value
-    return ""
+def resolve_api_key() -> str:
+    """Thin delegate: credential resolution lives in tableflow.core.config."""
+    return get_api_key()
+
+
+def resolve_base_url() -> str:
+    """Thin delegate: credential resolution lives in tableflow.core.config."""
+    return get_base_url()
 
 
 def resolve_public_finalizer_mode() -> str:
@@ -77,54 +63,6 @@ def _optional_positive_int_env(name: str) -> int | None:
     except ValueError:
         return None
     return parsed if parsed > 0 else None
-
-
-def resolve_api_key() -> str:
-    direct = _env_first(*API_KEY_ENV_ORDER)
-    if direct:
-        return direct
-    return _api_key_from_file()
-
-
-def resolve_base_url() -> str:
-    return _env_first(*BASE_URL_ENV_ORDER)
-
-
-def _api_key_from_file() -> str:
-    configured = os.getenv("DF_API_KEY_FILE", "").strip()
-    if configured:
-        value = _api_key_from_path(Path(configured).expanduser())
-        if value:
-            return value
-    if _use_codex_auth():
-        return _api_key_from_path(Path.home() / ".codex" / "auth.json")
-    return ""
-
-
-def _api_key_from_path(path: Path) -> str:
-    try:
-        raw = path.read_text(encoding="utf-8").strip()
-    except OSError:
-        return ""
-    if not raw:
-        return ""
-    if raw.startswith("{"):
-        try:
-            data = json.loads(raw)
-        except json.JSONDecodeError:
-            return ""
-        if not isinstance(data, dict):
-            return ""
-        for key in _API_KEY_FILE_FIELDS:
-            value = data.get(key)
-            if isinstance(value, str) and value.strip():
-                return value.strip()
-        return ""
-    return raw.splitlines()[0].strip()
-
-
-def _use_codex_auth() -> bool:
-    return os.getenv("DF_PROCESSING_SDK_USE_CODEX_AUTH", "0") in {"1", "true", "True", "yes"}
 
 
 @dataclass
@@ -308,7 +246,17 @@ class ProcessingClaudeSDKConfig:
             if os.getenv("DF_PROCESSING_SDK_SET_AUTH_TOKEN", "0") in {"1", "true", "True", "yes"}:
                 env["ANTHROPIC_AUTH_TOKEN"] = self.api_key
         if self.base_url:
-            env["ANTHROPIC_BASE_URL"] = self.base_url
+            # Claude Code speaks Anthropic Messages only. Raw OpenAI-style
+            # endpoints (e.g. .../v1) must go through the bundled local protocol
+            # bridge, exactly like the router path in core.config; previously
+            # the CLI hit the OpenAI endpoint with Anthropic wire format and
+            # gateways answered with in-band error text.
+            env["ANTHROPIC_BASE_URL"] = claude_base_url_for(
+                self.base_url, start_proxy=True
+            )
+            # The raw endpoint stays available for chat-protocol providers
+            # (model_router), which speak OpenAI/Anthropic wire formats directly.
+            env["DF_PROCESSING_PROVIDER_BASE_URL"] = self.base_url
         if self.prompt_cache_key:
             env["PROMPT_CACHE_KEY"] = self.prompt_cache_key
         env["DF_PROCESSING_SDK_TOOL_SURFACE"] = self.tool_surface

@@ -12,6 +12,7 @@ should not contain private credentials.
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from urllib.parse import urlparse
@@ -54,34 +55,96 @@ def get_model() -> str:
     return DEFAULT_MODEL
 
 
-def get_api_key() -> str:
-    """Resolve API key from DataFlow, Anthropic, or local Ikun aliases."""
-    for var in (
-        "DF_API_KEY",
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_AUTH_TOKEN",
-        "TABLEFLOW_CLAUDE_AUTH_TOKEN",
-        "IKUN_CLAUDE_KEY",
-        "ikun",
-        "IKUN",
-    ):
-        value = os.getenv(var)
+# Credential resolution order shared by every stage (router / processing /
+# analysis / extraction). DF_LAB_* was historically processing-only; it now
+# wins everywhere so lab evaluations do not need per-stage overrides.
+_API_KEY_ENV_ORDER = (
+    "DF_LAB_API_KEY",
+    "DF_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "TABLEFLOW_CLAUDE_AUTH_TOKEN",
+    "OPENAI_API_KEY",
+    "IKUN_CLAUDE_KEY",
+    "ikun",
+    "IKUN",
+)
+_BASE_URL_ENV_ORDER = (
+    "DF_LAB_API_URL",
+    "DF_API_URL",
+    "ANTHROPIC_BASE_URL",
+    "TABLEFLOW_CLAUDE_ANTHROPIC_BASE_URL",
+    "OPENAI_BASE_URL",
+    "IKUN_BASE_URL",
+)
+_API_KEY_FILE_FIELDS = (
+    "DF_LAB_API_KEY",
+    "DF_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "OPENAI_API_KEY",
+    "api_key",
+    "key",
+)
+
+
+def _env_first(*names: str) -> str:
+    for name in names:
+        value = os.getenv(name)
         if value:
             return value
     return ""
 
 
-def get_base_url() -> str:
-    """Resolve base URL from DataFlow, Anthropic, or local Ikun aliases."""
-    for var in (
-        "DF_API_URL",
-        "ANTHROPIC_BASE_URL",
-        "TABLEFLOW_CLAUDE_ANTHROPIC_BASE_URL",
-        "IKUN_BASE_URL",
-    ):
-        value = os.getenv(var)
+def _api_key_from_path(path: Path) -> str:
+    try:
+        raw = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    if not raw:
+        return ""
+    if raw.startswith("{"):
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            return ""
+        if not isinstance(data, dict):
+            return ""
+        for key in _API_KEY_FILE_FIELDS:
+            value = data.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        return ""
+    return raw.splitlines()[0].strip()
+
+
+def _api_key_from_file() -> str:
+    """Fall back to a key file (raw or JSON) when no env var is set."""
+    configured = os.getenv("DF_API_KEY_FILE", "").strip()
+    if configured:
+        value = _api_key_from_path(Path(configured).expanduser())
         if value:
             return value
+    if os.getenv("DF_USE_CODEX_AUTH", "0") in {"1", "true", "True", "yes"} or os.getenv(
+        "DF_PROCESSING_SDK_USE_CODEX_AUTH", "0"
+    ) in {"1", "true", "True", "yes"}:
+        return _api_key_from_path(Path.home() / ".codex" / "auth.json")
+    return ""
+
+
+def get_api_key() -> str:
+    """Resolve API key from DataFlow, Anthropic, OpenAI, or local Ikun aliases."""
+    direct = _env_first(*_API_KEY_ENV_ORDER)
+    if direct:
+        return direct
+    return _api_key_from_file()
+
+
+def get_base_url() -> str:
+    """Resolve base URL from DataFlow, Anthropic, OpenAI, or local Ikun aliases."""
+    configured = _env_first(*_BASE_URL_ENV_ORDER)
+    if configured:
+        return configured
     if os.getenv("IKUN_CLAUDE_KEY") or os.getenv("ikun") or os.getenv("IKUN"):
         return "https://api.ikuncode.cc"
     return ""
@@ -146,6 +209,35 @@ def get_openai_proxy_target_url() -> str:
     """Return a raw OpenAI-compatible DF endpoint that needs translation."""
     df_url = (os.getenv("DF_API_URL") or "").strip()
     return df_url if _looks_openai_compatible(df_url) else ""
+
+
+def claude_base_url_for(base_url: str, *, start_proxy: bool = False) -> str:
+    """Map a raw provider endpoint onto a Claude SDK-compatible base URL.
+
+    Anthropic-compatible URLs (including localhost) pass through untouched.
+    Raw OpenAI-style endpoints (``.../v1`` and friends) are routed through the
+    bundled local Anthropic-to-OpenAI protocol bridge because Claude Code only
+    speaks Anthropic Messages; ``start_proxy=True`` also brings the bridge up
+    in-process. Unknown URL shapes are passed through unchanged so custom
+    gateways that self-describe keep working.
+    """
+    url = (base_url or "").strip()
+    if not url:
+        return ""
+    if _looks_anthropic_compatible(url):
+        return url
+    if _looks_openai_compatible(url):
+        if start_proxy:
+            from tableflow.core.openai_anthropic_proxy import (
+                ensure_local_proxy_running,
+            )
+
+            ensure_local_proxy_running()
+        return (
+            os.getenv("TABLEFLOW_LOCAL_CLAUDE_PROXY_URL")
+            or DEFAULT_LOCAL_CLAUDE_PROXY_URL
+        )
+    return url
 
 
 def get_claude_base_url() -> str:

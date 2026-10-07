@@ -604,8 +604,12 @@ def provider_key_from_env(env: dict[str, str] | None = None) -> str:
 
 def provider_base_url_from_env(env: dict[str, str] | None = None) -> str:
     values = env or {}
+    # DF_PROCESSING_PROVIDER_BASE_URL carries the raw provider endpoint set by
+    # ProcessingClaudeSDKConfig.sdk_env(); ANTHROPIC_BASE_URL may instead point
+    # at the local Anthropic-to-OpenAI bridge, which chat protocols must bypass.
     return (
-        values.get("ANTHROPIC_BASE_URL")
+        values.get("DF_PROCESSING_PROVIDER_BASE_URL")
+        or values.get("ANTHROPIC_BASE_URL")
         or values.get("DF_LAB_API_URL")
         or os.getenv("DF_LAB_API_URL", "")
         or os.getenv("OPENAI_BASE_URL", "")
