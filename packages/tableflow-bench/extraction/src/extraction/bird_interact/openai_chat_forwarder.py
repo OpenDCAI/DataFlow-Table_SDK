@@ -76,6 +76,13 @@ def create_app(
             elapsed_ms=(time.perf_counter() - started) * 1000,
             error=upstream_response.text[:500] if upstream_response.status_code >= 400 else None,
         )
+        if upstream_response.status_code >= 400:
+            print(
+                f"OpenAI forwarder upstream model={model} status={upstream_response.status_code} "
+                f"body={upstream_response.text[:300].replace(chr(10), ' ')}",
+                file=sys.stderr,
+                flush=True,
+            )
         content_type = upstream_response.headers.get("content-type", "application/json")
         return Response(
             content=upstream_response.content,

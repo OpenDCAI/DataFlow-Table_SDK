@@ -1,0 +1,3 @@
+{"instance_id": "app_reporting002", "answer_or_path": "app_reporting.duckdb", "answer_type": "file"}
+{"instance_id": "maturity001", "answer_or_path": "maturity.duckdb", "answer_type": "file"}
+{"instance_id": "quickbooks002", "answer_or_path": "quickbooks.duckdb", "answer_type": "file"}

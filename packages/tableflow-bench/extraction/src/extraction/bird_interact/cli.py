@@ -93,6 +93,12 @@ def main() -> None:
         default=float(os.getenv("BIRD_TASK_TIMEOUT_SECONDS", "0") or 0),
         help="Optional total wall-clock budget for one backend-task; 0 disables it.",
     )
+    run.add_argument(
+        "--max-actions",
+        type=int,
+        default=40,
+        help="Maximum official BIRD actions per backend-task.",
+    )
     run.add_argument("--limit", type=int)
     run.add_argument(
         "--task-id",
@@ -238,6 +244,7 @@ def main() -> None:
             runner=BirdRunner(
                 client=client,
                 clarification_policy=args.clarification_policy,
+                max_actions=args.max_actions,
                 task_timeout_seconds=(
                     args.task_timeout_seconds if args.task_timeout_seconds > 0 else None
                 ),

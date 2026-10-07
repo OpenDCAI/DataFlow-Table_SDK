@@ -967,7 +967,8 @@ def create_app(
                 print(
                     f"Codex bridge upstream model={model} status={upstream_response.status_code} "
                     f"elapsed_ms={(time.perf_counter() - upstream_started) * 1000:.0f} "
-                    f"attempt={conversion_attempt + 1} messages={len(request_payload['messages'])}",
+                    f"attempt={conversion_attempt + 1} messages={len(request_payload['messages'])} "
+                    f"body={upstream_response.text[:300].replace(chr(10), ' ')}",
                     file=sys.stderr,
                     flush=True,
                 )

@@ -19,6 +19,8 @@ param(
     [switch]$EnableEfficientActionGuidance,
     [ValidateRange(1, 40)]
     [int]$EfficientActionTarget = 8,
+    [ValidateRange(1, 40)]
+    [int]$MaxActions = 40,
     [switch]$SkipPreflight,
     [switch]$SkipIfAnyValidRecord,
     # Keep the proven DeepSeek runner reusable for the other benchmark models
@@ -42,6 +44,27 @@ foreach ($name in @("BIRD_API_BASE", "BIRD_API_KEY")) {
 }
 if (-not $env:BIRD_API_BASE -or -not $env:BIRD_API_KEY) {
     throw "The saved BIRD gateway configuration is missing. Run initialize_bird_eval_environment.ps1 first."
+}
+
+# Codex honors the Windows system proxy even for loopback URLs unless these
+# variables are explicit. The protocol bridges are local-only listeners and
+# must never be sent through the desktop proxy.
+foreach ($name in @("NO_PROXY", "no_proxy")) {
+    Set-Item -Path "Env:$name" -Value "127.0.0.1,localhost,::1"
+}
+
+# The Claude r2 queue inherited the active desktop proxy before launching its
+# workers. Keep that network path when this lower-level runner is resumed
+# directly, while preserving the loopback exclusion above for local bridges.
+$proxySettings = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings" -ErrorAction SilentlyContinue
+if ($null -ne $proxySettings -and $proxySettings.ProxyEnable -eq 1 -and -not [string]::IsNullOrWhiteSpace($proxySettings.ProxyServer)) {
+    $proxy = $proxySettings.ProxyServer.Trim()
+    if ($proxy -notmatch "^https?://") {
+        $proxy = "http://$proxy"
+    }
+    foreach ($name in @("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")) {
+        Set-Item -Path "Env:$name" -Value $proxy
+    }
 }
 
 $env:BIRD_MODEL = $Model
@@ -97,10 +120,12 @@ else {
         # recorded in every external-agent result for auditability.
         $env:BIRD_HEADLESS_EFFICIENCY_GUIDANCE = "1"
         $env:BIRD_HEADLESS_ACTION_TARGET = "$EfficientActionTarget"
+        $env:BIRD_ACTION_HARNESS_LIMIT = "$MaxActions"
     }
     else {
         Remove-Item Env:BIRD_HEADLESS_EFFICIENCY_GUIDANCE -ErrorAction SilentlyContinue
         Remove-Item Env:BIRD_HEADLESS_ACTION_TARGET -ErrorAction SilentlyContinue
+        Remove-Item Env:BIRD_ACTION_HARNESS_LIMIT -ErrorAction SilentlyContinue
     }
 }
 # DeepSeek-v4-flash may put substantial reasoning before a short structured
@@ -242,6 +267,7 @@ for ($batchStart = $StartAt; $batchStart -le $EndAt; $batchStart += $BatchSize) 
         -OurStructuredOutputMode $OurStructuredOutputMode `
         -OurTimeoutSeconds $OurTimeoutSeconds `
         -TaskTimeoutSeconds $TaskTimeoutSeconds `
+        -MaxActions $MaxActions `
         -CliAgentMode $CliAgentMode `
         -OurJoinEvidenceRepair `
         -OurDirectDebugRepair `

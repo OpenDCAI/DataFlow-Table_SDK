@@ -97,11 +97,15 @@ function Invoke-SpiderStage([string]$Label, [string]$Directory) {
 
 function Invoke-BirdStage([string]$Label, [string]$Directory) {
     Save-State "bird" $Label "starting" "Launching $BirdWorkerCount isolated official BIRD service workers."
+    # Sonnet has substantially longer tool-turn latency than DeepSeek. The
+    # previous 90-second values were copied from the DeepSeek queue and
+    # truncated CLI agents before they could submit. Keep one uniform
+    # 300-second agent budget for all three evaluated backends.
     & (Join-Path $PSScriptRoot "run_bird_deepseek_parallel_resumable.ps1") `
         -StartAt 1 -EndAt 300 -WorkerCount $BirdWorkerCount -BatchSize 15 `
-        -TaskTimeoutSeconds 0 -NativeMcpTimeoutSeconds 90 -CliAgentMode action-json `
+        -TaskTimeoutSeconds 0 -NativeMcpTimeoutSeconds 300 -CliAgentMode action-json `
         -Model $model -ServiceModel $serviceModel -OurStructuredOutputMode prompt `
-        -HeadlessTimeoutSeconds 90 -OurTimeoutSeconds 90 `
+        -HeadlessTimeoutSeconds 300 -OurTimeoutSeconds 300 `
         -ResultDirectory (Join-Path "packages/tableflow-bench/extraction/results" $Directory) `
         -RunLabel $Directory -SkipWorkerHistorySeed -SkipIfAnyValidRecord
     if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) {
@@ -126,8 +130,8 @@ function Invoke-SpiderQueue {
 function Invoke-BirdQueue {
     Import-UserEnvironment @("BIRD_API_BASE", "BIRD_API_KEY")
     try {
-        Invoke-BirdStage "bird-r2" "bird_zcloud_claude_sonnet_fair_r2_20261001_v2"
-        Invoke-BirdStage "bird-r3" "bird_zcloud_claude_sonnet_fair_r3_20261001_v2"
+        Invoke-BirdStage "bird-r2" "bird_zcloud_claude_sonnet_fair_r2_h300_20261001"
+        Invoke-BirdStage "bird-r3" "bird_zcloud_claude_sonnet_fair_r3_h300_20261001"
         Save-State "bird" "complete" "complete" "Claude BIRD r2 and r3 completed."
     }
     catch {

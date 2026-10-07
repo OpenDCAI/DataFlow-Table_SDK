@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -140,9 +141,16 @@ class BirdRunner:
             )
         if self.max_submissions_per_phase < 1:
             raise ValueError("max_submissions_per_phase must be at least one.")
+        if self.max_actions < 1:
+            raise ValueError("max_actions must be at least one.")
         metadata = getattr(agent, "runtime_metadata", None)
         if isinstance(metadata, dict):
             metadata["clarification_policy"] = self.clarification_policy
+            metadata["action_harness_limit"] = self.max_actions
+            metadata["action_harness_guidance"] = (
+                os.getenv("BIRD_HEADLESS_EFFICIENCY_GUIDANCE", "").strip().lower()
+                in {"1", "true", "yes", "on"}
+            )
         try:
             configure_services = getattr(agent, "configure_services", None)
             service_urls = getattr(self.client, "urls", None)

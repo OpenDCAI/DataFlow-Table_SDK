@@ -1,0 +1,53 @@
+{
+  "end_at": 13,
+  "agent_concurrency_limit": 4,
+  "completed_at_utc": "2026-09-24T12:33:51.6896872Z",
+  "recovery_missing": [],
+  "recovery_infra": [],
+  "status": "complete",
+  "model_step_limit": 20,
+  "worker_count": 4,
+  "workers": [
+    {
+      "process_id": null,
+      "task_ids": [
+        "apple_store001",
+        "greenhouse001",
+        "quickbooks001",
+        "workday001"
+      ],
+      "label": "worker-01"
+    },
+    {
+      "process_id": null,
+      "task_ids": [
+        "atp_tour001",
+        "marketo001",
+        "recharge001"
+      ],
+      "label": "worker-02"
+    },
+    {
+      "process_id": null,
+      "task_ids": [
+        "f1001",
+        "movie_recomm001",
+        "shopify_holistic_reporting001"
+      ],
+      "label": "worker-03"
+    },
+    {
+      "process_id": null,
+      "task_ids": [
+        "google_play002",
+        "playbook002",
+        "twilio001"
+      ],
+      "label": "worker-04"
+    }
+  ],
+  "failed_workers": [],
+  "process_watchdog_seconds": 1800,
+  "consecutive_infra_failure_limit": 3,
+  "start_at": 1
+}

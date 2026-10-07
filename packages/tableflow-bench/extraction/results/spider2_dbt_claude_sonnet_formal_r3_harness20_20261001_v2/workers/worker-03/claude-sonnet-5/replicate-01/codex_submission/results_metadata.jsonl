@@ -1,0 +1,3 @@
+{"instance_id": "movie_recomm001", "answer_or_path": "movie_recomm.duckdb", "answer_type": "file"}
+{"instance_id": "tpch001", "answer_or_path": "tpch.duckdb", "answer_type": "file"}
+{"instance_id": "twilio001", "answer_or_path": "twilio.duckdb", "answer_type": "file"}

@@ -1,0 +1,69 @@
+{
+  "model": "claude-sonnet-5",
+  "generated_on": "2026-10-08",
+  "protocols": {
+    "bird_interact": "official a-interact manifest; headless action-json agents; 300 tasks per run",
+    "spider2_dbt": "67 tasks; headless agents; 20 model-step, zero-grace harness"
+  },
+  "bird_interact": {
+    "tasks": 300,
+    "runs": {
+      "r1": {
+        "source": "packages/tableflow-bench/extraction/results/bird_standard_services_ready_20260901",
+        "agents": {
+          "our": { "p1": 86, "p2": 58, "reward": 0.259, "mean_latency_seconds": 93.0, "estimated_cost_usd": 81.86 },
+          "claude-code": { "p1": 29, "p2": 19, "reward": 0.087, "mean_latency_seconds": 195.6, "estimated_cost_usd": 88.08 },
+          "codex": { "p1": 41, "p2": 24, "reward": 0.120, "mean_latency_seconds": 147.7, "estimated_cost_usd": 79.86 }
+        }
+      },
+      "r2": {
+        "source": "packages/tableflow-bench/extraction/results/bird_zcloud_claude_sonnet_fair_r2_h300_20261001",
+        "agents": {
+          "our": { "p1": 100, "p2": 63, "reward": 0.296, "mean_latency_seconds": 149.3, "estimated_cost_usd": 56.79 },
+          "claude-code": { "p1": 33, "p2": 24, "reward": 0.101, "mean_latency_seconds": 193.1, "estimated_cost_usd": 40.84 },
+          "codex": { "p1": 38, "p2": 28, "reward": 0.117, "mean_latency_seconds": 218.2, "estimated_cost_usd": 46.44 }
+        }
+      },
+      "r3": {
+        "source": "packages/tableflow-bench/extraction/results/bird_zcloud_claude_sonnet_fair_r3_h300_20261001",
+        "agents": {
+          "our": { "p1": 32, "p2": 21, "reward": 0.096, "mean_latency_seconds": 139.4, "infra_records": 2, "estimated_cost_usd": 88.67 },
+          "claude-code": { "p1": 27, "p2": 17, "reward": 0.080, "mean_latency_seconds": 178.9, "infra_records": 4, "estimated_cost_usd": 52.66 },
+          "codex": { "p1": 28, "p2": 17, "reward": 0.082, "mean_latency_seconds": 217.8, "estimated_cost_usd": 72.14 }
+        }
+      }
+    }
+  },
+  "spider2_dbt": {
+    "tasks": 67,
+    "step_limit": 20,
+    "grace_steps": 0,
+    "runs": {
+      "r1": {
+        "source": "packages/tableflow-bench/extraction/results/spider2_dbt_claude_sonnet_formal_r1_harness20_20260924",
+        "agents": {
+          "our": { "delivered": 49, "correct": 8, "full_task_accuracy": 0.1194, "candidate_accuracy": 0.163, "mean_latency_seconds": 249.3, "estimated_cost_usd": 22.69 },
+          "claude-code": { "delivered": 48, "correct": 8, "full_task_accuracy": 0.1194, "candidate_accuracy": 0.167, "mean_latency_seconds": 289.1, "estimated_cost_usd": 110.27 },
+          "codex": { "delivered": 43, "correct": 7, "full_task_accuracy": 0.1045, "candidate_accuracy": 0.163, "mean_latency_seconds": 240.6, "estimated_cost_usd": 28.13 }
+        }
+      },
+      "r2": {
+        "source": "packages/tableflow-bench/extraction/results/spider2_dbt_claude_sonnet_formal_r2_harness20_20261001_v2",
+        "agents": {
+          "our": { "delivered": 45, "correct": 10, "full_task_accuracy": 0.1493, "candidate_accuracy": 0.222, "mean_latency_seconds": 548.2, "estimated_cost_usd": 42.33 },
+          "claude-code": { "delivered": 52, "correct": 13, "full_task_accuracy": 0.1940, "candidate_accuracy": 0.250, "mean_latency_seconds": 593.4, "estimated_cost_usd": 119.64 },
+          "codex": { "delivered": 36, "correct": 5, "full_task_accuracy": 0.0746, "candidate_accuracy": 0.139, "mean_latency_seconds": 515.9, "estimated_cost_usd": 49.03 }
+        }
+      },
+      "r3": {
+        "source": "packages/tableflow-bench/extraction/results/spider2_dbt_claude_sonnet_formal_r3_harness20_20261001_v2",
+        "agents": {
+          "our": { "delivered": 42, "correct": 8, "full_task_accuracy": 0.1194, "candidate_accuracy": 0.190, "mean_latency_seconds": 384.9, "estimated_cost_usd": 25.91 },
+          "claude-code": { "delivered": 50, "correct": 5, "full_task_accuracy": 0.0746, "candidate_accuracy": 0.100, "mean_latency_seconds": 395.4, "estimated_cost_usd": 128.42 },
+          "codex": { "delivered": 32, "correct": 5, "full_task_accuracy": 0.0746, "candidate_accuracy": 0.156, "mean_latency_seconds": 441.5, "estimated_cost_usd": 29.53 }
+        }
+      }
+    }
+  },
+  "cost_formula": "(input_tokens - cached_input_tokens) * input_price + cached_input_tokens * cached_input_price + output_tokens * output_price; estimates use the provider ledger pricing active at run time."
+}

@@ -544,7 +544,8 @@ def create_app(*, upstream_base: str, api_key: str, allowed_models: Sequence[str
                 f"Claude bridge upstream model={model} status={response.status_code} "
                 f"elapsed_ms={(time.perf_counter() - upstream_started) * 1000:.0f} "
                 f"messages={len(translated['messages'])} requested_tools={requested_tool_count} "
-                f"returned_tool_calls=0 stream={bool(source.get('stream'))}",
+                f"returned_tool_calls=0 stream={bool(source.get('stream'))} "
+                f"body={response.text[:300].replace(chr(10), ' ')}",
                 file=sys.stderr,
                 flush=True,
             )

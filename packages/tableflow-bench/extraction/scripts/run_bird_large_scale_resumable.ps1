@@ -15,6 +15,8 @@ param(
     [string]$OurStructuredOutputMode = "prompt",
     [double]$OurTimeoutSeconds = 600,
     [double]$TaskTimeoutSeconds = 0,
+    [ValidateRange(1, 40)]
+    [int]$MaxActions = 40,
     [ValidateSet("action-json", "native-mcp")]
     [string]$CliAgentMode = "action-json",
     [switch]$OurJoinEvidenceRepair,
@@ -248,6 +250,7 @@ for ($taskNumber = $StartAt; $taskNumber -le $EndAt; $taskNumber++) {
                 --cli-agent-mode $CliAgentMode `
                 --run-id $runId `
                 --task-timeout-seconds $TaskTimeoutSeconds `
+                --max-actions $MaxActions `
                 --resume `
                 --db-service $DbService `
                 --user-service $UserService `

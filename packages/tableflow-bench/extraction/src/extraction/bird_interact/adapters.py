@@ -53,12 +53,13 @@ def _interactive_turn_from_state(state: BirdTurnState) -> InteractiveExtractionT
         if isinstance(response, Mapping):
             initial_context = response
         break
+    guidance = _action_harness_guidance(state)
     return InteractiveExtractionTurn(
         task_id=state.task.instance_id,
         mode=state.mode,
         phase=state.phase,
-        objective=state.objective or state.message,
-        feedback=state.message,
+        objective=(state.objective or state.message) + guidance,
+        feedback=state.message + guidance,
         allowed_actions=tuple(state.allowed_actions),
         action_descriptions=ACTION_DESCRIPTIONS,
         initial_context=initial_context,
@@ -68,6 +69,29 @@ def _interactive_turn_from_state(state: BirdTurnState) -> InteractiveExtractionT
         submission_remaining=state.submission_remaining,
         clarification_remaining=state.clarification_remaining,
         debug_attempt=state.debug_attempt,
+    )
+
+
+def _action_harness_guidance(state: BirdTurnState) -> str:
+    """Expose the shared action deadline to Our's action planner."""
+
+    if not _headless_efficiency_guidance_enabled():
+        return ""
+    try:
+        limit = int(os.getenv("BIRD_ACTION_HARNESS_LIMIT", "0"))
+    except ValueError:
+        limit = 0
+    if limit < 1:
+        return ""
+    used = sum(
+        1 for row in state.history if str(row.get("action") or "") in ACTION_DESCRIPTIONS
+    )
+    remaining = max(0, limit - used)
+    return (
+        "\n\nEvaluation harness: this task permits at most "
+        f"{limit} official actions; {used} have been used and {remaining} remain. "
+        "Prioritize targeted evidence and a scoreable SQL submission. Do not enumerate "
+        "unrelated schema or knowledge definitions."
     )
 
 
@@ -838,6 +862,13 @@ def _headless_prompt(state: BirdTurnState) -> str:
     if _headless_efficiency_guidance_enabled():
         target = _headless_efficiency_target()
         payload["decision_turns_target"] = target
+        try:
+            action_limit = int(os.getenv("BIRD_ACTION_HARNESS_LIMIT", "0"))
+        except ValueError:
+            action_limit = 0
+        if action_limit > 0:
+            payload["decision_turns_limit"] = action_limit
+            payload["decision_turns_remaining"] = max(0, action_limit - decisions_used)
         efficiency_guidance = (
             " Work efficiently while preserving correctness. Do not enumerate all "
             "knowledge definitions or column descriptions unless each is relevant "
@@ -856,6 +887,11 @@ def _headless_prompt(state: BirdTurnState) -> str:
                 " You are in the final decision window: do not request additional "
                 "schema, column, or knowledge metadata. Only execute SQL to validate "
                 "an already formed candidate, or submit_sql if it is ready."
+            )
+        if action_limit > 0:
+            efficiency_guidance += (
+                f" The harness stops after {action_limit} official actions; "
+                f"{max(0, action_limit - decisions_used)} remain."
             )
     return (
         "Act as a headless interactive data extraction agent. Choose exactly one "

@@ -1,0 +1,15 @@
+﻿{
+    "run_label":  "bird_zcloud_claude_sonnet_fair_r3_h300_20261001",
+    "start_at":  61,
+    "end_at":  61,
+    "completed_at_utc":  "2026-10-02T10:00:01.8589016Z",
+    "pending_infrastructure_failures":  [
+
+                                        ],
+    "our_structured_output_mode":  "prompt",
+    "our_timeout_seconds":  300,
+    "cli_agent_mode":  "action-json",
+    "our_join_evidence_repair":  true,
+    "our_direct_debug_repair":  true,
+    "our_grounded_query_spec":  true
+}

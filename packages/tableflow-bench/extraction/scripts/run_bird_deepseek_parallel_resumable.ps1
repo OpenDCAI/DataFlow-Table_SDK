@@ -258,12 +258,15 @@ for ($waveStart = $StartAt; $waveStart -le $EndAt; $waveStart += ($WorkerCount *
     $exitCodes = [ordered]@{}
     foreach ($worker in $workers) { $exitCodes["worker$($worker.Number)"] = $worker.Process.ExitCode }
     if ($incompleteWorkers.Count -gt 0) {
-        $state.status = "stopped_after_worker_error"
+        # A batch can finish normally while retaining bounded infra retries.
+        # Preserve that state for the final recovery pass, but do not block
+        # later disjoint task ranges that are still runnable.
+        $state.status = "batch_wave_complete_with_pending_infra"
         $state.updated_at = (Get-Date).ToString("o")
         $state.worker_exit_codes = $exitCodes
         $state.incomplete_ranges = @($incompleteWorkers | ForEach-Object { "$($_.RangeStart)-$($_.RangeEnd)" })
         $state | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $statePath -Encoding utf8
-        throw "One or more BIRD workers exited unexpectedly. Results were preserved; fix the logged error before resuming."
+        Write-Warning "One or more BIRD ranges retained pending infrastructure records; continuing later disjoint ranges."
     }
 
     if (@($workers | Where-Object { $_.Process.ExitCode -ne 0 }).Count -gt 0) {
