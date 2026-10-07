@@ -24,6 +24,8 @@ from ..runtime.agent_selection import (
     select_orchestrator_system_prompt,
 )
 
+from tableflow.core.agent_runtime import collect_text, merge_result_usage
+
 from ..runtime.config import SDKProcessingConfig
 from ..runtime.candidate_probe import CandidateProbeSession
 from ..runtime.investigation import BashBackend
@@ -454,26 +456,6 @@ class SDKProcessingArtifacts:
                 self.usage[key] = self.usage.get(key, True) is True and value is True
             elif isinstance(value, (int, float)) and not isinstance(value, bool):
                 self.usage[key] = self.usage.get(key, 0) + value
-
-
-def _collect_text(message: AssistantMessage) -> str:
-    parts: list[str] = []
-    for block in message.content:
-        if isinstance(block, TextBlock):
-            parts.append(block.text)
-    return "\n".join(parts)
-
-
-def _merge_result_usage(artifacts: SDKProcessingArtifacts, result: ResultMessage | None) -> None:
-    if result is None:
-        return
-    artifacts.duration_ms += int(getattr(result, "duration_ms", 0) or 0)
-    artifacts.num_turns += int(getattr(result, "num_turns", 0) or 0)
-    artifacts.total_cost_usd += float(getattr(result, "total_cost_usd", 0.0) or 0.0)
-    usage = getattr(result, "usage", None) or {}
-    for key, value in usage.items():
-        if isinstance(value, (int, float)):
-            artifacts.usage[key] = artifacts.usage.get(key, 0) + value
 
 
 def _try_parse_payload(text: str) -> SDKProcessingPayload | None:
@@ -2579,7 +2561,7 @@ def _stop_provider_admission_response(text, result, artifacts) -> None:
         return
     reason = match.group(1).casefold()
     limited = reason in {"token_cost_reservation_insufficient", "token_cost_limit_reached"}
-    _merge_result_usage(artifacts, result)
+    merge_result_usage(artifacts, result)
     session = getattr(artifacts, "_candidate_probe_session", None)
     _record_candidate_probe_usage(artifacts, session)
     from ..runtime.execution_events import make_execution_event
@@ -3056,7 +3038,7 @@ async def _confirm_probed_final_script(
             artifacts,
             recovery_trigger="provider_interruption_during_objective_repair",
         )
-    _merge_result_usage(artifacts, confirmation_result)
+    merge_result_usage(artifacts, confirmation_result)
     artifacts.final_text = confirmation_text
     _stop_incomplete_result(confirmation_result, artifacts, session)
     if _is_transient_provider_text(confirmation_text):
@@ -3221,7 +3203,7 @@ async def _run_explicit_subagent_prepasses(
                 async with ClaudeSDKClient(options=options) as client:
                     text, result = await _query_and_drain_with_provider_retry(client, sub_prompt, sub_artifacts)
                     sub_artifacts.final_text = text
-                    _merge_result_usage(sub_artifacts, result)
+                    merge_result_usage(sub_artifacts, result)
         except ProcessingRuntimePause:
             raise
         except Exception as exc:
@@ -3367,7 +3349,7 @@ async def _drain(client: ClaudeSDKClient, artifacts: SDKProcessingArtifacts) -> 
         except StopAsyncIteration:
             break
         if isinstance(message, AssistantMessage):
-            text = _collect_text(message)
+            text = collect_text(message)
             if text:
                 last_text = text
                 artifacts.transcript.append({"role": "assistant", "text": text})
@@ -3407,7 +3389,7 @@ async def _drain(client: ClaudeSDKClient, artifacts: SDKProcessingArtifacts) -> 
         failure = _context_failure_code(terminal_text)
         if failure:
             if isinstance(message, ResultMessage):
-                _merge_result_usage(artifacts, message)
+                merge_result_usage(artifacts, message)
             _pause_sdk_context(failure, terminal_text, artifacts,
                                session_id=getattr(message, "session_id", None))
         control_event = getattr(session, "pending_control_event", None)
@@ -4099,7 +4081,7 @@ async def run_processing_orchestrator(
             _record_candidate_probe_usage(artifacts, candidate_probe_session)
             return recovered, artifacts
         artifacts.final_text = last_text
-        _merge_result_usage(artifacts, result)
+        merge_result_usage(artifacts, result)
         _stop_incomplete_result(result, artifacts, candidate_probe_session)
         if _is_transient_provider_text(last_text):
             recovered = _recover_incomplete_session_candidate(
@@ -4192,7 +4174,7 @@ async def run_processing_orchestrator(
             _record_candidate_probe_usage(artifacts, candidate_probe_session)
             return recovered, artifacts
         artifacts.final_text = repair_text
-        _merge_result_usage(artifacts, repair_result)
+        merge_result_usage(artifacts, repair_result)
         _stop_incomplete_result(repair_result, artifacts, candidate_probe_session)
         if _is_transient_provider_text(artifacts.final_text):
             recovered = _recover_incomplete_session_candidate(
@@ -4280,7 +4262,7 @@ async def run_processing_orchestrator(
                 _record_candidate_probe_usage(artifacts, candidate_probe_session)
                 return recovered, artifacts
             artifacts.final_text = strict_text
-            _merge_result_usage(artifacts, strict_result)
+            merge_result_usage(artifacts, strict_result)
             _stop_incomplete_result(strict_result, artifacts, candidate_probe_session)
             if _is_transient_provider_text(artifacts.final_text):
                 recovered = _recover_incomplete_session_candidate(
