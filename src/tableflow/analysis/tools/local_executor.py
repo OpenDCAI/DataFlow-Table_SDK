@@ -15,8 +15,10 @@ import threading
 import time
 import uuid
 
+from tableflow.core.execution.snapshot import run_snapshot_worker, write_snapshot_request
+
 from .datasets import DatasetSession
-from .executor import ExecutionLimit, SandboxUnavailable, run_bounded
+from .executor import ExecutionLimit, SandboxUnavailable
 from .snapshots import write_snapshots
 
 
@@ -70,32 +72,19 @@ class LocalAnalysisExecutor:
                 root = Path(staging)
                 request = {"code": code, "datasets": []}
                 request["datasets"], record["datasets"] = write_snapshots(datasets, root, artifact)
-                encoded = json.dumps(request, ensure_ascii=False)
-                (root / "request.json").write_text(encoded, encoding="utf-8")
-                (artifact / "request.json").write_text(encoded, encoding="utf-8")
+                write_snapshot_request(request, root, artifact)
                 (artifact / "manifest.json").write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
                 env = {
                     "PATH": os.defpath, "HOME": staging, "TMPDIR": staging, "LANG": "C.UTF-8",
                     "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1",
                     "NUMEXPR_NUM_THREADS": "1", "PYTHONDONTWRITEBYTECODE": "1",
                 }
-                rc, stdout, stderr = run_bounded(
+                stdout, stderr, outcome = run_snapshot_worker(
                     [sys.executable, "-I", "-B", str(Path(__file__).with_name("sandbox_worker.py").resolve()),
                      staging, str(self.timeout)], timeout=self.timeout, env=env, cwd=root,
                 )
                 (artifact / "stdout.txt").write_bytes(stdout)
                 (artifact / "stderr.txt").write_bytes(stderr)
-                if rc:
-                    outcome = {"ok": False, "error": {"type": "process_exit", "message": f"exit={rc}; {stderr.decode(errors='replace')[-1000:]}"}}
-                else:
-                    try:
-                        outcome = json.loads(stdout, parse_constant=lambda v: (_ for _ in ()).throw(ValueError(v)))
-                        if not isinstance(outcome, dict) or type(outcome.get("ok")) is not bool:
-                            raise ValueError("invalid worker response")
-                        if outcome["ok"] and not isinstance(outcome.get("result"), (dict, list)):
-                            raise ValueError("invalid result type")
-                    except (ValueError, UnicodeError) as exc:
-                        outcome = {"ok": False, "error": {"type": "invalid_output", "message": str(exc)[:500]}}
         except (ExecutionLimit, subprocess.TimeoutExpired) as exc:
             outcome = {"ok": False, "error": {"type": "execution_limit", "message": str(exc)[:500]}}
         except OSError as exc:

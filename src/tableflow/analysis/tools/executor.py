@@ -7,8 +7,6 @@ import json
 import os
 from pathlib import Path
 import re
-import selectors
-import signal
 import shutil
 import subprocess
 import tempfile
@@ -16,53 +14,25 @@ import threading
 import time
 import uuid
 
+from tableflow.core.execution.bounded import run_bounded
+from tableflow.core.execution.contracts import ExecutionLimit
+from tableflow.core.execution.snapshot import (
+    invalid_snapshot_outcome,
+    parse_snapshot_outcome,
+)
+
 from .datasets import DatasetSession
 
 
+# ``run_bounded`` and ``ExecutionLimit`` are re-exported from
+# tableflow.core.execution so the historical ``from .executor import ...``
+# import paths keep working.
 class SandboxUnavailable(RuntimeError):
-    pass
-
-
-class ExecutionLimit(RuntimeError):
     pass
 
 
 _SLOTS = threading.BoundedSemaphore(2)
 _IMAGE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._/:-]*@sha256:[a-f0-9]{64}\Z|sha256:[a-f0-9]{64}\Z")
-
-
-def run_bounded(argv: list[str], *, timeout: float, output_limit: int = 65536, env: dict[str, str], cwd: Path | None = None) -> tuple[int, bytes, bytes]:
-    """Read pipes incrementally so a noisy process cannot exhaust host memory."""
-    process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               env=env, cwd=cwd, start_new_session=True)
-    buffers = [bytearray(), bytearray()]
-    deadline = time.monotonic() + timeout
-    try:
-        with selectors.DefaultSelector() as selector:
-            for index, stream in enumerate((process.stdout, process.stderr)):
-                selector.register(stream, selectors.EVENT_READ, index)
-            while selector.get_map():
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise ExecutionLimit("execution deadline exceeded")
-                for key, _ in selector.select(min(remaining, 0.1)):
-                    chunk = os.read(key.fileobj.fileno(), 8192)
-                    if not chunk:
-                        selector.unregister(key.fileobj)
-                        continue
-                    buffers[key.data].extend(chunk)
-                    if sum(map(len, buffers)) > output_limit:
-                        raise ExecutionLimit("execution output limit exceeded")
-            process.wait(timeout=max(0.01, deadline - time.monotonic()))
-        return process.returncode, bytes(buffers[0]), bytes(buffers[1])
-    finally:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        process.wait()
-        process.stdout.close()
-        process.stderr.close()
 
 
 class DockerAnalysisExecutor:
@@ -203,13 +173,9 @@ class DockerAnalysisExecutor:
                         outcome = {"ok": False, "result": None, "error": {"type": kind, "message": f"exit code {state.get('ExitCode')}; oom={bool(state.get('OOMKilled'))}"}}
                     else:
                         try:
-                            outcome = json.loads(stdout, parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
-                            if not isinstance(outcome, dict) or type(outcome.get("ok")) is not bool:
-                                raise ValueError("invalid worker response")
-                            if outcome["ok"] and not isinstance(outcome.get("result"), (dict, list)):
-                                raise ValueError("invalid result type")
+                            outcome = parse_snapshot_outcome(stdout)
                         except (ValueError, UnicodeError) as exc:
-                            outcome = {"ok": False, "result": None, "error": {"type": "invalid_output", "message": str(exc)[:500]}}
+                            outcome = invalid_snapshot_outcome(exc)
                 except (ExecutionLimit, subprocess.TimeoutExpired) as exc:
                     outcome = {"ok": False, "result": None, "error": {"type": "execution_limit", "message": str(exc)[:500]}}
                 except (SandboxUnavailable, OSError, ValueError) as exc:
