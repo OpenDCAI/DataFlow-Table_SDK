@@ -422,6 +422,7 @@ def _excel_host_lock(*, timeout_sec: int) -> Iterator[None]:
                 msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
                 acquired = True
                 acquired_at = time.monotonic()
+                _record_runtime_timing({"event": "excel_acquired", "queue_seconds": acquired_at - wait_started})
                 break
             except OSError:
                 time.sleep(0.1)
@@ -877,6 +878,20 @@ def _workbook_calculation_settings(path: Path) -> dict[str, Any]:
     return settings
 
 
+def _apply_workbook_iteration_settings(application: Any, path: Path, retry_call=None) -> dict[str, Any]:
+    """Bind application-scoped iteration settings to this workbook, even off mode.
+
+    This does not calculate, select an answer, or change precision/date systems.
+    Missing attributes use OOXML defaults, never the preceding workbook's state.
+    """
+    settings = _workbook_calculation_settings(path)
+    call = retry_call or _retry_excel_call
+    call(lambda: setattr(application, "Iteration", settings["iteration_enabled"]), stage="iteration")
+    call(lambda: setattr(application, "MaxIterations", settings.get("iteration_count", 100)), stage="iteration_count")
+    call(lambda: setattr(application, "MaxChange", settings.get("iteration_delta", 0.001)), stage="iteration_delta")
+    return settings
+
+
 def _clear_recalculation_scheduler_flags(path: Path) -> None:
     temporary = path.with_suffix(path.suffix + ".recalc.tmp")
     try:
@@ -1271,21 +1286,15 @@ def calculate_open_workbook(
     timeout = max(0.1, float(timeout_sec))
 
     # Keep the same iteration semantics as the existing isolated Excel worker.
-    settings = _workbook_calculation_settings(Path(workbook_path))
-    iteration = settings["iteration_enabled"]
     call(
         lambda: setattr(application, "Calculation", -4135),
         stage="manual_mode",
     )
-    call(
-        lambda: setattr(application, "Iteration", iteration),
-        stage="iteration",
-    )
+    settings = _apply_workbook_iteration_settings(application, Path(workbook_path), call)
+    iteration = settings["iteration_enabled"]
     # Excel application properties outlive a workbook in a batch. Reset absent
     # iteration limits to documented OOXML defaults, rather than inherit the
     # previous file's settings. Do not change precision or date systems.
-    call(lambda: setattr(application, "MaxIterations", settings.get("iteration_count", 100)), stage="iteration_count")
-    call(lambda: setattr(application, "MaxChange", settings.get("iteration_delta", 0.001)), stage="iteration_delta")
     explicit_pass_returned = False
     effective_method = method
     if iteration:
@@ -1355,7 +1364,49 @@ def calculate_open_workbook(
         "iteration_enabled": bool(iteration),
         "calculation_settings": settings,
         "calculation_states": states,
+        "circular_reference": _observe_circular_reference(application, workbook, call),
     }
+
+
+def _observe_circular_reference(application, workbook, call) -> dict[str, Any]:
+    """Read Excel's own diagnostic without changing formulas, sheets or policy.
+
+    Worksheet.CircularReference reports the first cycle on that sheet. A missing
+    report is not proof of acyclicity, especially with intentional iteration.
+    Inspection failure must never discard a successfully calculated workbook.
+    """
+    def inspect():
+        if workbook is None:
+            return {"status": "unavailable", "reason": "workbook_unavailable"}
+        cells, failures, scanned, truncated = [], 0, 0, False
+        for sheet in workbook.Worksheets:
+            if scanned >= 128 or len(cells) >= 3:
+                truncated = True
+                break
+            scanned += 1
+            try:
+                circular = sheet.CircularReference
+                if circular is None:
+                    continue
+                if str(circular.Parent.Parent.FullName).casefold() != str(workbook.FullName).casefold():
+                    failures += 1
+                    continue
+                cells.append({"sheet": str(circular.Parent.Name), "address": str(circular.Address)})
+            except Exception:
+                failures += 1
+        result = {"status": "detected" if cells else "unavailable" if failures else "not_reported",
+                  "coverage": "excel_first_reference_per_sheet", "sheets_checked": scanned}
+        if cells:
+            result.update(cells=cells, guidance="Trace these cycles and affected results. Preserve intentional iteration; calculation completion is not proof of valid values.")
+        if failures:
+            result["unavailable_sheets"] = failures
+        if truncated:
+            result["truncated"] = True
+        return result
+    try:
+        return call(inspect, stage="circular_reference_diagnostic")
+    except Exception as exc:
+        return {"status": "unavailable", "reason": type(exc).__name__}
 
 
 def _iteration_has_no_background_work(application, call) -> bool:
@@ -1396,13 +1447,16 @@ def calculation_pass_complete(report: Any) -> bool:
 def _saved_calculation_policy(path: Path) -> dict[str, str | None]:
     with zipfile.ZipFile(path) as archive:
         node = ET.fromstring(archive.read("xl/workbook.xml")).find("{*}calcPr")
-    return {key: node.get(key) if node is not None else None for key in ("calcMode", "calcOnSave")}
+    return {key: node.get(key) if node is not None else None
+            for key in ("calcMode", "calcOnSave", "iterate", "iterateCount", "iterateDelta")}
 
 
 def _restore_saved_calculation_policy(path: Path, policy: dict[str, str | None]) -> None:
     """After Close only: do not publish worker-only manual/save mode changes.
 
-    No formula, cache, iteration limit, precision or date setting is changed.
+    Preserve source iteration settings as well as worker-only scheduling policy.
+    No formula, cache, precision or date setting is changed. Partial policies
+    from older callers change only their supplied keys, never omitted settings.
     Absent OOXML attributes stay absent (including the default automatic mode).
     """
     with zipfile.ZipFile(path) as archive:
@@ -1411,19 +1465,32 @@ def _restore_saved_calculation_policy(path: Path, policy: dict[str, str | None])
     xml = parts["xl/workbook.xml"]
     node = ET.fromstring(xml).find("{*}calcPr")
     if node is None:
+        if any(value is not None for value in policy.values()):
+            raise ValueError("saved workbook lost its calculation policy element")
         return
-    if all(node.get(key) == policy.get(key) for key in ("calcMode", "calcOnSave")):
+    keys = tuple(key for key in ("calcMode", "calcOnSave", "iterate", "iterateCount", "iterateDelta") if key in policy)
+    if all(node.get(key) == policy[key] for key in keys):
         return
-    # Patch only the two attributes. Re-serializing workbook.xml with ElementTree
+    # Patch only the requested attributes. Re-serializing workbook.xml with ElementTree
     # can discard namespace declarations used by mc:Ignorable/extension content.
     match = re.search(rb'<(?:[A-Za-z_][\w.-]*:)?calcPr\b[^>]*>', xml)
     if match is None:
         raise ValueError("cannot locate saved calculation policy")
     tag = match.group(0)
-    for key in ("calcMode", "calcOnSave"):
+    for key in keys:
         value = policy.get(key)
-        allowed = {None, "auto", "manual", "autoNoTable"} if key == "calcMode" else {None, "0", "1", "false", "true"}
-        if value not in allowed:
+        if key == "calcMode":
+            valid = value in {None, "auto", "manual", "autoNoTable"}
+        elif key in {"calcOnSave", "iterate"}:
+            valid = value in {None, "0", "1", "false", "true"}
+        elif value is None:
+            valid = True
+        elif key == "iterateCount":
+            valid = bool(re.fullmatch(r"[0-9]+", value)) and 0 <= int(value) <= 4294967295
+        else:
+            # XML numeric spelling is retained; it cannot inject attributes.
+            valid = bool(re.fullmatch(r"[+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", value))
+        if not valid:
             raise ValueError(f"invalid original calculation policy: {key}")
         tag = re.sub(rb'\s+' + key.encode() + rb'''\s*=\s*(?:"[^"]*"|'[^']*')''', b'', tag)
         if value is not None:

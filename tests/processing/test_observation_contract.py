@@ -656,7 +656,21 @@ def test_unified_reader_large_response_has_one_paging_snapshot(tmp_path, monkeyp
         pages.append(page)
     records = [record for page in pages for record in page.get("records", [])]
     assert len(records) > 1
-    assert len({record["pointer"] for record in records}) == len(records)
+    # Array slices legitimately share a pointer; their spans must not overlap
+    # or repeat. Verify exact cell coverage as well as transport identities.
+    identities = [(
+        record["pointer"], record.get("slice", {}).get("start"),
+        record.get("slice", {}).get("end"), record.get("character_offset"),
+    ) for record in records]
+    assert len(set(identities)) == len(records)
+    facts = [fact for record in records
+             if record["pointer"].endswith("/cell_facts")
+             for fact in record["value"]]
+    from openpyxl.utils import get_column_letter
+    expected = {f"{get_column_letter(column)}{row}": f"value-{row}-{column}-{'x' * 18}"
+                for row in range(1, 121) for column in range(1, 21)}
+    assert len(facts) == len(expected)
+    assert {fact["cell"]: fact["value"] for fact in facts} == expected
 
 
 def test_observation_receipt_compaction_omits_whole_range_fields_not_fragments():

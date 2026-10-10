@@ -1,4 +1,4 @@
-"""Framework-first facade for the DataFlow Table Claude Agent SDK route."""
+"""Persistent-workspace table processing with explicit artifact submission."""
 
 from .config import ProcessingClaudeSDKConfig
 from .entry import (

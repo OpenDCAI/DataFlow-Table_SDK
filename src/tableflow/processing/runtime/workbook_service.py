@@ -336,6 +336,14 @@ def _service_error_details(
             poisoned = True
         details.setdefault("origin", "model_program")
         details.setdefault("model_actionable", True)
+        # The worker already has exact actionable protocol facts (including
+        # sheet names and argument locations). Preserve them in the causal
+        # channel; a later close/cleanup error must not erase that evidence.
+        details["cause_evidence"] = {
+            **dict(details.get("cause_evidence") or {}),
+            "protocol_error": {key: value for key, value in details.items()
+                               if key != "cause_evidence"},
+        }
         return details, poisoned or details.get("side_effects") != "none"
 
     if method in {"open", "close"}:
@@ -652,7 +660,10 @@ def workbook_service(input_root, output_root, timeout, *, excel_recalculation_mo
         try:
             # The child is ready to receive IPC before generated code starts.
             # Excel admission itself remains explicit at the first ``open``.
-            ready_deadline = time.monotonic() + min(10.0, max(1.0, float(timeout)))
+            # Importing the complete SDK can exceed 10s on Windows before COM
+            # receives any request. Bound admission by the caller's existing
+            # operation budget, with a 30s ceiling; never invent a new budget.
+            ready_deadline = time.monotonic() + min(30.0, max(1.0, float(timeout)))
             while time.monotonic() < ready_deadline:
                 state = _read_service_state(state_path)
                 if state.get("stage") == "service_ready":
@@ -824,6 +835,7 @@ def serve(mailbox, inputs, outputs, private, timeout, excel_recalculation_mode="
         _confirm_owned_cleanup, _read_owned_pid_file,
         _reassert_hidden,
         _saved_calculation_policy, _restore_saved_calculation_policy,
+        _apply_workbook_iteration_settings,
         calculate_open_workbook, inspect_recalculated_formula_values)
     import pythoncom
     import win32com.client
@@ -1054,6 +1066,10 @@ def serve(mailbox, inputs, outputs, private, timeout, excel_recalculation_mode="
                                 stage='manual_mode',
                             )
                         book = _timed_excel_action("open", lambda: app.Workbooks.Open(_excel_open_path(staged), UpdateLinks=0))
+                        # Off mode still saves an Excel workbook. Application
+                        # defaults/previous books must not replace its iteration
+                        # semantics before edits and the first save.
+                        _apply_workbook_iteration_settings(app, source, _retry_excel_call)
                         _normalize_private_sheet_selection(book, _retry_excel_call)
                         _reassert_hidden(app, book)
                         _write_service_state(
@@ -1146,8 +1162,7 @@ def serve(mailbox, inputs, outputs, private, timeout, excel_recalculation_mode="
                             )
                         _timed_excel_action("close", lambda: book.Close(SaveChanges=False)); book = None
                         if commit:
-                            if (recalculation.get("candidate_calculation") or {}).get("iteration_enabled"):
-                                _restore_saved_calculation_policy(staged, _saved_calculation_policy(source))
+                            _restore_saved_calculation_policy(staged, _saved_calculation_policy(source))
                             _write_service_state(
                                 state_path, stage="publication",
                                 active_request_id=request_id, active_method=method,
@@ -1330,6 +1345,7 @@ def serve(mailbox, inputs, outputs, private, timeout, excel_recalculation_mode="
                         active_request_id=request_id,
                         active_method=method,
                         cause_evidence={
+                            **dict(error_details.get("cause_evidence") or {}),
                             **({
                                 "native_exception": dict(
                                     (error_details.get("details") or {}).get(
@@ -1343,6 +1359,7 @@ def serve(mailbox, inputs, outputs, private, timeout, excel_recalculation_mode="
                                 dict,
                             ) else {}),
                             "error_type": type(exc).__name__,
+                            "message": str(error_details.get("message") or exc)[:400],
                             "request_id": request_id,
                             "method": method,
                             "service_request_failed": True,
@@ -1385,6 +1402,7 @@ def serve(mailbox, inputs, outputs, private, timeout, excel_recalculation_mode="
                                 dict,
                             ) else {}),
                             "error_type": type(exc).__name__,
+                            "message": str(error_details.get("message") or exc)[:400],
                             "request_id": request_id,
                             "method": method,
                             "service_request_failed": True,
@@ -1753,9 +1771,8 @@ def _calculate_and_capture(
                     lambda: baseline_book.Close(SaveChanges=False),
                     stage="close_input_baseline",
                 )
-                if baseline_calculation.get("iteration_enabled"):
-                    _restore_saved_calculation_policy(baseline, _saved_calculation_policy(source))
-                    baseline_sha256 = hashlib.sha256(baseline.read_bytes()).hexdigest()
+                _restore_saved_calculation_policy(baseline, _saved_calculation_policy(source))
+                baseline_sha256 = hashlib.sha256(baseline.read_bytes()).hexdigest()
             except Exception:
                 # Never reuse an identity whose close/policy restoration failed.
                 source_report = {}

@@ -32,7 +32,7 @@ def _field_schema(*, object_fields: bool = False) -> dict[str, Any]:
             'enum': ['value', 'formula', 'calculation', 'format', 'style',
                      'context', 'dependencies', 'reference_facts', *OBSERVATION_FIELD_ALIASES],
         },
-        'description': 'number_format is an alias for the format group, not a narrower projection.',
+        'description': 'Default cells/ranges/sheet: value and formula with necessary status. Add format/style/calculation explicitly. number_format aliases the format group.',
     }
 
 
@@ -544,9 +544,14 @@ def _core_query_schema() -> dict[str, Any]:
     """
     full = _compact_query_schema(list(QUERY_REGISTRY), include_target=True)
     common = {'kind', 'artifact_name', 'sheet', 'cells', 'ranges', 'fields',
-              'object_kind', 'object_id', 'object_name', 'path', 'candidate_id',
-              'queries', 'sheets', 'rows', 'cols', 'start_row', 'start_col'}
+              'object_kind', 'object_id', 'object_name', 'path', 'candidate_id'}
     properties = {key: value for key, value in full['properties'].items() if key in common}
+    # Ordinary file/row/search/computation work already has Python. Do not
+    # advertise a second tabular programming vocabulary in every request.
+    # All registered kinds/arguments remain callable and documented on demand;
+    # this is not a second validator or a silent runtime projection.
+    properties['kind'] = {'type': 'string', 'description':
+                         'Exact facts: cells, ranges, objects, dependencies. Other query contracts: processing_help.'}
     # Exact nesting/limits are still in query_contract. Keep common address
     # forms discoverable without repeating nested schema dictionaries twice.
     properties['cells'] = {'type': 'array', 'items': {},
@@ -554,7 +559,7 @@ def _core_query_schema() -> dict[str, Any]:
     properties['ranges'] = {'type': 'array', 'items': {},
                             'description': 'A1:B3 strings require sheet; for multiple sheets use {sheet,range,fields?} objects.'}
     properties['fields']['description'] = (
-        'Cell/range groups: value, formula, calculation, format (alias number_format), style; '
+        'Default cells/ranges/sheet: value, formula and necessary status. Optional calculation, format (alias number_format), style; '
         'cells also context, dependencies, reference_facts. Objects: property names. Not a search parameter.'
     )
     return {'anyOf': [
@@ -643,13 +648,26 @@ def query_arguments(
             f"{kind} request missing required field(s): {', '.join(missing)}"
         )
     if args.get('path') and args.get('candidate_id'):
-        raise ValueError('Choose input path OR candidate_id, not both')
+        if raw.get('path') and not target.get('path'):
+            # A request-local input selector must not change meaning because
+            # an outer scope selected a candidate.
+            raise ValueError('Choose input path OR candidate_id, not both')
+        # With an explicit candidate, a plain filename denotes that candidate's
+        # artifact, never an input or a filesystem path. The existing candidate
+        # resolver remains responsible for membership and authorization.
+        path = args['path']
+        if (not isinstance(path, str) or path in {'.', '..'}
+                or any(char in path for char in ('/', '\\', ':'))):
+            raise ValueError('With candidate_id use artifact_name or a plain artifact filename, not a path')
+        if args.get('artifact_name') and args['artifact_name'] != path:
+            raise ValueError('path conflicts with candidate artifact_name')
+        args['artifact_name'] = args.pop('path')
     identity = {k: v for k, v in args.items() if k in TARGET_KEYS}
     if kind in {'cells', 'ranges', 'objects'}:
         paging = {k: args[k] for k in ('offset', 'limit', 'property_offset', 'property_limit') if k in args} if kind == 'objects' else {}
         normalized, error = normalize_observe_requests({
             'kind': kind, **{k: v for k, v in args.items() if k not in TARGET_KEYS and k not in paging}
-        })
+        }, default_fields=('value', 'formula'))
         if error:
             raise ValueError(error)
         calls = []
@@ -693,6 +711,8 @@ def query_arguments(
         return definition['reader'], calls
     if kind == 'files' and identity:
         raise ValueError('files lists public inputs only; use workbook to inspect a candidate')
+    if kind == 'sheet' and args.get('fields') is None and args.get('include_cell_facts') is not False:
+        args['fields'] = ['value', 'formula']
     return definition['reader'], [args]
 
 
@@ -717,7 +737,8 @@ def unify_continuations(value):
     return result
 
 
-INSPECTION_DESCRIPTION = """Read without code/Excel. Target exact input path OR candidate_id, never both.
+INSPECTION_DESCRIPTION = """Read without code/Excel. path selects input; candidate_id selects saved output.
+With candidate_id, a plain path filename aliases artifact_name in that candidate only.
 Batch up to 8 requests; the execution tool's optional observe argument uses the same grammar. Example:
 {"kind":"ranges","sheet":"Model","ranges":["A1:D8"],"fields":["value"]}.
 Use fields=[value] for values; add formula/calculation/format/style as needed.

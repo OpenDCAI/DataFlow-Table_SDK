@@ -21,6 +21,68 @@ import pandas as pd
 from .workbook_public_profile import profile_workbook
 
 
+def lightweight_workspace_profile(inputs, hashes, supplied=None):
+    """Cheap projection for the SWE controller; dimensions are not content facts.
+
+    Reuse fingerprint-bound extents when supplied. For small packages scan
+    physical OOXML cells once with the existing streaming reader, never expand
+    a declared rectangle. Large packages report unknown rather than a fake bound.
+    """
+    from openpyxl import load_workbook
+    from .ooxml_preflight import OOXML_SUFFIXES
+    from .workbook_streaming import StreamingWorkbook
+    import zipfile
+    result = []
+    for name, path in inputs.items():
+        item = {'path': name}
+        cached = (supplied or {}).get('by_sha256', {}).get(hashes[name], {})
+        if path.suffix.lower() in OOXML_SUFFIXES:
+            # A bounded light profile, not a mandatory full scan of giant books.
+            with zipfile.ZipFile(path) as archive:
+                scan_bytes=sum(p.file_size for p in archive.infolist()
+                    if p.filename.startswith('xl/worksheets/') or p.filename=='xl/sharedStrings.xml')
+            extents={}
+            if scan_bytes<=8*1024*1024:
+                with StreamingWorkbook(path) as reader:
+                    for title in reader.sheet_paths:
+                        cached_sheet=cached.get('sheets',{}).get(title,{})
+                        if 'content_used_range' not in cached_sheet:
+                            extents[title]=reader.actual_sheet_extent(title)
+            wb = load_workbook(path, read_only=True, data_only=False)
+            try:
+                sheets = []
+                for ws in wb.worksheets:
+                    try:
+                        stored = ws.calculate_dimension()
+                    except ValueError:
+                        stored = None
+                    sheet = {'sheet': ws.title, 'stored_range': stored,
+                             'range_source': 'stored_dimension' if stored else 'unknown',
+                             'stored_range_kind':'declared_dimension'}
+                    bound=cached.get('sheets',{}).get(ws.title,{})
+                    if 'content_used_range' in bound:
+                        sheet['content_used_range']=bound['content_used_range']
+                        sheet['content_range_source']='input_sha256_profile'
+                    elif ws.title in extents:
+                        sheet['content_used_range']=extents[ws.title]['content_used_range']
+                        sheet['style_used_range']=extents[ws.title]['style_used_range']
+                        sheet['merge_range_extent']=extents[ws.title]['merge_range_extent']
+                        sheet['content_range_source']='complete_physical_ooxml_scan'
+                    else:
+                        sheet['content_used_range']=None
+                        sheet['content_range_source']='unknown_large_package_not_scanned'
+                    sheets.append(sheet)
+                item['sheets'] = sheets
+            finally:
+                wb.close()
+        elif path.suffix.lower() in {'.csv', '.tsv'}:
+            with path.open(encoding='utf-8-sig', newline='') as stream:
+                item['columns'] = next(csv.reader(stream, delimiter='\t' if path.suffix.lower() == '.tsv' else ','), [])
+        result.append(item)
+    return {'inputs':result,'sheet_catalog_complete':True,'cell_facts_included':False,
+            'range_note':'content_used_range locates nonempty cells, not write permission. Declared dimensions may include styled blanks. Unknown is not an empty sheet; use Python for targeted reads.'}
+
+
 _KEY_NAME_RE = re.compile(r"(?:^|_)(?:id|key|code|name|rownames?|number|no|uuid)(?:$|_)", re.IGNORECASE)
 _DATE_NAME_RE = re.compile(r"date|time|year|month|day|timestamp", re.IGNORECASE)
 

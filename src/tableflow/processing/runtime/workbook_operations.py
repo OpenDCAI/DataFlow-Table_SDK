@@ -7,6 +7,8 @@ execution backend, not an additional model planning protocol.
 from __future__ import annotations
 
 import math
+import json
+import re
 from openpyxl.utils.cell import range_boundaries as _excel_range_boundaries, get_column_letter
 
 from .workbook_contract import (
@@ -16,8 +18,12 @@ from .workbook_contract import (
     CONTRACT_SCHEMA_VERSION,
     PIVOT_AGGREGATES, PIVOT_DISPLAY_MODES,
     WorkbookProtocolError,
+    WORKBOOK_PARAMETER_CONTRACTS,
     build_cell_fact,
     normalize_enum,
+    normalize_rgb_color,
+    rgb_to_excel_color,
+    excel_color_to_rgb,
     normalize_matrix,
     normalize_string_list,
     require_integer,
@@ -344,6 +350,205 @@ def destination_range(address, rows, columns, *, repeat=False):
     if right > 16384 or bottom > 1048576:
         raise WorkbookProtocolError('invalid_operation', 'Expanded destination is outside Excel bounds')
     return address if rows == columns == 1 else f'{get_column_letter(left)}{top}:{get_column_letter(right)}{bottom}'
+
+
+def prepare_write_matrix(address, matrix, formulas=False):
+    """One pure write validator shared by bridge preflight and native execution."""
+    formulas = require_strict_bool(formulas, 'formulas', default=False)
+    if isinstance(matrix,str) and matrix.lstrip().startswith('['):
+        try:encoded=json.loads(matrix)
+        except (ValueError,TypeError):encoded=None
+        if isinstance(encoded,list):
+            raise WorkbookProtocolError('ambiguous_matrix_encoding',
+                'matrix must be a JSON array, not a JSON-encoded array string. For literal array text use [[text]].',
+                operation='write')
+    if not isinstance(address, str):
+        raise WorkbookProtocolError('invalid_address', 'address must be an A1 cell or rectangle', operation='write')
+    left, top, right, bottom = range_boundaries(address)
+    address_rows, address_columns = bottom - top + 1, right - left + 1
+    if not isinstance(matrix, (list, tuple)):
+        if address_rows == address_columns == 1:
+            matrix = [[matrix]]
+    elif matrix and all(not isinstance(item, (list, tuple)) for item in matrix):
+        if address_rows == 1 and len(matrix) == address_columns:
+            matrix = [list(matrix)]
+        elif address_columns == 1 and len(matrix) == address_rows:
+            matrix = [[item] for item in matrix]
+        elif address_rows == address_columns == 1 and len(matrix) == 1:
+            matrix = [[matrix[0]]]
+        elif address_rows == address_columns == 1 and len(matrix) > 1:
+            raise WorkbookProtocolError('ambiguous_vector_shape',
+                'A flat vector needs an explicit one-row or one-column destination; use [[v1, v2]] or [[v1], [v2]]',
+                operation='write', details={'address': address, 'length': len(matrix)})
+    if (not isinstance(matrix, (list, tuple)) or not matrix
+            or not isinstance(matrix[0], (list, tuple)) or not matrix[0]):
+        raise WorkbookProtocolError('invalid_operation', 'A nonempty rectangular matrix is required')
+    rows, columns = len(matrix), len(matrix[0])
+    if any(not isinstance(row, (list, tuple)) or len(row) != columns for row in matrix):
+        raise WorkbookProtocolError('invalid_operation', 'A rectangular matrix is required')
+    address = destination_range(address, rows, columns)
+    for row_index, row in enumerate(matrix):
+        for column_index, value in enumerate(row):
+            if value is not None and type(value) not in (str, bool, int, float):
+                raise WorkbookProtocolError('invalid_operation', 'Only strings, numbers, booleans and null are supported')
+            if isinstance(value, float) and not math.isfinite(value):
+                raise WorkbookProtocolError('invalid_operation', 'Non-finite numbers require explicit handling')
+            # This is a literal syntax error, not a business/formula judge.
+            # Never repair it implicitly: the model owns the replacement.
+            # Keep literal text legal in values mode and comparisons inside
+            # otherwise valid expressions untouched.
+            if formulas and isinstance(value, str) and value.lstrip().startswith('=='):
+                cell = f'{get_column_letter(left + column_index)}{top + row_index}'
+                raise WorkbookProtocolError('invalid_formula_prefix',
+                    f'Formula at {cell} starts with ==; use one leading =. No write started.',
+                    operation='write', details={'address': address, 'cell': cell,
+                        'matrix_position': [row_index, column_index], 'formula': value[:240]})
+    return address, matrix, formulas
+
+
+def prepare_format_parameters(*, number_format=None, fill=None, bold=None,
+                              font_color=None, wrap=None, conditional_formula=None):
+    """Same pure argument contract at preflight and direct Python execution."""
+    for key, value in (('bold', bold), ('wrap', wrap)):
+        if value is not None:
+            require_strict_bool(value, key)
+    if number_format is not None:
+        require_string(number_format, 'number_format', allow_empty=True)
+    if conditional_formula is not None:
+        if not isinstance(conditional_formula, str) or not conditional_formula.startswith('='):
+            raise WorkbookProtocolError('invalid_operation',
+                'Conditional formatting needs an Excel expression starting with =', operation='format')
+        if wrap is not None:
+            raise WorkbookProtocolError('invalid_operation', 'Wrapping is a static cell format', operation='format')
+    return {'number_format': number_format,
+        'fill': normalize_rgb_color(fill, parameter='fill') if fill is not None else None,
+        'bold': bold,
+        'font_color': normalize_rgb_color(font_color, parameter='font_color') if font_color is not None else None,
+        'wrap': wrap, 'conditional_formula': conditional_formula}
+
+
+FILTER_OPERATORS = {'and': 1, 'or': 2, 'values': 7}
+
+
+def prepare_filter_parameters(address, field, criteria=None, *, operator=None, criteria2=None):
+    """Validate literal filter syntax, not whether a business filter is right."""
+    left, top, right, bottom = range_boundaries(address)
+    columns = right - left + 1
+    if bottom - top + 1 < 2 or type(field) is not int or not 1 <= field <= columns:
+        raise WorkbookProtocolError('invalid_filter_field',
+            'Filter requires a header and data rows, and a one-based field within the range',
+            operation='filter', details={'expected': 'one_based_range_offset', 'columns': columns, 'actual': field})
+    if operator is not None:
+        operator = normalize_enum(operator, 'operator', FILTER_OPERATORS)
+    if operator in ('and', 'or') and (criteria is None or criteria2 is None):
+        raise WorkbookProtocolError('invalid_operation', 'Compound filters require both criteria')
+    if criteria2 is not None and operator not in ('and', 'or'):
+        raise WorkbookProtocolError('invalid_operation', 'Second criterion requires and/or')
+    if operator == 'values':
+        if not isinstance(criteria, (list, tuple)) or not criteria or any(not isinstance(v, str) for v in criteria):
+            raise WorkbookProtocolError('invalid_operation', 'values requires a nonempty list of strings')
+    elif criteria is not None and not isinstance(criteria, str):
+        raise WorkbookProtocolError('invalid_operation', 'Use an Excel criterion string, or None to clear the field')
+    if criteria2 is not None and not isinstance(criteria2, str):
+        raise WorkbookProtocolError('invalid_operation', 'Second criterion must be a string')
+    return operator
+
+
+def validate_native_arguments(method, parameters):
+    """Pure admission checks. Workbook-dependent facts still belong to Excel.
+
+    No coercion of item wrappers, string booleans, or numeric strings. Reuse the
+    executor's pure validators; do not guess sheet existence, headers or kinds
+    of existing charts while admitting a sequence of mutations.
+    """
+    if method not in WORKBOOK_PARAMETER_CONTRACTS or method in {'open', 'close'}:
+        raise WorkbookProtocolError('unknown_method', 'Unknown public native method', operation=method)
+    allowed, required = WORKBOOK_PARAMETER_CONTRACTS[method]
+    if not isinstance(parameters, dict) or set(parameters) - allowed or required - set(parameters):
+        raise WorkbookProtocolError('invalid_arguments', 'Arguments do not match the native method contract',
+            operation=method, details={'allowed': sorted(allowed), 'required': sorted(required)})
+    p = normalize_operation_addresses(method, parameters)
+    for key in ('sheet', 'source_sheet', 'to_sheet', 'copy_from'):
+        if key in required or p.get(key) is not None:
+            require_string(p[key], key)
+    for key in ('address', 'source_range', 'to_address', 'destination'):
+        if p.get(key) is not None:
+            range_boundaries(p[key])
+    for key, default in (('formulas', False), ('calculate', True), ('include_style', False),
+                         ('refresh', False), ('series_properties', False)):
+        if key in p:
+            require_strict_bool(p[key], key, default=default)
+    if method == 'write':
+        prepare_write_matrix(p['address'], p['matrix'], p.get('formulas', False))
+    elif method == 'copy_range':
+        p['mode'] = normalize_enum(p.get('mode', 'all'), 'mode', {'all', 'values', 'formulas', 'formats'})
+        left, top, right, bottom = range_boundaries(p['address'])
+        destination_range(p['to_address'], bottom-top+1, right-left+1, repeat=True)
+    elif method == 'add_sheet':
+        require_string(p['name'], 'name')
+        require_integer(p['position'], 'position', minimum=0)
+    elif method == 'edit_axis':
+        axis = normalize_enum(p['axis'], 'axis', {'row', 'column'})
+        normalize_enum(p['action'], 'action', {'insert', 'delete'})
+        limit = 1048576 if axis == 'row' else 16384
+        index = require_integer(p['index'], 'index', minimum=1, maximum=limit)
+        require_integer(p.get('count', 1), 'count', minimum=1, maximum=limit-index+1)
+    elif method in {'chart', 'update_chart'}:
+        require_string(p['name'], 'name')
+        kind = normalize_enum(p.get('kind'), 'kind', CHART_TYPES) if method == 'chart' or p.get('kind') is not None else None
+        options = {k: v for k, v in p.items() if k in CHART_OPTIONS}
+        # update_chart may inherit its kind from the workbook. Defer only
+        # kind-dependent options instead of rejecting valid existing charts.
+        deferred = {'subtype', 'trendlines', 'data_labels'} if kind is None else set()
+        WorkbookOperations._chart_options({k: v for k, v in options.items() if k not in deferred}, kind)
+        series = p.get('series')
+        if series is not None:
+            entries = [series] if isinstance(series, dict) else series
+            if not isinstance(entries, (list, tuple)) or not entries:
+                raise WorkbookProtocolError('invalid_operation', 'series must be a nonempty array')
+            for index, item in enumerate(entries):
+                if not isinstance(item, dict) or set(item) - {'sheet', 'x', 'y', 'name'}:
+                    raise WorkbookProtocolError('invalid_operation', f'series[{index}] supports sheet, x, y and optional name')
+                for key in ('sheet', 'x', 'y'):
+                    require_string(item.get(key), f'series[{index}].{key}')
+                if item.get('name') is not None:
+                    require_string(item['name'], f'series[{index}].name')
+                a, b = range_boundaries(item['x']), range_boundaries(item['y'])
+                xr, xc = a[3]-a[1]+1, a[2]-a[0]+1
+                yr, yc = b[3]-b[1]+1, b[2]-b[0]+1
+                if min(xr, xc) != 1 or min(yr, yc) != 1 or xr*xc != yr*yc:
+                    raise WorkbookProtocolError('invalid_operation', 'Series X/Y must be equally sized vectors')
+    elif method == 'pivot':
+        require_string(p['name'], 'name')
+        if not p.get('refresh', False):
+            for key in ('source_sheet', 'source_range', 'destination'):
+                require_string(p.get(key), key)
+            for key in ('rows', 'columns', 'filters'):
+                if p.get(key) is not None and p[key] != []:
+                    normalize_string_list(p[key], key)
+            values = p.get('values')
+            entries = [values] if isinstance(values, dict) else values
+            if not isinstance(entries, (list, tuple)) or not entries:
+                raise WorkbookProtocolError('invalid_operation', 'values must be a nonempty array of value specifications')
+            for spec in entries:
+                if not isinstance(spec, dict) or set(spec) - {'field', 'aggregate', 'show_as', 'caption'}:
+                    raise WorkbookProtocolError('invalid_operation', 'Pivot values support field, aggregate, show_as and caption')
+                require_string(spec.get('field'), 'values.field')
+                normalize_enum(spec.get('aggregate'), 'values.aggregate', PIVOT_AGGREGATES, aliases={'avg': 'average'})
+                normalize_enum(spec.get('show_as', 'normal'), 'values.show_as', PIVOT_DISPLAY_MODES,
+                    aliases={'percentrow': 'percent_row', 'percentcolumn': 'percent_column', 'percenttotal': 'percent_total'})
+                if spec.get('caption') is not None:
+                    require_string(spec['caption'], 'values.caption')
+    elif method == 'format':
+        prepared = prepare_format_parameters(**{key: value for key, value in p.items()
+            if key not in {'sheet', 'address'}})
+        p.update({key: prepared[key] for key in p if key in prepared})
+    elif method == 'filter':
+        prepare_filter_parameters(p['address'], p['field'], p.get('criteria'),
+            operator=p.get('operator'), criteria2=p.get('criteria2'))
+    elif method == 'observe' and not isinstance(p['requests'], list):
+        raise WorkbookProtocolError('invalid_type', 'requests must be an array')
+    return p
 
 
 def _number_format_matrix(target, raw_formats, rows, columns, read_call):
@@ -1172,7 +1377,7 @@ class WorkbookOperations:
             "read_errors": errors,
         }
 
-    def _format_operation_result(self, sheet, address, target, requested):
+    def _format_operation_result(self, sheet, address, target, requested, *, formatted_target=None):
         """Return the actual bounded format/rule state after a format edit.
 
         The operation event records what the caller requested.  This
@@ -1186,23 +1391,34 @@ class WorkbookOperations:
         def read(key, action):
             return self._optional_result_read(errors, key, action)
 
+        # A conditional edit targets the new rule, not the underlying range.
+        # Read that same object's properties; base style is not evidence that
+        # Excel retained the requested conditional style.
+        property_target = target if formatted_target is None else formatted_target
         properties = {}
         if requested.get("number_format") is not None:
             properties["number_format"] = read(
-                "format_number_format", lambda: target.NumberFormat
+                "format_number_format", lambda: property_target.NumberFormat
             )
         if requested.get("fill") is not None:
             properties["fill"] = read(
-                "format_fill", lambda: target.Interior.Color
+                "format_fill", lambda: property_target.Interior.Color
             )
         if requested.get("font_color") is not None:
             properties["font_color"] = read(
-                "format_font_color", lambda: target.Font.Color
+                "format_font_color", lambda: property_target.Font.Color
             )
         if requested.get("bold") is not None:
-            properties["bold"] = read("format_bold", lambda: target.Font.Bold)
+            properties["bold"] = read("format_bold", lambda: property_target.Font.Bold)
         if requested.get("wrap") is not None:
-            properties["wrap"] = read("format_wrap", lambda: target.WrapText)
+            properties["wrap"] = read("format_wrap", lambda: property_target.WrapText)
+
+        # Same RGB representation as format_info and format inputs. Preserve
+        # the native storage alongside it; mixed/automatic values stay unknown.
+        color_storage = {key: {'encoding': 'excel_ole_color', 'value': properties[key]}
+            for key in ('fill', 'font_color') if key in properties}
+        for key in color_storage:
+            properties[key] = excel_color_to_rgb(properties[key])
 
         rules = []
         rule_count = None
@@ -1251,6 +1467,10 @@ class WorkbookOperations:
             "range_partition_status": "not_applicable",
             "read_errors": errors,
         }
+        if color_storage:
+            result['color_storage'] = color_storage
+        if requested.get('conditional_formula') is not None:
+            result['properties_scope'] = 'conditional_rule'
         return result
 
     def sheets(self):
@@ -1351,33 +1571,11 @@ class WorkbookOperations:
         Field is Excel's one-based column offset within address. None clears
         only that field; other column filters remain in place.
         """
+        operator = prepare_filter_parameters(address, field, criteria, operator=operator, criteria2=criteria2)
         target, rows, columns = self._range(sheet, address)
-        if rows < 2 or type(field) is not int or not 1 <= field <= columns:
-            raise WorkbookProtocolError(
-                'invalid_filter_field',
-                'Filter requires a header and data rows, and a one-based field within the range',
-                operation='filter',
-                details={'expected': 'one_based_range_offset', 'columns': columns, 'actual': field},
-            )
-        operators = {'and': 1, 'or': 2, 'values': 7}
-        if operator is not None:
-            operator = normalize_enum(operator, 'operator', operators)
-        if operator is not None and operator not in operators:
-            raise WorkbookProtocolError('invalid_operation', 'Filter operator must be and, or, values, or omitted')
-        if operator in ('and', 'or') and (criteria is None or criteria2 is None):
-            raise WorkbookProtocolError('invalid_operation', 'Compound filters require both criteria')
-        if criteria2 is not None and operator not in ('and', 'or'):
-            raise WorkbookProtocolError('invalid_operation', 'Second criterion requires and/or')
-        if operator == 'values':
-            if not isinstance(criteria, (list, tuple)) or not criteria or any(not isinstance(v, str) for v in criteria):
-                raise WorkbookProtocolError('invalid_operation', 'values requires a nonempty list of strings')
-        elif criteria is not None and not isinstance(criteria, str):
-            raise WorkbookProtocolError('invalid_operation', 'Use an Excel criterion string, or None to clear the field')
-        if criteria2 is not None and not isinstance(criteria2, str):
-            raise WorkbookProtocolError('invalid_operation', 'Second criterion must be a string')
         args = {'Field': field}
         if criteria is not None: args['Criteria1'] = criteria
-        if operator is not None: args['Operator'] = operators[operator]
+        if operator is not None: args['Operator'] = FILTER_OPERATORS[operator]
         if criteria2 is not None: args['Criteria2'] = criteria2
         if criteria is not None:
             self._ensure_range_values_current(target, 'operation_filter_has_formula')
@@ -1609,7 +1807,8 @@ class WorkbookOperations:
     def chart(self, sheet, name, kind, series, *, title=None, x_title=None, y_title=None,
               markers=None, smooth=None, left=20, top=20, width=480, height=300,
               legend=None, legend_position=None, x_axis=None, y_axis=None,
-              subtype=None, data_labels=None, trendlines=None):
+              subtype=None, data_labels=None, trendlines=None, series_options=None,
+              secondary_y_title=None, secondary_y_axis=None):
         sheet = require_string(sheet, 'sheet')
         kind = normalize_enum(kind, 'kind', CHART_TYPES)
         if not isinstance(name, str) or not name.strip():
@@ -1639,8 +1838,14 @@ class WorkbookOperations:
         options = self._chart_options(dict(title=title, x_title=x_title, y_title=y_title,
             markers=markers, smooth=smooth, left=left, top=top, width=width, height=height,
             legend=legend, legend_position=legend_position, x_axis=x_axis, y_axis=y_axis,
-            subtype=subtype, data_labels=data_labels, trendlines=trendlines), kind)
+            subtype=subtype, data_labels=data_labels, trendlines=trendlines,
+            series_options=series_options, secondary_y_title=secondary_y_title,
+            secondary_y_axis=secondary_y_axis), kind)
         sources = self._chart_sources(series)
+        self._validate_series_options(options, len(sources), kind=kind)
+        if any(k in options for k in ('secondary_y_title', 'secondary_y_axis')) and not any(
+                s.get('axis_group') == 'secondary' for s in options.get('series_options', [])):
+            raise WorkbookProtocolError('unsupported_axis', 'Declare a secondary series before configuring its axis')
         if 'data_labels' in options or 'trendlines' in options:
             self._validate_chart_series_options(options, len(sources), [int(x.Count) for _, x, _ in sources])
         # Create away from PivotTable selections: Excel otherwise may create
@@ -1656,6 +1861,7 @@ class WorkbookOperations:
             chart.ChartType = (CHART_SUBTYPES[kind][options['subtype']] if 'subtype' in options else
                 (73 if options.get('markers') == 'none' else 72)
                 if kind == 'scatter' and smooth is True else CHART_TYPES[kind])
+            series_expectations = self._apply_series_options(chart, options.get('series_options', []))
             self._apply_chart_options(chart, container, {
                 key: value for key, value in options.items()
                 if key not in {'left', 'top', 'width', 'height'}
@@ -1665,6 +1871,7 @@ class WorkbookOperations:
             container.Name = name
             container.Left, container.Top = left, top
             container.Width, container.Height = width, height
+            self._verify_series_options(chart, series_expectations)
         finally:
             if staging_sheet is not None:
                 # Keep the primary COM failure, but never publish a partially
@@ -1678,9 +1885,10 @@ class WorkbookOperations:
                         raise
         self._record_mutation({'operation': 'chart', 'sheet': sheet, 'name': name, 'kind': kind,
                                'excel_chart_type': int(chart.ChartType)})
-        self._replace_last_operation_result(
-            self._chart_operation_result(sheet, name, chart, container)
-        )
+        operation_result = self._chart_operation_result(sheet, name, chart, container)
+        if series_expectations:
+            operation_result['verified_series_options'] = series_expectations
+        self._replace_last_operation_result(operation_result)
         return self._compat_object_directory_after_mutation(sheet, "chart", name)
 
     def _chart_sources(self, series):
@@ -1713,7 +1921,7 @@ class WorkbookOperations:
         if unknown:
             raise WorkbookProtocolError('unknown_parameter', f'Unknown chart options: {sorted(unknown)}')
         options = {key: value for key, value in parameters.items() if value is not None}
-        for key in ('title', 'x_title', 'y_title'):
+        for key in ('title', 'x_title', 'y_title', 'secondary_y_title'):
             if key in options and not isinstance(options[key], str):
                 raise WorkbookProtocolError('invalid_type', f'{key} must be a string; empty string removes the title')
         for key in ('legend', 'smooth'):
@@ -1729,7 +1937,7 @@ class WorkbookOperations:
                 options[key] = normalize_enum(options[key], key, values)
         if options.get('legend') is False and 'legend_position' in options:
             raise WorkbookProtocolError('conflicting_options', 'legend=False cannot have legend_position')
-        for key in ('x_axis', 'y_axis'):
+        for key in ('x_axis', 'y_axis', 'secondary_y_axis'):
             if key not in options:
                 continue
             axis = options[key]
@@ -1745,7 +1953,7 @@ class WorkbookOperations:
                 raise WorkbookProtocolError('invalid_type', 'Axis number_format must be a string')
             if 'reverse_order' in axis:
                 require_strict_bool(axis['reverse_order'], 'reverse_order')
-        if kind == 'pie' and any(key in options for key in ('x_title', 'y_title', 'x_axis', 'y_axis')):
+        if kind == 'pie' and any(key in options for key in ('x_title', 'y_title', 'x_axis', 'y_axis', 'secondary_y_title', 'secondary_y_axis')):
             raise WorkbookProtocolError('unsupported_axis', 'Pie charts have no axes')
         if kind not in (None, 'scatter') and any(
             bound in options.get('x_axis', {}) for bound in ('minimum', 'maximum')):
@@ -1759,6 +1967,24 @@ class WorkbookOperations:
                 if 'markers' in options and ((subtype.endswith('no_markers') and options['markers'] != 'none')
                         or (subtype in {'lines', 'smooth', 'markers'} and options['markers'] == 'none')):
                     raise WorkbookProtocolError('conflicting_options', 'Scatter subtype and markers disagree')
+        if 'series_options' in options:
+            specs = options['series_options']
+            if not isinstance(specs, list) or not specs:
+                raise WorkbookProtocolError('invalid_series', 'series_options needs a nonempty list')
+            specs = [dict(s) if isinstance(s, dict) else s for s in specs]
+            seen = set()
+            for spec in specs:
+                if not isinstance(spec, dict) or set(spec) - {'series', 'kind', 'axis_group'} or not set(spec) & {'kind', 'axis_group'}:
+                    raise WorkbookProtocolError('invalid_series', 'series_options items need series and kind and/or axis_group')
+                index = require_integer(spec.get('series'), 'series_options.series', minimum=1)
+                if index in seen:
+                    raise WorkbookProtocolError('invalid_series', 'Duplicate series_options index')
+                seen.add(index)
+                if 'kind' in spec:
+                    spec['kind'] = normalize_enum(spec['kind'], 'series_options.kind', {'column', 'line', 'area'})
+                if 'axis_group' in spec:
+                    spec['axis_group'] = normalize_enum(spec['axis_group'], 'axis_group', {'primary', 'secondary'})
+            options['series_options'] = specs
         if 'data_labels' in options:
             labels = options['data_labels']
             if type(labels) is bool:
@@ -1831,6 +2057,53 @@ class WorkbookOperations:
                 raise WorkbookProtocolError('invalid_trendline_period', 'Moving average period must be less than the series point count')
 
     @staticmethod
+    def _validate_series_options(options, count, *, kind=None, chart=None):
+        specs = options.get('series_options', [])
+        if specs and kind is not None and kind not in {'column', 'line', 'area'}:
+            raise WorkbookProtocolError('unsupported_combination', 'Series type/axis overrides support 2-D column, line and area charts')
+        allowed = {v for k in ('column', 'line', 'area') for v in CHART_SUBTYPES[k].values()} | {65, 66, 67}
+        for spec in specs:
+            index = require_integer(spec['series'], 'series_options.series', minimum=1, maximum=count)
+            if chart is not None and kind is None and int(chart.SeriesCollection(index).ChartType) not in allowed:
+                raise WorkbookProtocolError('unsupported_combination', 'Addressed series must already be a 2-D column, line or area series')
+
+    @staticmethod
+    def _apply_series_options(chart, specs):
+        if not specs:
+            return []
+        # Excel may reset axis groups on type changes. Apply all types first.
+        groups = {i: int(chart.SeriesCollection(i).AxisGroup)
+                  for i in range(1, int(chart.SeriesCollection().Count) + 1)}
+        for spec in specs:
+            if 'kind' in spec:
+                chart.SeriesCollection(spec['series']).ChartType = CHART_TYPES[spec['kind']]
+        by_index = {spec['series']: spec for spec in specs}
+        expectations = []
+        for index, original in groups.items():
+            spec = dict(by_index.get(index, {'series': index}))
+            group = spec.get('axis_group', 'secondary' if original == 2 else 'primary')
+            chart.SeriesCollection(index).AxisGroup = 2 if group == 'secondary' else 1
+            spec['axis_group'] = group
+            expectations.append(spec)
+        return expectations
+
+    @staticmethod
+    def _verify_series_options(chart, specs):
+        differences = []
+        for spec in specs:
+            line = chart.SeriesCollection(spec['series'])
+            for key, actual, expected in (
+                    ('kind', lambda: int(line.ChartType), CHART_TYPES.get(spec.get('kind'))),
+                    ('axis_group', lambda: int(line.AxisGroup), 2 if spec.get('axis_group') == 'secondary' else 1)):
+                if key in spec and actual() != expected:
+                    differences.append({'series': spec['series'], 'property': key,
+                                        'expected': expected, 'actual': actual()})
+        if differences:
+            raise WorkbookProtocolError('chart_assignment_mismatch', 'Excel did not retain requested series properties',
+                operation='chart', phase='verification', side_effects='partial', origin='harness',
+                model_actionable=False, details={'differences': differences})
+
+    @staticmethod
     def _replace_chart_series(chart, sources):
         while chart.SeriesCollection().Count:
             chart.SeriesCollection(1).Delete()
@@ -1874,6 +2147,25 @@ class WorkbookOperations:
                         axis.TickLabels.NumberFormat = value
                     else:
                         axis.ReversePlotOrder = value
+        if 'secondary_y_title' in options:
+            axis = chart.Axes(2, 2)
+            label = options['secondary_y_title']
+            axis.HasTitle = bool(label)
+            if label:
+                axis.AxisTitle.Text = label
+        if 'secondary_y_axis' in options:
+            axis = chart.Axes(2, 2)
+            for key, value in options['secondary_y_axis'].items():
+                if key in ('minimum', 'maximum'):
+                    attribute = key.capitalize() + 'Scale'
+                    if value == 'auto':
+                        setattr(axis, attribute + 'IsAuto', True)
+                    else:
+                        setattr(axis, attribute, value)
+                elif key == 'number_format':
+                    axis.TickLabels.NumberFormat = value
+                else:
+                    axis.ReversePlotOrder = value
         if 'markers' in options or 'smooth' in options:
             for i in range(1, int(chart.SeriesCollection().Count) + 1):
                 line = chart.SeriesCollection(i)
@@ -1932,6 +2224,14 @@ class WorkbookOperations:
             raise WorkbookProtocolError('unsupported_trendline', 'Stacked charts cannot contain trendlines')
         options = self._chart_options(parameters, effective_kind)
         sources = self._chart_sources(series) if series is not None else None
+        if 'series_options' in options:
+            self._validate_series_options(options, len(sources) if sources is not None else int(chart.SeriesCollection().Count),
+                                          kind=kind if sources is None else kind or effective_kind,
+                                          chart=chart if sources is None else None)
+        if any(k in options for k in ('secondary_y_title', 'secondary_y_axis')) and not any(
+                s.get('axis_group') == 'secondary' for s in options.get('series_options', [])):
+            if 2 not in self._chart_axes(chart, group=2):
+                raise WorkbookProtocolError('unsupported_axis', 'This chart has no secondary y axis')
         if 'data_labels' in options or 'trendlines' in options:
             count = len(sources) if sources is not None else int(chart.SeriesCollection().Count)
             points = ([int(x.Count) for _, x, _ in sources] if sources is not None else
@@ -1955,17 +2255,20 @@ class WorkbookOperations:
             chart.ChartType = CHART_TYPES[kind]
         if sources is not None:
             self._replace_chart_series(chart, sources)
+        series_expectations = self._apply_series_options(chart, options.get('series_options', []))
         self._apply_chart_options(chart, container, options)
+        self._verify_series_options(chart, series_expectations)
         receipt = {'operation': 'update_chart', 'sheet': sheet, 'name': name,
                    'changed_properties': sorted([*options, *(['kind'] if kind else []),
                                                 *(['series'] if sources is not None else [])])}
         self._record_mutation(receipt)
-        self._replace_last_operation_result(
-            self._chart_operation_result(sheet, name, chart, container)
-        )
+        operation_result = self._chart_operation_result(sheet, name, chart, container)
+        if series_expectations:
+            operation_result['verified_series_options'] = series_expectations
+        self._replace_last_operation_result(operation_result)
         return receipt
 
-    def _chart_axes(self, chart):
+    def _chart_axes(self, chart, group=1):
         # HasAxis is an indexed COM *property*. Late-bound pywin32 tries an
         # argumentless property get before HasAxis(n, 1), which can fail even
         # on a healthy chart. Enumerate the actual axes through its method.
@@ -1973,11 +2276,12 @@ class WorkbookOperations:
         return {
             int(self._safe_read_call('chart_axis_type', lambda axis=axis: axis.Type)): axis
             for axis in axes
-            if int(self._safe_read_call('chart_axis_group', lambda axis=axis: axis.AxisGroup)) == 1
+            if int(self._safe_read_call('chart_axis_group', lambda axis=axis: axis.AxisGroup)) == group
         }
 
-    def chart_info(self, sheet, name):
+    def chart_info(self, sheet, name, *, series_properties=False):
         """Actual current object state, on demand; no mutation or recalculation."""
+        require_strict_bool(series_properties, 'series_properties')
         container = self._chart_object(sheet, name)
         chart = self._safe_read_call('chart', lambda: container.Chart)
         errors = []
@@ -2035,6 +2339,11 @@ class WorkbookOperations:
             line = read(f'series_{i}', lambda i=i: chart.SeriesCollection(i))
             item = {'index': i, 'name': read(f'name_{i}', lambda: str(line.Name)),
                     'formula': read(f'formula_{i}', lambda: str(line.Formula))}
+            if series_properties:
+                item['excel_chart_type'] = read(f'series_type_{i}', lambda: int(line.ChartType))
+                item['axis_group'] = read(f'series_axis_group_{i}', lambda: int(line.AxisGroup))
+                item['kind'] = next((k for k, values in CHART_SUBTYPES.items()
+                                     if item['excel_chart_type'] in values.values()), None)
             if result['excel_chart_type'] in {4, 63, 64, 65, 66, 67, -4169, 72, 73, 74, 75}:
                 marker = read(f'marker_{i}', lambda: int(line.MarkerStyle))
                 item['markers'] = next((k for k, v in MARKER_STYLES.items() if v == marker), None)
@@ -2074,6 +2383,15 @@ class WorkbookOperations:
                 item['trendlines'].append(fact)
             item['trendlines_truncated'] = trend_count is not None and trend_count > 20
             result['series'].append(item)
+        if series_properties:
+            axes = read('secondary_axes', lambda: self._chart_axes(chart, group=2))
+            secondary = {'present': 2 in axes if axes is not None else None}
+            if axes is not None and 2 in axes:
+                axis = axes[2]
+                secondary['number_format'] = read('secondary_y_format', lambda: str(axis.TickLabels.NumberFormat))
+                secondary['title_present'] = read('secondary_y_title_present', lambda: bool(axis.HasTitle))
+                secondary['title'] = read('secondary_y_title', lambda: str(axis.AxisTitle.Text)) if secondary['title_present'] else None
+            result['secondary_y_axis'] = secondary
         result['truncated'] = (count is not None and count > 100) or any(s['trendlines_truncated'] for s in result['series'])
         result['read_complete'] = not errors and not result['truncated']
         result['read_errors'] = errors
@@ -2081,39 +2399,19 @@ class WorkbookOperations:
 
     def format(self, sheet, address, *, number_format=None, fill=None, bold=None,
                font_color=None, wrap=None, conditional_formula=None):
+        prepared = prepare_format_parameters(number_format=number_format, fill=fill, bold=bold,
+            font_color=font_color, wrap=wrap, conditional_formula=conditional_formula)
+        fill, font_color = prepared['fill'], prepared['font_color']
         target, _, _ = self._range(sheet, address)
         range_target = target
-        if number_format is not None and not isinstance(number_format, str):
-            raise WorkbookProtocolError(
-                'invalid_number_format',
-                'number_format must be an Excel format string',
-                operation='format',
-            )
         applied_number_format = number_format
         number_format_language_id = None
         if number_format is not None:
             applied_number_format, number_format_language_id = (
                 _localize_number_format_color_names(self._workbook, number_format)
             )
-        def color(value):
-            if not isinstance(value, str) or len(value) != 7 or not value.startswith('#'):
-                raise WorkbookProtocolError('invalid_operation', 'Use #RRGGBB colors')
-            try:
-                red, green, blue = (int(value[i:i+2], 16) for i in (1, 3, 5))
-            except ValueError as exc:
-                raise WorkbookProtocolError('invalid_color', 'Use #RRGGBB colors') from exc
-            return red + (green << 8) + (blue << 16)
-        fill_value = color(fill) if fill is not None else None
-        font_value = color(font_color) if font_color is not None else None
-        if any(v is not None and type(v) is not bool for v in (bold, wrap)):
-            raise WorkbookProtocolError('invalid_operation', 'bold and wrap must be boolean')
-        if conditional_formula is not None:
-            if not isinstance(conditional_formula, str) or not conditional_formula.startswith('='):
-                raise WorkbookProtocolError('invalid_operation', 'Conditional formatting needs an Excel expression starting with =')
-            if wrap is not None: raise WorkbookProtocolError('invalid_operation', 'Wrapping is a static cell format')
-            # Operator is ignored for xlExpression, but dynamic COM dispatch
-            # requires its optional positional slot on some Excel versions.
-            # All checks above happen before the first COM mutation.
+        fill_value = rgb_to_excel_color(fill) if fill is not None else None
+        font_value = rgb_to_excel_color(font_color) if font_color is not None else None
         self._begin_mutation()
         if conditional_formula is not None:
             target = target.FormatConditions.Add(Type=2, Operator=1, Formula1=conditional_formula)
@@ -2158,6 +2456,7 @@ class WorkbookOperations:
                     'wrap': wrap,
                     'conditional_formula': conditional_formula,
                 },
+                formatted_target=target,
             )
         )
 
@@ -2186,18 +2485,22 @@ class WorkbookOperations:
                 errors.append({'property': key, 'error': str(exc)[:240]})
                 return None
         def color(value):
-            if value is None:
-                return None
-            number = int(value)
-            return '#%02X%02X%02X' % (number & 255, (number >> 8) & 255, (number >> 16) & 255)
+            return excel_color_to_rgb(value)
         def style(obj, key, *, conditional=False):
+            raw_fill = read(key + '_fill', lambda: obj.Interior.Color)
+            raw_font = read(key + '_font_color', lambda: obj.Font.Color)
             result = {
-                'fill': read(key + '_fill', lambda: color(obj.Interior.Color)),
+                'fill': color(raw_fill),
                 'fill_pattern': read(key + '_pattern', lambda: obj.Interior.Pattern),
-                'font_color': read(key + '_font_color', lambda: color(obj.Font.Color)),
+                'font_color': color(raw_font),
                 'bold': read(key + '_bold', lambda: obj.Font.Bold),
                 'number_format': read(key + '_number_format', lambda: obj.NumberFormat),
             }
+            unknown_colors = {name: {'encoding': 'excel_ole_color', 'value': value}
+                for name, value in (('fill', raw_fill), ('font_color', raw_font))
+                if value is not None and excel_color_to_rgb(value) is None}
+            if unknown_colors:
+                result['unresolved_color_storage'] = unknown_colors
             if not conditional:
                 result['wrap'] = read(key + '_wrap', lambda: obj.WrapText)
             return result
@@ -2383,7 +2686,9 @@ class WorkbookOperations:
                 f'Worksheet {sheet!r} was not found',
                 operation=operation,
                 phase='validation',
-                details={'requested_sheet': sheet, 'available_sheets': (available or [])[:32]},
+                details={'requested_sheet': sheet, 'available_sheets': (available or [])[:32],
+                    'available_sheet_count': len(available) if available is not None else None,
+                    'available_sheets_truncated': len(available)>32 if available is not None else None},
             ) from exc
 
     def read(self, sheet, address, *, formulas=False):
@@ -3193,56 +3498,9 @@ class WorkbookOperations:
         }
 
     def write(self, sheet, address, matrix, *, formulas=False):
-        formulas = require_strict_bool(formulas, 'formulas', default=False)
-        # Models commonly express a one-cell edit as a scalar.  Keep the
-        # rectangular-matrix contract for multi-cell writes, but normalize a
-        # scalar only when the destination is unambiguously one cell.  This
-        # avoids turning a malformed batch write into a silently repeated
-        # value while making the single-cell API compatible with the natural
-        # ``write("A1", "=...")`` form.
-        if not isinstance(address, str):
-            raise WorkbookProtocolError(
-                'invalid_address',
-                'address must be an A1 cell or rectangle',
-                operation='write',
-            )
-        left, top, right, bottom = range_boundaries(address)
-        address_rows, address_columns = bottom - top + 1, right - left + 1
-        if not isinstance(matrix, (list, tuple)):
-            if address_rows == address_columns == 1:
-                matrix = [[matrix]]
-        elif matrix and all(not isinstance(item, (list, tuple)) for item in matrix):
-            # A flat vector is unambiguous only against an explicit one-row or
-            # one-column rectangle.  A bare anchor with multiple values would
-            # require guessing row versus column orientation.
-            if address_rows == 1 and len(matrix) == address_columns:
-                matrix = [list(matrix)]
-            elif address_columns == 1 and len(matrix) == address_rows:
-                matrix = [[item] for item in matrix]
-            elif address_rows == address_columns == 1 and len(matrix) == 1:
-                matrix = [[matrix[0]]]
-            elif address_rows == address_columns == 1 and len(matrix) > 1:
-                raise WorkbookProtocolError(
-                    'ambiguous_vector_shape',
-                    'A flat vector needs an explicit one-row or one-column destination; '
-                    'use [[v1, v2]] or [[v1], [v2]]',
-                    operation='write',
-                    details={'address': address, 'length': len(matrix)},
-                )
-        if (not isinstance(matrix, (list, tuple)) or not matrix
-                or not isinstance(matrix[0], (list, tuple)) or not matrix[0]):
-            raise WorkbookProtocolError('invalid_operation', 'A nonempty rectangular matrix is required')
+        address, matrix, formulas = prepare_write_matrix(address, matrix, formulas)
         rows, columns = len(matrix), len(matrix[0])
-        if any(not isinstance(row, (list, tuple)) or len(row) != columns for row in matrix):
-            raise WorkbookProtocolError('invalid_operation', 'A rectangular matrix is required')
-        address = destination_range(address, rows, columns)
         target, _, _ = self._range(sheet, address)
-        for row in matrix:
-            for value in row:
-                if value is not None and type(value) not in (str, bool, int, float):
-                    raise WorkbookProtocolError('invalid_operation', 'Only strings, numbers, booleans and null are supported')
-                if isinstance(value, float) and not math.isfinite(value):
-                    raise WorkbookProtocolError('invalid_operation', 'Non-finite numbers require explicit handling')
         saved_formats = _capture_number_formats(target, rows, columns, self._safe_read_call)
         # Never retry a mutation whose completion is uncertain.
         self._begin_mutation()

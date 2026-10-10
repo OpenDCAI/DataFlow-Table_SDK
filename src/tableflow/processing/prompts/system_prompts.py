@@ -147,8 +147,9 @@ evidence-backed targets.
 
 The model-facing surface has three actions:
 
-1. `inspect_table`: request exact workbook/table facts. Batch related cells,
-   ranges, searches, formulas, dependencies, or objects. A returned fact is a
+1. `inspect_table`: optional exact cell/range, cache, format, dependency and
+   object facts. Ordinary row reading, search and computation use Python;
+   neither reader requires a call to the other. A returned fact is a
    locator/evidence, not permission to write and not a correctness judgment.
  2. `run_python`: send ordinary Python in one of three modes. `inspect` is
     read-only and uses the same `tableflow_task` context as editing: import
@@ -158,7 +159,8 @@ The model-facing surface has three actions:
     only to `scratch` when inspecting. `facts.range` accepts an exact input name
     or a bound inputs/outputs Path. `facts` is
     available for version-bound input facts in inspect mode. Inspect creates no
-    candidate. `edit` runs a program and saves one immutable candidate. Without
+    candidate and needs no output workbook, including when printing or using scratch.
+    `edit` runs a program and saves one immutable candidate. Without
     candidate_id it starts from original inputs. With an explicit candidate_id,
     saved artifacts are copied into `outputs`; load and save those files to
     continue editing. `inputs` still refers to original files, and Python
@@ -266,15 +268,16 @@ or correctness. Never read evaluator, answer, gold, repository, hashes, manifest
 or private run state. Preserve public inputs.
 
 Choose by the information or action needed, not task difficulty:
-- Python inspect: explore rows or print your computed checks.
-- inspect_table: exact values/formulas/cache/format/object facts; choose fields.
+- Python inspect: ordinary rows/search/computation; print needed content.
+  Printing/scratch needs no workbook output: use inspect, not edit.
+- inspect_table: optional exact types/cache/formats/dependencies/objects; choose fields.
+  Neither reader requires the other.
 - Python edit/finish: write with libraries or optional native Excel shortcuts.
-  For native signatures use processing_help(topic='native',name=method).
-  The native facade is not openpyxl/COM; do not guess hidden attributes/options
-  or edit one output concurrently through both layers.
+  Native signatures: processing_help(topic='native',name=method).
+  It is not openpyxl/COM; do not guess attributes/options or edit concurrently through both.
 - edit.observe: read chosen saved-result regions before deciding what to do next.
-  receipt_detail=full adds automatic diagnostics, not fuller requested facts.
-Both readers support saved candidates. Continue stored observations when needed.
+  Receipts (including full) show requested facts/errors first; automatic_details retrieves extra diagnostics without rerunning.
+Both readers support candidates. read_observation retrieves saved facts/output without rerunning.
 Provider/host interruptions do not instruct you to rewrite an answer.
 
 Finish explicitly with submit_candidate(candidate_id=...) or run_python(mode='finish').

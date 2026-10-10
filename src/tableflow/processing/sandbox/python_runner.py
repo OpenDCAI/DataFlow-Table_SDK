@@ -1034,6 +1034,7 @@ def _execution_environment(
     env.update(
         {
             "DF_PROCESSING_SANDBOX_ACTIVE": "1",
+            "TABLEFLOW_READ_ACCELERATION": os.environ.get("TABLEFLOW_READ_ACCELERATION", "1"),
             "DF_PROCESSING_SANDBOX_READ_ROOTS": json.dumps(
                 [str(path) for path in read_roots], ensure_ascii=False
             ),
@@ -1060,6 +1061,102 @@ def _read_capture_tail(path: Path, max_bytes: int = 20_000) -> tuple[str, int, b
         return raw.decode("utf-8", errors="replace"), size, size > max_bytes
     except OSError as exc:
         return f"Unable to read captured process output: {type(exc).__name__}: {exc}", 0, False
+
+
+def run_workspace_python(
+    *, script_path: Path, workspace_root: Path, execution_dir: Path,
+    timeout_sec: int, total_timeout_sec: float | None = None,
+    native_enabled: bool = False, service_env: dict | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run ordinary Python using the same capture, timeout and policy primitives.
+
+    Unlike run_solution_script this does not prepare candidates, recalculate or
+    inspect workbooks. File state persists; a failed program may have written
+    partial output. The process-local policy is not an OS container.
+    """
+    import sysconfig
+    script, root = Path(script_path).resolve(), Path(workspace_root).resolve()
+    if not script.is_file() or not script.is_relative_to(root / 'work'):
+        raise ValueError('Python scripts must be files in this task work/ directory')
+    # Check the actual current source, including a script changed since last use.
+    tree = ast.parse(script.read_text(encoding='utf-8-sig'), filename=str(script))
+    from ..runtime.workbook_structure import uses_workbook_api
+    if uses_workbook_api(tree) and service_env is None:
+        if not native_enabled:
+            execution_dir.mkdir(parents=True, exist_ok=True)
+            message = 'Native Python facade is not enabled in this execution environment. Use table_native when registered; ordinary Python remains available.'
+            (execution_dir / 'stdout.log').write_text('', encoding='utf-8')
+            (execution_dir / 'stderr.log').write_text(message, encoding='utf-8')
+            completed = subprocess.CompletedProcess([sys.executable,str(script)],125,'',message)
+            completed.execution_event = {'code':'native_unavailable','origin':'infrastructure',
+                'model_actionable':False,'state':'failed','side_effects':'none'}
+            return completed
+        from ..runtime.workbook_service import workbook_service, WorkbookServiceStartupError
+        records = {}
+        try:
+            with workbook_service(root / 'input', root / 'output', timeout_sec,
+                    scratch_root=root / 'work', excel_recalculation_mode='off') as (native_env, records):
+                completed = run_workspace_python(script_path=script,workspace_root=root,
+                    execution_dir=execution_dir,timeout_sec=timeout_sec,
+                    total_timeout_sec=total_timeout_sec,service_env=native_env)
+        except WorkbookServiceStartupError as exc:
+            execution_dir.mkdir(parents=True, exist_ok=True)
+            (execution_dir / 'stdout.log').write_text('', encoding='utf-8')
+            (execution_dir / 'stderr.log').write_text('Native service startup failed; model code was not executed.', encoding='utf-8')
+            completed = subprocess.CompletedProcess([sys.executable,str(script)],125,'','Native service startup failed')
+            completed.execution_event = dict(exc.execution_event)
+            return completed
+        owner_event = records.get('__service_execution__', {})
+        failures = records.get('__service_failures__', [])
+        causal = _service_failure_from_output(completed.stderr, failures, owner_event,
+            uncaught_event=getattr(completed, 'execution_evidence', {}).get('uncaught_event'))
+        if causal:
+            completed.execution_event = merge_execution_events(completed.execution_event, causal)
+        elif owner_event.get('state') in {'failed', 'interrupted'}:
+            completed.execution_event = merge_execution_events(completed.execution_event, owner_event)
+        completed.execution_event = _apply_service_owner_facts(completed.execution_event, owner_event)
+        # The process can exit successfully while service close/cleanup fails.
+        # Do not publish success, nor attribute that cleanup to model code.
+        if completed.returncode == 0 and (owner_event.get('state') in {'failed', 'interrupted'}
+                or owner_event.get('owner_cleanup', {}).get('complete') is False):
+            completed.returncode = 125
+            completed.stderr += '\nNative service did not confirm successful completion and cleanup.'
+            with (execution_dir / 'stderr.log').open('a', encoding='utf-8') as stream:
+                stream.write('\nNative service did not confirm successful completion and cleanup.')
+        return completed
+    env = _execution_environment(script=script, input_root=root / 'input',
+                                 output_root=root / 'output', sandbox_enabled=True)
+    bootstrap = Path(__file__).resolve().parent
+    imports = [Path(sysconfig.get_path(name)).resolve()
+               for name in ('stdlib', 'platstdlib', 'purelib', 'platlib')]
+    imports += [Path(sys.base_prefix) / 'DLLs', bootstrap.parents[2]]
+    # Never inherit sys.path wholesale: an editable install may contain a repo.
+    env['DF_PROCESSING_SANDBOX_READ_ROOTS'] = json.dumps(
+        [str(p) for p in dict.fromkeys([root, bootstrap, *imports])])
+    temporary = root / 'work' / '.tmp'
+    temporary.mkdir(exist_ok=True)
+    env['DF_PROCESSING_SANDBOX_WRITE_ROOTS'] = json.dumps(
+        [str(root / 'work'), str(root / 'output')])
+    if service_env:
+        env.update(service_env)
+        mailbox = service_env.get('DF_WORKBOOK_MAILBOX')
+        if mailbox:
+            for key in ('DF_PROCESSING_SANDBOX_READ_ROOTS','DF_PROCESSING_SANDBOX_WRITE_ROOTS'):
+                env[key] = json.dumps([*json.loads(env[key]), str(Path(mailbox).resolve())])
+    env['TEMP'] = env['TMP'] = str(temporary)
+    uncaught = temporary / ('uncaught-' + uuid.uuid4().hex + '.json')
+    env['DF_PROCESSING_UNCAUGHT_EVENT_PATH'] = str(uncaught)
+    completed = _run_command([sys.executable, str(script)], cwd=root, env=env,
+        timeout_sec=timeout_sec, total_timeout_sec=total_timeout_sec,
+        execution_dir=execution_dir)
+    evidence = _read_uncaught_event(uncaught)
+    completed.execution_evidence = {**getattr(completed, 'execution_evidence', {}),
+                                   'uncaught_event': evidence}
+    event = _classify_program_failure(dict(getattr(completed, 'execution_event', {})),
+                                     completed.stderr, uncaught_event=evidence)
+    event['side_effects'] = 'workspace_may_be_partial' if completed.returncode else 'workspace'
+    completed.execution_event = event
+    return completed
 
 
 def _run_command(

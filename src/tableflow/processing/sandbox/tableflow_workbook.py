@@ -287,7 +287,11 @@ def _call(method, **params):
 
 
 class Workbook:
-    def __init__(self, input_name, output_name):
+    def __init__(self, input_name, output_name, *, commit=True):
+        if type(commit) is not bool:
+            raise WorkbookOperationError('commit must be a boolean',method='open',
+                details={'code':'invalid_boolean','phase':'validation','side_effects':'none'})
+        self._commit_on_success = commit
         self.input_name, self.output_name = input_name, output_name
         self.output_path = None
         self.receipt = None
@@ -377,7 +381,7 @@ class Workbook:
                 self._closed = True
             return False
         try:
-            self.receipt = _call('close', commit=True)
+            self.receipt = _call('close', commit=self._commit_on_success)
         finally:
             self._closed = True
         return False
@@ -464,16 +468,21 @@ class Workbook:
         standard/stacked/percent_stacked; scatter markers/lines/lines_no_markers/
         smooth/smooth_no_markers; pie standard. Omitted subtype preserves the
         legacy default. Do not combine a subtype with contradictory marker or
-        smooth options. 3-D, combination and secondary-axis editing are not
-        supported by this native interface.
+        smooth options. For 2-D column/line/area combinations, series_options
+        is a list of {series: one-based index, kind?: column/line/area,
+        axis_group?: primary/secondary}. Only supplied series properties change.
+        secondary_y_title and secondary_y_axis configure an explicitly created
+        or existing secondary value axis; axis options match y_axis.
+        Native 3-D, scatter/pie/bar combinations are not supported.
         """
         return self._invoke('chart', sheet=sheet, name=name, kind=kind, series=series, **parameters)
     def update_chart(self, sheet, name, **parameters):
         """Change only supplied properties of an existing chart; series replaces all series."""
         return self._invoke('update_chart', sheet=sheet, name=name, **parameters)
-    def chart_info(self, sheet, name):
+    def chart_info(self, sheet, name, *, series_properties=False):
         """Read actual chart/legend/axis/series properties in this native session."""
-        return self._invoke('chart_info', sheet=sheet, name=name)
+        parameters = {} if series_properties is False else {'series_properties': series_properties}
+        return self._invoke('chart_info', sheet=sheet, name=name, **parameters)
     def format_info(self, sheet, address):
         """Read bounded per-cell static formats and intersecting conditional rules."""
         return self._invoke('format_info', sheet=sheet, address=address)
@@ -493,5 +502,10 @@ class Workbook:
         return self._invoke('observe', requests=requests)
 
 
-def open_workbook(input_name, output_name):
-    return Workbook(input_name, output_name)
+def open_workbook(input_name, output_name, *, commit=True):
+    """Save a clean context by default; commit=False closes without publication.
+
+    The owned private workbook and read/calculation behavior are unchanged.
+    Exception exits still close with commit=False under either setting.
+    """
+    return Workbook(input_name, output_name,commit=commit)

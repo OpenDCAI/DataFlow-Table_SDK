@@ -86,7 +86,7 @@ def resolve_api_key() -> str:
     direct = _env_first(*API_KEY_ENV_ORDER)
     if direct:
         return direct
-    return _api_key_from_file()
+    return _api_key_from_file() or _get_api_key()
 
 
 def resolve_api_key_source() -> str:
@@ -140,7 +140,7 @@ def api_key_source_diagnostics() -> list[dict[str, Any]]:
 
 
 def resolve_base_url() -> str:
-    return _env_first(*BASE_URL_ENV_ORDER)
+    return _env_first(*BASE_URL_ENV_ORDER) or _get_claude_base_url()
 
 
 def resolve_base_url_source() -> str:
@@ -225,15 +225,69 @@ def _use_codex_auth() -> bool:
     return os.getenv("DF_PROCESSING_SDK_USE_CODEX_AUTH", "0") in {"1", "true", "True", "yes"}
 
 
+def _env_int(name: str, default: str) -> int:
+    """Retain int() semantics, but identify the invalid setting without echoing it."""
+    try:
+        return int(os.getenv(name, default))
+    except ValueError:
+        raise ValueError(f"{name} must be an integer") from None
+
+
+def _precise_queries_enabled() -> bool:
+    value = os.getenv('DF_PROCESSING_PRECISE_QUERIES', '0').strip().lower()
+    if value not in {'0', '1', 'false', 'true'}:
+        raise ValueError('DF_PROCESSING_PRECISE_QUERIES must be 0/1 or false/true')
+    return value in {'1', 'true'}
+
+
+def _operator_bool(name: str, default: bool = False) -> bool:
+    value = os.getenv(name, '1' if default else '0').strip().lower()
+    if value not in {'0', '1', 'false', 'true'}:
+        raise ValueError(name + ' must be 0/1 or false/true')
+    return value in {'1', 'true'}
+
+
+def _workspace_protocol() -> str:
+    # The unified router/Web speaks Messages by default. An operator can select
+    # another Processing transport explicitly, without changing other routes.
+    return os.getenv('DF_PROCESSING_SWE_PROVIDER_PROTOCOL', 'anthropic_messages').strip().lower()
+
+
 @dataclass
 class ProcessingClaudeSDKConfig:
+    processing_controller: str = field(default_factory=lambda: os.getenv('DF_PROCESSING_CONTROLLER', 'swe'))
+    swe_provider_protocol: str = field(default_factory=_workspace_protocol)
+    swe_allow_paid: bool = field(default_factory=lambda: _operator_bool('DF_PROCESSING_ALLOW_PAID'))
+    swe_max_calls: int = 50
+    swe_max_total_credits: float = field(default_factory=lambda: float(os.getenv('DF_PROCESSING_MAX_TOTAL_CREDITS', '0')))
+    # Explicit operator opt-out; accounting and unknown reservations still persist.
+    swe_credit_limit_enabled: bool = True
+    swe_budget_ledger: Path | None = field(default_factory=lambda: (
+        Path(os.environ['DF_PROCESSING_BUDGET_LEDGER']) if os.getenv('DF_PROCESSING_BUDGET_LEDGER') else None
+    ))
+    swe_credit_rates: tuple[float, float, float, float] = (1.2, 7.2, 0.12, 1.5)
+    swe_offline_actions: list[dict[str, Any]] | None = None
+    # This deployment permits host Excel, but starts it only for explicit native
+    # requests. Missing Excel does not disable ordinary Python.
+    swe_native_excel: bool = True
+    swe_precise_queries: bool = field(default_factory=_precise_queries_enabled)
+    swe_network_attempts: int = 3
+    swe_retry_min_seconds: float = 60.0
+    swe_retry_max_seconds: float = 120.0
+    # Caller opt-in: seal existing validated files after a resource/network stop.
+    # Never infer business correctness or override input/cleanup failures.
+    swe_recover_submission: bool = False
+    # Operator-only continuation of a stopped run, not a model tool argument.
+    swe_resume_from: Path | None = None
     model_name: str = field(default_factory=_get_model)
     provider_protocol: str = field(default_factory=lambda: os.getenv(
         "DF_PROCESSING_SDK_PROVIDER_PROTOCOL", "claude_agent_sdk",
     ).strip().lower())
-    chat_max_output_tokens: int = field(default_factory=lambda: int(os.getenv(
-        "DF_PROCESSING_SDK_CHAT_MAX_OUTPUT_TOKENS", "16000",
-    )))
+    # None means protocol default; an explicitly supplied/env limit is retained.
+    chat_max_output_tokens: int | None = field(default_factory=lambda: (
+        _env_int("DF_PROCESSING_SDK_CHAT_MAX_OUTPUT_TOKENS", "16000")
+        if os.getenv("DF_PROCESSING_SDK_CHAT_MAX_OUTPUT_TOKENS") is not None else None
+    ))
     chat_temperature: float = field(default_factory=lambda: float(os.getenv(
         "DF_PROCESSING_SDK_CHAT_TEMPERATURE", "0",
     )))
@@ -254,26 +308,26 @@ class ProcessingClaudeSDKConfig:
     api_key: str = field(default_factory=resolve_api_key)
     base_url: str = field(default_factory=resolve_base_url)
     output_root: Path = field(default_factory=lambda: Path(os.getenv("DF_PROCESSING_SDK_RUN_ROOT", "runs")))
-    max_turns: int = field(default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_MAX_TURNS", "24")))
-    subagent_max_turns: int = field(default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_SUBAGENT_MAX_TURNS", "10")))
-    repair_rounds: int = field(default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_REPAIR_ROUNDS", "1")))
+    max_turns: int = field(default_factory=lambda: _env_int("DF_PROCESSING_SDK_MAX_TURNS", "24"))
+    subagent_max_turns: int = field(default_factory=lambda: _env_int("DF_PROCESSING_SDK_SUBAGENT_MAX_TURNS", "10"))
+    repair_rounds: int = field(default_factory=lambda: _env_int("DF_PROCESSING_SDK_REPAIR_ROUNDS", "1"))
     max_budget_usd: float | None = field(
         default_factory=lambda: _optional_positive_float_env("DF_PROCESSING_SDK_MAX_BUDGET_USD")
     )
     task_budget_tokens: int | None = field(
         default_factory=lambda: _optional_positive_int_env("DF_PROCESSING_SDK_TASK_BUDGET_TOKENS")
     )
-    execution_timeout_sec: int = field(default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_EXEC_TIMEOUT_SEC", "600")))
+    execution_timeout_sec: int = field(default_factory=lambda: _env_int("DF_PROCESSING_SDK_EXEC_TIMEOUT_SEC", "600"))
     # One monotonic deadline shared by preparation, provider turns, repairs and
     # final delivery.  A candidate/script timeout remains a per-operation cap.
     task_total_timeout_sec: int = field(
-        default_factory=lambda: int(os.getenv(
+        default_factory=lambda: _env_int(
             "DF_PROCESSING_SDK_TASK_TOTAL_TIMEOUT_SEC",
             "0",
-        ))
+        )
     )
     thinking_enabled: bool = field(default_factory=lambda: os.getenv("DF_PROCESSING_SDK_THINKING", "1") not in {"0", "false", "False"})
-    max_thinking_tokens: int = field(default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_MAX_THINKING_TOKENS", "4096")))
+    max_thinking_tokens: int = field(default_factory=lambda: _env_int("DF_PROCESSING_SDK_MAX_THINKING_TOKENS", "4096"))
     effort: str = field(default_factory=lambda: os.getenv("DF_PROCESSING_SDK_EFFORT", "medium"))
     prompt_cache_key: str = field(default_factory=lambda: os.getenv("DF_PROCESSING_SDK_PROMPT_CACHE_KEY", "dataflow-processing-sdk"))
     script_replay_enabled: bool = field(
@@ -316,12 +370,12 @@ class ProcessingClaudeSDKConfig:
     )
     candidate_probe_max_executions: int = field(
         default_factory=lambda: max(
-            0, int(os.getenv("DF_PROCESSING_SDK_CANDIDATE_PROBE_MAX", "5"))
+            0, _env_int("DF_PROCESSING_SDK_CANDIDATE_PROBE_MAX", "5")
         )
     )
     candidate_probe_timeout_sec: int = field(
         default_factory=lambda: max(
-            1, int(os.getenv("DF_PROCESSING_SDK_CANDIDATE_PROBE_TIMEOUT_SEC", "180"))
+            1, _env_int("DF_PROCESSING_SDK_CANDIDATE_PROBE_TIMEOUT_SEC", "180")
         )
     )
     excel_recalculation_mode: str = field(
@@ -332,7 +386,7 @@ class ProcessingClaudeSDKConfig:
         default_factory=lambda: os.getenv("DF_PROCESSING_SDK_EXCEL_EXE", "").strip()
     )
     workspace_copy_limit_mb: int = field(
-        default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_COPY_LIMIT_MB", "25"))
+        default_factory=lambda: _env_int("DF_PROCESSING_SDK_COPY_LIMIT_MB", "25")
     )
     sheet_role_isolation: bool = field(
         default_factory=lambda: os.getenv("DF_PROCESSING_SDK_SHEET_ROLE_ISOLATION", "0")
@@ -345,7 +399,7 @@ class ProcessingClaudeSDKConfig:
         in {"1", "true", "True", "yes", "on", "enabled"}
     )
     best_of_n: int = field(
-        default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_BEST_OF_N", "1"))
+        default_factory=lambda: _env_int("DF_PROCESSING_SDK_BEST_OF_N", "1")
     )
     candidate_temperature_diversity: float = field(
         default_factory=lambda: float(os.getenv("DF_PROCESSING_SDK_CANDIDATE_TEMP_DIVERSITY", "0.5"))
@@ -363,7 +417,7 @@ class ProcessingClaudeSDKConfig:
         or "off"
     )
     incremental_step_repairs: int = field(
-        default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_INCREMENTAL_STEP_REPAIRS", "2"))
+        default_factory=lambda: _env_int("DF_PROCESSING_SDK_INCREMENTAL_STEP_REPAIRS", "2")
     )
     incremental_fast_steps: bool = field(
         default_factory=lambda: os.getenv("DF_PROCESSING_SDK_INCREMENTAL_FAST_STEPS", "1")
@@ -376,23 +430,26 @@ class ProcessingClaudeSDKConfig:
         not in {"0", "false", "False", "no", "off"}
     )
     incremental_max_fused_nodes: int = field(
-        default_factory=lambda: int(os.getenv("DF_PROCESSING_SDK_INCREMENTAL_MAX_FUSED_NODES", "3"))
+        default_factory=lambda: _env_int("DF_PROCESSING_SDK_INCREMENTAL_MAX_FUSED_NODES", "3")
     )
-    # Core R1 selects its single model surface by default.  ``legacy`` and
-    # ``unified`` remain explicit compatibility choices for offline A/B tests;
-    # they are never silently mixed with core tool registrations.
+    # Script-controller surfaces are explicitly selected and are not mixed
+    # with the workspace controller's tools or prompt.
     tool_surface: str = field(
         default_factory=lambda: os.getenv("DF_PROCESSING_SDK_TOOL_SURFACE", "core").strip().lower() or "core"
     )
 
     def __post_init__(self) -> None:
+        if self.swe_provider_protocol not in {'openai_chat', 'openai_responses', 'anthropic_messages'}:
+            raise ValueError('Unsupported swe_provider_protocol')
         self.public_finalizer_mode = normalize_public_finalizer_mode(self.public_finalizer_mode)
         if self.tool_surface not in {"core", "unified", "legacy"}:
             raise ValueError("tool_surface must be core, unified, or legacy")
         if self.provider_protocol not in {"claude_agent_sdk", "openai_chat", "anthropic_messages_direct"}:
             raise ValueError("Unsupported processing provider_protocol")
-        if not 1 <= self.chat_max_output_tokens <= 65536:
-            raise ValueError("chat_max_output_tokens must be in 1..65536")
+        if self.chat_max_output_tokens is None:
+            self.chat_max_output_tokens = 64000 if self.swe_provider_protocol == 'openai_responses' else 16000
+        if type(self.chat_max_output_tokens) is not int or self.chat_max_output_tokens < 1:
+            raise ValueError("chat_max_output_tokens must be a positive integer")
         if not 0 <= self.chat_temperature <= 2:
             raise ValueError("chat_temperature must be in 0..2")
 

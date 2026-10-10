@@ -61,7 +61,7 @@ from ..prompts.system_prompts import (
 )
 from .subagents import build_subagents
 from ..tools import build_processing_mcp_server
-from ..tools.observation_transport import coordinate_model_text, _json_equal
+from ..tools.observation_transport import coordinate_model_text, continuation_model_text, error_model_text, _json_equal
 
 logger = logging.getLogger(__name__)
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -2000,7 +2000,8 @@ def _public_execution_contract(
             for name in names[:1]
         ],
         "inspection_target": (
-            "inspect_table: path selects one input; candidate_id selects saved output. Mutually exclusive."
+            "inspect_table: path selects input; candidate_id selects saved output. "
+            "With candidate_id, a plain path filename aliases artifact_name in that candidate only."
         ),
         "input_access": (
             "inputs is a read-only Mapping keyed by input_names, not integer indices."
@@ -3035,7 +3036,7 @@ async def _confirm_probed_final_script(
         # initial orchestrator turn already handles it -- but this confirmation
         # turn did not, so the exception escaped run_processing_orchestrator and
         # the whole task failed with no artifact at all.  Observed on 4 of 8
-        # zero-artifact slots in benchmark runs.
+        # zero-artifact slots; see audit_a_rescore/RERUN_REQUIRED.md.
         submission_payload = _materialize_persisted_submission_event(
             stop.submission_event,
             artifacts,
@@ -3640,6 +3641,25 @@ def _chat_tool_text(response: dict[str, Any]) -> str:
         raise ValueError("Chat processing tools must return text content")
     text = "\n".join(str(block.get("text") or "") for block in blocks)
     structured = response.get("structuredContent")
+    # _err supplies both a text-only MCP fallback and complete structured facts.
+    # Direct chat need not carry the fallback twice. Match its exact renderer;
+    # unknown text, extra blocks and differing diagnostics must remain intact.
+    if (response.get("isError") is True and len(blocks) == 1
+            and isinstance(structured, dict)
+            and structured.get("schema_version") == "tableflow.processing.error.v1"):
+        error = structured.get("error")
+        if (isinstance(error, dict) and isinstance(error.get("code"), str)
+                and isinstance(error.get("message"), str)
+                and isinstance(error.get("details"), dict)):
+            expected = f"ERROR [{error['code']}]: {error['message']}"
+            if error["details"]:
+                expected += " details=" + json.dumps(
+                    error["details"], ensure_ascii=False, allow_nan=False,
+                    separators=(",", ":"), default=str,
+                )[:2400]
+            if text == expected:
+                text = json.dumps(structured, ensure_ascii=False, allow_nan=False,
+                                  separators=(",", ":"))
     if structured is not None:
         try:
             represented = _json_equal(json.loads(text), structured)
@@ -3683,7 +3703,7 @@ def _chat_completion_contract(wire_tools: list[dict[str, Any]]) -> list[dict[str
         if function["name"] != "submit_candidate":
             continue
         function["description"] = (
-            "Finish by submitting a saved candidate_id, without running code again. "
+            "Finish by submitting a saved candidate_id, without running code again; summary is optional. "
             "Alternatively finish without a file: completion_status=needs_clarification "
             "requires summary and questions; unsupported requires summary and limitations. "
             "Never combine a candidate with a non-delivery status."
@@ -3886,17 +3906,20 @@ async def _run_chat_orchestrator(
                     # feedback that induces the model to rewrite valid code.
                     _chat_stop(artifacts, candidate_probe_session, "tool_handler_failed", origin="harness",
                                evidence={"tool": name, "exception_type": type(exc).__name__})
+                # _chat_stop raises ProcessingRuntimePause: failed handlers never
+                # reach here with raw_tool_text=None or append it to model history.
                 text = raw_tool_text
-                if name in {"inspect_table", "read_observation", "run_python", "recalculate_candidate"}:
-                    try:
-                        text = coordinate_model_text(raw_tool_text)
-                    except Exception as exc:
-                        # Presentation must not invalidate a successful execution.
-                        # Keep the full original result and an explicit private
-                        # audit event; never ask the model to repair our renderer.
-                        artifacts.transcript.append({"role": "runtime", "tool": name,
-                            "presentation_fallback": "original_complete_tool_text",
-                            "exception_type": type(exc).__name__})
+                try:
+                    text = error_model_text(raw_tool_text)
+                    if name in {"inspect_table", "read_observation", "run_python", "recalculate_candidate"}:
+                        text = coordinate_model_text(text)
+                        text = continuation_model_text(text)
+                except Exception as exc:
+                    # A presentation failure never invalidates an execution.
+                    text = raw_tool_text
+                    artifacts.transcript.append({"role": "runtime", "tool": name,
+                        "presentation_fallback": "original_complete_tool_text",
+                        "exception_type": type(exc).__name__})
                 artifacts.transcript.append({"role": "runtime", "tool": name,
                                              "local_tool_seconds": time.perf_counter() - started})
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": text})
@@ -3904,7 +3927,7 @@ async def _run_chat_orchestrator(
                      "tool_call_id": call["id"], "text": text}
             if raw_tool_text is not None and raw_tool_text != text:
                 entry["source_text"] = raw_tool_text  # Private audit, NOT provider history.
-                entry["presentation"] = "coordinate_model_text_v1"
+                entry["presentation"] = "direct_model_text_v2"
             artifacts.transcript.append(entry)
             event = candidate_probe_session.pending_submission()
             if event:

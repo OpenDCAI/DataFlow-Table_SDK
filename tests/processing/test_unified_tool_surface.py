@@ -33,7 +33,10 @@ def test_surface_and_help_do_not_open_excel(tmp_path):
     assert invoke(server, 'processing_help', topic='native', name='pivot')['usage']
     assert 'read' in invoke(server, 'processing_help', topic='native')['methods']
     assert invoke(server, 'processing_help', topic='query', name='search')['parameters']
-    assert 'cannot' not in str(invoke(server, 'processing_help', topic='planning')).lower()
+    planning_help = invoke(server, 'processing_help', topic='planning')
+    assert 'error' not in planning_help
+    assert planning_help['task_contract']['type'] == 'object'
+    assert planning_help['non_delivery']['unsupported']
     candidate = next(tool for tool in listed.tools if tool.name == 'execute_candidate')
     assert 'base_candidate_id' not in candidate.input_schema['properties']
     assert 'watch_cells' not in candidate.input_schema['properties']

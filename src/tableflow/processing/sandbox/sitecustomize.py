@@ -22,6 +22,9 @@ import sys
 import traceback
 from typing import Any, Iterable
 
+# Install after the policy below, so an optional optimization cannot prevent
+# the sandbox guards from being installed. See the guarded activation at EOF.
+
 
 def _roots(name: str) -> tuple[Path, ...]:
     try:
@@ -200,3 +203,31 @@ if _UNCAUGHT_PATH:
         _previous_excepthook(exception_type, exception, exception_traceback)
 
     sys.excepthook = _excepthook
+
+
+if os.environ.get('DF_PROCESSING_SANDBOX_ACTIVE') == '1' and os.environ.get('TABLEFLOW_READ_ACCELERATION','1') != '0':
+    # Ordinary non-spreadsheet scripts pay no openpyxl import/startup cost.
+    import importlib.machinery as _machinery
+
+    class _ReadonlyFinder:
+        def find_spec(self, fullname, path=None, target=None):
+            if fullname != 'openpyxl':return None
+            spec = _machinery.PathFinder.find_spec(fullname,path,target)
+            if spec is None or spec.loader is None:return spec
+            original = spec.loader
+            finder = self
+            class Loader:
+                def create_module(self, spec):return original.create_module(spec)
+                def exec_module(self, module):
+                    original.exec_module(module)
+                    if finder in sys.meta_path:sys.meta_path.remove(finder)
+                    try:
+                        from readonly_acceleration import install
+                        install()
+                    except Exception as exc:
+                        # Policy is already installed. Leave original readers
+                        # intact and preserve an observable diagnostic.
+                        print('Readonly acceleration unavailable: '+str(exc),file=sys.stderr)
+            spec.loader=Loader()
+            return spec
+    sys.meta_path.insert(0,_ReadonlyFinder())

@@ -78,15 +78,15 @@ def _execution_seed_from_wrapper(script: str, name: str = "_EXECUTION_SEED") -> 
 # (excel_recalculation.py L1098-1109). A stalled workbook therefore burns the
 # whole deadline and then fails.
 #
-# Evidence that the cap is free. Across 458 observed Excel reservations, 406
-# finished in under 60 s (median 17.3 s) while 36 sat in a razor-thin 370-382 s
-# band - exactly two workbooks x the 180 s deadline plus ~15 s of Excel startup,
-# i.e. a deadline being burned rather than work being done. Nothing landed
-# between 200 and 340 s. And those stalled calls end in
-# `excel_recalculation_failed`, which reaches the model as
+# Evidence that the cap is free. Across runs/spreadsheetbench2/claude-sonnet-5,
+# of 458 excel reservations 406 finished in under 60 s (median 17.3 s) while 36
+# sat in a razor-thin 370-382 s band - exactly two workbooks x the 180 s deadline
+# plus ~15 s of Excel startup, i.e. a deadline being burned rather than work
+# being done. Nothing landed between 200 and 340 s. And those stalled calls end
+# in `excel_recalculation_failed`, which reaches the model as
 # `excel_recalculation_unknown:<file>:excel_recalculation_failed`
-# (L4088-4091 above); that string occurs 21 times in the affected runs. So the
-# long deadline buys a guaranteed failure, slowly.
+# (L4088-4091 above); that string occurs 21 times across sota-r2-20-a and
+# sota-r2-retry5-a. So the long deadline buys a guaranteed failure, slowly.
 # With the cap, the same failure surfaces at ~195 s, saving ~180 s per stalled
 # call (~1.2 such calls per task).
 #

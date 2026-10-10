@@ -1,6 +1,6 @@
 # DataFlow Table SDK
 
-DataFlow Table SDK is a unified, Claude Agent SDK–based system for end-to-end
+DataFlow Table SDK is a unified agent system for end-to-end
 table workflows. It combines four specialized routes behind one natural-language
 entry point:
 
@@ -23,7 +23,7 @@ User task (natural language)
        │  ├─ out-of-scope / simple → handle directly with Bash or text reply
        │  └─ complex data task → route to stages:
        ├─ run_extraction     → ExtractionEntry             (single agent + SQL tools)
-       ├─ run_processing     → ProcessingClaudeSDKEntry    (profile + one semantic owner + sandbox/evidence)
+       ├─ run_processing     → ProcessingClaudeSDKEntry    (persistent workspace + Python/native tools + explicit submit)
        ├─ run_analysis       → InsightEntry                (direct / focused / deep adaptive routes)
        └─ run_visualization  → render_chart / ECharts      (LLM planner + deterministic renderer)
 ```
@@ -79,12 +79,16 @@ cd DataFlow-Table_SDK
 conda create -n tableflow python=3.11 -y && conda activate tableflow   # or use a venv
 
 pip install -e .                   # core runtime deps
+pip install -e ".[processing]"     # persistent-workspace Processing runtime
 pip install -e ".[vision]"         # optional: image extraction / image analysis
 ```
 
 ## Configure
 
-Provide an Anthropic-compatible endpoint via environment variables:
+Configure the endpoint used by the selected route. The router and Claude SDK
+routes require an Anthropic-compatible endpoint. Processing supports explicit
+native Messages, Chat Completions and Responses protocols; see its
+[runtime guide](src/tableflow/processing/README.md).
 
 ```bash
 export DF_API_URL="http://127.0.0.1:18080"
@@ -205,6 +209,12 @@ from tableflow.processing import ProcessingClaudeSDKEntry, ProcessingTask
 from tableflow.analysis import InsightEntry
 ```
 
+For the Processing route, install the `processing` extra. The existing system
+and Web entry points use Processing's server environment configuration;
+direct callers may pass `ProcessingClaudeSDKConfig` to its Entry instead.
+Provider credentials and paid-call authorization must not be supplied in task
+inputs. See the Processing README for the protocol and shared-budget settings.
+
 ## Web UI (chat)
 
 A chat-style web frontend in [`webapp/`](webapp/) for uploading files,
@@ -225,7 +235,7 @@ Each route has its own README with pipeline details, agent/tool breakdowns,
 and configuration knobs:
 
 - [`src/tableflow/extraction/README.md`](src/tableflow/extraction/README.md) — SQL extraction (NL→SQL, single agent)
-- [`src/tableflow/processing/README.md`](src/tableflow/processing/README.md) — table/workbook processing (bounded inspection + code generation + sandboxed evidence loop)
+- [`src/tableflow/processing/README.md`](src/tableflow/processing/README.md) — persistent workspace, Python/native workbook tools, factual feedback and explicit submission
 - [`src/tableflow/analysis/README.md`](src/tableflow/analysis/README.md) — heterogeneous-data insight (quick / standard / expanded routes)
 - [`src/tableflow/visualization/README.md`](src/tableflow/visualization/README.md) — chart rendering (fast preview lane + LLM-planned conversation lane)
 - [`webapp/README.md`](webapp/README.md) — chat web UI architecture
