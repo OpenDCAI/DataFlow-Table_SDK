@@ -1,0 +1,1013 @@
+{
+  "scope": "One sequential comparison on a repeatedly used development cohort; not held-out generalization.",
+  "excluded": [
+    "credentials",
+    "datasets",
+    "prompts",
+    "SQL",
+    "result rows",
+    "reference answers",
+    "raw HTTP logs"
+  ],
+  "configuration": {
+    "model": "claude-sonnet-5",
+    "entry_point": "ExtractionEntry.extract",
+    "pipeline": "hybrid",
+    "repair_mode": "evidence_v2",
+    "product_max_turns": 7,
+    "workers": 2,
+    "context_mode": "format_adaptive",
+    "semantic_review": false,
+    "semantic_planning": false,
+    "evidence_checks": false,
+    "column_alignment": true,
+    "population_review": false,
+    "role_bridge": true,
+    "precision_review": false,
+    "singular_grain": true,
+    "descriptive_binding": true,
+    "request_timeout_seconds": 90.0,
+    "fast_max_output_tokens": 1200
+  },
+  "source_sha256": {
+    "src/tableflow/extraction/__init__.py": "986110075735607be08168c3fb1bafb5d4e4d3011687e6283a3927d6d958ca6e",
+    "src/tableflow/extraction/agents/__init__.py": "3e6d9d268865e87e230dbfd284551db1ae5d80b640097ac8cd8f111e160e0e65",
+    "src/tableflow/extraction/agents/hybrid_sql_agent.py": "58a188b56d7d27616aed2d622e773e67f7d7dd80d6b960011a710b78d56bd9de",
+    "src/tableflow/extraction/agents/interactive_sql_agent.py": "5790a4370db48883a9137755b9c9cea8fb362be741aa58a878229a81c6387b1b",
+    "src/tableflow/extraction/agents/openai_sql_agent.py": "6eb6c7ef204f5974e14090cff59820087c89d70a1745b72927c0f00bc8dca805",
+    "src/tableflow/extraction/agents/repair_agent.py": "014729acfde59df451548703274c2873556360cf1cf63fe2cd82279ed4fd0ce4",
+    "src/tableflow/extraction/agents/sql_agent.py": "eff38ead77230f1cdafc485ff935fc5283eaec26155ae104fa0b7650d9e872a9",
+    "src/tableflow/extraction/config.py": "ad6084d065b1e9c29a0834fb4a7771dc1f677d2f9be4ad859eb2c0c013added7",
+    "src/tableflow/extraction/core/__init__.py": "b39a1723b12f4d1c6b3c9dbe36fb32e22043a68dd0ec5d4b14abd2ecfc110ca1",
+    "src/tableflow/extraction/core/column_alignment.py": "84374cc79e6956ba6dae170e53ab2842800891571c49a48010b9e7349a2857c3",
+    "src/tableflow/extraction/core/error_utils.py": "4045a4030cd2ccffbf507c896473ad7277664ac9be5cea6cd25dea81915b0e6b",
+    "src/tableflow/extraction/core/evidence_policy.py": "a777a848608e5e081ce475414a04072ebba8ff9d4726070ce035ae6a008bb741",
+    "src/tableflow/extraction/core/evidence_quality.py": "2a7e4f6113763484d9cc03afd10c60adf335b0d200ff816a7ca8a37b297eda85",
+    "src/tableflow/extraction/core/examples.py": "d43c008b4f2410baedf6bc81267d57cb36d1021b6b54f9e3f55d645a5aa35ffc",
+    "src/tableflow/extraction/core/grounded_evidence.py": "e4098bee91d46c123e700ec7845eb24524db415da6eaefc6d38143ff169766e2",
+    "src/tableflow/extraction/core/measured_context.py": "d93ab5d7edd1604dbb7542eb743e6a5062e90e02cfb7ef418c7ed132229d7df5",
+    "src/tableflow/extraction/core/model_output.py": "5b4fd38549137332cbd1553e03f8e9d0fb16c390254bf277186ec0d3d1b9cfb8",
+    "src/tableflow/extraction/core/native_engine.py": "6e8f93a6c74e8bee8e28a7b2f965bfc2a3843cdf379731e1ac0a35fb1b9beb5f",
+    "src/tableflow/extraction/core/planning.py": "6047035d90c78c80715c210c621bd79e5cfbb600022ef82e67932c7fa855859e",
+    "src/tableflow/extraction/core/population_contract.py": "9bd96feb64eb4de454225ce878eb013c5ddae4dd91c7e24381b3f40afff1829f",
+    "src/tableflow/extraction/core/property_binding.py": "dc8d7e64ee893c2904bdb353c876df818c5c1b1522d40163cb7e1fe2c1e58981",
+    "src/tableflow/extraction/core/query_contract.py": "f546a0ac1d1d967a46a272232eaace588f9ceaf34a9125bdee751df970b0be3e",
+    "src/tableflow/extraction/core/result_checks.py": "8f563432cb0005c14af9449d6b7ab8472b32f8e01c06d8a6f32f9c4c141b6623",
+    "src/tableflow/extraction/core/result_grain.py": "8afbb9175d7376fc5515fb4e125dc12b4ab4d59d44bc5e0a2a62a33ae7e6059c",
+    "src/tableflow/extraction/core/retrieval.py": "49219a14f2a98d5c502d64ac6299545a98f3d1910d642201e18bdd5ba676484a",
+    "src/tableflow/extraction/core/role_bridge.py": "7a74f868e7a7d24c810fe4118cbdfa6b840085f28679e6ea88265db6c9d36100",
+    "src/tableflow/extraction/core/router_agent.py": "ac06dbd9a17b57a656d3d5b979a0a2bbce9197b3dd5875c4a26028be603632de",
+    "src/tableflow/extraction/core/routing.py": "d1d9113053e0f9573e9db9ae1ea918545707425c6bcf67a26e1bad18a1376ec7",
+    "src/tableflow/extraction/core/sampling.py": "19a099dac3ff99c8c680dd076f1f51daf2ecf1ebf1bcb274a6a5d85a3330a72e",
+    "src/tableflow/extraction/core/schema.py": "8ddd4ae7473d07c95687e8409b4590bcff08b863d8e46089db957b3cc542f140",
+    "src/tableflow/extraction/core/semantic_guard.py": "56cfe80cf418c72938c28c88c188074af6417779bab9ddb3413a0999c7a8f24a",
+    "src/tableflow/extraction/core/state.py": "d7a6671ab038a7bea27034c805fafc4d7e1cc26a1334c82b4eb12ab395b07b38",
+    "src/tableflow/extraction/core/tooling.py": "d841b7e1c29c3d2ec8c8b40409effa0e664613b65c1777bc011e153bcd8c8f21",
+    "src/tableflow/extraction/core/validation.py": "5362145e3cbd9f8362f29aef4ea465303c942eaf51928c93138abb63054f95c2",
+    "src/tableflow/extraction/extraction_entry.py": "673ba07b66d87c62a32c0c8a53930d8e5dafaa97026ead355c0dc279ae50775b",
+    "src/tableflow/extraction/tools/__init__.py": "d86435d70f7bdb8e20d41633a0fabbcdc2a8315528007d80ca102e89976aeafa",
+    "src/tableflow/extraction/tools/core_tools.py": "0fba9aad712991f9304499d2fe0ef1c010cadd1135ec6b63f2ec98a38eeeefee",
+    "src/tableflow/extraction/tools/repair_tools.py": "8b5a4ed7f412a029982a5117badd08636bf2ca236e9ab0096f23d4bd0bb7994b",
+    "src/tableflow/extraction/tools/vision.py": "3d921f745af627d12248f1a7ed51cb1c47007a064df9532ce95295abf8cfd561"
+  },
+  "source_sha256_lf": {
+    "src/tableflow/extraction/__init__.py": "8135888b150b2498b4d37274a503db2ff95bdf7e05cf48ec3cc709933acc51cb",
+    "src/tableflow/extraction/agents/__init__.py": "c3282e5cd05721dbefbfe91d4d93211a4d045b4dcd38dd63f157282fdff4a147",
+    "src/tableflow/extraction/agents/hybrid_sql_agent.py": "9795f36962965c11fb412913fbb4b8c6288bb85301d30346128e49ec17e66b1e",
+    "src/tableflow/extraction/agents/interactive_sql_agent.py": "db55c37f2eacfa6ed43128b9b34cbc874af6689f7b0c38867d322ae251cddbc6",
+    "src/tableflow/extraction/agents/openai_sql_agent.py": "1098683effde316a5d8d110e45153864206c8c92aa9a7e3b86dc823efb60c779",
+    "src/tableflow/extraction/agents/repair_agent.py": "9ca528a0c808e1e03d6ba1c443dc3b6d9ccce53a95e9a3c25cd99c67a90cabd2",
+    "src/tableflow/extraction/agents/sql_agent.py": "5442ecd87ea0abeb3320d2f92be10d2ccf6a30077bfa3cdb8c8b2f0fc57cd483",
+    "src/tableflow/extraction/config.py": "98a424475ff31375a0aa18c77b808adafd76c9316268e91d1df0c9d350f06b2d",
+    "src/tableflow/extraction/core/__init__.py": "e303fe0f1ac821daaa5bb63550492aa3cd53663df441e51d91119a3ee02d0c6b",
+    "src/tableflow/extraction/core/column_alignment.py": "84374cc79e6956ba6dae170e53ab2842800891571c49a48010b9e7349a2857c3",
+    "src/tableflow/extraction/core/error_utils.py": "3daaa9c085578a1f80e38d2a18022f34423f1a82239a8380a661b0ed399be785",
+    "src/tableflow/extraction/core/evidence_policy.py": "a777a848608e5e081ce475414a04072ebba8ff9d4726070ce035ae6a008bb741",
+    "src/tableflow/extraction/core/evidence_quality.py": "2a7e4f6113763484d9cc03afd10c60adf335b0d200ff816a7ca8a37b297eda85",
+    "src/tableflow/extraction/core/examples.py": "3a4fd0489f3281a758bccfb1e993e11302d9fd9f9d5e50017fb1366550c6e7d4",
+    "src/tableflow/extraction/core/grounded_evidence.py": "e4098bee91d46c123e700ec7845eb24524db415da6eaefc6d38143ff169766e2",
+    "src/tableflow/extraction/core/measured_context.py": "d93ab5d7edd1604dbb7542eb743e6a5062e90e02cfb7ef418c7ed132229d7df5",
+    "src/tableflow/extraction/core/model_output.py": "5b4fd38549137332cbd1553e03f8e9d0fb16c390254bf277186ec0d3d1b9cfb8",
+    "src/tableflow/extraction/core/native_engine.py": "3cf61088dc60541602ba625ddf5134671b8c8cf5a9f7f63df0c2ebf24223f118",
+    "src/tableflow/extraction/core/planning.py": "11dda679128fb04b53a3dcd9a9acd01c95d716f2c7b68987f09288eb266160e6",
+    "src/tableflow/extraction/core/population_contract.py": "9bd96feb64eb4de454225ce878eb013c5ddae4dd91c7e24381b3f40afff1829f",
+    "src/tableflow/extraction/core/property_binding.py": "dc8d7e64ee893c2904bdb353c876df818c5c1b1522d40163cb7e1fe2c1e58981",
+    "src/tableflow/extraction/core/query_contract.py": "f546a0ac1d1d967a46a272232eaace588f9ceaf34a9125bdee751df970b0be3e",
+    "src/tableflow/extraction/core/result_checks.py": "8f563432cb0005c14af9449d6b7ab8472b32f8e01c06d8a6f32f9c4c141b6623",
+    "src/tableflow/extraction/core/result_grain.py": "8afbb9175d7376fc5515fb4e125dc12b4ab4d59d44bc5e0a2a62a33ae7e6059c",
+    "src/tableflow/extraction/core/retrieval.py": "a0fe6f4d8ece17a04b9bf9e9ba003e513abce957d60f24711bd8183929e09e13",
+    "src/tableflow/extraction/core/role_bridge.py": "7a74f868e7a7d24c810fe4118cbdfa6b840085f28679e6ea88265db6c9d36100",
+    "src/tableflow/extraction/core/router_agent.py": "48608ba2644f2b1149502ac06c38b83a38cd904a5c050e861948a415f1ca83b1",
+    "src/tableflow/extraction/core/routing.py": "3eef6f86e8f4c06898df5c8204650d66ac690d041371c1d45995330426f92ed5",
+    "src/tableflow/extraction/core/sampling.py": "19a099dac3ff99c8c680dd076f1f51daf2ecf1ebf1bcb274a6a5d85a3330a72e",
+    "src/tableflow/extraction/core/schema.py": "8c72339e6b8883f77dd65720b45e43ed550d38306ba5dc22a01711a911159a49",
+    "src/tableflow/extraction/core/semantic_guard.py": "56cfe80cf418c72938c28c88c188074af6417779bab9ddb3413a0999c7a8f24a",
+    "src/tableflow/extraction/core/state.py": "55985609ba4fddac899cbe208ee0ba9e8c4869d700daed42f3d814ab9a343485",
+    "src/tableflow/extraction/core/tooling.py": "28964e0d32bba7e450ae2373a5523cec45dfc1f635544c859fccd591e5438ea7",
+    "src/tableflow/extraction/core/validation.py": "5cef6d3275541af15c53079ff2f0d5cb97af0d99e3dba5300b4cc253846dc924",
+    "src/tableflow/extraction/extraction_entry.py": "8a5487ba98e9f164e713492f528004d34d11b473ec1afbada9ac9162a3013335",
+    "src/tableflow/extraction/tools/__init__.py": "be50380fb57138c84f1539e07299f78683f4ce413d27ad9b305a66c1042a111f",
+    "src/tableflow/extraction/tools/core_tools.py": "eb61a18c3fbe1b39100af05c0554c4c828bda3aac4e51af3ca9393f1e31738af",
+    "src/tableflow/extraction/tools/repair_tools.py": "9132df16970a6e751c9a3affb174d43f5132e037226d9fee20cfee07b5c3fdc3",
+    "src/tableflow/extraction/tools/vision.py": "12b986a7c5e387c7c363b92a9d73f3d5c5be2fa5eea4831d91f97aa78e2ff801"
+  },
+  "hash_note": "Raw hashes identify evaluated Windows bytes; LF-normalized hashes support Git checkout verification.",
+  "versions": {
+    "control": {
+      "planned": 60,
+      "completed": 60,
+      "correct": 46,
+      "execution_success": 60,
+      "accuracy": 0.7666666666666667,
+      "complete": true,
+      "mean_seconds": 13.483935864999998,
+      "mean_all_attempt_seconds": 15.013753628333385,
+      "p50_seconds": 7.639833749999525,
+      "p90_seconds": 27.357364379997314,
+      "journal_span_seconds": 534.6408205032349,
+      "requests": 70,
+      "request_errors": 1,
+      "requests_without_usage": 1,
+      "unfinished_attempts": 0,
+      "input_tokens": 199913,
+      "output_tokens": 39979,
+      "cached_input_tokens": 63921,
+      "uncached_input_tokens": 135992,
+      "estimated_cost_usd": null,
+      "requested_models": {
+        "claude-sonnet-5": 70
+      },
+      "reported_models": {
+        "claude-sonnet-5": 69,
+        "null": 1
+      },
+      "by_level": {
+        "l0": {
+          "tasks": 15,
+          "correct": 12
+        },
+        "l1": {
+          "tasks": 15,
+          "correct": 14
+        },
+        "l2": {
+          "tasks": 15,
+          "correct": 11
+        },
+        "l3": {
+          "tasks": 15,
+          "correct": 9
+        }
+      }
+    },
+    "enhanced": {
+      "planned": 60,
+      "completed": 60,
+      "correct": 52,
+      "execution_success": 60,
+      "accuracy": 0.8666666666666667,
+      "complete": true,
+      "mean_seconds": 14.75617027833335,
+      "mean_all_attempt_seconds": 14.75617027833335,
+      "p50_seconds": 7.867569949999961,
+      "p90_seconds": 30.535093550000603,
+      "journal_span_seconds": 445.1195476055145,
+      "requests": 63,
+      "request_errors": 0,
+      "requests_without_usage": 0,
+      "unfinished_attempts": 0,
+      "input_tokens": 149493,
+      "output_tokens": 47426,
+      "cached_input_tokens": 17180,
+      "uncached_input_tokens": 132313,
+      "estimated_cost_usd": null,
+      "requested_models": {
+        "claude-sonnet-5": 63
+      },
+      "reported_models": {
+        "claude-sonnet-5": 63
+      },
+      "by_level": {
+        "l0": {
+          "tasks": 15,
+          "correct": 14
+        },
+        "l1": {
+          "tasks": 15,
+          "correct": 14
+        },
+        "l2": {
+          "tasks": 15,
+          "correct": 13
+        },
+        "l3": {
+          "tasks": 15,
+          "correct": 11
+        }
+      }
+    }
+  },
+  "paired_gains": 8,
+  "paired_losses": 2,
+  "offline_audit": {
+    "tasks": 60,
+    "recorded_correct": 52,
+    "stored_score_reproduced": true,
+    "all_sql_results_reproduced": true,
+    "all_replayed_scores_reproduced": true
+  },
+  "local_edit_audit": {
+    "model_calls": 0,
+    "tasks_with_local_edits": 4,
+    "rescued": [
+      "spider__customer_complaints__05794/l1",
+      "spider__customer_complaints__05794/l3",
+      "spider__entrepreneur__02274/l3",
+      "spider__epinions_1__01700/l3"
+    ],
+    "regressed": [],
+    "scope": "Diagnostic before/after comparison of saved local edits, not a new evaluation score."
+  },
+  "tasks": [
+    {
+      "task": "spider__apartment_rentals__01238/l0",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 9.500963500002399
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 10.745930699999917
+      }
+    },
+    {
+      "task": "spider__apartment_rentals__01238/l1",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 4.402980899998511
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 11.57176200000049
+      }
+    },
+    {
+      "task": "spider__apartment_rentals__01238/l2",
+      "control": {
+        "correct": false,
+        "execution_success": true,
+        "elapsed_seconds": 10.654277800000273
+      },
+      "enhanced": {
+        "correct": false,
+        "execution_success": true,
+        "elapsed_seconds": 29.72093059999952
+      }
+    },
+    {
+      "task": "spider__apartment_rentals__01238/l3",
+      "control": {
+        "correct": false,
+        "execution_success": true,
+        "elapsed_seconds": 12.125744000004488
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 9.236524999999347
+      }
+    },
+    {
+      "task": "spider__assets_maintenance__03133/l0",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 15.735408100001223
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 6.783056000000215
+      }
+    },
+    {
+      "task": "spider__assets_maintenance__03133/l1",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 15.273843700000725
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 12.219471100000192
+      }
+    },
+    {
+      "task": "spider__assets_maintenance__03133/l2",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 13.935036299997591
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 29.754088699999556
+      }
+    },
+    {
+      "task": "spider__assets_maintenance__03133/l3",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 12.292221399999107
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 11.507296299999325
+      }
+    },
+    {
+      "task": "spider__assets_maintenance__03144/l0",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 9.198081000002276
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 5.1960197999997035
+      }
+    },
+    {
+      "task": "spider__assets_maintenance__03144/l1",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 9.613797999998496
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 14.61773599999924
+      }
+    },
+    {
+      "task": "spider__assets_maintenance__03144/l2",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 31.024400700000115
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 5.396543300000303
+      }
+    },
+    {
+      "task": "spider__assets_maintenance__03144/l3",
+      "control": {
+        "correct": false,
+        "execution_success": true,
+        "elapsed_seconds": 8.815475100003823
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 21.486240100000032
+      }
+    },
+    {
+      "task": "spider__cre_Theme_park__05916/l0",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 5.30012529999658
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 5.088075300000128
+      }
+    },
+    {
+      "task": "spider__cre_Theme_park__05916/l1",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 4.701130699999339
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 13.403461800000514
+      }
+    },
+    {
+      "task": "spider__cre_Theme_park__05916/l2",
+      "control": {
+        "correct": false,
+        "execution_success": true,
+        "elapsed_seconds": 14.945334899995942
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 36.71187069999996
+      }
+    },
+    {
+      "task": "spider__cre_Theme_park__05916/l3",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 81.48239480000484
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 30.428432000000612
+      }
+    },
+    {
+      "task": "spider__cre_Theme_park__05921/l0",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 4.9434391999966465
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 6.802303800000118
+      }
+    },
+    {
+      "task": "spider__cre_Theme_park__05921/l1",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 6.116779999996652
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 5.349041700000271
+      }
+    },
+    {
+      "task": "spider__cre_Theme_park__05921/l2",
+      "control": {
+        "correct": false,
+        "execution_success": true,
+        "elapsed_seconds": 14.929192499999772
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 17.465162899999996
+      }
+    },
+    {
+      "task": "spider__cre_Theme_park__05921/l3",
+      "control": {
+        "correct": false,
+        "execution_success": true,
+        "elapsed_seconds": 18.72114789999614
+      },
+      "enhanced": {
+        "correct": false,
+        "execution_success": true,
+        "elapsed_seconds": 42.78743320000012
+      }
+    },
+    {
+      "task": "spider__customer_complaints__05794/l0",
+      "control": {
+        "correct": false,
+        "execution_success": true,
+        "elapsed_seconds": 4.8818335000032675
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 7.471634099999392
+      }
+    },
+    {
+      "task": "spider__customer_complaints__05794/l1",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 4.805606499998248
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 14.890405599999212
+      }
+    },
+    {
+      "task": "spider__customer_complaints__05794/l2",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 5.699537600004987
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 7.498915000000125
+      }
+    },
+    {
+      "task": "spider__customer_complaints__05794/l3",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 24.954075900001044
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 42.952379100000144
+      }
+    },
+    {
+      "task": "spider__entrepreneur__02274/l0",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 5.314250499999616
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 5.617928600000596
+      }
+    },
+    {
+      "task": "spider__entrepreneur__02274/l1",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 4.363009000000602
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 6.419934900000044
+      }
+    },
+    {
+      "task": "spider__entrepreneur__02274/l2",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 5.110153499997978
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 5.00315640000008
+      }
+    },
+    {
+      "task": "spider__entrepreneur__02274/l3",
+      "control": {
+        "correct": false,
+        "execution_success": true,
+        "elapsed_seconds": 4.697759599999699
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 45.153866100000414
+      }
+    },
+    {
+      "task": "spider__epinions_1__01700/l0",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 4.221774700003152
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 23.758806100000584
+      }
+    },
+    {
+      "task": "spider__epinions_1__01700/l1",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 4.405912700000044
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 4.783872099999826
+      }
+    },
+    {
+      "task": "spider__epinions_1__01700/l2",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 4.31055870000273
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 5.284510099999352
+      }
+    },
+    {
+      "task": "spider__epinions_1__01700/l3",
+      "control": {
+        "correct": false,
+        "execution_success": true,
+        "elapsed_seconds": 7.815815099995234
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 79.10826320000069
+      }
+    },
+    {
+      "task": "spider__flight_company__06376/l0",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 4.797962199998437
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 14.869086499999867
+      }
+    },
+    {
+      "task": "spider__flight_company__06376/l1",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 4.678127899998799
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 5.160541999999623
+      }
+    },
+    {
+      "task": "spider__flight_company__06376/l2",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 5.737411599999177
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 6.855584199999612
+      }
+    },
+    {
+      "task": "spider__flight_company__06376/l3",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 6.093530099999043
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 28.015903999999864
+      }
+    },
+    {
+      "task": "spider__gymnast__01754/l0",
+      "control": {
+        "correct": false,
+        "execution_success": true,
+        "elapsed_seconds": 89.42521349999879
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 5.174973400000454
+      }
+    },
+    {
+      "task": "spider__gymnast__01754/l1",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 4.769869099996868
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 17.703020599999945
+      }
+    },
+    {
+      "task": "spider__gymnast__01754/l2",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 18.616200000004028
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 18.651569999999992
+      }
+    },
+    {
+      "task": "spider__gymnast__01754/l3",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 21.070399399999587
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 9.473756800000046
+      }
+    },
+    {
+      "task": "spider__mountain_photos__03717/l0",
+      "control": {
+        "correct": false,
+        "execution_success": true,
+        "elapsed_seconds": 3.979187799995998
+      },
+      "enhanced": {
+        "correct": false,
+        "execution_success": true,
+        "elapsed_seconds": 26.159681600000113
+      }
+    },
+    {
+      "task": "spider__mountain_photos__03717/l1",
+      "control": {
+        "correct": false,
+        "execution_success": true,
+        "elapsed_seconds": 5.389296400004241
+      },
+      "enhanced": {
+        "correct": false,
+        "execution_success": true,
+        "elapsed_seconds": 5.5953865999999834
+      }
+    },
+    {
+      "task": "spider__mountain_photos__03717/l2",
+      "control": {
+        "correct": false,
+        "execution_success": true,
+        "elapsed_seconds": 4.680250299999898
+      },
+      "enhanced": {
+        "correct": false,
+        "execution_success": true,
+        "elapsed_seconds": 7.532301100000041
+      }
+    },
+    {
+      "task": "spider__mountain_photos__03717/l3",
+      "control": {
+        "correct": false,
+        "execution_success": true,
+        "elapsed_seconds": 34.40351770000416
+      },
+      "enhanced": {
+        "correct": false,
+        "execution_success": true,
+        "elapsed_seconds": 8.321696599999996
+      }
+    },
+    {
+      "task": "spider__sports_competition__03356/l0",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 7.704175499995472
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 6.536867599999823
+      }
+    },
+    {
+      "task": "spider__sports_competition__03356/l1",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 4.7477696999994805
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 6.3593815000003815
+      }
+    },
+    {
+      "task": "spider__sports_competition__03356/l2",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 5.951042400003644
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 4.972744799999418
+      }
+    },
+    {
+      "task": "spider__sports_competition__03356/l3",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 7.672919099997671
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 24.903116399999817
+      }
+    },
+    {
+      "task": "spider__store_1__00543/l0",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 4.719367199999397
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 6.575053200000184
+      }
+    },
+    {
+      "task": "spider__store_1__00543/l1",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 4.9180051000003004
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 4.96978880000006
+      }
+    },
+    {
+      "task": "spider__store_1__00543/l2",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 5.145439799998712
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 31.49504750000051
+      }
+    },
+    {
+      "task": "spider__store_1__00543/l3",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 9.09296650000033
+      },
+      "enhanced": {
+        "correct": false,
+        "execution_success": true,
+        "elapsed_seconds": 8.071898899999724
+      }
+    },
+    {
+      "task": "spider__store_1__00544/l0",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 4.959781000005023
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 4.868902299999718
+      }
+    },
+    {
+      "task": "spider__store_1__00544/l1",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 41.88506939999934
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 5.41265840000051
+      }
+    },
+    {
+      "task": "spider__store_1__00544/l2",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 36.62285580000025
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 5.372207999999773
+      }
+    },
+    {
+      "task": "spider__store_1__00544/l3",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 7.606748400001379
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 7.355744899999991
+      }
+    },
+    {
+      "task": "spider__workshop_paper__05833/l0",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 20.86899419999827
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 21.3399143000006
+      }
+    },
+    {
+      "task": "spider__workshop_paper__05833/l1",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 22.644899500002794
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 5.959695100000317
+      }
+    },
+    {
+      "task": "spider__workshop_paper__05833/l2",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 26.949915899996995
+      },
+      "enhanced": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 5.785398300000452
+      }
+    },
+    {
+      "task": "spider__workshop_paper__05833/l3",
+      "control": {
+        "correct": true,
+        "execution_success": true,
+        "elapsed_seconds": 9.613173300000199
+      },
+      "enhanced": {
+        "correct": false,
+        "execution_success": true,
+        "elapsed_seconds": 7.663241000000198
+      }
+    }
+  ]
+}

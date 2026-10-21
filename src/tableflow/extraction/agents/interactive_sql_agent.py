@@ -20,6 +20,7 @@ from typing import Any, Mapping, Sequence
 import requests
 import sqlglot
 from sqlglot import exp
+from ..core.model_output import json_object
 
 
 @dataclass(frozen=True)
@@ -2223,15 +2224,7 @@ class InteractiveSQLAgent:
 
     @staticmethod
     def _json_object(content: Any) -> dict[str, Any]:
-        text = str(content or "").strip()
-        for candidate in (text, re.search(r"\{.*\}", text, re.DOTALL).group(0) if re.search(r"\{.*\}", text, re.DOTALL) else ""):
-            try:
-                parsed = json.loads(candidate)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(parsed, dict):
-                return parsed
-        raise ValueError("Model did not return a valid JSON action object.")
+        return json_object(content)
 
     @staticmethod
     def _system_prompt() -> str:

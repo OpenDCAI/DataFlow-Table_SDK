@@ -14,9 +14,9 @@ from __future__ import annotations
 
 import os
 
-_KEY = "sk-pSBKMIIGYQFQNL3J9sHQya0MJtfmpCWKtI2yCmla4mvF4Pe2"
-_BASE_URL = "http://123.129.219.111:3000"
-_MODEL = "claude-sonnet-5"
+_KEY = ""
+_BASE_URL = ""
+_MODEL = ""
 
 
 def _set_defaults(names: tuple[str, ...], value: str) -> None:

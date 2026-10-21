@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import itertools
+from collections import Counter, defaultdict
 import re
 import time
 from dataclasses import dataclass, field
@@ -21,11 +22,20 @@ from tableflow.extraction.core.native_engine import (
     sql_dialect_for_datasources,
 )
 from tableflow.extraction.core.planning import analyze_question
+from tableflow.extraction.core.sampling import representative_values
+from tableflow.extraction.core.measured_context import observed_integer_sequence
 from tableflow.extraction.core.retrieval import build_retrieval_context
 from tableflow.extraction.core.routing import route_query
 from tableflow.extraction.core.schema import build_schema_context
 from tableflow.extraction.core.tooling import execute_sql_payload
 from tableflow.extraction.core.validation import validate_candidate_sql
+from tableflow.extraction.core.query_contract import inspect_query_contract
+from tableflow.extraction.core.evidence_quality import (
+    join_sample_evidence, join_structure_bonus, named_query_dependencies, sample_key_profile,
+    normalized_key_expression,
+    join_name_prior,
+)
+from tableflow.extraction.core.result_checks import inspect_null_origins
 from tableflow.extraction.tools.vision import (
     VISION_MODEL,
     describe_image as _describe_image,
@@ -169,9 +179,13 @@ def _column_profile(df: pd.DataFrame, *, sample_values: int) -> List[Dict[str, A
     for column in df.columns:
         series = df[column]
         item: Dict[str, Any] = {"name": str(column), "dtype": str(series.dtype)}
-        values = series.dropna().astype(str).head(max(0, sample_values)).tolist()
+        values = representative_values(series, sample_values)
         if values:
             item["sample_values"] = values
+        if _dirty_name_score(str(column)) >= 2:
+            sequence = observed_integer_sequence(series)
+            if sequence:
+                item['observed_integer_sequence'] = sequence
         profiles.append(item)
     return profiles
 
@@ -214,7 +228,10 @@ def _safe_path(path: str) -> Optional[Path]:
     return p if p.exists() else None
 
 
-def _table_profiles(datasource_specs: Sequence[Dict[str, Any]], *, sample_values: int) -> List[Dict[str, Any]]:
+def _table_profiles(
+    datasource_specs: Sequence[Dict[str, Any]], *, sample_values: int,
+    sample_cache: Optional[Dict[str, pd.DataFrame]] = None,
+) -> List[Dict[str, Any]]:
     profiles: List[Dict[str, Any]] = []
     for spec in datasource_specs:
         name = _safe_name(str(spec.get("name") or spec.get("id") or "table"))
@@ -240,6 +257,8 @@ def _table_profiles(datasource_specs: Sequence[Dict[str, Any]], *, sample_values
         try:
             table_frames = load_native_tables([spec])
             table_name, df = next(iter(table_frames.items()))
+            if sample_cache is not None:
+                sample_cache[str(table_name or name)] = df.iloc[:128].copy()
             row = {
                 "name": str(table_name or name),
                 "type": spec.get("type"),
@@ -630,7 +649,7 @@ def _predicate_candidates(
             for table_name, df in table_frames.items():
                 for column in df.columns:
                     series = df[column]
-                    samples = series.dropna().astype(str).head(max(1, sample_values)).tolist()
+                    samples = representative_values(series, max(1, sample_values))
                     scored = _score_column_for_requirement(str(column), str(series.dtype), samples, req)
                     if float(scored["confidence"]) < 0.4:
                         continue
@@ -706,7 +725,7 @@ def _column_semantic_candidates(
         for table_name, df in table_frames.items():
             for column in df.columns:
                 series = df[column]
-                samples = series.dropna().astype(str).head(max(1, sample_values)).tolist()
+                samples = representative_values(series, max(1, sample_values))
                 column_tokens = _meaning_tokens(str(column))
                 dtype_kind = _dtype_kind(str(series.dtype), samples)
                 sample_tokens = _meaning_tokens(" ".join(samples))
@@ -903,32 +922,38 @@ def _cross_datasource_join_candidates(
     loaded_frames: Dict[int, tuple[str, pd.DataFrame]],
     *,
     sample_values: int,
+    dialect: str = 'duckdb',
+    source_row_counts: Optional[Dict[int, int]] = None,
+    candidate_limit: Optional[int] = 3,
 ) -> Dict[int, List[Dict[str, Any]]]:
     by_index: Dict[int, List[Dict[str, Any]]] = {idx: [] for idx in loaded_frames}
     items = list(loaded_frames.items())
-    sample_limit = max(10, sample_values * 10)
+    # Prompt example count is not an adequate profiling budget for a relation.
+    sample_limit = 128
+    profiles = {(idx, str(column)): sample_key_profile(frame[column], sample_limit)
+                for idx, (_, frame) in items for column in frame.columns}
+    if source_row_counts is not None:
+        for (idx, _), profile in profiles.items():
+            profile['complete'] = idx in source_row_counts and source_row_counts[idx] <= sample_limit
     for pos, (left_idx, (left_name, left_df)) in enumerate(items):
         for right_idx, (right_name, right_df) in items[pos + 1 :]:
             for left_col in left_df.columns:
                 left_tokens = _tokens(str(left_col).replace("_", " ")) - {"id", "key", "code"}
-                left_values = _sample_set(left_df[left_col], sample_limit)
-                left_key_values = (
-                    _key_sample_set(left_df[left_col], sample_limit) if _is_key_like(str(left_col)) else set()
-                )
+                left_profile = profiles[(left_idx, str(left_col))]
+                left_values = set(left_profile['raw'])
                 if not left_values:
                     continue
                 for right_col in right_df.columns:
                     right_tokens = _tokens(str(right_col).replace("_", " ")) - {"id", "key", "code"}
-                    right_values = _sample_set(right_df[right_col], sample_limit)
+                    right_profile = profiles[(right_idx, str(right_col))]
+                    right_values = set(right_profile['raw'])
                     if not right_values:
                         continue
                     name_overlap = left_tokens & right_tokens
                     value_overlap = left_values & right_values
-                    normalized_key_overlap: set[str] = set()
-                    if left_key_values and _is_key_like(str(right_col)):
-                        normalized_key_overlap = left_key_values & _key_sample_set(
-                            right_df[right_col], sample_limit
-                        )
+                    key_like = _is_key_like(str(left_col)) and _is_key_like(str(right_col))
+                    stats = join_sample_evidence(left_profile, right_profile, key_like=key_like)
+                    normalized_key_overlap = stats['normalized_overlap'] if not stats['normalization_ambiguous'] else 0
                     exact_name = str(left_col).lower() == str(right_col).lower()
                     if (
                         not exact_name
@@ -945,7 +970,7 @@ def _cross_datasource_join_candidates(
                     if value_overlap:
                         evidence.append(f"value_overlap={len(value_overlap)}")
                     if normalized_key_overlap:
-                        evidence.append(f"normalized_key_overlap={len(normalized_key_overlap)}")
+                        evidence.append(f"normalized_key_overlap={normalized_key_overlap}")
                     confidence = 0.15
                     if exact_name:
                         confidence += 0.3
@@ -959,11 +984,15 @@ def _cross_datasource_join_candidates(
                     if normalized_key_overlap and not value_overlap:
                         confidence += min(
                             0.5,
-                            len(normalized_key_overlap)
-                            / max(2, min(len(left_key_values), len(right_values))),
+                            normalized_key_overlap
+                            / max(2, min(len(left_profile['normalized']), len(right_profile['normalized']))),
                         )
                     if not value_overlap and not normalized_key_overlap:
                         confidence = min(confidence, 0.45)
+                    if key_like:
+                        confidence += join_structure_bonus(stats['coverage'])
+                    if stats['coverage']['comparison'] == 'normalized_candidate':
+                        confidence = min(confidence, 0.75)
                     row = {
                         "left_index": left_idx,
                         "left": left_name,
@@ -973,18 +1002,51 @@ def _cross_datasource_join_candidates(
                         "right_column": str(right_col),
                         "confidence": round(min(1.0, confidence), 3),
                         "evidence": evidence,
+                        "coverage": stats['coverage'],
                     }
                     if normalized_key_overlap and not value_overlap:
                         row["requires_normalization"] = True
+                        left_sql = normalized_key_expression(left_name, str(left_col), left_profile, dialect=dialect)
+                        right_sql = normalized_key_expression(right_name, str(right_col), right_profile, dialect=dialect)
+                        if left_sql and right_sql:
+                            row['normalization_sql'] = {'left': left_sql, 'right': right_sql,
+                                'scope': 'Sample-supported format equality; entity identity is unverified.'}
                         row["normalization_hint"] = (
-                            "Raw values do not overlap. Join comparable trailing numeric key components "
-                            "after removing prefixes and leading zeros; do not use raw equality."
+                            "Raw keys differ; numeric-component alignment is only a candidate. "
+                            "Verify entity identity and collisions before removing prefixes/zeros."
                         )
                     by_index[left_idx].append(row)
                     by_index[right_idx].append(row)
     for idx, candidates in by_index.items():
-        candidates.sort(key=lambda item: float(item.get("confidence") or 0), reverse=True)
-        by_index[idx] = candidates[:3]
+        def support_group(row):
+            return (row['left_index'], row['right_index'], row['confidence'], tuple(row['coverage'].items()))
+        support_counts = Counter(support_group(row) for row in candidates)
+        for row in candidates:
+            prior = join_name_prior(row['left'], row['left_column'], row['right'], row['right_column'],
+                left_unique=row['coverage']['left_unique'], right_unique=row['coverage']['right_unique'],
+                has_alternative=support_counts[support_group(row)] > 1)
+            if prior:
+                row['name_role_prior'] = prior
+                row['name_role_evidence'] = (
+                    'Identifier name refers to the other entity, whose sampled key is unique; verify the relationship.'
+                    if prior > 0 else
+                    'Named as its own record identifier; another key matches this related table equally well. Verify the foreign-key role.')
+        groups = defaultdict(list)
+        for row in candidates:
+            groups[(row['left_index'], row['right_index'])].append(row)
+        candidates = [row for group in groups.values() for row in sorted(group, key=lambda item: (
+            float(item.get('confidence') or 0), min(item['coverage']['left'], item['coverage']['right']),
+            int(item.get('name_role_prior') or 0)), reverse=True)]
+        candidates.sort(key=lambda item: (float(item.get('confidence') or 0),
+            min(item['coverage']['left'], item['coverage']['right'])), reverse=True)
+        if candidate_limit is None:
+            by_index[idx] = candidates
+            continue
+        selected = candidates[:max(0, candidate_limit)]
+        normalized = next((row for row in candidates if row.get('normalization_sql')), None)
+        if candidate_limit and normalized and normalized not in selected:
+            selected = [*selected[:max(0, candidate_limit - 1)], normalized]
+        by_index[idx] = selected
     return by_index
 
 
@@ -1130,9 +1192,14 @@ def rank_datasources(
     cross_join_candidates = _cross_datasource_join_candidates(
         loaded_frames,
         sample_values=sample_values,
+        dialect=sql_dialect_for_datasources(datasource_specs),
     )
+    dependencies = named_query_dependencies(question, {
+        idx: {'table': name, 'columns': list(frame.columns)} for idx, (name, frame) in loaded_frames.items()
+    }, required_columns)
     for row in scores:
         idx = int(row.get("index") or 0)
+        row['query_dependencies'] = [dependency['label'] for dependency in dependencies if idx in dependency['providers']]
         candidates = cross_join_candidates.get(idx, [])
         if candidates:
             row["join_candidates"] = candidates
@@ -1161,8 +1228,9 @@ def datasource_set_plan(
     required_columns: Sequence[str],
     sample_values: int,
     top_k: int = 2,
+    _ranked: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    ranked = rank_datasources(
+    ranked = _ranked if _ranked is not None else rank_datasources(
         datasource_specs,
         question=question,
         required_columns=required_columns,
@@ -1170,6 +1238,7 @@ def datasource_set_plan(
     )
     pool = ranked[: min(8, len(ranked))]
     requested = {str(col) for col in required_columns or []}
+    requested_dependencies = {label for item in ranked for label in item.get('query_dependencies', [])}
 
     def evaluate_set(items: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
         indices = {int(item.get("index") or 0) for item in items}
@@ -1178,6 +1247,8 @@ def datasource_set_plan(
             for item in items
             for column in (item.get("covered_required_columns") or [])
         } & requested
+        covered_dependencies = {label for item in items for label in item.get('query_dependencies', [])}
+        missing_dependencies = requested_dependencies - covered_dependencies
         join_candidates: List[Dict[str, Any]] = []
         seen_joins: set[tuple[int, str, int, str]] = set()
         for item in items:
@@ -1217,15 +1288,14 @@ def datasource_set_plan(
 
         missing = sorted(requested - covered)
         minimum_cover_size = len(items)
-        if requested and not missing:
+        if (requested or requested_dependencies) and not missing and not missing_dependencies:
             for size in range(1, len(items) + 1):
                 if any(
-                    requested
-                    <= {
+                    requested <= {
                         str(column)
                         for item in subset
                         for column in (item.get("covered_required_columns") or [])
-                    }
+                    } and requested_dependencies <= {label for item in subset for label in item.get('query_dependencies', [])}
                     for subset in itertools.combinations(items, size)
                 ):
                     minimum_cover_size = size
@@ -1252,11 +1322,12 @@ def datasource_set_plan(
             for item in items
             for reason in (item.get("selected_reason") or [])
         )
-        mean_relevance = sum(min(12.0, float(item.get("score") or 0)) for item in items) / len(items)
+        mean_relevance = sum(min(12.0, float(item.get("score") or 0)) for item in items) / max(1, len(items))
         strongest_join = max((float(row.get("confidence") or 0) for row in strong_joins), default=0.0)
         set_score = (
             len(covered) * 20.0
             - len(missing) * 15.0
+            + len(covered_dependencies) * 12.0 - len(missing_dependencies) * 15.0
             + mean_relevance
             + strongest_join * 15.0
             + (5.0 if connected and len(items) > 1 else 0.0)
@@ -1272,6 +1343,8 @@ def datasource_set_plan(
             "score": round(set_score, 3),
             "covered": sorted(covered),
             "missing": missing,
+            "covered_dependencies": sorted(covered_dependencies),
+            "missing_dependencies": sorted(missing_dependencies),
             "predicate_covered": predicate_covered,
             "join_candidates": sorted(
                 join_candidates,
@@ -1295,8 +1368,8 @@ def datasource_set_plan(
     missing_requirements = best["missing"]
     join_candidates = best["join_candidates"]
     predicate_covered = bool(best["predicate_covered"])
-    risk = "low"
-    if missing_requirements:
+    risk = "low" if selected else "high"
+    if selected and (missing_requirements or best['missing_dependencies']):
         risk = "medium"
     if len(selected) > 1 and not best["connected"]:
         risk = "high"
@@ -1313,6 +1386,10 @@ def datasource_set_plan(
         ],
         "covered_requirements": covered_requirements,
         "missing_requirements": missing_requirements,
+        "query_dependency_coverage": {
+            'covered': best['covered_dependencies'], 'missing': best['missing_dependencies'],
+            'scope': 'named schema dependencies only; implicit semantics remain unverified',
+        },
         "predicate_covered": predicate_covered,
         "join_candidates": join_candidates[:8],
         "join_path_risk": risk,
@@ -1323,6 +1400,7 @@ def datasource_set_plan(
                 "score": candidate["score"],
                 "covered_requirements": candidate["covered"],
                 "missing_requirements": candidate["missing"],
+                "missing_query_dependencies": candidate['missing_dependencies'],
                 "join_path_connected": candidate["connected"],
                 "redundant_sources": candidate["redundant_sources"],
                 "bridge_sources": [
@@ -1379,9 +1457,10 @@ def _recommended_plan_evidence(
         "covered_requirements": list(datasource_plan.get("covered_requirements") or []),
         "missing_requirements": list(datasource_plan.get("missing_requirements") or []),
         "join_path_risk": str(datasource_plan.get("join_path_risk") or "medium"),
+        "query_dependency_coverage": datasource_plan.get('query_dependency_coverage') or {},
         "instruction": (
-            "This is the strongest coherent fair-evidence plan, not SQL. Prefer this minimal connected "
-            "datasource set and its value-backed joins over isolated single-table name relevance."
+            "Candidate evidence, not authority. Cover output AND filter/aggregate/membership dependencies. "
+            "Resolve missing requirements; do not omit necessary sources merely to minimize their count."
         ),
     }
 
@@ -1535,6 +1614,7 @@ class CoreToolContext:
     semantic_judge_api_key: Optional[str] = None
     semantic_judge_model: str = "gpt-4.1"
     vision_model: str = VISION_MODEL
+    semantic_contract_mode: str = "enforce"
 
     schema_context: Dict[str, Any] = field(init=False)
     sql_history: List[Dict[str, Any]] = field(default_factory=list, init=False)
@@ -1549,12 +1629,19 @@ class CoreToolContext:
     last_structured_table: Optional[Dict[str, Any]] = field(default=None, init=False)
     last_sql: str = ""
     last_error: str = ""
+    result_probe_cache: Dict[str, Any] = field(default_factory=dict, init=False)
+    profile_samples: Dict[str, pd.DataFrame] = field(default_factory=dict, init=False, repr=False)
+    grounded_evidence_cache: Optional[Dict[str, Any]] = field(default=None, init=False, repr=False)
+    grounded_format_bridge_supported: bool = field(default=False, init=False)
 
     def __post_init__(self) -> None:
+        if self.semantic_contract_mode not in {"off", "observe", "enforce"}:
+            raise ValueError("semantic_contract_mode must be off, observe, or enforce")
         self.schema_context = build_schema_context(self.datasource_specs)
         self.schema_context["tables"] = _table_profiles(
             self.datasource_specs,
             sample_values=self.sample_values,
+            sample_cache=self.profile_samples,
         )
         self.schema_context["required_columns"] = list(self.required_columns)
         self.schema_context["instructions"] = [
@@ -1620,6 +1707,14 @@ class CoreToolContext:
             "semantic_context": self.semantic_context,
             "sql_dialect": sql_dialect_for_datasources(self.datasource_specs),
         }
+
+    def measured_profiles(self) -> List[Dict[str, Any]]:
+        from tableflow.extraction.core.measured_context import column_measurements
+
+        row_counts = {table['name']: table.get('rows') for table in self.schema_context['tables']}
+        return [{'table': name, **column_measurements(frame),
+                 'complete': len(frame) == row_counts.get(name)}
+                for name, frame in self.profile_samples.items()]
 
     def semantic_payload(self) -> Dict[str, Any]:
         candidates = infer_column_semantics(
@@ -1795,22 +1890,22 @@ class CoreToolContext:
                     )[:16],
                 }
             elif aspect == "datasources":
+                ranked = rank_datasources(
+                    self.datasource_specs, question=self.question,
+                    required_columns=self.required_columns, sample_values=self.sample_values,
+                )
                 datasource_plan = datasource_set_plan(
                     self.datasource_specs,
                     question=self.question,
                     required_columns=self.required_columns,
                     sample_values=self.sample_values,
                     top_k=3,
+                    _ranked=ranked,
                 )
                 value = {
                     "datasource_set_evidence": datasource_plan,
                     "join_hints": list(self.schema_context.get("join_hints", []) or [])[:16],
-                    "ranked_datasources": rank_datasources(
-                        self.datasource_specs,
-                        question=self.question,
-                        required_columns=self.required_columns,
-                        sample_values=self.sample_values,
-                    )[:8],
+                    "ranked_datasources": ranked[:8],
                     "ranking_note": (
                         "Single-source ranking is secondary evidence. For multi-source SQL, use the "
                         "connected datasource_set_evidence instead of blindly taking the top ranked tables."
@@ -1996,12 +2091,24 @@ class CoreToolContext:
 
     def execute_sql(self, sql: str) -> Dict[str, Any]:
         sql = str(sql or "").strip().rstrip(";")
+        self.last_success = None
         validation = validate_candidate_sql(self.state_for_sql(sql))
         if not validation.get("valid"):
             return self._record_failure(
                 sql,
                 str(validation.get("error_type") or "validation_error"),
                 str(validation.get("error_message") or "SQL validation failed."),
+            )
+        contract = {"blocking_violations": [], "warnings": []}
+        if self.semantic_contract_mode != "off":
+            contract = inspect_query_contract(
+                self.question, sql,
+                dialect=sql_dialect_for_datasources(self.datasource_specs),
+            )
+        if self.semantic_contract_mode == "enforce" and contract["blocking_violations"]:
+            return self._record_failure(
+                sql, "semantic_contract_violation",
+                " ".join(contract["blocking_violations"]), recoverable=True,
             )
         try:
             payload = execute_sql_payload(self.datasource_specs, sql)
@@ -2050,8 +2157,24 @@ class CoreToolContext:
             "row_count": int(payload.get("row_count") or 0),
             "columns": columns,
             "preview": _preview_rows(rows, self.preview_rows),
-            "warnings": validation.get("warnings") or [],
+            "warnings": [*(validation.get("warnings") or []), *contract["warnings"]],
+            "query_contract": contract,
         }
+        if payload.get('dataframe') is not None and all(
+            str(spec.get('type') or '').lower() in {'csv', 'sqlite', 'parquet'} for spec in self.datasource_specs
+        ):
+            try:
+                diagnostics = inspect_null_origins(
+                    sql, payload['dataframe'], list(self.schema_context.get('tables') or []),
+                    execute_probe=lambda query: execute_sql_payload(self.datasource_specs, query),
+                    cache=self.result_probe_cache, samples_enabled=self.sample_values > 0,
+                )
+            except Exception as exc:
+                diagnostics = {'mode': 'observe', 'probe_status': 'unverified',
+                               'reason': type(exc).__name__, 'warnings': []}
+            if diagnostics:
+                result['result_quality'] = diagnostics
+                result['warnings'].extend(diagnostics['warnings'])
         if alias_renames:
             result["warnings"] = [
                 *result["warnings"],

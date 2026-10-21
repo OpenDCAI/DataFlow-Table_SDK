@@ -115,6 +115,49 @@ extraction/
 
 ## Configuration
 
+### General SQL Guardrails
+
+The public entry and default hybrid pipeline share robust model-JSON parsing,
+schema/value-backed SQL guidance, and read-only AST validation. Adaptive
+planning expands evidence for opaque columns, ambiguous output bindings, or
+uncertain join routes rather than table count alone. Repeated planning
+details are compacted; the complete base schema remains available. The fast
+agent avoids re-executing an identical failed SQL query; each new execution
+clears stale success state. None of these behaviors uses benchmark answers or
+official scorer feedback.
+
+Datasource-set planning covers explicitly named question dependencies as
+well as output columns. This is conservative lexical evidence, not proof of
+complete semantic coverage. Candidate joins include bounded sample row
+coverage, observed uniqueness and fanout; partial samples are downweighted.
+Normalized IDs are only candidates, with collision checks, not verified keys.
+Each column is profiled once per candidate-ranking pass.
+
+For local CSV/SQLite/Parquet queries, `sql_history[].result_quality` records
+the origin of directly projected all-null fields. A simple LEFT JOIN query
+may use one cached local diagnostic query to distinguish unmatched rows from
+real nulls. Complex scopes remain unverified. This is observation only:
+it does not reject valid optional joins, rewrite answers, or trigger an
+additional model call. No model output/turn budget is increased.
+
+`ExtractionEntry(semantic_contract_mode="enforce")` is the default. It returns
+recoverable feedback for clearly requested ordering/top-N omissions or numeric
+row-cap mismatches, leaving the agent to correct SQL. Checks recognize limited
+English and Chinese expressions, distinguish time windows, percentages and
+per-group ranking, and warn on uncertain nested cutoffs. They are not a
+semantic correctness guarantee. Unrequested DISTINCT only produces
+a warning. Use `"observe"` to record checks without blocking execution or
+`"off"` to disable the question-contract checks. Read-only validation remains
+active in all three modes.
+
+Richer evidence can increase context size and latency. The controlled
+development comparison and its limitations are recorded in
+`docs/extraction_generalization_20261015.md` at the repository root.
+The subsequent evidence-policy revision, request-time decomposition and live
+validation limitations are in `docs/extraction_latency_and_policy_20261015.md`.
+Bounded evidence changes, offline replay and a four-task live check are in
+`docs/extraction_evidence_v3_20261015.md`.
+
 | Environment variable | Purpose | Default |
 | --- | --- | --- |
 | `EXTRACTION_SDK_MODEL` | model used for the SQL agent (falls back to `DF_MODEL`) | — |
@@ -123,6 +166,53 @@ extraction/
 | `DF_API_URL` / `ANTHROPIC_BASE_URL` | base URL | — |
 
 ## Usage
+
+The optional `fast_context_mode="format_adaptive"` route uses bounded local
+key-format evidence to select a grounded observation packet only where supported.
+It preserves the complete schema and does not add model calls for routing.
+The default remains `adaptive`. Its single 60-task development evaluation,
+accounting and important semantic limitations are documented in
+`docs/extraction_grounded_evidence_20261019.md`; this is not a held-out accuracy claim.
+
+The experimental `fast_precision_review=True` option performs at most one
+post-execution model review when specific entity-membership or result-grain
+discrepancies are observed. Uncorroborated output-name competition is diagnostic
+only: a paired pilot found no corrected answers from those extra requests.
+The guard covers both fast and SDK-repaired
+answers. It does not automatically substitute fields or change row limits.
+Proposed changes must preserve unrelated SQL clauses, may not fabricate NULL,
+and must clear the observed diagnostics; otherwise the original result remains.
+All review attempts, including rejected proposals and unknown timeout usage,
+are retained in usage and semantic-review histories. This option is off by
+default pending quality/cost validation and does not establish correct semantics
+for anonymous fields whose meaning is not present in the data documentation.
+
+`fast_singular_grain=True` is a separate, zero-model-call experiment implementing
+the existing singular-superlative convention with an explicit lowest-identity
+tie policy. It only caps an already ranked/filter-ranked, multi-row answer when
+all projected properties belong to one entity with one fully observed, nonnull,
+unique identity key. The key is physically named, or verified as the single
+parent key in an existing complete, lossless JOIN. Numeric overlap alone does
+not infer a new JOIN or relationship. It preserves predicates and existing ranking, adds that
+identity as a stable tie breaker, and returns one entity. Plural/all-ties,
+per-group, aggregated, documented, ambiguous-key and already-limited queries are
+unchanged. This opt-in convention may differ from a reference's unspecified tie
+choice; it is not a way to infer missing business requirements from an answer.
+
+The experimental `fast_descriptive_binding=True` is a separate opt-in type
+preference, not a semantic field declaration. For an anonymous numeric/encoded
+field projected as a description, it can use the sole unused same-entity text
+attribute when two other text attributes are already selected and complete
+bounded observations are available. It does not apply to explicit semantic
+documentation, named numeric properties, ambiguous candidates or complex query
+shapes. It preserves real source nulls, other output values, row multiplicity,
+predicates and joins and makes no model call. Every accepted change records its
+heuristic basis. An ambiguous request can still be interpreted incorrectly;
+the default remains off because caller review and held-out validation are still
+needed. The opt-in combined configuration completed the unchanged 60-task
+development cohort at 52/60, with scoring/SQL/source/accounting audits; see
+`docs/extraction_goal52_results_20261020.md` for reproduction, latency, tokens,
+all-null field ambiguity and the limits of this non-held-out result.
 
 ```python
 from tableflow.extraction import ExtractionEntry

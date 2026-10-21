@@ -293,7 +293,9 @@ class ClaudeRepairAgent:
 
     @staticmethod
     def _system_prompt() -> str:
+        from ..core.query_contract import SQL_GENERATION_GUIDANCE
         return (
+            SQL_GENERATION_GUIDANCE + " "
             "You are a SQL repair critic, not a SQL generation agent. "
             "The Direct attempt was rejected and a deterministic RepairPacket "
             "identifies the failure class. Do not repeat the previous SQL. "
@@ -301,14 +303,17 @@ class ClaudeRepairAgent:
             "may return candidate_repairs and recommended_candidate_id. When a "
             "recommended candidate exists, call submit_candidate with that "
             "exact ID; do not copy, rewrite, or paraphrase its SQL. "
-            "Only use submit_repair when the diagnostic tool produced no "
-            "candidate. A free-form repair must start from normalized_sql, "
+            "When no recommended ID exists, other candidates are unverified "
+            "suggestions, not mandatory query plans. Use submit_repair after "
+            "checking the source and relationship roles. A free-form repair starts from normalized_sql, "
             "change the failed assumption, resolve all AST blocking issues, "
             "and return exactly the required output columns. State a concrete "
             "failure_hypothesis and one changed_assumption. Static-invalid "
             "proposals do not consume execution budget, but do not repeat them. "
             "If the first executed candidate fails, use its diagnostics for at "
             "most one materially different execution. "
+            "Do not preserve the initial table pair when its key domains do not match. "
+            "Never invent arithmetic key offsets to make a JOIN nonempty. "
             "Use only exposed physical tables and columns. Never request files, "
             "shell commands, broad schema discovery, benchmark answers, gold "
             "data, or column mappings."
@@ -319,6 +324,17 @@ class ClaudeRepairAgent:
         question: str,
         context: RepairToolContext,
     ) -> str:
+        packet = context.packet.payload()
+        if context.config.fast_column_alignment:
+            from .openai_sql_agent import OpenAISQLAgent
+            evidence_agent = OpenAISQLAgent(context.config)
+            enriched = evidence_agent._schema_context(context.core)
+            # Repair may need to abandon the initial source pair. Reuse the
+            # bounded runtime evidence, not reference mappings or extra LLM calls.
+            packet['candidate_schema'] = enriched['tables']
+            packet['relationship_observations'] = evidence_agent._grounded_evidence(
+                context.core).get('relationship_observations', [])
+            packet['evidence_instructions'] = enriched['instructions']
         precomputed = (
             "\n\nPrecomputed evidence JSON:\n"
             + json.dumps(
@@ -334,7 +350,7 @@ class ClaudeRepairAgent:
             f"Question:\n{question}\n\n"
             "RepairPacket JSON:\n"
             + json.dumps(
-                context.packet.payload(),
+                packet,
                 ensure_ascii=False,
                 default=str,
                 separators=(",", ":"),

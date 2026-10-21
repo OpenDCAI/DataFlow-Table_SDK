@@ -44,6 +44,10 @@ _charts/
 # Tool-specific local state
 .claude/
 
+# Recreated public benchmark checkout and isolated dbt environment
+/external/
+/.venv-spider-dbt/
+
 # Web frontend generated dependencies/build output
 webapp/frontend/node_modules/
 webapp/frontend/.vite/

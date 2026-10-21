@@ -123,7 +123,7 @@ class HybridSQLAgent:
             fast_result["semantic_risk_gate_triggered"] = True
 
         if not escalation_reasons:
-            return self._combine_result(
+            combined = self._combine_result(
                 selected=fast_result,
                 fast_result=fast_result,
                 repair_result=None,
@@ -132,6 +132,8 @@ class HybridSQLAgent:
                 repair_duration_ms=0,
                 selected_phase="fast",
             )
+            return await self._finalize_precision_guard(combined, question, datasource_specs,
+                                                         required, semantic_context)
 
         repair_context = self._repair_context(fast_result, escalation_reasons)
         repair_started = time.perf_counter()
@@ -151,6 +153,11 @@ class HybridSQLAgent:
                 }
             )
         repair_result = await self.repair_agent.run(**repair_kwargs)
+        if self.config.fast_role_bridge:
+            role_checker = OpenAISQLAgent(self.config)
+            repair_result = await asyncio.to_thread(role_checker.finalize_record_roles, repair_result,
+                question=question, datasource_specs=datasource_specs, required_columns=required,
+                semantic_context=semantic_context)
         repair_duration_ms = int((time.perf_counter() - repair_started) * 1000)
         repair_result.update(
             self._semantic_risk(
@@ -186,7 +193,7 @@ class HybridSQLAgent:
             selected = repair_result
             selected_phase = "repair"
 
-        return self._combine_result(
+        combined = self._combine_result(
             selected=selected,
             fast_result=fast_result,
             repair_result=repair_result,
@@ -196,6 +203,25 @@ class HybridSQLAgent:
             selected_phase=selected_phase,
             repair_rejection_reasons=repair_rejection_reasons,
         )
+        return await self._finalize_precision_guard(combined, question, datasource_specs,
+                                                     required, semantic_context)
+
+    async def _finalize_precision_guard(self, result, question, datasource_specs, required, semantic_context):
+        if not (self.config.fast_precision_review or self.config.fast_singular_grain or self.config.fast_descriptive_binding):
+            return result
+        started = time.perf_counter()
+        checker = OpenAISQLAgent(self.config, api_base=self.api_base, api_key=self.api_key)
+        result = await asyncio.to_thread(checker.finalize_singular_grain, result,
+            question=question, datasource_specs=datasource_specs, required_columns=required,
+            semantic_context=semantic_context)
+        result = await asyncio.to_thread(checker.finalize_descriptive_binding, result,
+            question=question, datasource_specs=datasource_specs, required_columns=required,
+            semantic_context=semantic_context)
+        result = await asyncio.to_thread(checker.finalize_semantic_guard, result,
+            question=question, datasource_specs=datasource_specs, required_columns=required,
+            semantic_context=semantic_context)
+        result['semantic_guard_duration_ms'] = int((time.perf_counter() - started) * 1000)
+        return result
 
     @staticmethod
     def _semantic_risk(
@@ -483,6 +509,8 @@ class HybridSQLAgent:
     ) -> Dict[str, Any]:
         repair_result = repair_result or {}
         combined = dict(selected)
+        combined['evidence_route'] = fast_result.get('evidence_route') or ''
+        combined['evidence_check'] = fast_result.get('evidence_check') or {}
 
         combined["sql_history"] = [
             *self._phase_rows(fast_result.get("sql_history"), "fast"),

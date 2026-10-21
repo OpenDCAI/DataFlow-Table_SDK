@@ -1,0 +1,8 @@
+-e .
+-e packages/tableflow-bench
+pytest
+pytest-asyncio
+httpx<1
+fastapi
+# The archived BIRD adapter uses mcp.server.fastmcp (the v1 API).
+mcp>=1.23,<2

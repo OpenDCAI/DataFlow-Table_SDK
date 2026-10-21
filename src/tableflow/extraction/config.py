@@ -76,12 +76,24 @@ class ExtractionConfig:
     fast_api_base: Optional[str] = None
     fast_api_key: Optional[str] = None
     fast_context_mode: str = "adaptive"
+    fast_semantic_review: bool = False
+    fast_semantic_planning: bool = False
+    fast_evidence_checks: bool = False
+    fast_column_alignment: bool = False
+    fast_population_review: bool = False
+    fast_role_bridge: bool = False
+    fast_precision_review: bool = False
+    fast_singular_grain: bool = False
+    fast_descriptive_binding: bool = False
+    fast_request_timeout_seconds: float = 90.0
+    fast_max_output_tokens: int = 1200
     repair_mode: str = DEFAULT_REPAIR_MODE
     repair_high_risk_gate: bool = False
     repair_max_evidence_calls: int = 1
     repair_max_submissions: int = 2
     repair_compact_context: bool = True
     repair_auto_submit_candidates: bool = True
+    semantic_contract_mode: str = "enforce"
 
     def savedir_for_case(self, run_name: str, level: str, case_id: str) -> Path:
         return Path(self.base_savedir) / run_name / level / case_id

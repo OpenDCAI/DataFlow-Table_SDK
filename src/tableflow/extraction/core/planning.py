@@ -4,34 +4,30 @@ import re
 from typing import Any, Dict, List
 
 from tableflow.extraction.core.state import InternalAgentState
+from tableflow.extraction.core.query_contract import query_requirements
 
 
 def analyze_question(state: InternalAgentState) -> Dict[str, Any]:
     question = state["question"]
-    q_lower = question.lower()
+    intent_text = re.sub(r'''"[^"]*"|(?<!\w)'[^']*'(?!\w)|`[^`]*`''', '', question)
+    q_lower = intent_text.lower()
+    requirements = query_requirements(question)
     schema_context = state.get("schema_context", {}) or {}
     schema_text = schema_context.get("schema_text", "")
 
     plan: Dict[str, Any] = {
-        "requires_distinct": any(word in q_lower for word in ("distinct", "unique")) or any(
-            word in question for word in ("去重", "唯一")
-        ),
-        "requires_join": len(state.get("datasource_specs", [])) > 1 or "join" in q_lower or "关联" in question,
-        "requires_ordering": any(
-            word in q_lower
-            for word in ("sort", "sorted", "order", "ascending", "descending", "alphabetical", "top")
-        ) or any(word in question for word in ("排序", "前", "后")),
-        "order_direction": "desc" if any(word in q_lower for word in ("desc", "descending", "highest", "top")) else "asc",
-        "requires_aggregation": any(
-            word in q_lower for word in ("count", "sum", "avg", "average", "max", "min", "total")
-        ) or any(word in question for word in ("统计", "汇总", "平均", "总计", "最大", "最小")),
-        "requested_limit": None,
+        "requires_distinct": requirements['explicit_distinct'],
+        # Availability of other tables is not evidence that this query needs them.
+        "requires_join": True if re.search(r'\bjoin(?:s|ed|ing)?\b|关联|联结', intent_text, re.I) else None,
+        "requires_ordering": requirements['explicit_order'] or requirements['explicit_limit'] is not None,
+        "order_direction": "desc" if re.search(r'\b(?:desc|descending|highest|top)\b|降序', intent_text, re.I) else "asc",
+        "requires_aggregation": bool(re.search(
+            r'\b(?:counts?|counting|sums?|summation|avg|averages?|averaged|max|maximum|min|minimum|totals?)\b',
+            q_lower,
+        )) or any(word in intent_text for word in ("统计", "汇总", "平均", "总计", "最大", "最小")),
+        "requested_limit": requirements['explicit_limit'],
         "mentioned_columns": _find_schema_columns(schema_text, question),
     }
-
-    limit_match = re.search(r"\btop\s*(\d+)\b", q_lower) or re.search(r"前\s*(\d+)\s*(条|名|个)?", question)
-    if limit_match:
-        plan["requested_limit"] = int(limit_match.group(1))
 
     reasoning_parts: List[str] = []
     if plan["requires_distinct"]:
@@ -64,7 +60,7 @@ def _find_schema_columns(schema_text: str, question: str) -> List[str]:
         variants = {column_lower, f"{column_lower}s"}
         if column_lower.endswith("y") and len(column_lower) > 1:
             variants.add(column_lower[:-1] + "ies")
-        if any(variant in question_lower for variant in variants):
+        if any(re.search(r'(?<!\w)' + re.escape(variant) + r'(?!\w)', question_lower) for variant in variants):
             matches.append(column)
     return matches[:10]
 

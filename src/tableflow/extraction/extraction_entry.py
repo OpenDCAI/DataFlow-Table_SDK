@@ -35,8 +35,29 @@ class ExtractionEntry:
         repair_max_evidence_calls: Optional[int] = None,
         repair_max_submissions: Optional[int] = None,
         repair_compact_context: Optional[bool] = None,
+        semantic_contract_mode: str = "enforce",
+        fast_context_mode: str = "adaptive",
+        fast_semantic_review: bool = False,
+        fast_semantic_planning: bool = False,
+        fast_request_timeout_seconds: float = 90.0,
+        fast_max_output_tokens: int = 1200,
+        fast_evidence_checks: bool = False,
+        fast_column_alignment: bool = False,
+        fast_population_review: bool = False,
+        fast_role_bridge: bool = False,
+        fast_precision_review: bool = False,
+        fast_singular_grain: bool = False,
+        fast_descriptive_binding: bool = False,
     ) -> None:
         setup_logging()
+        if fast_context_mode not in {"adaptive", "off", "full", "measured", "candidates", "grounded", "format_adaptive"}:
+            raise ValueError("fast_context_mode must be adaptive, off, full, measured, candidates, grounded, or format_adaptive")
+        if fast_request_timeout_seconds <= 0:
+            raise ValueError("fast_request_timeout_seconds must be positive")
+        if not isinstance(fast_max_output_tokens, int) or isinstance(fast_max_output_tokens, bool) or fast_max_output_tokens < 1:
+            raise ValueError("fast_max_output_tokens must be a positive integer")
+        if fast_semantic_planning and fast_semantic_review:
+            raise ValueError('Enable semantic planning or semantic review, not both.')
         if not model_name:
             model_name = get_model()
         resolved_pipeline_mode = (
@@ -87,7 +108,20 @@ class ExtractionEntry:
             fast_model_name=resolved_fast_model,
             fast_api_base=resolved_fast_api_base,
             fast_api_key=resolved_fast_api_key,
+            fast_context_mode=fast_context_mode,
+            fast_semantic_review=fast_semantic_review,
+            fast_semantic_planning=fast_semantic_planning,
+            fast_evidence_checks=fast_evidence_checks,
+            fast_column_alignment=fast_column_alignment,
+            fast_population_review=fast_population_review,
+            fast_role_bridge=fast_role_bridge,
+            fast_precision_review=fast_precision_review,
+            fast_singular_grain=fast_singular_grain,
+            fast_descriptive_binding=fast_descriptive_binding,
+            fast_request_timeout_seconds=fast_request_timeout_seconds,
+            fast_max_output_tokens=fast_max_output_tokens,
             repair_mode=resolved_repair_mode,
+            semantic_contract_mode=semantic_contract_mode,
             repair_high_risk_gate=(
                 repair_high_risk_gate
                 if repair_high_risk_gate is not None

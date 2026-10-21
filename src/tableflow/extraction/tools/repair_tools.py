@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import time
+from decimal import Decimal, InvalidOperation
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
@@ -15,6 +16,9 @@ from claude_agent_sdk import create_sdk_mcp_server, tool
 from sqlglot import exp
 
 from tableflow.extraction.config import ExtractionConfig
+from tableflow.extraction.core.evidence_quality import (
+    join_sample_evidence, normalized_key_expression, sample_key_profile,
+)
 from tableflow.extraction.core.native_engine import load_native_tables
 from tableflow.extraction.core.tooling import execute_sql_payload
 from tableflow.extraction.tools.core_tools import CoreToolContext
@@ -67,11 +71,15 @@ def _join_norm(value: Any) -> str:
     text = str(value).strip()
     if not text:
         return ""
+    if isinstance(value, str):
+        return text
     try:
-        numeric = float(text.replace(",", ""))
-    except ValueError:
-        return text.lower()
-    return str(int(numeric)) if numeric.is_integer() else str(numeric)
+        numeric = Decimal(text)
+    except InvalidOperation:
+        return text
+    if not numeric.is_finite():
+        return text
+    return str(int(numeric)) if numeric == numeric.to_integral_value() else str(numeric.normalize())
 
 
 def _is_key_like(column: str) -> bool:
@@ -84,54 +92,42 @@ def _is_key_like(column: str) -> bool:
     )
 
 
-def _integer_values(series: pd.Series) -> set[int]:
-    values: set[int] = set()
-    for value in series.dropna().head(2000).tolist():
-        try:
-            numeric = float(str(value).replace(",", ""))
-        except ValueError:
-            return set()
-        if not numeric.is_integer():
-            return set()
-        values.add(int(numeric))
-    return values
-
-
-def _offset_join_evidence(
+def _format_join_evidence(
     left_series: pd.Series,
     left_column: str,
     right_series: pd.Series,
     right_column: str,
+    left_table: str,
+    right_table: str,
 ) -> Optional[Dict[str, Any]]:
-    if not (
-        _is_key_like(left_column) and _is_key_like(right_column)
-    ):
+    if not (_is_key_like(left_column) and _is_key_like(right_column)):
         return None
-    left_values = _integer_values(left_series)
-    right_values = _integer_values(right_series)
-    if len(left_values) < 2 or len(right_values) < 2:
+    left = sample_key_profile(left_series, 2000)
+    right = sample_key_profile(right_series, 2000)
+    measured = join_sample_evidence(left, right, key_like=True)
+    coverage = measured['coverage']
+    if (coverage['comparison'] != 'normalized_candidate'
+            or measured['normalization_ambiguous']
+            or measured['normalized_overlap'] < 2):
         return None
-    left_offset = min(left_values) - 1
-    right_offset = min(right_values) - 1
-    left_normalized = {
-        value - left_offset for value in left_values
-    }
-    right_normalized = {
-        value - right_offset for value in right_values
-    }
-    overlap = left_normalized & right_normalized
-    ratio = len(overlap) / max(
-        1,
-        min(len(left_normalized), len(right_normalized)),
-    )
-    if len(overlap) < 2 or ratio < 0.6:
+    # Format overlap supports a candidate, not an invented arithmetic mapping.
+    # A fully observed unique parent must cover all sampled child records.
+    supported = ((coverage['left_unique'] and coverage['left_complete'] and coverage['right'] == 1)
+                 or (coverage['right_unique'] and coverage['right_complete'] and coverage['left'] == 1))
+    lsql = normalized_key_expression(left_table, left_column, left)
+    rsql = normalized_key_expression(right_table, right_column, right)
+    if not supported or not lsql or not rsql:
         return None
+    overlap = left['normalized'].keys() & right['normalized'].keys()
     return {
+        'support': 'supported',
+        'support_type': 'format_normalized_key_overlap',
         "overlap_count": len(overlap),
-        "overlap_ratio": round(ratio, 4),
-        "left_offset": left_offset,
-        "right_offset": right_offset,
-        "overlap_samples": sorted(overlap)[:5],
+        'overlap_ratio': min(coverage['left'], coverage['right']),
+        'coverage': coverage,
+        'join_rows': sum(left['normalized'][key] * right['normalized'][key] for key in overlap),
+        'normalization_expression': f'{lsql} = {rsql}',
+        'overlap_samples': sorted(overlap)[:5],
     }
 
 
@@ -400,6 +396,8 @@ def classify_failure(
     sql = str(fast_result.get("last_sql") or "")
     if "high_semantic_risk" in reasons:
         return "high_semantic_risk"
+    if "semantic_contract" in error or "explicit ordering" in error or "explicit top/first/last" in error:
+        return "aggregation_or_order"
     if "empty_result" in reasons:
         return "empty_result"
     if "missing_required" in reasons or "missing required" in error:
@@ -719,6 +717,7 @@ class RepairToolContext:
             semantic_context=str(self.semantic_context or ""),
             preview_rows=self.config.preview_rows,
             sample_values=self.config.sample_values,
+            semantic_contract_mode=self.config.semantic_contract_mode,
         )
         self.core.resolved_tool_policy = "repair_specialist"
         self.packet = build_repair_packet(
@@ -1014,6 +1013,7 @@ class RepairToolContext:
                 row
                 for row in candidates
                 if int(row.get("preflight_row_count") or 0) > 0
+                and row.get('operation') != 'replace_unsupported_join'
             ),
             None,
         )
@@ -1027,9 +1027,9 @@ class RepairToolContext:
                 "Do not rewrite or copy the candidate SQL."
                 if recommended
                 else (
-                    "No statically valid candidate was generated. Use the "
-                    "diagnostics to make one materially different "
-                    "submit_repair call."
+                    "No candidate is safe for automatic submission. Nonempty results "
+                    "and overlapping IDs do not establish a relationship. Check the "
+                    "source and key roles, then make one evidence-backed submit_repair call."
                 )
             ),
         }
@@ -2066,43 +2066,18 @@ class RepairToolContext:
             if overlap
             else "none"
         )
-        offset_evidence = None
+        format_evidence = None
         if not overlap:
-            offset_evidence = _offset_join_evidence(
+            format_evidence = _format_join_evidence(
                 left[left_column],
                 left_column,
                 right[right_column],
                 right_column,
+                left_name, right_name,
             )
-            if offset_evidence:
+            if format_evidence:
                 support = "high"
-                left_keys = pd.DataFrame(
-                    {
-                        "_repair_join_key": pd.to_numeric(
-                            left[left_column],
-                            errors="coerce",
-                        )
-                        - int(offset_evidence["left_offset"])
-                    }
-                ).dropna()
-                right_keys = pd.DataFrame(
-                    {
-                        "_repair_join_key": pd.to_numeric(
-                            right[right_column],
-                            errors="coerce",
-                        )
-                        - int(offset_evidence["right_offset"])
-                    }
-                ).dropna()
-                merged = left_keys.merge(
-                    right_keys,
-                    on="_repair_join_key",
-                    how="inner",
-                )
-                fan_out = len(merged) / max(
-                    1,
-                    min(len(left), len(right)),
-                )
+                fan_out = format_evidence['join_rows'] / max(1, min(len(left), len(right)))
         result = {
             "success": True,
             "left": f"{left_name}.{left_column}",
@@ -2124,29 +2099,9 @@ class RepairToolContext:
             "support": support,
             "overlap_samples": sorted(overlap)[:5],
         }
-        if offset_evidence:
-            result.update(
-                {
-                    "support_type": "offset_normalized_key_overlap",
-                    "normalized_overlap_count": offset_evidence[
-                        "overlap_count"
-                    ],
-                    "normalized_overlap_ratio": offset_evidence[
-                        "overlap_ratio"
-                    ],
-                    "left_offset": offset_evidence["left_offset"],
-                    "right_offset": offset_evidence["right_offset"],
-                    "normalization_expression": (
-                        f"({left_name}.{left_column} - "
-                        f"{offset_evidence['left_offset']}) = "
-                        f"({right_name}.{right_column} - "
-                        f"{offset_evidence['right_offset']})"
-                    ),
-                    "normalized_overlap_samples": offset_evidence[
-                        "overlap_samples"
-                    ],
-                }
-            )
+        if format_evidence:
+            result.update(format_evidence)
+            result['support'] = support
         if support != "high":
             result["supported_alternatives"] = self._join_alternatives(
                 exclude={
@@ -2221,29 +2176,15 @@ class RepairToolContext:
             "support": "supported" if overlap else "none",
         }
         if not overlap:
-            offset = _offset_join_evidence(
+            formatting = _format_join_evidence(
                 left[left_column],
                 left_column,
                 right[right_column],
                 right_column,
+                left_name, right_name,
             )
-            if offset:
-                result.update(
-                    {
-                        "support": "supported",
-                        "support_type": "offset_normalized_key_overlap",
-                        "overlap_count": offset["overlap_count"],
-                        "overlap_ratio": offset["overlap_ratio"],
-                        "left_offset": offset["left_offset"],
-                        "right_offset": offset["right_offset"],
-                        "normalization_expression": (
-                            f"({left_name}.{left_column} - "
-                            f"{offset['left_offset']}) = "
-                            f"({right_name}.{right_column} - "
-                            f"{offset['right_offset']})"
-                        ),
-                    }
-                )
+            if formatting:
+                result.update(formatting)
         return result
 
     def _repair_join_candidates(
@@ -2281,7 +2222,7 @@ class RepairToolContext:
             on = join.args.get("on")
             equalities = list(on.find_all(exp.EQ)) if on is not None else []
             failed_pairs: set[tuple[str, str, str, str]] = set()
-            for equality in equalities:
+            for equality_index, equality in enumerate(equalities):
                 if not (
                     isinstance(equality.left, exp.Column)
                     and isinstance(equality.right, exp.Column)
@@ -2302,7 +2243,7 @@ class RepairToolContext:
                     str(equality.right.name),
                 )
                 if measurement.get("support_type") == (
-                    "offset_normalized_key_overlap"
+                    "format_normalized_key_overlap"
                 ):
                     candidate_tree = tree.copy()
                     candidate_joins = list(
@@ -2313,7 +2254,12 @@ class RepairToolContext:
                         physical_to_alias,
                     )
                     if condition is not None:
-                        candidate_joins[join_index].set("on", condition)
+                        copied_on = candidate_joins[join_index].args['on']
+                        copied_equality = list(copied_on.find_all(exp.EQ))[equality_index]
+                        if copied_equality is copied_on:
+                            candidate_joins[join_index].set('on', condition)
+                        else:
+                            copied_equality.replace(condition)
                         candidate_tree.set("joins", candidate_joins)
                         candidate = self._register_candidate(
                             candidate_tree.sql(dialect="duckdb"),
@@ -2346,10 +2292,12 @@ class RepairToolContext:
                     candidate_joins = list(
                         candidate_tree.args.get("joins") or []
                     )
-                    candidate_joins[join_index].set(
-                        "on",
-                        cast_condition,
-                    )
+                    copied_on = candidate_joins[join_index].args['on']
+                    copied_equality = list(copied_on.find_all(exp.EQ))[equality_index]
+                    if copied_equality is copied_on:
+                        candidate_joins[join_index].set('on', cast_condition)
+                    else:
+                        copied_equality.replace(cast_condition)
                     candidate_tree.set("joins", candidate_joins)
                     candidate = self._register_candidate(
                         candidate_tree.sql(dialect="duckdb"),
@@ -2375,7 +2323,9 @@ class RepairToolContext:
                         )
                     )
 
-            if failed_pairs and joined_table:
+            # Changing a whole compound ON could silently discard tenant or
+            # validity predicates. Leave complex relationship changes to review.
+            if failed_pairs and joined_table and isinstance(on, exp.EQ):
                 alternatives = self._join_alternatives(
                     exclude={
                         *failed_pairs,
@@ -2404,7 +2354,7 @@ class RepairToolContext:
                         candidate_tree.sql(dialect="duckdb"),
                         source_tool=source_tool,
                         operation="replace_unsupported_join",
-                        confidence="high",
+                        confidence="medium",
                         evidence=alternative,
                         rank_score=float(
                             alternative.get("rank_score") or 0.0
@@ -2439,7 +2389,7 @@ class RepairToolContext:
                 )
                 replacement: Optional[exp.Expression] = None
                 if measurement.get("support_type") == (
-                    "offset_normalized_key_overlap"
+                    "format_normalized_key_overlap"
                 ):
                     replacement = self._join_expression(
                         measurement,
@@ -2589,15 +2539,16 @@ class RepairToolContext:
                 if key in exclude:
                     continue
                 overlap = left_values & right_values
-                offset_evidence = None
+                format_evidence = None
                 if not overlap:
-                    offset_evidence = _offset_join_evidence(
+                    format_evidence = _format_join_evidence(
                         series_by_key[(left_table, left_column)],
                         left_column,
                         series_by_key[(right_table, right_column)],
                         right_column,
+                        left_table, right_table,
                     )
-                    if not offset_evidence:
+                    if not format_evidence:
                         continue
                 ratio = (
                     len(overlap)
@@ -2606,12 +2557,12 @@ class RepairToolContext:
                         min(len(left_values), len(right_values)),
                     )
                     if overlap
-                    else float(offset_evidence["overlap_ratio"])
+                    else float(format_evidence["overlap_ratio"])
                 )
                 overlap_count = (
                     len(overlap)
                     if overlap
-                    else int(offset_evidence["overlap_count"])
+                    else int(format_evidence["overlap_count"])
                 )
                 name_similarity = len(
                     _tokens(left_column) & _tokens(right_column)
@@ -2655,12 +2606,12 @@ class RepairToolContext:
                     "overlap_samples": (
                         sorted(overlap)[:3]
                         if overlap
-                        else offset_evidence["overlap_samples"][:3]
+                        else format_evidence["overlap_samples"][:3]
                     ),
                     "support_type": (
                         "raw_value_overlap"
                         if overlap
-                        else "offset_normalized_key_overlap"
+                        else "format_normalized_key_overlap"
                     ),
                     "rank_score": round(score, 4),
                     "left_unique_ratio": round(
@@ -2672,23 +2623,8 @@ class RepairToolContext:
                         4,
                     ),
                 }
-                if offset_evidence:
-                    row.update(
-                        {
-                            "left_offset": offset_evidence[
-                                "left_offset"
-                            ],
-                            "right_offset": offset_evidence[
-                                "right_offset"
-                            ],
-                            "normalization_expression": (
-                                f"({left_table}.{left_column} - "
-                                f"{offset_evidence['left_offset']}) = "
-                                f"({right_table}.{right_column} - "
-                                f"{offset_evidence['right_offset']})"
-                            ),
-                        }
-                    )
+                if format_evidence:
+                    row.update(format_evidence)
                 candidates.append(
                     (
                         score,
@@ -2819,13 +2755,13 @@ class RepairToolContext:
     ) -> Optional[Dict[str, Any]]:
         joins: List[Dict[str, Any]] = []
         if self.last_evidence.get("support_type") == (
-            "offset_normalized_key_overlap"
+            "format_normalized_key_overlap"
         ):
             joins.append(self.last_evidence)
         for path in self.last_evidence.get("coherent_paths") or []:
             join = path.get("supported_join") or {}
             if join.get("support_type") == (
-                "offset_normalized_key_overlap"
+                "format_normalized_key_overlap"
             ):
                 joins.append(join)
         if not joins:
