@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from pathlib import Path as _Path
 from typing import Any
 
 from tableflow.core.agent_runtime import sdk_result_error
@@ -37,6 +38,11 @@ class RouterArtifacts:
     num_turns: int = 0
     cost_usd: float = 0.0
     error: str = ""
+    session_id: str = ""
+    session_resumed: bool = False
+    # Explicit decomposition plan emitted by the router before its first tool
+    # call (PLAN protocol). Empty when the task was handled conversationally.
+    plan: str = ""
 
 
 def _load_sdk():
@@ -62,11 +68,97 @@ _DISALLOWED_TOOLS = ["WebFetch", "WebSearch", "NotebookEdit"]
 def _build_user_prompt(task: str, inputs: dict[str, Any]) -> str:
     import json
 
-    return (
+    schema_block = _build_schema_preview(inputs)
+    prompt = (
         f"User task:\n{task}\n\n"
-        f"Provided inputs (JSON):\n{json.dumps(inputs, ensure_ascii=False, default=str)}\n\n"
-        "Decide which stages to run and call them. When done, summarize the result."
+        f"Provided inputs (JSON):\n{json.dumps(inputs, ensure_ascii=False, default=str)}\n"
     )
+    if schema_block:
+        # Pre-inject the workspace file inventory + column schemas so the
+        # router doesn't burn turns on ls/head exploration (measured: 95% of
+        # tool calls in benchmark runs were exploratory Bash/Read).
+        prompt += (
+            f"\nWorkspace file schemas (pre-scanned — you may skip ls/head for these files):\n"
+            f"{schema_block}\n"
+        )
+    prompt += "\nDecide which stages to run and call them. When done, summarize the result."
+    return prompt
+
+
+def _build_schema_preview(inputs: dict[str, Any], *, max_files: int = 8, max_cols: int = 12) -> str:
+    """Deterministically build a compact file→columns preview for the prompt.
+
+    Pure local I/O (no LLM): for each input path, emit one line with the file
+    name, row count and first N column names. CSV/TSV read the header only;
+    SQLite lists table names and per-table columns. Anything unreadable is
+    skipped silently — the preview is an optimization, never a gate.
+    """
+    import sqlite3
+
+    paths: list[str] = []
+    for key in ("input_paths", "selected_input_paths", "artifact_paths"):
+        paths.extend(str(p) for p in (inputs.get(key) or []))
+    if not paths:
+        return ""
+
+    # Video frames (and audio) come as dozens of files; group them into one
+    # line so they neither flood the inventory nor crowd real data files out
+    # of the cap. Naming the frames explicitly matters for display-scoped
+    # questions: the video's shown content is the authoritative row source.
+    frame_paths = {p for p in paths if _Path(p).parent.name == "frames"}
+    audio_paths = {
+        p for p in paths
+        if _Path(p).suffix.lower() in {".wav", ".mp3", ".m4a", ".mp4"}
+    }
+    lines: list[str] = []
+    if frame_paths:
+        lines.append(
+            f"- video/frames [images] {len(frame_paths)} extracted frames of the "
+            "task video — for questions about what the video 展示/显示/displays/"
+            "shows or defines, these frames are the AUTHORITATIVE content: read "
+            "them with the Read tool to enumerate displayed rows/definitions. "
+            "Do not point run_extraction's datasource_specs at frames when you "
+            "need the displayed TEXT — image-table extraction only finds "
+            "structured tables, and the video's shown set is usually smaller "
+            "than any database table"
+        )
+    if audio_paths:
+        lines.append(
+            f"- video [media] {len(audio_paths)} video/audio file(s) from the task"
+        )
+
+    shown_paths = [p for p in dict.fromkeys(paths) if p not in frame_paths and p not in audio_paths]
+    for raw in shown_paths:
+        if len(lines) >= max_files:
+            lines.append(f"… ({len(paths) - max_files} more files)")
+            break
+        p = _Path(raw)
+        suffix = p.suffix.lower()
+        try:
+            if suffix in {".csv", ".tsv"}:
+                with open(p, "r", encoding="utf-8", errors="replace") as fh:
+                    header = fh.readline().strip()
+                cols = [c.strip() for c in header.replace("\t", ",").split(",") if c.strip()]
+                shown = ", ".join(cols[:max_cols]) + (" …" if len(cols) > max_cols else "")
+                lines.append(f"- {p.name} [csv] columns: {shown}")
+            elif suffix == ".sqlite" or suffix == ".db":
+                with sqlite3.connect(f"file:{p}?mode=ro", uri=True) as conn:
+                    tables = [
+                        r[0]
+                        for r in conn.execute(
+                            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                        )
+                    ]
+                table_desc = "; ".join(tables[:max_files])
+                lines.append(f"- {p.name} [sqlite] tables: {table_desc}")
+            elif suffix in {".md", ".txt", ".markdown"}:
+                lines.append(f"- {p.name} [doc] text document (read it if the task needs its definitions)")
+            else:
+                lines.append(f"- {p.name} [{suffix.lstrip('.') or 'file'}]")
+        except Exception:
+            # Preview must never break the run — fall back to a bare name.
+            lines.append(f"- {p.name} [unscanned]")
+    return "\n".join(lines)
 
 
 async def run_router(
@@ -79,6 +171,7 @@ async def run_router(
     permission_mode: str = "bypassPermissions",
     max_turns: int = 20,
     deep_thinking: bool = False,
+    resume_session_id: str = "",
 ) -> dict[str, Any]:
     """Drive the router agent over one task. Returns a result dict.
 
@@ -125,12 +218,24 @@ async def run_router(
         "disallowed_tools": disallowed,
         "permission_mode": permission_mode,
         "max_turns": max_turns,
+        # Pin the SDK subprocess cwd so router Bash/Write tool calls operate
+        # inside the caller's work_dir rather than wherever the host process
+        # was launched from.
+        "cwd": str(context.get("work_dir") or "."),
         "env": claude_sdk_env(),
         "setting_sources": claude_setting_sources("ROUTER"),
     }
     settings_path = find_claude_settings_path("ROUTER")
     if settings_path:
         option_kwargs["settings"] = settings_path
+    # Resume support: continuing the SAME session lets follow-up runs (e.g.
+    # the answer-contract repair round) see the full prior conversation
+    # instead of re-solving the task from scratch. Measured: a repair round
+    # started as a fresh session costs ~92% of the main session's input
+    # tokens because it re-explores everything; a resumed session pays only
+    # the incremental turns.
+    if resume_session_id:
+        option_kwargs["resume"] = resume_session_id
     options = ClaudeAgentOptions(**option_kwargs)
 
     artifacts = RouterArtifacts()
@@ -152,6 +257,12 @@ async def run_router(
     return {
         "task": task,
         "final_text": artifacts.final_text,
+        "plan": artifacts.plan,
+        "routing": (
+            _routing_digest(context)
+            if context.get("artifact_registry")
+            else {}
+        ),
         "stage_results": context.get("results", {}),
         "products": {
             k: context[k]
@@ -169,7 +280,16 @@ async def run_router(
         "num_turns": artifacts.num_turns,
         "cost_usd": artifacts.cost_usd,
         "error": artifacts.error,
+        "session_id": artifacts.session_id,
+        "session_resumed": bool(resume_session_id),
     }
+
+
+def _routing_digest(context: dict[str, Any]) -> dict[str, Any]:
+    """Auditable record of every intermediate product with its verdict."""
+    from .artifacts import routing_digest
+
+    return routing_digest(context)
 
 
 def _capture(message: Any, artifacts: RouterArtifacts) -> None:
@@ -184,6 +304,12 @@ def _capture(message: Any, artifacts: RouterArtifacts) -> None:
             text = getattr(block, "text", None)
             if isinstance(text, str) and text.strip():
                 artifacts.final_text = text
+                # Capture the first PLAN block the router emits; later
+                # "REVISED PLAN:" blocks overwrite it so the result always
+                # reflects the plan actually followed.
+                if "PLAN:" in text:
+                    plan_part = text.split("PLAN:", 1)[1]
+                    artifacts.plan = "PLAN:" + plan_part.strip()[:2000]
             name = getattr(block, "name", None)
             if name:
                 artifacts.tool_calls.append(
@@ -193,6 +319,11 @@ def _capture(message: Any, artifacts: RouterArtifacts) -> None:
     usage = getattr(message, "usage", None)
     if isinstance(usage, dict) and usage:
         artifacts.usage = usage
+    # ResultMessage carries the CLI session id; persist it so callers can
+    # resume this conversation (repair rounds, follow-up questions).
+    session_id = getattr(message, "session_id", None)
+    if isinstance(session_id, str) and session_id:
+        artifacts.session_id = session_id
     for attr in ("total_cost_usd", "num_turns"):
         value = getattr(message, attr, None)
         if value is not None:

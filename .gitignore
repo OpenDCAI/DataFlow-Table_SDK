@@ -21,7 +21,7 @@ config.local.py
 
 # Runtime outputs and experiment artifacts
 artifacts/
-runs/
+/runs/
 dataflow_runs/
 pipeline_runs/
 tableflow_runs/
@@ -33,9 +33,16 @@ _charts/
 
 # External benchmark datasets live under packages/tableflow-bench/<module>/data/,
 # one per module. Keep each module's placeholder README tracked.
-packages/
 /packages/tableflow-bench/*/data/*
 !/packages/tableflow-bench/*/data/README.md
+
+# Evaluation pipeline: code is tracked; run artifacts and datasets are not.
+packages/tableflow-bench/pipeline/runs/*
+!packages/tableflow-bench/pipeline/runs/scripts/
+packages/tableflow-bench/pipeline/tableflow_runs/
+packages/tableflow-bench/pipeline/data/*
+!packages/tableflow-bench/pipeline/data/README.md
+!packages/tableflow-bench/pipeline/data/download_dataspace.py
 
 # Raw benchmark trajectories can contain task text, model output, and user-simulator
 # exchanges. Commit only data-free manifests and aggregated reports deliberately.

@@ -2,13 +2,14 @@
 
 Each runner is async so it can be awaited from the router agent's async tools
 and run concurrently in run_batch. The underlying module Entries are synchronous
-(they call asyncio.run internally), so we run them via asyncio.to_thread — this
-gives each Entry its own event loop in a worker thread, avoiding the
+(they call asyncio.run internally), so they run via asyncio.to_thread —
+this gives each Entry its own event loop in a worker thread, avoiding the
 "event loop already running" clash with the router agent's loop, while reusing
 each module's full pipeline (sub-agents, hygiene, finalizers) unchanged.
 
-The two adapters (extraction→csv, processing→folder) are the canonical
-implementations used by the system router.
+The deterministic support helpers (input normalization, artifact-registry
+adapters, output adapters, source counting) live in stage_support.py; the
+runners import what they need from there.
 """
 
 from __future__ import annotations
@@ -24,11 +25,9 @@ from .registry import StageSpec
 from tableflow.core.config import get_model
 from tableflow.core.file_types import IMAGE_SUFFIXES, SQLITE_SUFFIXES, TABULAR_SUFFIXES
 from tableflow.core.naming import new_run_dir_name
+from .stage_support import _source_row_count
 
 logger = logging.getLogger(__name__)
-
-_EXTRACTION_DATASOURCE_TYPES = {"csv", "parquet", "sqlite", "image"}
-
 
 def _specs_from_paths(paths: list[str]) -> list[dict[str, Any]]:
     """Build extraction datasource_specs from raw file paths.
@@ -69,6 +68,60 @@ def _specs_from_paths(paths: list[str]) -> list[dict[str, Any]]:
             })
         # silently skip unknown types (e.g. .txt) — not SQL/image queryable
     return specs
+
+
+def _collect_document_context(paths: list[str], *, max_chars: int = 12000) -> str:
+    """Read small text documents (knowledge.md, *.txt, *.md) near the data.
+
+    Unit definitions and domain notes in these files are critical for correct
+    SQL/aggregation, but the datasource layer silently skips non-tabular files
+    — so the semantic context dies at the handoff. Collect it here and hand it
+    to extraction so the SQL generator sees the same knowledge the router does.
+    """
+    chunks: list[str] = []
+    remaining = max_chars
+    for raw in paths:
+        if remaining <= 0:
+            break
+        p = Path(raw)
+        if p.suffix.lower() not in {".md", ".txt", ".markdown"} or not p.is_file():
+            continue
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            continue
+        if not text:
+            continue
+        if len(text) > remaining:
+            text = text[:remaining]
+        chunks.append(f"[{p.name}]\n{text}")
+        remaining -= len(text)
+    return "\n\n".join(chunks)
+
+
+# File types extraction cannot query. Surfacing them explicitly (instead of
+# silently dropping) lets run_extraction_stage fail fast and tell the router
+# to use a different path (Bash / vision) — the silent skip made SQL guess
+# table names in the WRONG datasources (measured: task_215/102).
+_UNSUPPORTED_EXTRACTION_EXTS = {
+    ".pdf", ".doc", ".docx", ".xls", ".xlsx",
+    ".mp4", ".mov", ".avi", ".mkv", ".webm",
+    ".ppt", ".pptx", ".zip", ".rar", ".7z",
+}
+
+
+def _unsupported_input_kinds(paths: list[str]) -> list[str]:
+    """Return readable labels of input files extraction cannot handle."""
+    kinds: list[str] = []
+    for raw in paths:
+        p = Path(raw)
+        if not p.is_file():
+            continue
+        if p.suffix.lower() in _UNSUPPORTED_EXTRACTION_EXTS:
+            label = f"{p.name} ({p.suffix.lower()})"
+            if label not in kinds:
+                kinds.append(label)
+    return kinds
 
 
 def _candidate_extraction_paths(inputs: dict[str, Any], context: dict[str, Any]) -> list[str]:
@@ -159,6 +212,66 @@ def _normalize_datasource_specs(
     if normalized:
         return normalized
     return _specs_from_paths(fallback_paths)
+
+
+# ----------------------------------------------------------------------
+# Inter-stage artifact registry
+# ----------------------------------------------------------------------
+# Stages publish their file products here; any downstream stage can consume
+# them without a fixed pipeline order. The router composes stages freely
+# (extraction→processing, processing→analysis, extraction→visualization, …)
+# and the registry guarantees the handoff wiring: the newest tabular
+# artifact wins, and each stage's explicit inputs always take precedence.
+
+
+def _publish_artifact(context: dict[str, Any], stage: str, path: str, kind: str = "table") -> None:
+    """Register a stage product (path-oriented adapter over the typed registry)."""
+    from . import artifacts as _artifacts
+
+    existing = [
+        a for a in context.get("artifact_registry") or [] if a.path == str(path)
+    ]
+    if existing:
+        return
+    _artifacts.publish(context, stage=stage, kind=kind, path=path)
+    context["latest_tabular_artifact"] = path
+
+
+def _latest_artifact(context: dict[str, Any], *, kind: str = "table") -> str | None:
+    """Newest registered artifact path of the given kind, or None."""
+    from . import artifacts as _artifacts
+
+    artifact = _artifacts.latest(context, kind=kind)
+    return artifact.path if artifact else None
+
+
+def _resolve_stage_inputs(
+    inputs: dict[str, Any],
+    context: dict[str, Any],
+    *,
+    legacy_keys: tuple[str, ...] = (),
+) -> list[str]:
+    """Resolve a downstream stage's input files from explicit args or registry.
+
+    Precedence: explicit input_paths in the tool call → registered artifacts
+    (newest first) → legacy context keys (extracted_csv / processed_folder).
+    This is what lets the router compose stages in ANY order: a processing
+    call without input_paths automatically receives whatever tabular files
+    earlier stages produced, regardless of which stage produced them.
+    """
+    explicit = list(inputs.get("input_paths") or [])
+    if explicit:
+        return [str(p) for p in explicit]
+
+    for key in legacy_keys:
+        value = context.get(key)
+        if value and Path(str(value)).is_file():
+            return [str(value)]
+
+    latest = _latest_artifact(context)
+    if latest:
+        return [latest]
+    return []
 
 
 # ----------------------------------------------------------------------
@@ -339,14 +452,48 @@ async def run_extraction_stage(
         raw_paths,
     )
     if not datasource_specs:
+        unsupported = _unsupported_input_kinds(raw_paths)
+        if unsupported:
+            raise ValueError(
+                "extraction cannot query these input types: "
+                + ", ".join(unsupported)
+                + ". Only CSV/Parquet/SQLite/image are SQL/image queryable. "
+                "Use Bash (read the file directly) or another path instead."
+            )
         raise ValueError("extraction stage needs 'datasource_specs' or usable 'input_paths'")
+
+    # Hand off the ORIGINAL question plus any text documents' knowledge:
+    # the extracted CSV alone loses unit/semantic context (measured failure
+    # mode in benchmark runs), so downstream stages must see both.
+    semantic_context = inputs.get("semantic_context") or _collect_document_context(raw_paths)
+    original_question = str(
+        context.get("task")
+        or context.get("global_inputs", {}).get("current_request")
+        or question
+    )
+    context["original_question"] = original_question
+    # Publish the collected document knowledge so DOWNSTREAM stages inherit it:
+    # processing reads context["semantic_context"] for its [Reference documents]
+    # block — without this publish, extract→processing chains silently lose
+    # every unit definition/domain note the router itself could see.
+    if semantic_context:
+        context["semantic_context"] = str(semantic_context)
+    # The router paraphrases the question when calling the stage; the paraphrase
+    # drops unit/format clauses (measured: handoff = lossy compression). Like
+    # the processing stage, carry the verbatim question next to it.
+    effective_question = question
+    if original_question and original_question.strip() not in question:
+        effective_question = (
+            f"{question}\n\n[Original user question (verbatim)]\n{original_question}"
+        )
 
     def _call() -> dict[str, Any]:
         entry = ExtractionEntry(model_name=model, base_savedir=str(work_dir / "extraction"))
         return entry.extract(
-            question=question,
+            question=effective_question,
             datasource_specs=datasource_specs,
             required_columns=inputs.get("required_columns"),
+            semantic_context=semantic_context,
         )
 
     result = await asyncio.to_thread(_call)
@@ -354,13 +501,66 @@ async def run_extraction_stage(
     # Publish the extracted table as a CSV so downstream stages can consume it.
     if result.get("success") and result.get("query_result_data"):
         try:
+            result["source_row_count"] = _source_row_count(datasource_specs)
+        except Exception:  # counting must never break the stage
+            pass
+        try:
             csv_path = extraction_result_to_csv(
                 result, work_dir / "adapters" / new_run_dir_name("extraction")
             )
             context["extracted_csv"] = str(csv_path)
             result["extracted_csv"] = str(csv_path)
+            from . import artifacts as _artifacts
+
+            artifact = _artifacts.publish(
+                context,
+                stage="extraction",
+                kind="table",
+                path=str(csv_path),
+                provenance={
+                    "datasource_specs": [
+                        {k: v for k, v in spec.items() if k != "connection_config"}
+                        | {"source": (spec.get("connection_config") or {}).get(
+                            "database_path"
+                        ) or (spec.get("connection_config") or {}).get("file_path"
+                        )}
+                        for spec in datasource_specs
+                    ],
+                    "sql": result.get("last_sql"),
+                    "source_row_count": result.get("source_row_count"),
+                },
+                source_row_count=result.get("source_row_count"),
+            )
+            result["artifact"] = artifact.to_dict()
+            # The stage summary surfaces the boundary verdict to the router;
+            # duplicating coverage_warning here keeps that older signal path.
+            if artifact.verification.status == "suspect":
+                result["boundary_issues"] = list(artifact.verification.issues)
         except Exception as exc:  # pragma: no cover - defensive
             logger.warning("extraction→csv adapter failed: %s", exc)
+    elif result.get("success"):
+        # Empty extraction is a dead end, not a "zero rows" answer — measured
+        # failure: router pointed extraction at video frames, got an empty
+        # table, concluded the frames hold nothing, and GUESSED a threshold.
+        # Make the next_step explicit so no caller treats silence as evidence.
+        image_specs = [s for s in datasource_specs if str(s.get("type") or "").lower() == "image"]
+        if image_specs:
+            result["next_step_hint"] = (
+                "No structured table was found in the given image(s). If the "
+                "images are video frames, the needed content is configuration "
+                "text or a partial view — read the frames with the Read tool "
+                "directly instead of re-running extraction, and do NOT guess "
+                "values that were not actually read."
+            )
+        else:
+            result["next_step_hint"] = (
+                "Extraction matched no rows. Either the question's filter does "
+                "not fit the datasource (check the question's scope words: "
+                "displayed/展示 subsets live in the document/video, not the "
+                "database), or the criteria are too narrow — re-read the "
+                "original question and adjust, or read the designated source "
+                "directly."
+            )
     return result
 
 
@@ -373,25 +573,42 @@ async def run_processing_stage(
     work_dir = Path(context.get("work_dir", "./dataflow_runs"))
     run_id = new_run_dir_name("processing")
 
-    input_paths = inputs.get("input_paths")
+    input_paths = _resolve_stage_inputs(inputs, context, legacy_keys=("extracted_csv",))
     if not input_paths:
-        extracted = context.get("extracted_csv")
-        if not extracted:
-            raise ValueError("processing stage needs input_paths or an upstream extracted_csv")
-        input_paths = [extracted]
+        raise ValueError(
+            "processing stage needs input_paths or a tabular artifact produced "
+            "by an earlier stage (run_extraction first, or pass input_paths)"
+        )
 
     output_dir = work_dir / "processing" / run_id
     output_dir.mkdir(parents=True, exist_ok=True)
 
     # Accept common aliases the router may use for the objective.
-    objective = (
+    original_question = str(
+        context.get("original_question")
+        or context.get("task")
+        or context.get("global_inputs", {}).get("current_request")
+        or ""
+    )
+    document_context = str(context.get("semantic_context") or "")
+    base_objective = (
         inputs.get("task_objective")
         or inputs.get("task")
         or inputs.get("objective")
         or inputs.get("instruction")
     )
-    if not objective:
+    if not base_objective:
         raise ValueError("processing stage needs a 'task_objective' describing the transformation")
+    # Preserve the caller's verbatim question and any document knowledge next
+    # to the router's paraphrased objective: the paraphrase drops units,
+    # filter nuances and output-format clauses that the original carries.
+    objective = base_objective
+    if original_question and original_question.strip() not in base_objective:
+        objective = (
+            f"{base_objective}\n\n[Original user question (verbatim)]\n{original_question}"
+        )
+    if document_context:
+        objective += f"\n\n[Reference documents]\n{document_context[:8000]}"
 
     def _call() -> dict[str, Any]:
         task = ProcessingTask(
@@ -412,6 +629,35 @@ async def run_processing_stage(
             folder = processing_output_folder(result)
             context["processed_folder"] = str(folder)
             result["processed_folder"] = str(folder)
+            from . import artifacts as _artifacts
+
+            _artifacts.publish(
+                context,
+                stage="processing",
+                kind="folder",
+                path=str(folder),
+                provenance={
+                    "task_objective": (inputs.get("task_objective") or "")[:400],
+                    "input_paths": [str(p) for p in input_paths],
+                },
+            )
+            context["latest_tabular_artifact"] = str(folder)
+            newest = _newest_tabular_in_folder(folder)
+            if newest:
+                artifact = _artifacts.publish(
+                    context,
+                    stage="processing",
+                    kind="table",
+                    path=newest,
+                    provenance={
+                        "task_objective": (inputs.get("task_objective") or "")[:400],
+                        "input_paths": [str(p) for p in input_paths],
+                    },
+                )
+                result["artifact"] = artifact.to_dict()
+                if artifact.verification.status == "suspect":
+                    result["boundary_issues"] = list(artifact.verification.issues)
+                context["latest_tabular_artifact"] = newest
         except Exception as exc:  # pragma: no cover - defensive
             logger.warning("processing→folder adapter failed: %s", exc)
     return result
@@ -433,7 +679,16 @@ async def run_analysis_stage(
         or global_inputs.get("data_folder")
     )
     if not data_folder:
-        raise ValueError("analysis stage needs data_folder or an upstream processed_folder")
+        # The registry lets analysis consume extraction output directly —
+        # extraction→analysis without a processing hop is a valid composition.
+        latest = _latest_artifact(context)
+        if latest:
+            data_folder = str(Path(latest).parent)
+    if not data_folder:
+        raise ValueError(
+            "analysis stage needs data_folder or a tabular artifact produced "
+            "by an earlier stage (run_extraction / run_processing first)"
+        )
 
     question = (
         inputs.get("question")
@@ -443,6 +698,23 @@ async def run_analysis_stage(
         or context.get("task")
         or ""
     )
+    # Same handoff-loss guard as extraction/processing: the router paraphrases
+    # when composing calls, and the paraphrase drops the very clauses the
+    # answer depends on. Carry the verbatim question next to it.
+    original_question = str(
+        context.get("original_question")
+        or context.get("task")
+        or global_inputs.get("current_request")
+        or ""
+    )
+    effective_question = str(question)
+    if original_question:
+        if effective_question and original_question.strip() not in effective_question:
+            effective_question = (
+                f"{effective_question}\n\n[Original user question (verbatim)]\n{original_question}"
+            )
+        elif not effective_question:
+            effective_question = original_question
     progress_callback = context.get("progress_callback")
 
     def _call() -> dict[str, Any]:
@@ -456,11 +728,25 @@ async def run_analysis_stage(
         )
         return entry.analyze_folder(
             str(data_folder),
-            question=str(question),
+            question=effective_question,
             progress_callback=progress_callback,
         )
 
-    return await asyncio.to_thread(_call)
+    result = await asyncio.to_thread(_call)
+    if isinstance(result, dict) and not result.get("success"):
+        # An unreadable folder is a dead end, not "no answer" — measured
+        # (task_398): router pointed analysis at the video-frames folder, got
+        # "no input files", and proceeded to GUESS the video's threshold.
+        error_text = str(result.get("error") or "").lower()
+        if "no input files" in error_text or "no readable" in error_text:
+            result["next_step_hint"] = (
+                "The given folder holds no files this stage can read. If the "
+                "needed criteria/configuration live in a video or images, do "
+                "NOT guess: read the video frames directly with the Read tool, "
+                "or point analysis at the document folder, then apply the "
+                "exact values you read via run_processing."
+            )
+    return result
 
 
 async def run_visualization_stage(
@@ -492,6 +778,20 @@ async def run_visualization_stage(
         or inputs.get("question")
         or ""
     )
+    # Same handoff-loss guard as the other stages: carry the verbatim user
+    # request next to the router's paraphrased planning text.
+    original_question = str(
+        context.get("original_question")
+        or context.get("task")
+        or context.get("global_inputs", {}).get("current_request")
+        or ""
+    )
+    if original_question and original_question.strip() not in task_text:
+        task_text = (
+            f"{task_text}\n\n[Original user question (verbatim)]\n{original_question}"
+            if task_text
+            else original_question
+        )
     output_dir = work_dir / "visualization" / new_run_dir_name("visualization")
     planning = str(inputs.get("planning") or inputs.get("planner") or "llm").lower()
     mode = str(inputs.get("mode") or "conversation").lower()
@@ -628,10 +928,16 @@ EXTRACTION_STAGE = StageSpec(
 PROCESSING_STAGE = StageSpec(
     name="processing",
     description=(
-        "Transform / clean / reshape tabular files (CSV or Excel workbook) by "
-        "generating and executing Python. Use when data exists as files and needs "
-        "cleaning, joining, pivoting, or reformatting. Consumes the extracted CSV "
-        "if extraction ran first. Produces cleaned output files."
+        "Turn tabular data into the final answer/deliverable table by generating "
+        "and executing Python in a sandbox. Use it whenever data (raw files or "
+        "an upstream extracted table) needs ANY transformation beyond simple "
+        "selection to become the deliverable: computing derived columns, "
+        "aggregating (sums/counts/averages/group-bys), sorting, filtering on "
+        "computed values, unit conversion, reshaping, deduplication, or "
+        "formatting the final output. It has its own attempt/repair loop and "
+        "validates the produced file. Consumes the extracted CSV if extraction "
+        "ran first. Prefer it over writing your own Python whenever the "
+        "calculation is more than one or two trivial lines."
     ),
     runner=run_processing_stage,
     input_schema={
@@ -645,15 +951,19 @@ PROCESSING_STAGE = StageSpec(
 ANALYSIS_STAGE = StageSpec(
     name="analysis",
     description=(
-        "Analyze a folder of heterogeneous data (CSV/Excel/JSON/SQLite/text/image) "
-        "and answer the user's analytical question. It independently chooses the "
-        "execution depth (quick/standard/expanded) and delivery format (chat/report). Always pass "
-        "the current user request in `question`. Use "
-        "ONLY when the task asks for trends, comparisons, conclusions, or insights "
-        "ABOUT the data. Do NOT use this merely to read or extract a table from an "
-        "image — that is extraction. Consumes the processed output folder if "
-        "processing ran first. Produces an analytical answer and only creates a report "
-        "when the current request explicitly asks for one."
+        "Interpret a folder of heterogeneous artifacts (CSV/Excel/JSON/SQLite/"
+        "text documents) and answer a question ABOUT them with concrete "
+        "results — exact criteria, thresholds, definitions, counts, or "
+        "values stated explicitly (not vague prose). Its core strength is "
+        "SEMANTIC INTERPRETATION: pinning down what documents/configs actually "
+        "define. In a delivery task, use it as the interpreter step: e.g. "
+        "'the filter threshold and grouping depth are defined in these "
+        "documents — determine the EXACT values' → run_analysis, then apply "
+        "those values with run_processing to materialize the deliverable. "
+        "Always pass the current user request in `question`. Do NOT use it "
+        "merely to read/extract a table (that is extraction) or when the task "
+        "is pure tabular transformation (processing). It cannot read video "
+        "frames — for video-defined criteria, read the frames with Read."
     ),
     runner=run_analysis_stage,
     input_schema={

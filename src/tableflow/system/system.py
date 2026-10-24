@@ -76,8 +76,14 @@ class DataFlowSystem:
         *,
         deep_thinking: bool = False,
         progress_callback: Callable[[dict[str, Any]], None] | None = None,
+        resume_session_id: str = "",
     ) -> dict[str, Any]:
-        """Route one task. The router agent decides which stages to invoke."""
+        """Route one task. The router agent decides which stages to invoke.
+
+        Passing resume_session_id continues that prior conversation, so the
+        agent sees its earlier exploration instead of re-solving from scratch
+        (used by the answer-contract repair round).
+        """
         logger.info("router start: task=%r, deep_thinking=%s", (task or "")[:120], deep_thinking)
         context = self._new_context(task, progress_callback)
         result = await run_router(
@@ -89,6 +95,7 @@ class DataFlowSystem:
             permission_mode=self.permission_mode,
             max_turns=self.max_turns,
             deep_thinking=deep_thinking,
+            resume_session_id=resume_session_id,
         )
         called = [c.get("name") for c in (result.get("tool_calls") or [])]
         stage_calls = [
@@ -109,6 +116,22 @@ class DataFlowSystem:
             result["summary"] = analysis_result.get("summary") or analysis_result["answer"]
         else:
             result.setdefault("summary", result.get("final_text", ""))
+        # Attach the delivery verification report for the newest tabular
+        # artifact, if any: the system verifies its own products so callers
+        # (product API, eval harness) get a structured quality verdict with
+        # the result instead of having to re-implement one outside.
+        try:
+            from .artifacts import latest as _latest_artifact
+            from .verification import delivery_report as _delivery_report
+
+            _art = _latest_artifact(context, kind="table")
+            if _art is not None:
+                _src_rows = (_art.provenance or {}).get("source_row_count")
+                result["delivery_verification"] = _delivery_report(
+                    _art.path, source_row_count=_src_rows
+                )
+        except Exception as exc:  # verification must never break a run
+            logger.debug("delivery verification skipped: %s", exc)
         logger.info(
             "router done: stages_called=%s, error=%s",
             called or "none",
@@ -116,16 +139,24 @@ class DataFlowSystem:
         )
         return result
 
-    def run(self, task: str, inputs: dict[str, Any] | None = None) -> dict[str, Any]:
+    def run(
+        self,
+        task: str,
+        inputs: dict[str, Any] | None = None,
+        *,
+        resume_session_id: str = "",
+    ) -> dict[str, Any]:
         """Synchronous wrapper around run_async."""
         try:
-            return asyncio.run(self.run_async(task, inputs))
+            return asyncio.run(self.run_async(task, inputs, resume_session_id=resume_session_id))
         except RuntimeError as exc:
             if "asyncio.run() cannot be called" not in str(exc):
                 raise
             loop = asyncio.new_event_loop()
             try:
-                return loop.run_until_complete(self.run_async(task, inputs))
+                return loop.run_until_complete(
+                    self.run_async(task, inputs, resume_session_id=resume_session_id)
+                )
             finally:
                 loop.close()
 

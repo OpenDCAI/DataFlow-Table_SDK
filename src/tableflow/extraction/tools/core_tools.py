@@ -993,6 +993,7 @@ def rank_datasources(
         reasons: List[str] = []
         risks: List[str] = []
         join_candidates: List[Dict[str, Any]] = []
+        all_required_hits: List[str] = []
         name_hits = len(_tokens(name) & query_tokens)
         if name_hits:
             score += name_hits * 4.0

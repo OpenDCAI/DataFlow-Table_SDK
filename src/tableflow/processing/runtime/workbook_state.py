@@ -97,22 +97,6 @@ class WorkbookState:
         return result
 
 
-@dataclass(frozen=True)
-class StateDelta:
-    """Difference between two observed states; unread is not unchanged."""
-
-    changed: tuple[dict[str, Any], ...] = field(default_factory=tuple)
-    unknown: tuple[dict[str, Any], ...] = field(default_factory=tuple)
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "schema_version": "dataflow.processing.workbook_state_delta.v1",
-            "changed": [dict(item) for item in self.changed],
-            "unknown": [dict(item) for item in self.unknown],
-            "authority": "observed_fields_only; unknown_is_not_unchanged",
-        }
-
-
 SUPPORTED_OBJECT_KINDS = (
     "directory",
     "workbook",

@@ -27,27 +27,6 @@ import requests
 
 _embedded_server: ThreadingHTTPServer | None = None
 _embedded_lock = threading.Lock()
-_request_trace: list[dict[str, Any]] = []
-_request_trace_lock = threading.Lock()
-
-
-def reset_request_trace() -> None:
-    """Clear in-process proxy timings before a sequential benchmark case."""
-    with _request_trace_lock:
-        _request_trace.clear()
-
-
-def drain_request_trace() -> list[dict[str, Any]]:
-    """Return and clear timings captured by the embedded proxy."""
-    with _request_trace_lock:
-        rows = [dict(row) for row in _request_trace]
-        _request_trace.clear()
-    return rows
-
-
-def _append_request_trace(row: dict[str, Any]) -> None:
-    with _request_trace_lock:
-        _request_trace.append(dict(row))
 
 
 def _load_tableflow_config() -> None:
@@ -402,8 +381,6 @@ class ProxyHandler(BaseHTTPRequestHandler):
             self._send_json({"error": {"type": type(exc).__name__, "message": str(exc)}}, status=500)
 
     def _handle_messages(self, payload: dict[str, Any]) -> None:
-        started_at = time.time()
-        started_perf = time.perf_counter()
         target_base = _target_base_url()
         target_key = _target_api_key()
         if not target_base or not target_key:
@@ -428,39 +405,13 @@ class ProxyHandler(BaseHTTPRequestHandler):
         if tools:
             openai_payload["tools"] = tools
             openai_payload["tool_choice"] = "auto"
-        trace = {
-            "request_index": 0,
-            "started_at": round(started_at, 3),
-            "model": _target_model(),
-            "message_count": len(openai_payload.get("messages") or []),
-            "tool_count": len(tools),
-            "tool_result_count": sum(
-                1 for message in (openai_payload.get("messages") or [])
-                if message.get("role") == "tool"
-            ),
-            "request_chars": len(_json_dumps(openai_payload)),
-        }
-        try:
-            response = requests.post(
-                urljoin(target_base + "/", "chat/completions"),
-                headers={"authorization": f"Bearer {target_key}", "content-type": "application/json"},
-                json=openai_payload,
-                timeout=int(os.getenv("TABLEFLOW_PROXY_TIMEOUT", "180")),
-            )
-        except Exception as exc:
-            trace.update(
-                {
-                    "duration_ms": round((time.perf_counter() - started_perf) * 1000, 3),
-                    "status": 0,
-                    "error_type": type(exc).__name__,
-                }
-            )
-            _append_request_trace(trace)
-            raise
-        trace["duration_ms"] = round((time.perf_counter() - started_perf) * 1000, 3)
-        trace["status"] = response.status_code
+        response = requests.post(
+            urljoin(target_base + "/", "chat/completions"),
+            headers={"authorization": f"Bearer {target_key}", "content-type": "application/json"},
+            json=openai_payload,
+            timeout=int(os.getenv("TABLEFLOW_PROXY_TIMEOUT", "180")),
+        )
         if response.status_code >= 400:
-            _append_request_trace(trace)
             self._send_json(
                 {
                     "error": {
@@ -474,16 +425,6 @@ class ProxyHandler(BaseHTTPRequestHandler):
             return
         response_payload = response.json()
         message = _anthropic_response_from_openai(payload, response_payload)
-        usage = response_payload.get("usage") or {}
-        choice = (response_payload.get("choices") or [{}])[0]
-        trace.update(
-            {
-                "input_tokens": int(usage.get("prompt_tokens") or 0),
-                "output_tokens": int(usage.get("completion_tokens") or 0),
-                "finish_reason": str(choice.get("finish_reason") or ""),
-            }
-        )
-        _append_request_trace(trace)
         if payload.get("stream"):
             self._send_sse(_to_sse_events(message))
         else:

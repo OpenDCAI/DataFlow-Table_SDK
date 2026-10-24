@@ -465,20 +465,6 @@ def run_solution_script(
         )
 
 
-def replay_structure_script(script_path: str | Path) -> None:
-    """Standalone CLI entry used only by scripts declaring structural edits."""
-    import argparse
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--input", required=True)
-    parser.add_argument("--output_path_dir", required=True)
-    args = parser.parse_args()
-    result = run_solution_script(script_path=script_path, input_dir=args.input,
-                                 output_dir=args.output_path_dir, timeout_sec=300)
-    print(result.stdout, end="")
-    print(result.stderr, end="", file=sys.stderr)
-    raise SystemExit(result.returncode)
-
-
 def _run_prepared_solution_script(
     *, script_path: str | Path, input_dir: str | Path, output_dir: str | Path,
     timeout_sec: int, sandbox_enabled: bool = True, structure_prepared: bool = False,

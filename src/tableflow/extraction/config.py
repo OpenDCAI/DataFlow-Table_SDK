@@ -78,6 +78,10 @@ class ExtractionConfig:
     fast_api_key: Optional[str] = None
     fast_context_mode: str = "adaptive"
     repair_mode: str = DEFAULT_REPAIR_MODE
+    # Multi-turn SQL refinement: rejected fast attempts are fed back (SQL +
+    # result preview + reasons) for up to N regeneration rounds before the
+    # heavier repair escalation. 0 disables the loop.
+    fast_retry_rounds: int = 2
     repair_high_risk_gate: bool = False
     repair_max_evidence_calls: int = 1
     repair_max_submissions: int = 2

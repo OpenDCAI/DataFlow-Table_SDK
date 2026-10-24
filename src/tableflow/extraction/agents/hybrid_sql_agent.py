@@ -98,6 +98,62 @@ class HybridSQLAgent:
             required_columns=required,
             semantic_context=semantic_context,
         )
+        # ── Multi-turn SQL refinement loop ──────────────────────────────
+        # A single-shot SQL guess has no error-correction opportunity (a
+        # measured failure mode: wrong table/filter silently returns plausible
+        # rows). When the result is rejected, feed the previous SQL + result
+        # preview + rejection reasons back into the generator and retry, so
+        # the model can see what its query actually produced.
+        retry_budget = max(0, int(getattr(self.config, "fast_retry_rounds", 2)))
+        alignment_checked = False
+        while retry_budget > 0:
+            fast_result.update(
+                self._semantic_risk(
+                    fast_result,
+                    question=question,
+                    required_columns=required,
+                    datasource_count=len(datasource_specs),
+                )
+            )
+            trial_reasons = self._rejection_reasons(fast_result, required)
+            if not trial_reasons and not alignment_checked:
+                # Shape-valid results can still be semantically wrong (wrong
+                # table/filter/unit). One lightweight alignment check: does the
+                # row/column shape plausibly match what the question asks?
+                # It cannot verify values, but catches "full table dump" or
+                # "wrong granularity" answers that pass shape validation.
+                alignment_checked = True
+                misaligned = self._shape_alignment_reasons(
+                    fast_result, question=question
+                )
+                if misaligned:
+                    trial_reasons = misaligned
+            if not trial_reasons:
+                break
+            retry_budget -= 1
+            retry_feedback = self._repair_context(fast_result, trial_reasons)
+            retry_result = await asyncio.to_thread(
+                self.fast_agent.run,
+                question=(
+                    f"{question}\n\n[Previous attempt rejected]\n"
+                    f"reasons: {', '.join(trial_reasons)}\n"
+                    f"previous SQL:\n{retry_feedback.get('previous_sql') or '(none)'}\n"
+                    f"result columns: {retry_feedback.get('result_columns')}\n"
+                    f"result row count: {retry_feedback.get('result_row_count')}\n"
+                    f"result preview: {retry_feedback.get('result_preview')}\n"
+                    "Rewrite the SQL to fix these issues. The result must answer "
+                    "the ORIGINAL question above, not the preview."
+                ),
+                datasource_specs=datasource_specs,
+                required_columns=required,
+                semantic_context=semantic_context,
+            )
+            if isinstance(retry_result, dict):
+                retry_result.setdefault("sql_history", []).extend(
+                    f"retry-{retry_budget}: " + str(item)
+                    for item in (fast_result.get("sql_history") or [])[-1:]
+                )
+                fast_result = retry_result
         fast_duration_ms = int((time.perf_counter() - fast_started) * 1000)
         fast_result.update(
             self._semantic_risk(
@@ -408,6 +464,85 @@ class HybridSQLAgent:
         return combined
 
     @staticmethod
+    def _shape_alignment_reasons(
+        result: Dict[str, Any], *, question: str
+    ) -> List[str]:
+        """Flag shape-vs-question mismatches that pass basic validation.
+
+        Heuristics only — this never verifies values, it catches gross
+        misalignment: a question asking for one aggregate number answered
+        with a wide table dump, or "list all records" answered with one row.
+        """
+        query_data = result.get("query_result_data")
+        if not isinstance(query_data, dict):
+            return []
+        rows = int(query_data.get("row_count") or 0)
+        columns = list(query_data.get("columns") or [])
+        reasons: List[str] = []
+        q = question.lower()
+        asks_count = any(
+            token in q
+            for token in ("多少", "计数", "几个", "how many", "count of", "总数", "统计...数")
+        )
+        asks_total_records = any(
+            token in q
+            for token in ("所有记录", "全部记录", "列出全部", "所有数据", "all records", "complete list", "列出该表")
+        )
+        if asks_count and rows > 1 and len(columns) <= 2 and rows > 5:
+            # A count-style question should not produce a row-per-entity table.
+            reasons.append(f"question_asks_count_but_rows={rows}")
+        if asks_total_records and 0 < rows <= 2 and len(columns) <= 3:
+            reasons.append(f"question_asks_all_records_but_rows={rows}")
+        return reasons
+
+    # A single-cell "result" whose text is really an error message. Measured
+    # failure mode: the generator writes SELECT 'Table xxx does not exist in
+    # schema' AS error_message, the SQL executes fine, and the fake row flows
+    # downstream as data (task_215/48). Guard is deterministic and does not
+    # depend on required_columns being supplied by the caller.
+    _ERROR_MESSAGE_PATTERN = re.compile(
+        r"(does not exist|not exist in schema|no [a-z_ ]{0,30}(found|available|match)"
+        r"|unable to (find|locate|determine)|error[_ ]?(message|code)"
+        r"|cannot (find|access|determine)|failed to [a-z ]{2,20}"
+        r"|unsupported|invalid (table|column|datasource))",
+        re.IGNORECASE,
+    )
+
+    @classmethod
+    def _fake_success_reasons(cls, result: Dict[str, Any]) -> List[str]:
+        """Reject pseudo-successes: SQL executed but the rows are not data.
+
+        Two deterministic guards (independent of required_columns):
+        1. single-cell results whose text matches an error-message pattern;
+        2. delivered columns that are entirely NULL — the generator padded
+           missing columns with ``NULL AS <col>`` (task_123: whole NULL column
+           shipped as a "successful" 474-row answer).
+        """
+        query_data = result.get("query_result_data")
+        if not isinstance(query_data, dict):
+            return []
+        rows = [row for row in (query_data.get("data") or []) if isinstance(row, dict)]
+        if not rows:
+            return []
+        columns = [str(c) for c in (query_data.get("columns") or [])]
+        reasons: List[str] = []
+
+        # Guard 1: single-row, single-column result that reads like an error.
+        if len(rows) == 1 and len(columns) == 1:
+            value = next(iter(rows[0].values()), "")
+            text = str(value or "").strip()
+            if text and cls._ERROR_MESSAGE_PATTERN.search(text):
+                reasons.append(f"error_message_as_data:{text[:60]}")
+            return reasons
+
+        # Guard 2: any delivered column that is entirely NULL/empty.
+        for column in columns:
+            present = [row.get(column) for row in rows if column in row]
+            if present and all(_is_nullish(value) for value in present):
+                reasons.append(f"column_all_null:{column}")
+        return reasons
+
+    @staticmethod
     def _rejection_reasons(
         result: Dict[str, Any],
         required_columns: Sequence[str],
@@ -424,6 +559,11 @@ class HybridSQLAgent:
         row_count = int(query_data.get("row_count") or 0)
         if row_count <= 0:
             reasons.append("empty_result")
+
+        # Pseudo-success guards run before the (optional) required-columns
+        # check so they fire even when the router omits required_columns —
+        # measured: 21/21 real calls omitted it.
+        reasons.extend(HybridSQLAgent._fake_success_reasons(result))
 
         normalized_columns = {
             str(column).strip().lower()

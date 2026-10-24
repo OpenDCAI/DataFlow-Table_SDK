@@ -1,0 +1,9 @@
+[project]
+name = "dataspace-pipeline"
+version = "0.1.0"
+description = "DataSpace benchmark pipeline: TableFlow vs Claude Code vs Codex"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.setuptools]
+packages = ["dataspace_pipeline", "dataspace_pipeline.harness"]

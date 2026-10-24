@@ -117,18 +117,6 @@ def authorize_claims(claims: Iterable[EvidenceClaim]) -> tuple[EvidenceClaim, ..
     return tuple(claim.authorized() for claim in claims)
 
 
-def partition_claims(
-    claims: Iterable[EvidenceClaim],
-) -> dict[EvidenceDisposition, tuple[EvidenceClaim, ...]]:
-    authorized = authorize_claims(claims)
-    return {
-        disposition: tuple(
-            claim for claim in authorized if claim.disposition is disposition
-        )
-        for disposition in EvidenceDisposition
-    }
-
-
 def annotate_issue(issue: dict[str, Any], claim: EvidenceClaim) -> dict[str, Any]:
     """Attach policy metadata without discarding a validator's diagnostics."""
 
@@ -151,7 +139,4 @@ def annotate_issue(issue: dict[str, Any], claim: EvidenceClaim) -> dict[str, Any
     )
     return annotated
 
-
-def hard_failures(claims: Iterable[EvidenceClaim]) -> tuple[EvidenceClaim, ...]:
-    return tuple(claim for claim in authorize_claims(claims) if claim.is_hard_failure)
 

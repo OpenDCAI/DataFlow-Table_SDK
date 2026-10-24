@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import MappingProxyType
 from typing import Any
 
 _PARTS_DIR = Path(__file__).resolve().parent / "parts"
@@ -21,5 +20,3 @@ def namespace() -> dict[str, Any]:
     _NAMESPACE = ns
     return ns
 
-def frozen_namespace() -> MappingProxyType[str, Any]:
-    return MappingProxyType(namespace())
