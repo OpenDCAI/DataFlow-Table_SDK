@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -64,10 +65,24 @@ class ClaudeCodeHarness:
         # Task-local settings override the user's global ~/.claude/settings.json
         # (whose env block otherwise hijacks ANTHROPIC_BASE_URL). Note the CLI
         # appends /v1/messages itself, so the base URL must NOT include /v1.
-        gateway_root = GATEWAY_BASE_URL.rstrip("/").removesuffix("/v1")
+        #
+        # Route through the local OpenAI->Anthropic proxy: the gateway's
+        # anthropic-wire channel 503s for non-claude models, while the
+        # chat/completions channel serves every model. The proxy forwards the
+        # per-request model, so one shared proxy serves the whole matrix.
+        sys.path.insert(0, str(REPO_ROOT / "src"))
+        from tableflow.core.openai_anthropic_proxy import ensure_local_proxy_running
+
+        os.environ["TABLEFLOW_PROXY_OPENAI_API_BASE"] = GATEWAY_BASE_URL
+        os.environ["TABLEFLOW_PROXY_OPENAI_API_KEY"] = GATEWAY_API_KEY
+        # The embedded proxy only arms itself when the SDK target is
+        # localhost — set it BEFORE ensure_local_proxy_running().
+        os.environ["ANTHROPIC_BASE_URL"] = "http://127.0.0.1:18080"
+        ensure_local_proxy_running()
+        proxy_base = "http://127.0.0.1:18080"
         settings = {
             "env": {
-                "ANTHROPIC_BASE_URL": gateway_root,
+                "ANTHROPIC_BASE_URL": proxy_base,
                 "ANTHROPIC_AUTH_TOKEN": GATEWAY_API_KEY,
                 "ANTHROPIC_API_KEY": "",
                 "ANTHROPIC_MODEL": MODEL_NAME,
