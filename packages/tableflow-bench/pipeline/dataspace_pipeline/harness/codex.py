@@ -92,8 +92,10 @@ class CodexHarness:
     system = "codex"
 
     def run(self, task: TaskPaths, work_root: Path) -> HarnessResult:
-        ensure_bridge()
-        before = bridge_usage()
+        # Direct gateway wire: the gateway natively serves /v1/responses.
+        # The local bridge existed for the old chat/completions-only endpoint
+        # and breaks tool calling for OpenAI-family models (gpt-5.6-terra
+        # emits "to=functions.exec" as text through it and never executes).
 
         run_dir = work_root / task.task_id
         if run_dir.exists():
@@ -107,7 +109,7 @@ class CodexHarness:
             'model_provider = "zcloud"\n\n'
             "[model_providers.zcloud]\n"
             'name = "zcloud"\n'
-            f'base_url = "http://127.0.0.1:{BRIDGE_PORT}/v1"\n'
+            f'base_url = "{GATEWAY_BASE_URL}"\n'
             'env_key = "ZCLOUD_API_KEY"\n'
             'wire_api = "responses"\n',
             encoding="utf-8",

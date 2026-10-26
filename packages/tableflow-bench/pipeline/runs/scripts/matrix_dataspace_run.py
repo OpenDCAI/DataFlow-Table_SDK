@@ -23,7 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]  # runs/scripts/ -> pipeline
 sys.path.insert(0, str(ROOT))
 
-MODELS = ["claude-sonnet-5", "gpt-5.6-terra", "deepseek-v4-flash"]
+MODELS = ["gpt-5.6-terra", "deepseek-v4-flash", "claude-sonnet-5"]
 RUN_ORDER = (
     [("codex", m) for m in MODELS]
     + [("claude-code", m) for m in MODELS]
@@ -79,18 +79,25 @@ def run_one(system: str, model: str) -> None:
     print(f"[start] {rid}", flush=True)
     status_update(rid, "running")
     log_path = MATRIX / f"{rid}.log"
-    with log_path.open("w") as log:
-        subprocess.run(
-            [
-                sys.executable, "run_eval.py", "run",
-                "--systems", system,
-                "--num-tasks", "60",
-                "--seed", "20261007",
-                "--concurrency", "4",
-                "--run-root", str(run_root),
-            ],
-            cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
-        )
+    records = run_root / system / "records"
+    n_records = len(list(records.glob("*.json"))) if records.is_dir() else 0
+    with log_path.open("a") as log:
+        if n_records >= 60:
+            # Orphaned run already produced all records; only evaluate.
+            print(f"[resume] {rid}: {n_records} records exist, skip run", flush=True)
+        else:
+            print(f"[run] {rid} ({n_records} records exist)", flush=True)
+            subprocess.run(
+                [
+                    sys.executable, "run_eval.py", "run",
+                    "--systems", system,
+                    "--num-tasks", "60",
+                    "--seed", "20261007",
+                    "--concurrency", "4",
+                    "--run-root", str(run_root),
+                ],
+                cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
+            )
         evaluator = ROOT / "dataspace_evaluation" / "evaluate.py"
         subprocess.run(
             [
@@ -108,7 +115,11 @@ def run_one(system: str, model: str) -> None:
 
 
 def run_usage_total(run_root: Path, system: str) -> dict:
-    """Sum usage across task records (authoritative token accounting)."""
+    """Sum usage across task records (authoritative token accounting).
+
+    Normalizes key names: claude/ours records use input_tokens/output_tokens;
+    codex records use prompt_tokens/completion_tokens.
+    """
     total = {
         "input_tokens": 0, "output_tokens": 0,
         "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0,
@@ -122,7 +133,13 @@ def run_usage_total(run_root: Path, system: str) -> dict:
         except Exception:
             continue
         u = r.get("usage") or {}
-        for k in total:
+        inp = u.get("input_tokens", u.get("prompt_tokens", 0)) or 0
+        out = u.get("output_tokens", u.get("completion_tokens", 0)) or 0
+        if isinstance(inp, (int, float)):
+            total["input_tokens"] += int(inp)
+        if isinstance(out, (int, float)):
+            total["output_tokens"] += int(out)
+        for k in ("cache_read_input_tokens", "cache_creation_input_tokens"):
             v = u.get(k)
             if isinstance(v, (int, float)):
                 total[k] += int(v)
@@ -176,8 +193,26 @@ def aggregate() -> None:
             )
 
 
+def wait_for_active_runs() -> None:
+    """Block until any run left 'running' by a previous parent kill completes.
+
+    The orphaned run_eval keeps writing records; its evaluation marker is
+    produced by THIS script after the wait, so poll on records stalling is
+    not enough — instead wait until the orphan process is gone.
+    """
+    while True:
+        out = subprocess.run(
+            ["pgrep", "-f", "run_eval.py run"], capture_output=True, text=True
+        )
+        if not out.stdout.strip():
+            return
+        print("[wait] orphan run_eval still active; sleeping 60s", flush=True)
+        time.sleep(60)
+
+
 def main() -> None:
     print(f"matrix start: {len(RUN_ORDER)} runs, bench={BENCH}", flush=True)
+    wait_for_active_runs()
     for system, model in RUN_ORDER:
         run_one(system, model)
     aggregate()
