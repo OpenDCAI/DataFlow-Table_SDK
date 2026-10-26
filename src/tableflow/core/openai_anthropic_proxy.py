@@ -395,7 +395,10 @@ class ProxyHandler(BaseHTTPRequestHandler):
             )
             return
         openai_payload: dict[str, Any] = {
-            "model": _target_model(),
+            # The SDK always sends ANTHROPIC_MODEL in the request body; the
+            # shared proxy may outlive a single run, so the request — not the
+            # proxy process env — is the authoritative model selector.
+            "model": payload.get("model") or _target_model(),
             "messages": _system_to_openai(payload.get("system"))
             + _anthropic_messages_to_openai(payload.get("messages") or []),
             "temperature": payload.get("temperature", 0),

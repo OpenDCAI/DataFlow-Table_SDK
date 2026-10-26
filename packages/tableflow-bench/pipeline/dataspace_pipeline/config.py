@@ -7,9 +7,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 # One gateway for all three systems (OpenAI- and Anthropic-compatible).
-GATEWAY_BASE_URL = os.environ.get("DS_GATEWAY_BASE_URL", "https://api.zcloudapi.com/v1")
+GATEWAY_BASE_URL = os.environ.get("DS_GATEWAY_BASE_URL", "http://39.96.222.203:3000/v1")
 GATEWAY_API_KEY = os.environ.get(
-    "DS_GATEWAY_API_KEY", "sk-lBgOQmpqDzqu8LPeN1oPKkSOLbZpVzJzMfvXhfLe036OuoyP"
+    "DS_GATEWAY_API_KEY", "sk-jec0dWY6gDT7WhlDDpShgcChXdGGFDj0fEUS1tD6fGlyTKXn"
 )
 MODEL_NAME = os.environ.get("DS_MODEL", "claude-sonnet-5")
 

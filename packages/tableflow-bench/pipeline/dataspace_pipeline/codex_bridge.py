@@ -34,7 +34,7 @@ import requests
 from flask import Flask, Response, request
 
 UPSTREAM = os.environ.get(
-    "DS_BRIDGE_UPSTREAM", "https://api.zcloudapi.com/v1/chat/completions"
+    "DS_BRIDGE_UPSTREAM", "http://39.96.222.203:3000/v1/chat/completions"
 )
 PORT = int(os.environ.get("DS_BRIDGE_PORT", "18099"))
 app = Flask(__name__)
