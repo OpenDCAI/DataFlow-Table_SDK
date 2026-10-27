@@ -201,9 +201,6 @@ class CodexHarness:
                     + usage["completion_tokens"] * 15.0 / 1e6, 6,
                 )
                 break
-        after = bridge_usage()
-        if before.get("total") and after.get("total"):
-            usage.setdefault("ledger_delta_prompt", after["total"]["prompt_tokens"] - before["total"]["prompt_tokens"])
 
         prediction = workspace / "prediction.csv"
         ok = prediction.is_file() and prediction.stat().st_size > 0
