@@ -67,7 +67,9 @@ def run_one(system: str, model: str) -> None:
     env.update(
         {
             "DS_MODEL": model,
-            "DS_TASK_TIMEOUT_SEC": "1800",
+            # Flapping gateway: tasks lose minutes to mid-session 401 retries,
+            # so the wall-clock budget must exceed the default 1800s.
+            "DS_TASK_TIMEOUT_SEC": "5400",
             # The gateway auth flaps between healthy and broken backend nodes.
             # Long per-task infra retry budget (linear backoff) lets each task
             # outlast a bad phase instead of being recorded as a false failure.
