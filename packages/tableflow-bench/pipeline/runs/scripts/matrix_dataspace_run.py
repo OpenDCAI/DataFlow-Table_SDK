@@ -218,6 +218,14 @@ def wait_for_active_runs() -> None:
 
 
 def main() -> None:
+    # Single-instance lock: two matrices racing on the same run dirs corrupt
+    # records and workspaces (observed). Exit if another instance is alive.
+    out = subprocess.run(
+        ["pgrep", "-f", "matrix_dataspace_run.py"], capture_output=True, text=True
+    )
+    others = [p for p in out.stdout.split() if int(p) != os.getpid()]
+    if others:
+        sys.exit(f"another matrix instance is already running: {others}")
     print(f"matrix start: {len(RUN_ORDER)} runs, bench={BENCH}", flush=True)
     wait_for_active_runs()
     for system, model in RUN_ORDER:
