@@ -14,6 +14,7 @@ from ..config import (
     GATEWAY_API_KEY,
     GATEWAY_BASE_URL,
     MODEL_NAME,
+    REPO_ROOT,
     TASK_TIMEOUT_SEC,
 )
 from ..task_sampling import TaskPaths, build_task_prompt
