@@ -68,6 +68,11 @@ def run_one(system: str, model: str) -> None:
         {
             "DS_MODEL": model,
             "DS_TASK_TIMEOUT_SEC": "1800",
+            # The gateway auth flaps between healthy and broken backend nodes.
+            # Long per-task infra retry budget (linear backoff) lets each task
+            # outlast a bad phase instead of being recorded as a false failure.
+            "DS_MAX_INFRA_RETRIES": "40",
+            "DS_INFRA_RETRY_BACKOFF_SEC": "30",
             "DS_BENCHMARK_ROOT": str(BENCH),
             "PYTHONPATH": str(ROOT) + os.pathsep + env.get("PYTHONPATH", ""),
         }
