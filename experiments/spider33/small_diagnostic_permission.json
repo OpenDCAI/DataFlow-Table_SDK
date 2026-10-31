@@ -1,0 +1,19 @@
+{
+  "source_question_id": "call_ff887a59b7a0451f8cba51bbf733ea15",
+  "received_client_date": "2026-10-26",
+  "user_direction": "Future routine inexpensive validation may proceed without repeated permission requests; continue recording all spending.",
+  "scope": "Small evidence-driven diagnostics, not an unlimited automatic large-cohort spending grant.",
+  "original_usd20_validation_grant_reopened": false,
+  "all_attempts_including_failures_must_be_recorded": true,
+  "unknown_usage_is_not_zero_cost": true,
+  "current_diagnostic": {
+    "task_id": "synthea001",
+    "run": "runs/spider33_20261026/synthea_public_contract_pair_r1",
+    "maximum_requests_per_arm": 20,
+    "maximum_requests_total": 40,
+    "observed_account_movement_stop_usd": 3,
+    "not_a_hard_billing_cap": true,
+    "automatic_retry": false,
+    "automatic_expansion": false
+  }
+}

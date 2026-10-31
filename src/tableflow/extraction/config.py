@@ -88,12 +88,18 @@ class ExtractionConfig:
     fast_request_timeout_seconds: float = 90.0
     fast_max_output_tokens: int = 1200
     repair_mode: str = DEFAULT_REPAIR_MODE
+    repair_policy_mode: str = "legacy"
     repair_high_risk_gate: bool = False
     repair_max_evidence_calls: int = 1
     repair_max_submissions: int = 2
     repair_compact_context: bool = True
     repair_auto_submit_candidates: bool = True
     semantic_contract_mode: str = "enforce"
+    fast_candidate_mode: str = "off"
+
+    def __post_init__(self) -> None:
+        if self.repair_policy_mode not in {"legacy", "adaptive_evidence"}:
+            raise ValueError("repair_policy_mode must be legacy or adaptive_evidence")
 
     def savedir_for_case(self, run_name: str, level: str, case_id: str) -> Path:
         return Path(self.base_savedir) / run_name / level / case_id

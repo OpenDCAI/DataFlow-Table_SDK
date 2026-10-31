@@ -8,12 +8,44 @@ import sqlglot
 from sqlglot import exp
 
 
+def inspect_required_nulls(result, required_columns, *, alias_renames=None, maximum_columns=4):
+    """Observe completely NULL requested outputs, even for complex SQL scopes.
+
+    Requested columns need not be NOT NULL. This is bounded feedback only and
+    does not assign a cause, reject SQL, change data or initiate a model call.
+    """
+    if result.empty or len({str(name).casefold() for name in result.columns}) != len(result.columns):
+        return {}
+    renames = alias_renames or {}
+    names = {str(renames.get(name, name)).casefold(): name for name in result.columns}
+    if len(names) != len(result.columns):
+        return {}
+    rows, observed, seen = len(result), [], set()
+    for requested in required_columns:
+        normalized = str(requested).strip().casefold()
+        if normalized in seen or normalized not in names:
+            continue
+        seen.add(normalized)
+        if bool(result[names[normalized]].isna().all()):
+            observed.append({'column': str(requested), 'null_rows': rows, 'observed_rows': rows,
+                'scope': 'returned_result_only', 'cause': 'unverified', 'not_null_constraint': False})
+        if len(observed) >= maximum_columns:
+            break
+    if not observed:
+        return {}
+    return {'mode': 'observe', 'fully_null_required_outputs': observed, 'warnings': [
+        f"Requested output {item['column']} is NULL in all {rows} returned rows. "
+        'Check source values, transformations and whether NULLs are intended. This is not a NOT NULL rule; '
+        'do not fill values, drop rows or change joins solely to silence this observation.' for item in observed]}
+
+
 def inspect_null_origins(sql: str, result, tables: list[dict], *,
                          execute_probe: Callable, cache: dict, samples_enabled: bool = True) -> dict:
-    if result.empty:
+    if result.empty or len({str(column).lower() for column in result.columns}) != len(result.columns):
         return {}
-    null_columns = {str(column).lower() for column in result.columns if result[column].isna().all()}
-    if not null_columns:
+    null_counts = {str(column).lower(): int(result[column].isna().sum()) for column in result.columns}
+    null_columns = {column for column, count in null_counts.items() if count == len(result)}
+    if not any(null_counts.values()):
         return {}
     try:
         tree = sqlglot.parse_one(sql, read='duckdb')
@@ -29,9 +61,13 @@ def inspect_null_origins(sql: str, result, tables: list[dict], *,
     for node in nodes:
         sources[node.alias_or_name.lower()] = node.name.lower()
     profiles = {str(table.get('name')).lower(): table for table in tables}
+    left_aliases = {join.this.alias_or_name.lower() for join in tree.args.get('joins') or []
+                    if str(join.side).upper() == 'LEFT'}
+    partial = []
     checks = []
     for expression in tree.selects:
-        if expression.alias_or_name.lower() not in null_columns:
+        output = expression.alias_or_name.lower()
+        if not null_counts.get(output):
             continue
         column = expression.unalias()
         if not isinstance(column, exp.Column) or isinstance(column.this, exp.Star):
@@ -42,6 +78,14 @@ def inspect_null_origins(sql: str, result, tables: list[dict], *,
         if len(aliases) != 1 or aliases[0] not in sources:
             continue
         alias = aliases[0]
+        if output not in null_columns:
+            if alias in left_aliases and len(partial) < 4:
+                partial.append({'output': expression.alias_or_name,
+                    'source_alias': alias, 'source_column': column.name,
+                    'null_rows': null_counts[output], 'observed_rows': len(result),
+                    'scope': 'returned_result_only', 'origin': 'unverified',
+                    'note': 'May be source NULLs or unmatched rows; no join-coverage probe was requested.'})
+            continue
         source = profiles.get(sources[alias], {})
         profile = next((item for item in source.get('columns', [])
                         if str(item.get('name')).lower() == column.name.lower()), None)
@@ -51,7 +95,7 @@ def inspect_null_origins(sql: str, result, tables: list[dict], *,
         checks.append({'output': expression.alias_or_name, 'source_alias': alias,
                        'source_column': column.name, 'source_all_null': source_all_null,
                        'origin': 'source_null' if source_all_null else 'unverified'})
-    if not checks:
+    if not checks and not partial:
         return {}
     left_joins = [join for join in tree.args.get('joins') or [] if str(join.side).upper() == 'LEFT']
     joins_to_check = left_joins[:4]
@@ -95,9 +139,12 @@ def inspect_null_origins(sql: str, result, tables: list[dict], *,
                 cache[sql] = {'status': 'unverified', 'reason': type(exc).__name__}
         probe_status = cache[sql]['status']
         coverage = cache[sql].get('matched_rows') or {}
-    elif left_joins:
+    elif left_joins and checks:
         probe_status = 'unsupported_scope'
-    warnings = []
+    warnings = [f"{check['output']} is null in {check['null_rows']}/{check['observed_rows']} returned rows "
+                'from a LEFT JOIN. Verify source values and whether unmatched rows are intended; '
+                'this observation does not authorize filtering, filling NULLs or changing the join.'
+                for check in partial]
     for check in checks:
         matches = coverage.get(check['source_alias'])
         if matches is not None:
@@ -105,6 +152,6 @@ def inspect_null_origins(sql: str, result, tables: list[dict], *,
             check['origin'] = 'unmatched_left_join' if matches == 0 else 'matched_rows_null'
             if matches == 0:
                 warnings.append(f"{check['output']} is null after an unmatched LEFT JOIN; verify whether unmatched rows were intended.")
-    return {'null_origins': checks[:4], 'probe_status': probe_status,
-            'join_matches': coverage, 'unchecked_left_joins': max(0, len(left_joins) - 4),
+    return {'null_origins': checks[:4], 'partial_null_outputs': partial, 'probe_status': probe_status,
+            'join_matches': coverage, 'unchecked_left_joins': max(0, len(left_joins) - len(coverage)),
             'warnings': warnings, 'mode': 'observe'}

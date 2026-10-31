@@ -128,10 +128,25 @@ def test_ranked_cutoff_is_not_forced_to_use_limit():
 @pytest.mark.parametrize('question', [
     'Show purchases in the last 12 months.',
     'Extract the first 3 characters of each label.',
+    'The first 4 strings of the event date values represent the year.',
+    'The last 6 substrings encode the category.',
     'Count events in the first 2 days of each month.',
 ])
 def test_time_ranges_and_text_slices_are_not_row_limits(question):
     assert query_requirements(question)['explicit_limit'] is None
+
+
+def test_text_slice_documentation_does_not_reject_a_singular_answer():
+    result = inspect_query_contract(
+        'Who has the lowest score? The first 4 strings of each identifier encode a year.',
+        'SELECT label FROM measurements ORDER BY value ASC LIMIT 1')
+    assert not result['blocking_violations']
+
+
+def test_explicit_entity_row_caps_still_apply():
+    assert query_requirements('Return the first 4 customers.')['explicit_limit'] == 4
+    result = inspect_query_contract('Return the first 4 customers.', 'SELECT id FROM customers LIMIT 1')
+    assert result['blocking_violations']
 
 
 def test_failed_new_query_cannot_reuse_old_success(source):

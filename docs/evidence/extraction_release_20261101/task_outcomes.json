@@ -1,0 +1,803 @@
+[
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "playbook001",
+    "score": 1,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "asset001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "provider001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "asana001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "shopify001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "flicks001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "analytics_engineering001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "xero_new001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "f1001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "netflix001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "workday002",
+    "score": 1,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "pendo001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "synthea001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "inzight001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "google_play001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "tickit002",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "activity001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "scd001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "lever001",
+    "score": 1,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "greenhouse001",
+    "score": 1,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "app_reporting002",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "mrr001",
+    "score": 1,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "provided_relations_only",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "xero001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "movie_recomm001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "quickbooks003",
+    "score": 1,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "provided_relations_only",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "qualtrics001",
+    "score": 1,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "recharge002",
+    "score": 0,
+    "submitted": 0,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": "agent_failure"
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "quickbooks002",
+    "score": 1,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "tpch001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "salesforce001",
+    "score": 1,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "provided_input_only",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "hubspot001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "shopify002",
+    "score": 1,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "xero_new002",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "jira001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "zuora001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "superstore001",
+    "score": 1,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "provided_input_only",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "marketo001",
+    "score": 1,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "f1002",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "shopify_holistic_reporting001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "hive001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "workday001",
+    "score": 1,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "f1003",
+    "score": 1,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "provided_input_only",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "retail001",
+    "score": 1,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "provided_input_only",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "google_play002",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "sap001",
+    "score": 0,
+    "submitted": 0,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": "agent_failure"
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "airbnb001",
+    "score": 0,
+    "submitted": 0,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": "agent_failure"
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "app_reporting001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "mrr002",
+    "score": 1,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "provided_input_only",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "twilio001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "intercom001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "recharge001",
+    "score": 0,
+    "submitted": 0,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": "agent_failure"
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "airport001",
+    "score": 1,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "social_media001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "mixed_sql_and_reuse",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "playbook002",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "apple_store001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "tickit001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "reddit001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "maturity001",
+    "score": 1,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "tpch002",
+    "score": 0,
+    "submitted": 0,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": "agent_failure"
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "nba001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "spider2-dbt",
+    "task_id": "quickbooks001",
+    "score": 0,
+    "submitted": 1,
+    "quality_valid": true,
+    "delivery_mechanism": "modeled_sql",
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "alien_1",
+    "phase1_passed": false,
+    "phase2_passed": false,
+    "total_reward": 0,
+    "elapsed_seconds": 195.9641842000019,
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "alien_10",
+    "phase1_passed": false,
+    "phase2_passed": false,
+    "total_reward": 0,
+    "elapsed_seconds": 54.69528740000169,
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "alien_11",
+    "phase1_passed": false,
+    "phase2_passed": false,
+    "total_reward": 0,
+    "elapsed_seconds": 86.20151709999845,
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "alien_3",
+    "phase1_passed": true,
+    "phase2_passed": true,
+    "total_reward": 1.0,
+    "elapsed_seconds": 119.8211897000001,
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "alien_2",
+    "phase1_passed": true,
+    "phase2_passed": false,
+    "total_reward": 0.7,
+    "elapsed_seconds": 139.19099640000059,
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "alien_7",
+    "phase1_passed": false,
+    "phase2_passed": false,
+    "total_reward": 0,
+    "elapsed_seconds": 102.58078720000049,
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "alien_4",
+    "phase1_passed": false,
+    "phase2_passed": false,
+    "total_reward": 0,
+    "elapsed_seconds": 224.18925769999987,
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "alien_5",
+    "phase1_passed": false,
+    "phase2_passed": false,
+    "total_reward": 0,
+    "elapsed_seconds": 195.6731295999998,
+    "error_class": "agent_failure"
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "alien_6",
+    "phase1_passed": false,
+    "phase2_passed": false,
+    "total_reward": 0,
+    "elapsed_seconds": 161.25416980000227,
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "alien_M_1",
+    "phase1_passed": true,
+    "phase2_passed": true,
+    "total_reward": 1.0,
+    "elapsed_seconds": 86.5103694999998,
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "alien_8",
+    "phase1_passed": false,
+    "phase2_passed": false,
+    "total_reward": 0,
+    "elapsed_seconds": 139.12435569999798,
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "alien_M_2",
+    "phase1_passed": false,
+    "phase2_passed": false,
+    "total_reward": 0,
+    "elapsed_seconds": 204.51118620000125,
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "alien_9",
+    "phase1_passed": false,
+    "phase2_passed": false,
+    "total_reward": 0,
+    "elapsed_seconds": 216.73596840000027,
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "alien_M_4",
+    "phase1_passed": true,
+    "phase2_passed": true,
+    "total_reward": 1.0,
+    "elapsed_seconds": 144.64742540000225,
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "alien_M_5",
+    "phase1_passed": true,
+    "phase2_passed": true,
+    "total_reward": 1.0,
+    "elapsed_seconds": 103.42920439999943,
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "alien_M_3",
+    "phase1_passed": false,
+    "phase2_passed": false,
+    "total_reward": 0,
+    "elapsed_seconds": 237.48672720000104,
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "alien_M_6",
+    "phase1_passed": false,
+    "phase2_passed": false,
+    "total_reward": 0,
+    "elapsed_seconds": 117.75971650000065,
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "archeology_1",
+    "phase1_passed": false,
+    "phase2_passed": false,
+    "total_reward": 0,
+    "elapsed_seconds": 95.18553750000137,
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "archeology_11",
+    "phase1_passed": true,
+    "phase2_passed": true,
+    "total_reward": 1.0,
+    "elapsed_seconds": 57.10095269999874,
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "archeology_2",
+    "phase1_passed": false,
+    "phase2_passed": false,
+    "total_reward": 0,
+    "elapsed_seconds": 125.9470158999975,
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "archeology_4",
+    "phase1_passed": false,
+    "phase2_passed": false,
+    "total_reward": 0,
+    "elapsed_seconds": 116.53887509999913,
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "archeology_10",
+    "phase1_passed": false,
+    "phase2_passed": false,
+    "total_reward": 0,
+    "elapsed_seconds": 231.46825009999884,
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "archeology_3",
+    "phase1_passed": true,
+    "phase2_passed": false,
+    "total_reward": 0.7,
+    "elapsed_seconds": 205.26881499999945,
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "archeology_5",
+    "phase1_passed": false,
+    "phase2_passed": false,
+    "total_reward": 0,
+    "elapsed_seconds": 144.69025669999974,
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "archeology_6",
+    "phase1_passed": false,
+    "phase2_passed": false,
+    "total_reward": 0,
+    "elapsed_seconds": 139.10164499999883,
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "archeology_7",
+    "phase1_passed": false,
+    "phase2_passed": false,
+    "total_reward": 0,
+    "elapsed_seconds": 119.10870250000153,
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "archeology_8",
+    "phase1_passed": false,
+    "phase2_passed": false,
+    "total_reward": 0,
+    "elapsed_seconds": 115.53754160000244,
+    "error_class": null
+  },
+  {
+    "benchmark": "bird-interact",
+    "task_id": "archeology_9",
+    "phase1_passed": false,
+    "phase2_passed": false,
+    "total_reward": 0,
+    "elapsed_seconds": 72.75181949999751,
+    "error_class": null
+  }
+]

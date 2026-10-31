@@ -18,11 +18,15 @@ from typing import Any, Dict, List, Sequence, Tuple
 
 import duckdb
 import pandas as pd
+import sqlglot
+from sqlglot import exp
+from sqlglot.optimizer.scope import traverse_scope
 
 from tableflow.core.data_loader import load_table as _shared_load_table
 from tableflow.extraction.config import IMAGE_EXTS
 from tableflow.extraction.core.sampling import representative_values
 from tableflow.extraction.core.evidence_quality import join_name_prior
+from tableflow.extraction.core.execution_budget import execute_dataframe
 
 _IMAGE_EXTS = set(IMAGE_EXTS)
 
@@ -1013,7 +1017,7 @@ def _execute_duckdb_query(table_frames: Dict[str, pd.DataFrame], sql: str) -> pd
     try:
         for table_name, df in table_frames.items():
             conn.register(table_name, df)
-        return conn.execute(sql).df()
+        return execute_dataframe(conn, sql)
     finally:
         conn.close()
 
@@ -1022,8 +1026,41 @@ def execute_native_sql(datasource_specs: Sequence[Dict[str, Any]], sql: str) -> 
     postgres_config = _postgres_execution_config(datasource_specs)
     if postgres_config is not None:
         return _postgres_query_dataframe(postgres_config, str(sql or ""))
-    table_frames = load_native_tables(datasource_specs)
+    table_frames = load_native_tables(_execution_datasources(datasource_specs, sql))
     return _execute_duckdb_query(table_frames, sql)
+
+
+def _execution_datasources(datasource_specs: Sequence[Dict[str, Any]], sql: str) -> Sequence[Dict[str, Any]]:
+    """Avoid loading unused local files, without narrowing available SQL sources."""
+    tabular = [spec for spec in datasource_specs if not _is_image_spec(spec)]
+    if any(datasource_type(spec) not in {'csv', 'parquet', 'sqlite'} or (
+            datasource_type(spec) == 'sqlite' and not (spec.get('connection_config') or {}).get('table_name'))
+           for spec in tabular):
+        return datasource_specs
+    try:
+        queries = sqlglot.parse(sql, read='duckdb')
+        if len(queries) != 1 or not isinstance(queries[0], exp.Query):
+            return datasource_specs
+        names = set()
+        for scope in traverse_scope(queries[0]):
+            aliases = set()
+            # selected_sources omits SEMI/ANTI operands, which execution still needs.
+            for alias, _ in scope.references:
+                if alias in aliases or alias not in scope.sources:
+                    return datasource_specs
+                aliases.add(alias)
+                source = scope.sources[alias]
+                if not isinstance(source, exp.Table):
+                    continue  # CTE/subquery definitions are traversed separately.
+                if not isinstance(source.this, exp.Identifier) or source.catalog or source.db not in {'', 'main'}:
+                    return datasource_specs  # Dynamic or catalog introspection may depend on every source.
+                names.add(source.name.casefold())
+    except (sqlglot.errors.SqlglotError, ValueError, TypeError):
+        return datasource_specs
+    available = {_table_name_from_spec(spec).casefold() for spec in tabular}
+    if names - available:
+        return datasource_specs
+    return [spec for spec in tabular if _table_name_from_spec(spec).casefold() in names]
 
 
 def run_native_extraction(

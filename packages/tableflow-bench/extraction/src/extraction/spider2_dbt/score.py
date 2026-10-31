@@ -13,8 +13,24 @@ import argparse
 import importlib.util
 import json
 import multiprocessing
+import os
 from pathlib import Path
 from typing import Any
+
+
+class _DuckDBConnectionPolicy:
+    """Scope connection settings to the dynamically loaded scorer only."""
+
+    def __init__(self, module, threads):
+        self.module = module
+        self.threads = threads
+
+    def __getattr__(self, name):
+        return getattr(self.module, name)
+
+    def connect(self, *args, **kwargs):
+        kwargs['config'] = {**(kwargs.get('config') or {}), 'threads': str(self.threads)}
+        return self.module.connect(*args, **kwargs)
 
 
 def _load_matcher(spider2_dbt_root: Path):
@@ -24,6 +40,11 @@ def _load_matcher(spider2_dbt_root: Path):
         raise RuntimeError(f"Cannot load the official matcher: {module_path}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    threads = os.environ.get('SPIDER2_DBT_SCORER_THREADS')
+    if threads is not None:
+        if int(threads) < 1:
+            raise ValueError('Scoring connection threads must be positive.')
+        module.duckdb = _DuckDBConnectionPolicy(module.duckdb, int(threads))
     return module.duckdb_match
 
 

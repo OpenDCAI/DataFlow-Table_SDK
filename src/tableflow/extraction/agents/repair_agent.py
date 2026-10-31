@@ -60,9 +60,18 @@ class ClaudeRepairAgent:
             escalation_reasons=reasons,
             config=self.config,
             semantic_context=semantic_context,
+            output_contract_mode=(repair_context or {}).get("output_contract_mode", "enforce"),
         )
 
         mechanical = context.try_mechanical_repair()
+        if mechanical and self.config.repair_policy_mode == "adaptive_evidence":
+            from ..core.repair_policy import public_result_checks
+            reasons, _ = public_result_checks(mechanical, semantic_context,
+                contract_mode=context.output_contract_mode)
+            if reasons:
+                mechanical = None
+                context.core.last_success = None
+                context.selected_source = "none"
         if mechanical:
             return self._local_result(mechanical, started)
 
@@ -78,7 +87,7 @@ class ClaudeRepairAgent:
             candidate_id = str(
                 evidence.get("recommended_candidate_id") or ""
             )
-            if candidate_id:
+            if candidate_id and self.config.repair_policy_mode == "legacy":
                 candidate_args = {
                     "candidate_id": candidate_id,
                     "failure_hypothesis": (
@@ -107,7 +116,7 @@ class ClaudeRepairAgent:
                         context.result_payload(),
                         started,
                     )
-            elif evidence.get("success"):
+            elif evidence.get("success") and self.config.repair_policy_mode == "legacy":
                 # The Agent receives the evidence in its prompt and can spend
                 # its turns only on a materially different fallback SQL.
                 context.packet.allowed_evidence_tools = ["submit_repair"]
@@ -127,7 +136,7 @@ class ClaudeRepairAgent:
         ) -> Dict[str, Any]:
             _ = hook_input, tool_use_id, hook_context
             success = context.core.last_success
-            if success and int(success.get("row_count") or 0) > 0:
+            if success and (int(success.get("row_count") or 0) > 0 or context.selected_source == "reviewed_empty_result"):
                 return {
                     "continue_": False,
                     "stopReason": (
@@ -143,7 +152,7 @@ class ClaudeRepairAgent:
             for name in context.allowed_tools
         ]
         options: Dict[str, Any] = {
-            "system_prompt": self._system_prompt(),
+            "system_prompt": self._system_prompt() if self.config.repair_policy_mode == "legacy" else self._adaptive_system_prompt(),
             "model": legacy._resolve_sdk_model(),
             "mcp_servers": {
                 "repair_sql": build_repair_mcp_server(context)
@@ -152,7 +161,7 @@ class ClaudeRepairAgent:
             "tools": [],
             "strict_mcp_config": True,
             "permission_mode": self.config.permission_mode,
-            "max_turns": 4,
+            "max_turns": 4 if self.config.repair_policy_mode == "legacy" else min(6, max(1, self.config.max_turns)),
             "hooks": {
                 "PostToolUse": [
                     HookMatcher(
@@ -161,6 +170,14 @@ class ClaudeRepairAgent:
                     ),
                     HookMatcher(
                         matcher="mcp__repair_sql__submit_repair",
+                        hooks=[stop_after_success],
+                    ),
+                    HookMatcher(
+                        matcher="mcp__repair_sql__accept_empty_result",
+                        hooks=[stop_after_success],
+                    ),
+                    HookMatcher(
+                        matcher="mcp__repair_sql__accept_observed_result",
                         hooks=[stop_after_success],
                     )
                 ]
@@ -253,10 +270,12 @@ class ClaudeRepairAgent:
             (
                 name
                 for name in context.allowed_tools
-                if name not in {"submit_candidate", "submit_repair"}
+                if name not in {"submit_candidate", "submit_repair", "accept_empty_result", "accept_observed_result"}
             ),
             "",
         )
+        if tool_name == "inspect_repair_evidence":
+            return tool_name, context.inspect_repair_evidence()
         if tool_name == "repair_bindings":
             return tool_name, context.repair_bindings()
         if tool_name == "build_semantic_repair_plan":
@@ -290,6 +309,33 @@ class ClaudeRepairAgent:
                 (time.perf_counter() - started) * 1000
             ),
         }
+
+    @staticmethod
+    def _adaptive_system_prompt() -> str:
+        from ..core.query_contract import SQL_GENERATION_GUIDANCE
+        return SQL_GENERATION_GUIDANCE + (
+            " Repair the rejected extraction using measured evidence. Tool success means a diagnostic ran, not that "
+            "the cause is known or SQL is correct. Precomputed evidence is already collected; do not repeat it. "
+            "Choose among the exposed tools as needed within the TOTAL evidence-call budget. If inconclusive, "
+            "For source/shape failures the precomputed packet already covers output, filter and link roles and actual join expressions. "
+            "Do not repeat broad source search unless a specific role is missing. Prefer checking the uncertain key relationship. "
+            "Column-label hypotheses and sample overlaps are not source authority or declared foreign keys. "
+            "inspect_repair_evidence with focus=source_search can inspect bounded cached source samples. "
+            "Candidates are suggestions: assess them against the question and constraints, do not select blindly. "
+            "Use submit_repair with a materially changed SQL, concrete failure_hypothesis and changed_assumption, "
+            "or submit_candidate by exact ID. Public result violations are rechecked after execution. "
+            "For type errors, invalid values do not authorize silently dropping data or replacing CAST with TRY_CAST. "
+            "For grouping errors, preserve requested grain, not just SQL compilability. "
+            "An empty result is not automatically wrong: after explain_empty_result, accept_empty_result is allowed "
+            "only with a question-grounded rationale; do not widen predicates to manufacture rows. "
+            "For semantic_observation review, evidence includes spelling variants, regex activity, "
+            "lossy TRY_CAST, explicit uniqueness violations or singular-result shape. "
+            "An observed shape mismatch is not permission to add LIMIT 1, DISTINCT or drop source rows. "
+            "If the observed behavior is intended by the user, use accept_observed_result with a concrete rationale. "
+            "This re-executes the SQL and cannot bypass hard constraints. It is not a general PASS override. "
+            "Do not invent business aliases, key offsets, hidden sources, deduplication or NULL filling. "
+            "If the issue cannot be resolved from available evidence, report uncertainty instead of claiming a fix."
+        )
 
     @staticmethod
     def _system_prompt() -> str:

@@ -79,6 +79,7 @@ class OpenAISQLAgent:
                 preview_rows=self.config.preview_rows,
                 sample_values=self.config.sample_values,
                 semantic_contract_mode=self.config.semantic_contract_mode,
+                semantic_observation_mode="review" if self.config.repair_policy_mode == "adaptive_evidence" else "off",
             )
         else:
             ctx = runtime
@@ -101,12 +102,16 @@ class OpenAISQLAgent:
                     planning_evidence['heuristic_source_hint'] = planning_evidence.pop('recommended_plan')
                 planning_evidence['semantic_hypothesis'] = proposal
                 planning_evidence['hypothesis_scope'] = 'A proposed interpretation; verify physical fields and values before SQL.'
+        candidate_enabled = self.config.fast_candidate_mode == 'adaptive' and (
+            len(schema_context.get('tables') or []) > 1
+            or bool(ctx.semantic_context.strip()))
         messages = [
             {
                 "role": "system",
                 "content": self._system_prompt(
                     str(schema_context.get("sql_dialect") or "duckdb"),
                     evidence_checks=self._needs_evidence_checks(ctx),
+                    candidate_mode=candidate_enabled,
                 ),
             },
             {
@@ -124,9 +129,26 @@ class OpenAISQLAgent:
                 ),
             },
         ]
+        if candidate_enabled:
+            messages[0]['content'] += (
+                ' Candidate policy: keep sql as your preferred query. For conditional rules, windows, '
+                'grouped aggregation, multiple joins, or compound filters, also provide alternative_sql '
+                'using a second construction: derive one from the source relationships and the other '
+                'from the output requirements and relational steps. Both must implement the SAME complete '
+                'documented task, not competing guessed business rules. State candidate_rationale in one '
+                'brief sentence. Do not omit the second construction merely because you are confident; '
+                'omit it for simple queries or when its length would prevent a complete JSON response. '
+                'At most one alternative; no cosmetic rewrites or deliberately incorrect alternatives. '
+                'Respect documented rules and preserve reference logic unless a specific public requirement '
+                'or observed value contradicts it. When unambiguous, omit both extra fields. '
+                'Keep a local intermediate result faithful to its own documented population: do not apply '
+                'downstream final-result filters to a reusable upstream result unless explicitly requested '
+                'for that result. Join-key normalization does not authorize changing returned source values '
+                'unless the output description also requests that transformation.')
         final_payload: Dict[str, Any] = {}
         failed_sql: set[str] = set()
         review_history: List[Dict[str, Any]] = []
+        candidate_history: List[Dict[str, Any]] = []
 
         for attempt in range(max(1, self.config.max_turns)):
             response = (self._chat(messages) if self.config.fast_max_output_tokens == 1200 else
@@ -157,9 +179,42 @@ class OpenAISQLAgent:
                 })}]}
             else:
                 result = ctx.execute_sql(sql)
+                if candidate_enabled and attempt == 0 and final_payload.get('alternative_sql'):
+                    final_payload, candidate_report = self._select_candidate(
+                        ctx, schema_context, messages, final_payload, usage_history)
+                    candidate_history.append(candidate_report)
+                    sql = str(final_payload.get('sql') or sql)
             result_text = _tool_text(result)
             validation_error = self._validation_error(ctx) if self.validate_result_repair else ""
             if ctx.last_success and not validation_error:
+                if candidate_enabled and attempt == 0:
+                    from ..core.query_contract import explicit_operator_diagnostics
+                    obligations = explicit_operator_diagnostics(ctx.question, ctx.last_success['sql'],
+                        dialect=str(schema_context.get('sql_dialect') or 'duckdb'))
+                    already_compared = any(row.get('review_requests', 0) or row.get('candidates_executed', 1) >= 2
+                                           for row in candidate_history)
+                    if obligations and not already_compared:
+                        original = (ctx.last_success, ctx.last_sql, ctx.last_error)
+                        review = self._review_query(ctx, schema_context, diagnostics=obligations, constrained=True)
+                        usage_history.append(review.pop('usage'))
+                        if review.get('accepted') and explicit_operator_diagnostics(ctx.question, ctx.last_success['sql'],
+                                dialect=str(schema_context.get('sql_dialect') or 'duckdb')):
+                            ctx.last_success, ctx.last_sql, ctx.last_error = original
+                            review.update(accepted=False, outcome='rejected_unresolved_public_requirement')
+                        if review.get('accepted'):
+                            final_payload = review['payload']
+                        review_history.append(review)
+                        candidate_history.append({'policy': 'explicit_public_operator_review',
+                            'review_requests': 1, 'selected': 'alternative' if review.get('accepted') else 'primary',
+                            'outcome': review['outcome'], 'trigger': obligations})
+                    compared = any(row.get('review_requests', 0) or row.get('candidates_executed', 1) >= 2
+                                   for row in candidate_history)
+                    if not compared:
+                        final_payload, contract_report = self._contract_candidate(
+                            ctx, schema_context, final_payload, usage_history)
+                        if contract_report:
+                            candidate_history.append(contract_report)
+                            review_history.append(contract_report)
                 diagnostics = []
                 if self.config.fast_population_review or self.config.fast_role_bridge:
                     from ..core.population_contract import (
@@ -192,7 +247,9 @@ class OpenAISQLAgent:
                 break
             failed_sql.add(fingerprint)
 
-            messages.append({"role": "assistant", "content": text})
+            messages.append({"role": "assistant", "content": (
+                json.dumps({'sql': final_payload.get('sql')}, ensure_ascii=False)
+                if self.config.fast_candidate_mode == 'adaptive' else text)})
             if validation_error:
                 feedback = validation_error
             else:
@@ -203,6 +260,9 @@ class OpenAISQLAgent:
                     "content": (
                         f"{feedback}\n\n"
                         "Repair the SQL using only listed tables/columns. Return JSON only."
+                        + (' Repair only sql against the reported error; do not generate alternative_sql '
+                           'or re-explore business interpretations on this repair turn.'
+                           if self.config.fast_candidate_mode == 'adaptive' else '')
                     ),
                 }
             )
@@ -226,6 +286,7 @@ class OpenAISQLAgent:
                 "llm_usage_history": usage_history,
                 "resolved_tool_policy": ctx.resolved_tool_policy,
                 "semantic_review_history": review_history,
+                "candidate_selection_history": candidate_history,
                 "semantic_plan": semantic_plan,
                 "evidence_route": evidence_route,
                 "evidence_check": final_payload.get('evidence_check') or {},
@@ -242,6 +303,7 @@ class OpenAISQLAgent:
             "tool_call_history": list(ctx.tool_call_history),
             "semantic_judge_history": list(ctx.semantic_judge_history),
             "llm_usage_history": usage_history,
+            "candidate_selection_history": candidate_history,
             "resolved_tool_policy": ctx.resolved_tool_policy,
             "evidence_route": evidence_route,
             "evidence_check": final_payload.get('evidence_check') or {},
@@ -277,7 +339,8 @@ class OpenAISQLAgent:
         ctx = CoreToolContext(question=question, datasource_specs=datasource_specs,
             required_columns=list(required_columns), semantic_context=semantic_context,
             preview_rows=self.config.preview_rows, sample_values=self.config.sample_values,
-            semantic_contract_mode=self.config.semantic_contract_mode)
+            semantic_contract_mode=self.config.semantic_contract_mode,
+            semantic_observation_mode="review" if self.config.repair_policy_mode == "adaptive_evidence" else "off")
         schema = self._schema_context(ctx)
         ctx.last_success = {'sql': result['last_sql'], 'data': data['data'],
                             'columns': data['columns'], 'row_count': data['row_count']}
@@ -311,7 +374,8 @@ class OpenAISQLAgent:
         ctx = CoreToolContext(question=question, datasource_specs=datasource_specs,
             required_columns=list(required_columns), semantic_context=semantic_context,
             preview_rows=self.config.preview_rows, sample_values=self.config.sample_values,
-            semantic_contract_mode=self.config.semantic_contract_mode)
+            semantic_contract_mode=self.config.semantic_contract_mode,
+            semantic_observation_mode="review" if self.config.repair_policy_mode == "adaptive_evidence" else "off")
         schema = self._schema_context(ctx)
         from ..core.property_binding import property_binding_candidate
         property_candidate = property_binding_candidate(result['last_sql'], schema, ctx.profile_samples)
@@ -402,7 +466,8 @@ class OpenAISQLAgent:
         ctx = CoreToolContext(question=question, datasource_specs=datasource_specs,
             required_columns=list(required_columns), semantic_context=semantic_context,
             preview_rows=self.config.preview_rows, sample_values=self.config.sample_values,
-            semantic_contract_mode=self.config.semantic_contract_mode)
+            semantic_contract_mode=self.config.semantic_contract_mode,
+            semantic_observation_mode="review" if self.config.repair_policy_mode == "adaptive_evidence" else "off")
         candidate = singular_identity_candidate(question, result['last_sql'], self._schema_context(ctx), ctx.profile_samples)
         if not candidate:
             return result
@@ -428,7 +493,8 @@ class OpenAISQLAgent:
         ctx = CoreToolContext(question=question, datasource_specs=datasource_specs,
             required_columns=list(required_columns), semantic_context=semantic_context,
             preview_rows=self.config.preview_rows, sample_values=self.config.sample_values,
-            semantic_contract_mode=self.config.semantic_contract_mode)
+            semantic_contract_mode=self.config.semantic_contract_mode,
+            semantic_observation_mode="review" if self.config.repair_policy_mode == "adaptive_evidence" else "off")
         candidate = property_binding_candidate(result['last_sql'], self._schema_context(ctx), ctx.profile_samples)
         if not candidate:
             return result
@@ -608,6 +674,136 @@ class OpenAISQLAgent:
     def _generation_plan(payload: Dict[str, Any]) -> Dict[str, Any]:
         return generation_plan(payload)
 
+    def _contract_candidate(self, ctx, schema, payload, usage_history):
+        from ..core.contract_candidates import apply_documented_edits, requirement_texts, review_reasons
+        dialect = str(schema.get('sql_dialect') or 'duckdb')
+        original = (ctx.last_success, ctx.last_sql, ctx.last_error)
+        reasons = review_reasons(ctx.last_success['sql'], dialect=dialect)
+        requirements = requirement_texts(ctx.question, ctx.semantic_context)
+        if not reasons or not ctx.semantic_context.strip() or not requirements:
+            return payload, None
+        report = {'policy': 'documented_expression_review', 'review_requests': 1,
+                  'selected': 'primary', 'accepted': False, 'trigger': reasons}
+        messages = [
+            {'role': 'system', 'content': (
+                'Audit a read-only SQL query against explicit public requirements. Execution success '
+                'does not establish semantic correctness. Check boundary cases, mapping precedence, '
+                'NULL rules, normalized join keys versus original output values, and intermediate '
+                'versus final population. Preserve correct logic. Never infer business rules from '
+                'reference implementation or proposed SQL alone. Return JSON {"edits": []} when '
+                'no specific contradiction is supported. Otherwise return at most two edits, each '
+                'with before (one exact expression from the rendered SQL), after (one replacement '
+                'expression), and requirement_quote (20-500 characters copied verbatim from public '
+                'requirements). Keep aliases. Use the smallest uniquely occurring expression; do not '
+                'rewrite a whole SELECT, add relations, or give an alternative without a requirement.')},
+            {'role': 'user', 'content': json.dumps({
+                'question': ctx.question, 'public_requirements': requirements,
+                'schema': schema, 'sql': ctx.last_success['sql'],
+                'row_count': ctx.last_success['row_count'], 'preview': ctx.last_success['data'][:3],
+                'review_triggers': reasons,
+            }, ensure_ascii=False, default=str)},
+        ]
+        try:
+            response = self._chat(messages, max_tokens=900)
+        except (RuntimeError, requests.RequestException) as exc:
+            usage_history.append({'usage_known': False})
+            return payload, {**report, 'outcome': 'comparison_unavailable_primary_retained',
+                             'error_type': type(exc).__name__}
+        usage_history.append(response['usage'])
+        edits = _json_from_text(response['content']).get('edits')
+        candidate, patch_report = apply_documented_edits(ctx.last_success['sql'], edits, requirements, dialect=dialect)
+        report.update(patch_report)
+        if not patch_report['accepted']:
+            return payload, report
+        ctx.execute_sql(candidate)
+        if not ctx.last_success or self._validation_error(ctx):
+            ctx.last_success, ctx.last_sql, ctx.last_error = original
+            return payload, {**report, 'accepted': False, 'outcome': 'rejected_execution_or_contract'}
+        report.update(selected='alternative', original_sql=original[0]['sql'], proposed_sql=candidate)
+        return self._candidate_payload(payload, candidate), report
+
+    @staticmethod
+    def _candidate_payload(payload, sql):
+        # SQL-only alternatives did not regenerate annotations for the new query.
+        return {**payload, 'sql': sql, 'selected_tables': [], 'column_bindings': {},
+                'join_keys': [], 'confidence': None, 'final_answer': ''}
+
+    def _select_candidate(self, ctx, schema, messages, payload, usage_history):
+        """Compare at most two generated queries; never use scores or external answers."""
+        original = (ctx.last_success, ctx.last_sql, ctx.last_error)
+        report = {'policy': 'bounded_public_evidence', 'candidates_executed': 1,
+                  'selected': 'primary', 'review_requests': 0}
+        alternative = payload.get('alternative_sql')
+        rationale = str(payload.get('candidate_rationale') or payload.get('ambiguity') or '').strip()
+        if not isinstance(alternative, str) or not rationale:
+            report['outcome'] = 'missing_explicit_ambiguity'
+            return payload, report
+        alternative = self._normalize_sql_aliases(alternative.strip(), ctx.required_columns)
+        dialect = str(schema.get('sql_dialect') or 'duckdb')
+        if not alternative or sql_fingerprint(alternative, dialect) == sql_fingerprint(ctx.last_sql, dialect):
+            report['outcome'] = 'duplicate_candidate'
+            return payload, report
+        primary_valid = bool(original[0]) and not (
+            self.validate_result_repair and self._validation_error(ctx))
+        ctx.execute_sql(alternative)
+        secondary = (ctx.last_success, ctx.last_sql, ctx.last_error)
+        report['candidates_executed'] = 2
+        secondary_valid = bool(secondary[0]) and not (
+            self.validate_result_repair and self._validation_error(ctx))
+        report['execution_valid'] = {'primary': primary_valid, 'alternative': secondary_valid}
+        selected, outcome = 'primary', 'primary_retained'
+        if secondary_valid and not primary_valid:
+            selected, outcome = 'alternative', 'only_executable_contract_valid_candidate'
+        elif not secondary_valid:
+            outcome = 'alternative_rejected_execution_or_contract'
+        else:
+            def serialization(state):
+                return json.dumps({key: state[0][key] for key in ('columns', 'row_count', 'data')},
+                                  ensure_ascii=False, default=str, sort_keys=True)
+            if serialization(original) == serialization(secondary):
+                outcome = 'equivalent_observed_results'
+            else:
+                candidates = []
+                for label, state in [('primary', original), ('alternative', secondary)]:
+                    result = state[0]
+                    candidates.append({'candidate': label, 'sql': result['sql'],
+                        'columns': result['columns'], 'row_count': result['row_count'],
+                        'preview': result['data'][:3]})
+                review = [*messages, {'role': 'user', 'content': (
+                    'Choose between these two already executed read-only queries using ONLY the question, '
+                    'public documentation and observed source evidence above. Execution success, larger row '
+                    'counts and non-NULL results do not establish semantic correctness. Check population, '
+                    'mapping precedence, aggregation grain, duplicate multiplicity, ordering and NULL rules. '
+                    'Choose alternative only if you can cite a specific requirement or observation supporting '
+                    'the difference; otherwise retain primary. Do not generate SQL or invent a reference answer. '
+                    'Return JSON {"selected":"primary" or "alternative", "evidence":"brief justification"}.\n'
+                    + json.dumps({'candidate_rationale': rationale[:600], 'candidates': candidates},
+                                 ensure_ascii=False, default=str))}]
+                report['review_requests'] = 1
+                try:
+                    response = self._chat(review, max_tokens=600)
+                except (RuntimeError, requests.RequestException) as exc:
+                    # The outer journal still accounts for failed HTTP attempts.
+                    # A failed optional comparison must not erase an executable result.
+                    usage_history.append({'usage_known': False})
+                    report.update(outcome='comparison_unavailable_primary_retained',
+                                  error_type=type(exc).__name__)
+                    ctx.last_success, ctx.last_sql, ctx.last_error = original
+                    return payload, report
+                usage_history.append(response['usage'])
+                decision = _json_from_text(response['content'])
+                evidence = str(decision.get('evidence') or '').strip()
+                if decision.get('selected') == 'alternative' and evidence:
+                    selected = 'alternative'
+                outcome = 'public_evidence_comparison'
+                report['evidence'] = evidence[:1200]
+        chosen = secondary if selected == 'alternative' else original
+        ctx.last_success, ctx.last_sql, ctx.last_error = chosen
+        report.update(selected=selected, outcome=outcome)
+        if selected == 'alternative':
+            payload = self._candidate_payload(payload, alternative)
+        return payload, report
+
     def _schema_context(self, ctx: CoreToolContext) -> Dict[str, Any]:
         schema = ctx.schema_payload()
         packet = {
@@ -629,6 +825,11 @@ class OpenAISQLAgent:
                 'An observed consecutive unique integer sequence can be a record counter. '
                 'For filters or aggregates, distinguish identifiers from the requested measure; '
                 'anonymous labels and plausible numeric ranges alone do not establish a measure\'s meaning.')
+        if any(column.get('observed_boolean_domain') for table in packet['tables'] for column in table.get('columns') or []):
+            packet['instructions'].append(
+                'Boolean domain counts cover observed loaded rows only. NULL is not FALSE: "= FALSE" '
+                'would discard NULL rows. Check the documented inclusion/exclusion rule before choosing '
+                'a Boolean predicate; do not silently treat missing flags as false or true.')
         if self._use_grounded_evidence(ctx):
             packet.pop('join_hints', None)
             packet['instructions'].extend([
@@ -916,7 +1117,8 @@ class OpenAISQLAgent:
         return ""
 
     @staticmethod
-    def _system_prompt(sql_dialect: str = "duckdb", *, evidence_checks: bool = False) -> str:
+    def _system_prompt(sql_dialect: str = "duckdb", *, evidence_checks: bool = False,
+                       candidate_mode: bool = False) -> str:
         dialect = (
             "PostgreSQL"
             if str(sql_dialect).strip().lower() == "postgres"
@@ -935,6 +1137,7 @@ class OpenAISQLAgent:
             "that are not simple SQL identifiers. "
             "Return JSON only with keys success, selected_tables, column_bindings, "
             "join_keys, " + ("evidence_check, " if evidence_checks else "") +
+            ("alternative_sql, candidate_rationale, " if candidate_mode else "") +
             "sql, confidence, final_answer. selected_tables must be an array of table names; "
             "column_bindings must be an object mapping each output alias to its physical table.column; "
             "join_keys must be an array of the key equalities used. "
@@ -947,6 +1150,10 @@ class OpenAISQLAgent:
                 'returns one entity or all ties. Use the observations, not an assumed numeric scale. '
                 'Then write the SQL consistent with these checks. Keep final_answer to one sentence.'
                 if evidence_checks else
-                "Keep final_answer to one short sentence; omit reasoning and alternative plans."
+                ("Keep final_answer to one short sentence. For complex SQL, include a complete second "
+                 "construction in alternative_sql and one brief candidate_rationale. Both queries must "
+                 "implement the same documented task. Omit the extra SQL for simple queries only."
+                 if candidate_mode else
+                 "Keep final_answer to one short sentence; omit reasoning and alternative plans.")
             )
         )

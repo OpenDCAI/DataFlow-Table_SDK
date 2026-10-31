@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import inspect
 import logging
 from pathlib import Path
 from typing import Any
@@ -46,7 +47,12 @@ def load_table(
             return pd.read_json(resolved, lines=True)
         if suffix == ".parquet":
             try:
-                return pd.read_parquet(resolved)
+                # DATE must not silently become TIMESTAMP when the loaded frame
+                # is registered back into a SQL engine. Older pandas already
+                # preserved dates and does not accept this conversion keyword.
+                options = ({"to_pandas_kwargs": {"date_as_object": True}}
+                           if "to_pandas_kwargs" in inspect.signature(pd.read_parquet).parameters else {})
+                return pd.read_parquet(resolved, **options)
             except Exception as pandas_exc:
                 # Some valid Parquet encodings are rejected by the installed
                 # PyArrow version but remain readable by DuckDB.
@@ -57,7 +63,7 @@ def load_table(
                         return conn.execute(
                             "SELECT * FROM read_parquet(?)",
                             [str(resolved)],
-                        ).fetchdf()
+                        ).fetchdf(date_as_object=True)
                 except Exception:
                     raise pandas_exc
     except Exception as exc:

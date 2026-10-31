@@ -18,6 +18,14 @@ runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
 
 
+@pytest.fixture(autouse=True)
+def load_application_before_per_test_environment():
+    # First import loads application configuration; do it before dummy API
+    # credentials are installed so that import cannot replace the test host.
+    from tableflow.core import openai_anthropic_proxy
+    assert callable(openai_anthropic_proxy.ensure_local_proxy_running)
+
+
 @pytest.mark.parametrize('failed', [False, True])
 def test_attempt_is_durable_before_dispatch_even_on_transport_failure(tmp_path, failed):
     def transport(*args, **kwargs):
@@ -69,6 +77,90 @@ def test_stop_marker_prevents_an_additional_billable_request(tmp_path):
         transport.assert_not_called()
     assert not (tmp_path / 'attempt-starts').exists()
     assert len(list((tmp_path / 'local-cancellations').glob('*.jsonl'))) == 1
+
+
+@pytest.mark.parametrize('failure', ['timeout', 'http_error', 'unknown_usage'])
+def test_nested_failure_stops_synchronously_without_parent_poll_or_budget_charge(tmp_path, failure):
+    from types import SimpleNamespace
+    script = SCRIPT.with_name('run_spider2_module_trial.py')
+    loader = importlib.util.spec_from_file_location('synchronous_budget_trial', script)
+    trial = importlib.util.module_from_spec(loader)
+    loader.loader.exec_module(trial)
+    calls = []
+    def transport(*args, **kwargs):
+        calls.append(kwargs)
+        if failure == 'timeout':
+            raise requests.ReadTimeout('synthetic timeout')
+        response = requests.Response()
+        response.status_code = 503 if failure == 'http_error' else 200
+        response._content = json.dumps({'error': {'type': 'synthetic_upstream_failure'}} if failure == 'http_error'
+                                       else {'choices': [], 'model': 'test-model'}).encode()
+        return response
+    generator = SimpleNamespace(runtime_metadata={})
+    with patch.dict(os.environ, {'BIRD_API_BASE': 'https://offline.invalid/v1', 'BIRD_API_KEY': 'offline'}), \
+         patch.object(requests.sessions.Session, 'request', side_effect=transport), \
+         patch('tableflow.core.openai_anthropic_proxy.ensure_local_proxy_running'):
+        runner.initialize('test-model', str(tmp_path), stop_on_transport_error=True)
+        state = trial.install_budget(20, generator, tmp_path)
+        if failure == 'timeout':
+            with pytest.raises(requests.ReadTimeout):
+                requests.post('https://offline.invalid/v1/chat/completions', json={'model': 'test-model'})
+        else:
+            requests.post('https://offline.invalid/v1/chat/completions', json={'model': 'test-model'})
+        assert (tmp_path / 'stop-requested').exists()
+        # Simulate a caller immediately reacting to failed module feedback.
+        stopped = requests.post('https://offline.invalid/v1/chat/completions', json={'model': 'test-model'})
+        assert stopped.status_code == 503
+        assert stopped.json()['error']['type'] == 'evaluation_transport_stopped'
+        from extraction.spider2_dbt.runner import _is_infrastructure_failure
+        assert _is_infrastructure_failure(f'Model error {stopped.status_code}: {stopped.text}')
+        origin = stopped.json()['error']['original_transport_failure']
+        assert origin['error_type'] == {'timeout': 'ReadTimeout', 'http_error': 'synthetic_upstream_failure',
+                                        'unknown_usage': 'unknown_usage_response'}[failure]
+    assert len(calls) == 1 and state == {'used': 1, 'limit': 20}
+    starts = json.loads(next((tmp_path / 'attempt-starts').glob('*.jsonl')).read_text())
+    end = json.loads(next((tmp_path / 'usage-ledger').glob('*.jsonl')).read_text())
+    assert starts['attempt_id'] == end['attempt_id'] == origin['attempt_id']
+    assert not end['usage_known']
+    assert len(next((tmp_path / 'local-cancellations').glob('*.jsonl')).read_text().splitlines()) == 1
+
+
+def test_synchronous_transport_stop_is_opt_in_for_existing_runner(tmp_path):
+    response = Mock(status_code=200, headers={})
+    response.json.return_value = {'usage': {'prompt_tokens': 2}, 'choices': []}
+    with patch.dict(os.environ, {'BIRD_API_BASE': 'https://offline.invalid/v1', 'BIRD_API_KEY': 'offline'}), \
+         patch.object(requests.sessions.Session, 'request', side_effect=[requests.ReadTimeout('synthetic'), response]) as transport, \
+         patch('tableflow.core.openai_anthropic_proxy.ensure_local_proxy_running'):
+        runner.initialize('test-model', str(tmp_path))
+        with pytest.raises(requests.ReadTimeout):
+            requests.post('https://offline.invalid/v1/chat/completions', json={'model': 'test-model'})
+        assert requests.post('https://offline.invalid/v1/chat/completions', json={'model': 'test-model'}).status_code == 200
+        assert transport.call_count == 2
+    assert not (tmp_path / 'stop-requested').exists()
+
+
+def test_synchronous_guard_keeps_successful_steps_and_does_not_block_quota_reads(tmp_path):
+    from types import SimpleNamespace
+    script = SCRIPT.with_name('run_spider2_module_trial.py')
+    loader = importlib.util.spec_from_file_location('successful_guard_trial', script)
+    trial = importlib.util.module_from_spec(loader)
+    loader.loader.exec_module(trial)
+    response = Mock(status_code=200, headers={})
+    response.json.return_value = {'usage': {'prompt_tokens': 2}, 'choices': []}
+    with patch.dict(os.environ, {'BIRD_API_BASE': 'https://offline.invalid/v1', 'BIRD_API_KEY': 'offline'}), \
+         patch.object(requests.sessions.Session, 'request', return_value=response) as transport, \
+         patch('tableflow.core.openai_anthropic_proxy.ensure_local_proxy_running'):
+        runner.initialize('test-model', str(tmp_path), stop_on_transport_error=True)
+        state = trial.install_budget(20, SimpleNamespace(runtime_metadata={}), tmp_path)
+        for _ in range(2):
+            assert requests.post('https://offline.invalid/v1/chat/completions', json={'model': 'test-model'}).status_code == 200
+        assert not (tmp_path / 'stop-requested').exists()
+        (tmp_path / 'stop-requested').write_text('manual stop', encoding='utf-8')
+        assert requests.get('https://offline.invalid/api/usage/token/').status_code == 200
+        assert requests.post('https://offline.invalid/v1/chat/completions', json={'model': 'test-model'}).status_code == 400
+        assert transport.call_count == 3
+    assert state == {'used': 2, 'limit': 20}
+    assert len(next((tmp_path / 'usage-ledger').glob('*.jsonl')).read_text().splitlines()) == 2
 
 
 def test_request_timeout_and_sql_failure_are_not_confused():

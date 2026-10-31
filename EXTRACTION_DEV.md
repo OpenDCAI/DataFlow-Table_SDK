@@ -2,10 +2,16 @@
 
 ## Current Review Snapshot
 
-The 52/60 development version is packaged on
-`dev/extraction52-review-20261021`. Start with
-`docs/extraction52_review.md` for the result, limitations, compact evidence and
-offline checks. The earlier restoration notes below are historical context.
+The current stable implementation and evidence freeze is packaged on
+`dev/extraction-release-20261101`. Start with
+`docs/extraction_release_20261101.md` for explicit configuration, benchmark
+boundaries, the latest results, and the paper-section review. The reusable SDK
+constructor is in `examples/extraction_stable_profile.py`; experimental adaptive
+repair is not the selected default. No credentials or datasets are included.
+
+The original 52/60 development snapshot remains available unchanged on
+`dev/extraction52-review-20261021`, with its own result and limitations in
+`docs/extraction52_review.md`. The restoration notes below are historical context.
 
 Restored on 2026-10-15 for the paper-oriented extraction work.
 

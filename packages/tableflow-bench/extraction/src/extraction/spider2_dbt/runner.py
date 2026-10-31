@@ -28,6 +28,7 @@ _FINAL_MARKER = re.compile(r"DBT_FINAL\s*:\s*([^\s`]+)", re.IGNORECASE)
 _ALLOWED_DBT_COMMANDS = {"build", "clean", "compile", "debug", "deps", "ls", "parse", "run", "test"}
 _RUNTIME_DIRECTORIES = {"target", "dbt_packages", "logs", ".git", "__pycache__"}
 _RUNTIME_FILES = {".user.yml"}
+_MATERIALIZABLE_SUFFIXES = {".sql", ".yml", ".yaml", ".csv", ".py", ".parquet"}
 
 
 def _is_infrastructure_failure(message: str) -> bool:
@@ -107,7 +108,7 @@ def _inventory(workspace: Path) -> str:
     return "\n".join(entries[:240])
 
 
-def _snapshot(workspace: Path) -> dict[str, bytes]:
+def _snapshot(workspace: Path, *, include_databases: bool = True) -> dict[str, bytes]:
     snapshot: dict[str, bytes] = {}
     for path in workspace.rglob("*"):
         relative = path.relative_to(workspace)
@@ -119,6 +120,8 @@ def _snapshot(workspace: Path) -> dict[str, bytes]:
         ):
             continue
         if path.suffix.lower() == ".duckdb":
+            if not include_databases:
+                continue
             with path.open("rb") as handle:
                 content = b"sha256:" + hashlib.file_digest(handle, "sha256").digest()
         else:
@@ -130,6 +133,51 @@ def _snapshot(workspace: Path) -> dict[str, bytes]:
 def _changed_files(before: dict[str, bytes], workspace: Path) -> list[str]:
     after = _snapshot(workspace)
     return sorted(path for path, content in after.items() if before.get(path) != content)
+
+
+def _materialization_revision(snapshot: Mapping[str, bytes]) -> dict[str, Any]:
+    return {
+        "kind": "dbt_source_revision_v1",
+        "inputs": {name: hashlib.sha256(content).hexdigest()
+                   for name, content in snapshot.items()
+                   if Path(name).suffix.lower() in _MATERIALIZABLE_SUFFIXES},
+        "databases": {name: content.hex() for name, content in snapshot.items()
+                      if name.lower().endswith(".duckdb")},
+    }
+
+
+def _valid_materialization_checkpoint(checkpoint: Any) -> bool:
+    return (isinstance(checkpoint, Mapping) and checkpoint.get("kind") == "dbt_source_revision_v1"
+            and isinstance(checkpoint.get("inputs"), Mapping) and isinstance(checkpoint.get("databases"), Mapping))
+
+
+def _recorded_materialization_is_stale(
+    checkpoint: Any, revision: Mapping[str, Any], attempt: Mapping[str, Any] | None = None,
+) -> bool:
+    if not _valid_materialization_checkpoint(checkpoint):
+        return isinstance(attempt, Mapping) and attempt.get('command') in {'run', 'build'}
+    return (checkpoint.get("coverage") != "full_project"
+                 or checkpoint.get("inputs") != revision["inputs"]
+                 or checkpoint.get("databases") != revision["databases"]
+                 or (attempt is not None and checkpoint.get("invocation") != attempt))
+
+
+def _refresh_dbt_options(options: Sequence[str]) -> list[str]:
+    """Replace selection only; retain the agent's vars/target and other options."""
+    filters = {"--select", "-s", "--models", "--model", "-m", "--exclude", "--selector"}
+    result, index = [], 0
+    while index < len(options):
+        option = options[index]
+        index += 1
+        if not option.startswith("--") and option[:2] in {"-s", "-m"} and len(option) > 2:
+            continue
+        if option.split("=", 1)[0] in filters:
+            if "=" not in option:
+                while index < len(options) and not options[index].startswith("-"):
+                    index += 1
+        else:
+            result.append(option)
+    return result
 
 
 def _usage_from_json_output(stdout: str) -> dict[str, int]:
@@ -333,9 +381,12 @@ class OurDbtGenerator:
     transport_retries: int = 2
     agent_mode: str = "project_actions"
     backend_name: str = "our"
+    delivery_contract: dict | None = None
     runtime_metadata: dict[str, Any] = field(init=False)
 
     def __post_init__(self) -> None:
+        if self.delivery_contract is not None and not isinstance(self.delivery_contract, dict):
+            raise ValueError("delivery_contract must be an explicit dictionary")
         self.runtime_metadata = {
             "adapter": type(self).__name__,
             "pipeline": "bounded_project_action_bridge",
@@ -387,6 +438,10 @@ class OurDbtGenerator:
             raise ValueError("run_dbt options may not override the isolated project or profiles directory.")
         dbt_environment = os.environ.copy()
         dbt_environment.update({"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"})
+        materializing = command in {"run", "build"}
+        if materializing:
+            inputs_before = _materialization_revision(_snapshot(workspace, include_databases=False))["inputs"]
+            self.runtime_metadata["last_dbt_materialization_attempt"] = {"command": command, "options": list(options)}
         completed = subprocess.run(
             [self.dbt_executable, command, *options, "--project-dir", str(workspace), "--profiles-dir", str(workspace)],
             capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=workspace,
@@ -394,6 +449,21 @@ class OurDbtGenerator:
         )
         output = ((completed.stdout or "") + "\n" + (completed.stderr or ""))[-6000:]
         did_work = "nothing to do" not in output.casefold()
+        if materializing and completed.returncode == 0 and did_work:
+            revision = _materialization_revision(_snapshot(workspace))
+            if revision["inputs"] == inputs_before:
+                # Keep hashes out of tool responses/model prompts. They only
+                # prove that no later edit invalidated this exact local run.
+                initial = self.runtime_metadata.get("initial_dbt_inputs")
+                csv_changed = (any(name.lower().endswith('.csv') and initial.get(name) != inputs_before.get(name)
+                                  for name in initial.keys() | inputs_before.keys())
+                               if isinstance(initial, Mapping) else any(name.lower().endswith('.csv') for name in inputs_before))
+                self.runtime_metadata["dbt_materialization_checkpoint"] = {
+                    **revision, "coverage": "full_project" if not options and (command == 'build' or not csv_changed)
+                                             else "unverified_options_or_seeds",
+                    "dbt_options": list(options),
+                    "invocation": {"command": command, "options": list(options)},
+                }
         return {
             "success": completed.returncode == 0,
             "validation_success": completed.returncode == 0 and did_work,
@@ -805,10 +875,23 @@ class OurDbtGenerator:
             return decision, accumulated
         raise RuntimeError("Unreachable DBT action retry state.")
 
+    def _delivery_feedback(self, workspace: Path) -> dict | None:
+        if self.delivery_contract is None:
+            return None
+        from tableflow.extraction.core.delivery_contract import check_delivery
+        report = check_delivery(workspace, self.delivery_contract)
+        self.runtime_metadata['delivery_validation'] = report
+        if report['status'] == 'passed':
+            return None
+        return {'success': False, 'error_type': 'delivery_contract_not_satisfied', 'delivery_validation': report,
+                'instruction': 'Create or materialize the explicitly required artifacts within the remaining budget. '
+                               'Do not remove requirements or claim missing tables exist.'}
+
     def _run_native_tools(self, task: Spider2DbtTask, *, workspace: Path) -> tuple[str, dict[str, int], list[dict[str, Any]]]:
         """Use provider-native tool calls for project work, not text JSON actions."""
 
         history: list[dict[str, Any]] = []
+        self.runtime_metadata["last_actions"] = history
         usage = {"input_tokens": 0, "output_tokens": 0, "cached_input_tokens": 0}
         messages: list[dict[str, Any]] = [
             {
@@ -842,7 +925,19 @@ class OurDbtGenerator:
             action = str(decision["action"])
             arguments = dict(decision["arguments"])
             if action == "finish":
-                return str(arguments.get("path") or ""), usage, history
+                delivery = self._delivery_feedback(workspace)
+                if delivery is None:
+                    return str(arguments.get("path") or ""), usage, history
+                event = {"step": step, "action": action, "arguments": arguments, "response": delivery}
+                history.append(event)
+                call = decision.get("tool_call")
+                if call:
+                    messages.append({"role": "assistant", "content": assistant_message.get("content") or "", "tool_calls": [call]})
+                    messages.append({"role": "tool", "tool_call_id": call["id"], "content": json.dumps(event)})
+                else:
+                    messages.append({"role": "assistant", "content": assistant_message.get("content") or ""})
+                    messages.append({"role": "user", "content": "Delivery check:\n" + json.dumps(event)})
+                continue
             try:
                 if action == "list_files":
                     response = self._list_files(workspace, arguments)
@@ -883,9 +978,14 @@ class OurDbtGenerator:
         return "", usage, history
 
     def run(self, task: Spider2DbtTask, *, workspace: Path) -> tuple[str, dict[str, int], list[dict[str, Any]]]:
+        for key in ("last_actions", "dbt_materialization_checkpoint", "last_dbt_materialization_attempt", "step_budget_exhausted"):
+            self.runtime_metadata.pop(key, None)
+        self.runtime_metadata["initial_dbt_inputs"] = _materialization_revision(
+            _snapshot(workspace, include_databases=False))["inputs"]
         if self.agent_mode == "native_tools":
             return self._run_native_tools(task, workspace=workspace)
         history: list[dict[str, Any]] = []
+        self.runtime_metadata["last_actions"] = history
         deadline = time.monotonic() + self.task_timeout_seconds if self.task_timeout_seconds is not None else None
         usage = {"input_tokens": 0, "output_tokens": 0, "cached_input_tokens": 0}
         action_descriptions = {
@@ -1008,6 +1108,11 @@ class OurDbtGenerator:
             action = str(decision["action"])
             arguments = dict(decision["arguments"])
             if action == "finish":
+                delivery = self._delivery_feedback(workspace)
+                if delivery is not None:
+                    history.append({"step": step, "action": action, "arguments": arguments, "response": delivery})
+                    messages.append({"role": "user", "content": "Delivery check:\n" + json.dumps(history[-1])})
+                    continue
                 if self.agent_mode == "project_actions":
                     sql_writes = [
                         event for event in history
@@ -1157,20 +1262,116 @@ def _select_deliverable(workspace: Path, requested: str, changed: list[str]) -> 
     return ""
 
 
+def _provided_deliverable(workspace, requested, before, generator):
+    """Accept an unchanged source only under the explicit no-model baseline mode."""
+    receipt = generator.runtime_metadata.get('provided_database_delivery')
+    if not receipt:
+        return ''
+    if (getattr(generator, 'provided_completion_mode', 'off') != 'all_missing'
+            or receipt.get('status') != 'ready' or receipt.get('origin') != 'provided_at_start'
+            or receipt.get('mechanism') != 'provided_input_database_reuse_baseline'
+            or not receipt.get('covered_models') or requested != receipt.get('path')):
+        raise ValueError('Unverified unchanged provided-database delivery.')
+    path = _safe_relative(workspace, requested)
+    digest = receipt.get('sha256')
+    if (not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest)
+            or path.parent != workspace or path.suffix.lower() != '.duckdb'
+            or before.get(requested) != b'sha256:' + bytes.fromhex(digest)):
+        raise ValueError('Provided-database identity does not match the initial workspace snapshot.')
+    with path.open('rb') as stream:
+        if hashlib.file_digest(stream, 'sha256').hexdigest() != digest:
+            raise ValueError('Provided database was modified after coverage planning.')
+    for name, expected in receipt.get('public_file_hashes', {}).items():
+        source = _safe_relative(workspace, name)
+        with source.open('rb') as stream:
+            if hashlib.file_digest(stream, 'sha256').hexdigest() != expected:
+                raise ValueError('Public coverage contract changed after planning.')
+    return requested
+
+
+def _dbt_materialization_evidence(workspace: Path, previous_results: str | None,
+                                pending: Sequence[str], selected: Sequence[str]) -> dict[str, Any]:
+    """Distinguish fresh model outputs from tests failing after those outputs."""
+    result = {"verified": False, "reason": "missing_or_stale_execution_artifacts"}
+    try:
+        result_file = workspace / 'target/run_results.json'
+        raw = result_file.read_bytes()
+        if hashlib.sha256(raw).hexdigest() == previous_results:
+            return result
+        execution = json.loads(raw)
+        manifest = json.loads((workspace / 'target/manifest.json').read_text(encoding='utf-8'))
+        invocation = execution['metadata']['invocation_id']
+        if not invocation or invocation != manifest['metadata']['invocation_id']:
+            return result
+        nodes = manifest['nodes']
+        eligible = {uid for uid, node in nodes.items() if node.get('resource_type') in {'model', 'seed'}
+                    and node.get('config', {}).get('enabled') is not False
+                    and node.get('config', {}).get('materialized') != 'ephemeral'}
+        if selected:
+            paths = {name.replace('\\', '/').casefold() for name in pending}
+            roots = {uid for uid, node in nodes.items()
+                     if str(node.get('original_file_path', '')).replace('\\', '/').casefold() in paths}
+            covered_paths = {str(nodes[uid].get('original_file_path', '')).replace('\\', '/').casefold() for uid in roots}
+            if not paths.issubset(covered_paths):
+                return {**result, 'reason': 'pending_paths_not_in_manifest'}
+            closure = set(roots)
+            while True:
+                children = {uid for uid, node in nodes.items()
+                            if set(node.get('depends_on', {}).get('nodes', [])) & closure}
+                added = children - closure
+                if not added:
+                    break
+                closure.update(added)
+            required = eligible & closure
+        else:
+            required = eligible
+        statuses = {row['unique_id']: row['status'] for row in execution['results']}
+        verified = bool(required) and all(statuses.get(uid) == 'success' for uid in required)
+        return {'verified': verified, 'reason': 'required_outputs_materialized' if verified else 'required_output_failed_or_unexecuted',
+                'invocation_id': invocation,
+                'required_outputs': {nodes[uid]['original_file_path']: statuses.get(uid, 'not_executed') for uid in sorted(required)},
+                'failed_tests': [row['unique_id'] for row in execution['results']
+                                 if nodes.get(row['unique_id'], {}).get('resource_type') == 'test'
+                                 and row['status'] not in {'success', 'pass', 'warn'}]}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return result
+
+
 def _harness_finalize_candidate(
     workspace: Path,
     *,
     before: Mapping[str, bytes],
     dbt_executable: str,
+    materialization_checkpoint: Mapping[str, Any] | None = None,
+    materialization_attempt: Mapping[str, Any] | None = None,
+    initial_inputs: Mapping[str, str] | None = None,
 ) -> tuple[list[str], dict[str, Any]]:
     """Materialize existing agent edits once without changing their content."""
 
-    changed = _changed_files(before, workspace)
-    if any(path.casefold().endswith(".duckdb") for path in changed):
-        return changed, {"attempted": False, "reason": "candidate_database_already_changed"}
-    editable = (".sql", ".yml", ".yaml", ".csv")
-    if not any(path.casefold().endswith(editable) for path in changed):
+    current = _snapshot(workspace)
+    changed = sorted(path for path, content in current.items() if before.get(path) != content)
+    revision = _materialization_revision(current)
+    stale = _recorded_materialization_is_stale(materialization_checkpoint, revision, materialization_attempt)
+    if any(path.casefold().endswith(".duckdb") for path in changed) and not stale:
+        return changed, {"attempted": False, "reason": "candidate_database_already_changed",
+                         "revision_evidence": "no_changes_since_recorded_dbt_run"
+                         if _valid_materialization_checkpoint(materialization_checkpoint) else "unavailable"}
+    original_inputs = dict(initial_inputs) if initial_inputs is not None else _materialization_revision(before)["inputs"]
+    if original_inputs == revision["inputs"] and not stale:
         return changed, {"attempted": False, "reason": "no_materializable_agent_edit"}
+    reference = (materialization_checkpoint["inputs"]
+                 if stale and (materialization_checkpoint or {}).get("coverage") == "full_project" else original_inputs)
+    invocation = materialization_attempt or (materialization_checkpoint or {}).get("invocation") or {}
+    refresh_options = _refresh_dbt_options(invocation.get("options", (materialization_checkpoint or {}).get("dbt_options", []))) if stale else []
+    pending = sorted(name for name in reference.keys() | revision["inputs"].keys()
+                     if reference.get(name) != revision["inputs"].get(name))
+    # A post-build model edit needs its descendants rebuilt, not unrelated
+    # models with pre-existing errors. Macro/config/deletion changes use a full run.
+    selected = (["path:" + name + "+" for name in pending]
+                if pending and all(name.startswith("models/")
+                    and Path(name).suffix.lower() in {".sql", ".py"}
+                    and (workspace / name).is_file() for name in pending) else [])
+    command = 'build' if invocation.get('command') == 'build' or any(name.lower().endswith('.csv') for name in pending) else 'run'
     environment = os.environ.copy()
     environment.update({"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"})
     dependency_sync: dict[str, Any] | None = None
@@ -1200,10 +1401,15 @@ def _harness_finalize_candidate(
             "success": deps.returncode == 0,
             "output_tail": ((deps.stdout or "") + "\n" + (deps.stderr or ""))[-1500:],
         }
+    results_file = workspace / 'target/run_results.json'
+    previous_results = hashlib.sha256(results_file.read_bytes()).hexdigest() if results_file.is_file() else None
+    inputs_at_build = _materialization_revision(_snapshot(workspace, include_databases=False))["inputs"]
     completed = subprocess.run(
         [
             dbt_executable,
-            "run",
+            command,
+            *refresh_options,
+            *(["--select", *selected] if selected else []),
             "--project-dir",
             str(workspace),
             "--profiles-dir",
@@ -1219,11 +1425,22 @@ def _harness_finalize_candidate(
         env=environment,
     )
     changed = _changed_files(before, workspace)
+    validation_success = completed.returncode == 0 and 'nothing to do' not in ((completed.stdout or '') + (completed.stderr or '')).casefold()
+    materialization = _dbt_materialization_evidence(workspace, previous_results, pending, selected)
+    inputs_unchanged = inputs_at_build == _materialization_revision(_snapshot(workspace, include_databases=False))["inputs"]
+    if not inputs_unchanged:
+        materialization = {'verified': False, 'reason': 'source_changed_during_build'}
     return changed, {
         "attempted": True,
-        "command": "dbt run",
+        "command": "dbt " + command,
         "returncode": completed.returncode,
-        "success": completed.returncode == 0,
+        "success": inputs_unchanged and (validation_success or materialization['verified']),
+        "validation_success": validation_success,
+        "materialization_evidence": materialization,
+        "stale_recorded_materialization": stale,
+        "selection": selected,
+        "preserved_options": refresh_options,
+        "pending_source_files": pending,
         "output_tail": ((completed.stdout or "") + "\n" + (completed.stderr or ""))[-3000:],
         "dependency_sync": dependency_sync,
     }
@@ -1341,37 +1558,52 @@ def run_tasks(
         before: dict[str, bytes] = {}
         changed: list[str] = []
         generator.runtime_metadata.pop("last_usage", None)
+        generator.runtime_metadata.pop("provided_database_delivery", None)
+        generator.runtime_metadata.pop("dbt_materialization_checkpoint", None)
+        generator.runtime_metadata.pop("last_dbt_materialization_attempt", None)
+        generator.runtime_metadata.pop("initial_dbt_inputs", None)
+        generator.runtime_metadata.pop("last_actions", None)
+        generator.runtime_metadata.pop("step_budget_exhausted", None)
         try:
             with tempfile.TemporaryDirectory(prefix="tableflow-spider2-dbt-") as directory:
                 workspace = materialize_public_workspace(task, spider2_dbt_root=spider2_dbt_root, workspace=Path(directory) / "project")
                 before = _snapshot(workspace)
                 requested, usage, actions = generator.run(task, workspace=workspace)
                 changed = _changed_files(before, workspace)
+                provided = _provided_deliverable(workspace, requested, before, generator)
                 budget = generator.runtime_metadata.get("model_step_budget")
                 budget_exhausted = bool(generator.runtime_metadata.get("step_budget_exhausted")) or (
                     isinstance(budget, Mapping) and bool(budget.get("exhausted"))
                 )
                 candidate_already_changed = any(path.casefold().endswith(".duckdb") for path in changed)
-                if budget_exhausted or not candidate_already_changed:
+                checkpoint = generator.runtime_metadata.get("dbt_materialization_checkpoint")
+                attempt = generator.runtime_metadata.get("last_dbt_materialization_attempt")
+                stale = _recorded_materialization_is_stale(checkpoint, _materialization_revision(_snapshot(workspace)), attempt)
+                if not provided and (budget_exhausted or not candidate_already_changed or stale):
                     changed, finalization = _harness_finalize_candidate(
                         workspace,
                         before=before,
                         dbt_executable=str(getattr(generator, "dbt_executable", "dbt")),
+                        materialization_checkpoint=checkpoint,
+                        materialization_attempt=attempt,
+                        initial_inputs=generator.runtime_metadata.get("initial_dbt_inputs"),
                     )
                     finalization["trigger"] = (
                         "model_step_budget_exhausted"
                         if budget_exhausted
-                        else "agent_exit_without_candidate"
+                        else "source_changed_after_materialization" if stale else "agent_exit_without_candidate"
                     )
                     generator.runtime_metadata["harness_finalization"] = finalization
+                    if stale and not finalization.get("success"):
+                        raise RuntimeError("Latest project edits could not be materialized; refusing a stale DuckDB candidate.")
                 if requested.strip().upper().startswith("TASK_UNAVAILABLE"):
                     raise RuntimeError("Agent reported that the task workspace was unavailable.")
-                if not changed:
+                if not changed and not provided:
                     raise RuntimeError(
                         "Agent exited without changing any public project file; "
                         "the original task database cannot be submitted as a delivery."
                     )
-                answer = _select_deliverable(workspace, requested, changed)
+                answer = provided or _select_deliverable(workspace, requested, changed)
                 if not answer:
                     raise RuntimeError(
                         "Agent changed project files but did not materialize a new DuckDB candidate; "

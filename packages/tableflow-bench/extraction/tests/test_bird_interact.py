@@ -415,7 +415,9 @@ class BirdInteractTests(unittest.TestCase):
                 BirdServiceClient, "schema", return_value="CREATE TABLE records (id INT);"
             ), patch.object(BirdServiceClient, "execute", return_value={"success": True}), patch.object(
                 BirdServiceClient, "ask_user", return_value="I'm not sure I understand your question."
-            ), patch.object(BirdServiceClient, "cleanup"):
+            ), patch.object(BirdServiceClient, "cleanup"), patch(
+                run_preflight.__module__ + "._get_json", return_value={"status": "ok"}
+            ):
                 report = run_preflight(
                     data_path=data,
                     mode="c-interact",
@@ -446,7 +448,9 @@ class BirdInteractTests(unittest.TestCase):
                 BirdServiceClient, "schema", return_value="CREATE TABLE records (id INT);"
             ), patch.object(BirdServiceClient, "execute", return_value={"success": True}), patch.object(
                 BirdServiceClient, "ask_user", return_value="An active customer has a current subscription."
-            ) as ask_user, patch.object(BirdServiceClient, "cleanup"):
+            ) as ask_user, patch.object(BirdServiceClient, "cleanup"), patch(
+                run_preflight.__module__ + "._get_json", return_value={"status": "ok"}
+            ):
                 run_preflight(
                     data_path=data,
                     mode="c-interact",
@@ -2969,8 +2973,8 @@ class BirdInteractTests(unittest.TestCase):
     def test_product_repair_rejects_cosmetic_changes_after_external_rejection(self):
         rejected = "SELECT clientref AS customer_id FROM customers WHERE autopay = 'Yes'"
         cosmetic = (
-            "SELECT DISTINCT clientref AS id FROM customers WHERE autopay = 'Yes' "
-            "ORDER BY clientref"
+            "select clientref as customer_id from customers /* same query */ "
+            "where autopay = 'Yes'"
         )
         substantive = "SELECT coreregistry AS customer_id FROM customers WHERE autopay = 'Yes'"
         self.assertFalse(
@@ -2979,6 +2983,19 @@ class BirdInteractTests(unittest.TestCase):
         self.assertTrue(
             InteractiveSQLAgent._has_substantive_sql_change(rejected, substantive)
         )
+
+    def test_product_repair_allows_distinct_order_and_output_contract_changes(self):
+        previous = "SELECT clientref AS customer_id FROM customers"
+        for candidate in (
+            "SELECT DISTINCT clientref AS customer_id FROM customers",
+            previous + " ORDER BY clientref",
+            previous + " LIMIT 1",
+            "SELECT clientref AS required_id FROM customers",
+        ):
+            with self.subTest(candidate=candidate):
+                self.assertTrue(
+                    InteractiveSQLAgent._has_substantive_sql_change(previous, candidate)
+                )
 
     def test_schema_relationship_candidates_require_public_identifier_evidence(self):
         schema = """

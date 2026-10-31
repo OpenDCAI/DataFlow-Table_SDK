@@ -77,6 +77,24 @@ def test_truncated_samples_do_not_claim_complete_relation_evidence():
     assert join_structure_bonus(evidence['coverage']) < join_structure_bonus(full)
 
 
+def test_identical_column_distributions_share_work_without_aliasing_results():
+    frames = {0: ('parent', pd.DataFrame({'id': [1, 2, 3], 'copy_key': [1, 2, 3]})),
+              1: ('child', pd.DataFrame({'parent_id': [1, 1, 2], 'parent_key': [1, 1, 2]}))}
+    with patch.object(core_tools, 'join_sample_evidence', wraps=join_sample_evidence) as compute:
+        candidates = _cross_datasource_join_candidates(frames, sample_values=2, candidate_limit=None)
+    assert compute.call_count == 1
+    assert len(candidates[0]) == 4
+    candidates[0][0]['coverage']['left'] = -1
+    assert candidates[0][1]['coverage']['left'] >= 0
+
+
+def test_unrelated_columns_are_pruned_before_pair_statistics():
+    frames = {0: ('left', pd.DataFrame({'color': ['red', 'blue']})),
+              1: ('right', pd.DataFrame({'shape': ['circle', 'square']}))}
+    with patch.object(core_tools, 'join_sample_evidence', side_effect=AssertionError('Unnecessary comparison')):
+        assert _cross_datasource_join_candidates(frames, sample_values=2) == {0: [], 1: []}
+
+
 def test_normalization_collision_is_not_a_verified_join():
     left = sample_key_profile(pd.Series(['US001', 'UK001']), 10)
     right = sample_key_profile(pd.Series(['001', '002']), 10)

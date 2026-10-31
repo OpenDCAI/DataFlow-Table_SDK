@@ -1,0 +1,22 @@
+{
+  "checks": [
+    {
+      "suite": "extraction_release_20261101_tests.xml",
+      "passed": 1746,
+      "skipped": 1,
+      "failures": 0,
+      "errors": 0,
+      "seconds": 175.102
+    },
+    {
+      "suite": "extraction_release_export_tests_20261101.xml",
+      "passed": 3,
+      "skipped": 0,
+      "failures": 0,
+      "errors": 0,
+      "seconds": 3.051
+    }
+  ],
+  "network_model_evaluation": false,
+  "cohort_fallback_matches_archived_ids": true
+}

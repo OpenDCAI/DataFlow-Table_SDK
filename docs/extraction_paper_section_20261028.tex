@@ -1,0 +1,33 @@
+\documentclass[conference]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+
+\begin{document}
+
+% Standalone preview wrapper; omit it when inserting this section in the paper.
+\setcounter{section}{3}
+\section{TableFlow Architecture and Design}
+\setcounter{subsection}{1}
+\subsection{Pluggable Table Workflow Plane}
+
+% Begin the section to insert in the shared manuscript.
+\subsubsection{Data Extraction}
+\label{sec:data-extraction}
+
+The extraction module retrieves task-relevant tables from specified data sources. Its SDK interface accepts the original natural-language request, source specifications, and optional required columns, semantic context, and output constraints. The workflow-stage adapter preserves these caller-supplied requirements when invoking the module. Structured sources, including CSV, SQLite, and Parquet, are accessed through SQL execution; image inputs use a separate vision-tool path. The module can be invoked independently or supply a table to subsequent processing, analysis, or visualization stages.
+
+\textbf{Evidence-grounded execution.}
+For structured inputs, the runtime exposes schema information and bounded data evidence, including sample values and candidate relationships. The model generates SQL, while the execution engine accesses the sources and computes the result. SQL tool responses contain compact result previews, while complete results are retained in the runtime for export. This separation keeps data computation outside language-model generation and retains the query needed to inspect how a result was obtained.
+
+\textbf{Conditional repair.}
+The default hybrid execution path first attempts direct query generation and execution. Rejection signals, such as execution errors, missing required columns, or an empty result, can trigger an evidence-driven repair path. Repair receives the original request, attempted SQL, and available execution evidence. It may apply a local correction or invoke a tool-enabled agent, subject to configured evidence-tool, submission, and agent-turn limits. These limits are distinct from the shared model-request caps used by evaluation harnesses. Empty results are treated as a recovery signal rather than proof of an incorrect answer. This design avoids an unconditional extended agent loop while preserving a path for investigating failed or suspicious results.
+
+\textbf{Local checks and evidence handoff.}
+Read-only query validation constrains executable SQL, and result checks assess the presence of requested columns. The SDK additionally supports caller-declared output contracts for non-null fields, compound-key uniqueness, and minimum row counts. These optional checks run after extraction against the complete result, distinguish violations from unverified properties, and do not silently deduplicate rows or fill missing values. Contract rejection does not automatically start another repair loop. Successful execution and contract satisfaction do not establish correct business semantics.
+
+For structured extraction, the module returns the table together with query history, available check outcomes, and execution metrics. The stage adapter serializes accepted results as CSV files, or as XLSX workbooks for structured image tables with merged cells. It reports extraction and file-publication outcomes separately; failed publication is a stage failure and does not expose a stale artifact path. A published file is not a certificate of semantic correctness. File-based handoff allows later stages to consume the data itself rather than a textual reconstruction. These outputs can supply inputs and evidence to the system's publication and delivery checks; the module does not itself implement those system-wide verification gates or replace the content auditor.
+
+% End the section to insert in the shared manuscript.
+\end{document}

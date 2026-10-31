@@ -36,7 +36,7 @@ def query_requirements(question: str) -> dict[str, Any]:
     text = re.sub(r'''"[^"]*"|(?<!\w)'[^']*'(?!\w)|`[^`]*`''', '', text)
     limit = re.search(
         r'\b(?:top|first|last)\s+(\d+)\b'
-        r'(?!\s*(?:%|percent\b|per\s+cent\b|years?\b|months?\b|weeks?\b|days?\b|hours?\b|minutes?\b|seconds?\b|characters?\b|letters?\b|digits?\b|words?\b|bytes?\b))',
+        r'(?!\s*(?:%|percent\b|per\s+cent\b|years?\b|months?\b|weeks?\b|days?\b|hours?\b|minutes?\b|seconds?\b|characters?\b|letters?\b|digits?\b|words?\b|bytes?\b|strings?\b|substrings?\b))',
         text, re.I,
     )
     limit = limit or re.search(r'前\s*(\d+)\s*(?:条|行|名)(?![A-Za-z0-9_])', text)
@@ -68,6 +68,40 @@ def _literal_integer(value: Any) -> int | None:
         except ValueError:
             pass
     return None
+
+
+def explicit_operator_diagnostics(question: str, sql: str, *, dialect: str = 'duckdb') -> list[dict]:
+    """Advisory evidence for a narrow, explicit text-matching requirement.
+
+    Missing syntax is not proof of a wrong answer: a materialized source may
+    already implement the operation. Only a model review can propose a change.
+    """
+    text = re.sub(r'''"[^"]*"|(?<!\w)'[^']*'(?!\w)|`[^`]*`''', '', str(question or ''))
+    matches = list(re.finditer(r'\b(?:partial|substring)\s+(?:[a-z]+\s+){0,3}match(?:es|ing)?\b', text, re.I))
+    requested = [m for m in matches if not re.search(
+        r'\b(?:no|not|without|avoid)\s+(?:[a-z]+\s+){0,2}$', text[max(0, m.start() - 35):m.start()], re.I)]
+    if not requested:
+        return []
+    try:
+        tree = sqlglot.parse_one(sql, read=dialect)
+    except sqlglot.errors.ParseError:
+        return []
+    if not isinstance(tree, exp.Query):
+        return []
+    match_nodes = tuple(getattr(exp, name) for name in (
+        'Like', 'ILike', 'RegexpLike', 'StrPosition', 'Contains', 'StartsWith', 'EndsWith') if hasattr(exp, name))
+    if any(isinstance(node, match_nodes) for node in tree.walk()):
+        return []
+    if any(node.name.lower() in {'contains', 'instr', 'strpos', 'regexp_matches'} for node in tree.find_all(exp.Anonymous)):
+        return []
+    phrase = requested[0].group(0)
+    return [{'kind': 'explicit_partial_match_not_observed', 'public_requirement': phrase,
+             'issue': 'The public question explicitly requests ' + phrase + ', but the query has no '
+                      'observed substring/pattern predicate. Equality, including LOWER(a)=LOWER(b), '
+                      'does not implement partial matching. Check whether a documented precomputed '
+                      'source already supplies it; otherwise correct only that relationship. '
+                      'Do not choose direction, wildcards, or case rules using a hidden answer.',
+             'certainty': 'advisory_syntax_observation_not_semantic_proof'}]
 
 
 def _ranked_cutoff(tree: exp.Query, limit: int, *, per_group: bool = False) -> bool:

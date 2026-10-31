@@ -45,6 +45,25 @@ def append_json(path: Path, value: object) -> None:
         os.fsync(stream.fileno())
 
 
+def capture_request_payload(output: Path, attempt_id: str, payload: dict) -> dict:
+    """Opt-in JSON-body evidence; never archive headers or expose the API key."""
+    uuid.UUID(attempt_id)
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
+    key = os.environ.get('BIRD_API_KEY', '')
+    redacted = raw.replace(key, '[REDACTED]') if key else raw
+    relative = Path('request-snapshots') / (attempt_id + '.json')
+    target = output / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    encoded = redacted.encode('utf-8')
+    with target.open('xb') as stream:
+        stream.write(encoded)
+        stream.flush()
+        os.fsync(stream.fileno())
+    return {'path': relative.as_posix(), 'sha256': hashlib.sha256(encoded).hexdigest(),
+            'scope': 'JSON payload only; headers excluded, known API key redacted.',
+            'redacted': raw != redacted}
+
+
 def activate_source_root(source_root: str | None) -> None:
     if not source_root or Path(source_root).resolve() == (ROOT / 'src').resolve():
         return
@@ -57,7 +76,73 @@ def activate_source_root(source_root: str | None) -> None:
     tableflow.__path__ = [str(package_root), *tableflow.__path__]
 
 
-def initialize(model: str, output: str, context_mode: str = 'adaptive', source_root: str | None = None) -> None:
+def decode_openai_stream(response):
+    """Normalize complete SSE transport, preserving tool calls, finish reasons and usage."""
+    if response._content is False and 'text/event-stream' in response.headers.get('content-type', ''):
+        lines = []
+        try:
+            for line in response.iter_lines(chunk_size=128):
+                lines.append(line)
+                if line.startswith(b'data:') and line[5:].strip() == b'[DONE]':
+                    break
+        finally:
+            response.close()
+        response._content = b'\n'.join(lines) + b'\n'
+        response._content_consumed = True
+        response.encoding = 'utf-8'
+    try:
+        return response.json()
+    except ValueError:
+        pass
+    choices, result = {}, {}
+    for line in response.content.decode('utf-8').splitlines():
+        if not line.startswith('data:') or line[5:].strip() == '[DONE]':
+            continue
+        chunk = json.loads(line[5:])
+        if chunk.get('error'):
+            raise RuntimeError('Upstream SSE error: ' + json.dumps(chunk['error']))
+        for name in ('id', 'model', 'created', 'usage'):
+            if chunk.get(name) is not None:
+                result[name] = chunk[name]
+        for delta in chunk.get('choices') or []:
+            index = delta.get('index', 0)
+            choice = choices.setdefault(index, {'index': index, 'message': {'role': 'assistant', 'content': ''}, 'finish_reason': None})
+            message = choice['message']
+            part = delta.get('delta') or delta.get('message') or {}
+            if isinstance(part.get('content'), str):
+                message['content'] += part['content']
+            if part.get('refusal'):
+                message['refusal'] = message.get('refusal', '') + part['refusal']
+            for tool in part.get('tool_calls') or []:
+                tool_index = tool.get('index', 0)
+                calls = message.setdefault('_tool_parts', {})
+                call = calls.setdefault(tool_index, {'type': 'function', 'function': {'name': '', 'arguments': ''}})
+                if tool.get('id'):
+                    call['id'] = tool['id']
+                if tool.get('type'):
+                    call['type'] = tool['type']
+                function = tool.get('function') or {}
+                if function.get('name'):
+                    call['function']['name'] += function['name']
+                if function.get('arguments'):
+                    call['function']['arguments'] += function['arguments']
+            if delta.get('finish_reason') is not None:
+                choice['finish_reason'] = delta['finish_reason']
+    if not choices or any(value['finish_reason'] is None for value in choices.values()):
+        raise ValueError('Incomplete OpenAI SSE response; no successful completion assumed.')
+    for choice in choices.values():
+        parts = choice['message'].pop('_tool_parts', None)
+        if parts:
+            choice['message']['tool_calls'] = [parts[index] for index in sorted(parts)]
+    result['choices'] = [choices[index] for index in sorted(choices)]
+    response._content = json.dumps(result, ensure_ascii=False).encode('utf-8')
+    response.encoding = 'utf-8'
+    response.headers['content-type'] = 'application/json'
+    return result
+
+
+def initialize(model: str, output: str, context_mode: str = 'adaptive', source_root: str | None = None,
+               *, stop_on_transport_error: bool = False, defer_transport_stop_for=None) -> None:
     activate_source_root(source_root)
     os.environ['EXTRACTION_DEV_CONTEXT_MODE'] = context_mode
     base = os.environ['BIRD_API_BASE'].rstrip('/')
@@ -79,30 +164,44 @@ def initialize(model: str, output: str, context_mode: str = 'adaptive', source_r
     gateway_host = urlparse(base).hostname
     original = requests.sessions.Session.request
     ledger = Path(output) / 'usage-ledger' / f'worker-{os.getpid()}.jsonl'
+    transport_stop = {}
 
     def recorded_request(session, method, url, *args, **kwargs):
         tracked = (method.upper() == 'POST' and urlparse(url).hostname == gateway_host
                    and urlparse(url).path.endswith('/chat/completions'))
         if not tracked:
             return original(session, method, url, *args, **kwargs)
-        if (Path(output) / 'stop-requested').exists():
+        if transport_stop or (Path(output) / 'stop-requested').exists():
             append_json(Path(output) / 'local-cancellations' / ledger.name,
                         {'task': _task_key, 'time_utc': datetime.now(timezone.utc).isoformat(),
-                         'reason': 'evaluation_stopped_before_dispatch'})
+                         'reason': 'evaluation_stopped_before_dispatch',
+                         **({'transport_stop': dict(transport_stop)} if transport_stop else {})})
             response = requests.Response()
-            response.status_code = 400
+            response.status_code = 503 if transport_stop else 400
             response.url = url
             response.headers['content-type'] = 'application/json'
-            response._content = json.dumps({'error': {'type': 'evaluation_stopped',
-                'message': 'Evaluation stopped before dispatching an upstream request.'}}).encode('utf-8')
+            response._content = json.dumps({'error': {
+                'type': 'evaluation_transport_stopped' if transport_stop else 'evaluation_stopped',
+                'message': 'Evaluation stopped before dispatching an upstream request.',
+                **({'original_transport_failure': dict(transport_stop)} if transport_stop else {})}}).encode('utf-8')
             return response
         payload = kwargs.get('json') or {}
+        stream_transport = os.environ.get('EXTRACTION_DEV_STREAM_TRANSPORT') == '1'
+        if stream_transport:
+            payload = {**payload, 'stream': True, 'stream_options': {'include_usage': True}}
+            kwargs['json'] = payload
+            kwargs['stream'] = True
         event = {'task': _task_key, 'time_utc': datetime.now(timezone.utc).isoformat(),
                  'requested_model': payload.get('model'), 'pid': os.getpid(),
                  'max_tokens': payload.get('max_tokens'), 'tools': len(payload.get('tools') or []),
                  'attempt_id': uuid.uuid4().hex,
                  'message_chars': sum(len(str(message.get('content') or ''))
                                       for message in payload.get('messages') or [])}
+        if stream_transport:
+            event['stream_transport'] = True
+        if os.environ.get('EXTRACTION_DEV_CAPTURE_REQUESTS') == '1':
+            # Fail before dispatch if durable evidence cannot be saved.
+            event['request_snapshot'] = capture_request_payload(Path(output), event['attempt_id'], payload)
         # Separate write-ahead journal makes killed/in-flight attempts visible
         # without counting them as completed requests or zero-cost responses.
         with _ledger_lock:
@@ -112,7 +211,7 @@ def initialize(model: str, output: str, context_mode: str = 'adaptive', source_r
             response = original(session, method, url, *args, **kwargs)
             event['http_status'] = response.status_code
             try:
-                body = response.json()
+                body = decode_openai_stream(response) if stream_transport else response.json()
             except ValueError:
                 body = {}
             event['request_id'] = response.headers.get('x-request-id') or body.get('id')
@@ -142,6 +241,10 @@ def initialize(model: str, output: str, context_mode: str = 'adaptive', source_r
                     event['response_has_sql'] = False
             if response.status_code >= 400:
                 event['error_type'] = (body.get('error') or {}).get('type', 'upstream_http_error')
+                event['error_code'] = (body.get('error') or {}).get('code')
+            if defer_transport_stop_for is not None and defer_transport_stop_for(response):
+                event['transport_recovery_deferred'] = True
+            response._tableflow_attempt_id = event['attempt_id']
             return response
         except Exception as exc:
             event.update({'http_status': None, 'error_type': type(exc).__name__, 'usage_known': False})
@@ -150,6 +253,19 @@ def initialize(model: str, output: str, context_mode: str = 'adaptive', source_r
             event['elapsed_seconds'] = time.perf_counter() - started
             with _ledger_lock:
                 append_json(ledger, event)
+                if (stop_on_transport_error and not event.get('transport_recovery_deferred')
+                        and (event.get('http_status') != 200 or not event.get('usage_known'))):
+                    # Stop before the nested module returns to its caller. A
+                    # parent polling the ledger cannot close this dispatch race.
+                    if not transport_stop:
+                        transport_stop.update(reason='transport_failure', attempt_id=event['attempt_id'],
+                            http_status=event.get('http_status'),
+                            error_type=event.get('error_type') or 'unknown_usage_response',
+                            usage_known=bool(event.get('usage_known')))
+                    marker = Path(output) / 'stop-requested'
+                    temporary = marker.with_name('stop-requested.' + uuid.uuid4().hex + '.tmp')
+                    write_json(temporary, transport_stop)
+                    temporary.replace(marker)
 
     requests.sessions.Session.request = recorded_request
     from tableflow.core.openai_anthropic_proxy import ensure_local_proxy_running

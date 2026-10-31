@@ -37,7 +37,13 @@ def _summarize(stage_name: str, result: dict[str, Any]) -> dict[str, Any]:
         summary["row_count"] = qrd.get("row_count")
         summary["columns"] = qrd.get("columns")
         summary["extracted_csv"] = result.get("extracted_csv")
+        summary["extracted_artifact"] = result.get("extracted_artifact")
+        summary["extraction_success"] = result.get("extraction_success")
+        summary["publication"] = result.get("publication")
+        summary["output_contract_validation"] = result.get("output_contract_validation")
+        summary["delivery_validation"] = result.get("delivery_validation")
         summary["error"] = result.get("error")
+        summary["error_type"] = result.get("error_type")
     elif stage_name == "processing":
         summary["run_dir"] = result.get("run_dir")
         summary["processed_folder"] = result.get("processed_folder")

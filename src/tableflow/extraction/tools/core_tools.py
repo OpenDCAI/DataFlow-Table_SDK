@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import itertools
 from collections import Counter, defaultdict
+from functools import lru_cache
 import re
 import time
 from dataclasses import dataclass, field
@@ -12,6 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 import pandas as pd
+import duckdb
 import requests
 from claude_agent_sdk import create_sdk_mcp_server, tool
 
@@ -35,7 +37,8 @@ from tableflow.extraction.core.evidence_quality import (
     normalized_key_expression,
     join_name_prior,
 )
-from tableflow.extraction.core.result_checks import inspect_null_origins
+from tableflow.extraction.core.result_checks import inspect_null_origins, inspect_required_nulls
+from tableflow.extraction.core.metric_equations import inspect_documented_metrics
 from tableflow.extraction.tools.vision import (
     VISION_MODEL,
     describe_image as _describe_image,
@@ -174,6 +177,20 @@ def _summarize_tool_args(args: Dict[str, Any]) -> Dict[str, Any]:
     return summary
 
 
+def _nullable_boolean_observation(series: pd.Series, *, sample_values: int) -> Dict[str, Any] | None:
+    if sample_values <= 0 or not (pd.api.types.is_bool_dtype(series.dtype) or series.dtype == object):
+        return None
+    missing = int(series.isna().sum())
+    if not missing:
+        return None
+    present = series.dropna()
+    if not pd.api.types.is_bool_dtype(series.dtype) and pd.api.types.infer_dtype(present, skipna=True) != 'boolean':
+        return None
+    true_count = int(present.eq(True).sum())
+    return {'observed_rows': len(series), 'true': true_count, 'false': len(present) - true_count,
+            'null': missing, 'scope': 'observed_loaded_rows_only'}
+
+
 def _column_profile(df: pd.DataFrame, *, sample_values: int) -> List[Dict[str, Any]]:
     profiles: List[Dict[str, Any]] = []
     for column in df.columns:
@@ -182,6 +199,9 @@ def _column_profile(df: pd.DataFrame, *, sample_values: int) -> List[Dict[str, A
         values = representative_values(series, sample_values)
         if values:
             item["sample_values"] = values
+        boolean_domain = _nullable_boolean_observation(series, sample_values=sample_values)
+        if boolean_domain is not None:
+            item['observed_boolean_domain'] = boolean_domain
         if _dirty_name_score(str(column)) >= 2:
             sequence = observed_integer_sequence(series)
             if sequence:
@@ -935,26 +955,45 @@ def _cross_datasource_join_candidates(
     if source_row_counts is not None:
         for (idx, _), profile in profiles.items():
             profile['complete'] = idx in source_row_counts and source_row_counts[idx] <= sample_limit
+    profile_ids, unique_profiles, column_info = {}, [], {}
+    for (idx, column), profile in profiles.items():
+        signature = (frozenset(profile['raw'].items()), frozenset(profile['normalized'].items()),
+                     profile['normalization_collision'], profile['mixed_prefixes'], profile['complete'])
+        if signature not in profile_ids:
+            profile_ids[signature] = len(unique_profiles)
+            unique_profiles.append(profile)
+        column_info[(idx, column)] = {
+            'name': column.lower(), 'tokens': _tokens(column.replace('_', ' ')) - {'id', 'key', 'code'},
+            'raw': frozenset(profile['raw']), 'normalized': frozenset(profile['normalized']),
+            'normalization_safe': not (profile['normalization_collision'] or profile['mixed_prefixes']),
+            'key_like': _is_key_like(column), 'profile_id': profile_ids[signature],
+        }
+
+    @lru_cache(maxsize=8192)
+    def evidence_for(left_id, right_id, key_like):
+        # Identical observed distributions share calculations, not semantic labels.
+        return join_sample_evidence(unique_profiles[left_id], unique_profiles[right_id], key_like=key_like)
+
     for pos, (left_idx, (left_name, left_df)) in enumerate(items):
         for right_idx, (right_name, right_df) in items[pos + 1 :]:
             for left_col in left_df.columns:
-                left_tokens = _tokens(str(left_col).replace("_", " ")) - {"id", "key", "code"}
+                left_info = column_info[(left_idx, str(left_col))]
                 left_profile = profiles[(left_idx, str(left_col))]
-                left_values = set(left_profile['raw'])
+                left_values = left_info['raw']
                 if not left_values:
                     continue
                 for right_col in right_df.columns:
-                    right_tokens = _tokens(str(right_col).replace("_", " ")) - {"id", "key", "code"}
+                    right_info = column_info[(right_idx, str(right_col))]
                     right_profile = profiles[(right_idx, str(right_col))]
-                    right_values = set(right_profile['raw'])
+                    right_values = right_info['raw']
                     if not right_values:
                         continue
-                    name_overlap = left_tokens & right_tokens
+                    name_overlap = left_info['tokens'] & right_info['tokens']
                     value_overlap = left_values & right_values
-                    key_like = _is_key_like(str(left_col)) and _is_key_like(str(right_col))
-                    stats = join_sample_evidence(left_profile, right_profile, key_like=key_like)
-                    normalized_key_overlap = stats['normalized_overlap'] if not stats['normalization_ambiguous'] else 0
-                    exact_name = str(left_col).lower() == str(right_col).lower()
+                    key_like = left_info['key_like'] and right_info['key_like']
+                    normalized_key_overlap = (len(left_info['normalized'] & right_info['normalized'])
+                        if key_like and left_info['normalization_safe'] and right_info['normalization_safe'] else 0)
+                    exact_name = left_info['name'] == right_info['name']
                     if (
                         not exact_name
                         and not name_overlap
@@ -962,6 +1001,7 @@ def _cross_datasource_join_candidates(
                         and not normalized_key_overlap
                     ):
                         continue
+                    stats = evidence_for(left_info['profile_id'], right_info['profile_id'], key_like)
                     evidence: List[str] = []
                     if exact_name:
                         evidence.append("exact_column_name")
@@ -1002,7 +1042,7 @@ def _cross_datasource_join_candidates(
                         "right_column": str(right_col),
                         "confidence": round(min(1.0, confidence), 3),
                         "evidence": evidence,
-                        "coverage": stats['coverage'],
+                        "coverage": dict(stats['coverage']),
                     }
                     if normalized_key_overlap and not value_overlap:
                         row["requires_normalization"] = True
@@ -1615,6 +1655,7 @@ class CoreToolContext:
     semantic_judge_model: str = "gpt-4.1"
     vision_model: str = VISION_MODEL
     semantic_contract_mode: str = "enforce"
+    semantic_observation_mode: str = "off"
 
     schema_context: Dict[str, Any] = field(init=False)
     sql_history: List[Dict[str, Any]] = field(default_factory=list, init=False)
@@ -1635,6 +1676,8 @@ class CoreToolContext:
     grounded_format_bridge_supported: bool = field(default=False, init=False)
 
     def __post_init__(self) -> None:
+        if self.semantic_observation_mode not in {"off", "review"}:
+            raise ValueError("semantic_observation_mode must be off or review")
         if self.semantic_contract_mode not in {"off", "observe", "enforce"}:
             raise ValueError("semantic_contract_mode must be off, observe, or enforce")
         self.schema_context = build_schema_context(self.datasource_specs)
@@ -2172,9 +2215,29 @@ class CoreToolContext:
             except Exception as exc:
                 diagnostics = {'mode': 'observe', 'probe_status': 'unverified',
                                'reason': type(exc).__name__, 'warnings': []}
+            completeness = inspect_required_nulls(payload['dataframe'], self.required_columns,
+                                                 alias_renames=alias_renames)
+            if completeness:
+                diagnostics = {**diagnostics, 'mode': 'observe',
+                    'fully_null_required_outputs': completeness['fully_null_required_outputs'],
+                    'warnings': [*(diagnostics.get('warnings') or []), *completeness['warnings']]}
+            metrics = inspect_documented_metrics(payload['dataframe'], self.semantic_context,
+                                                  alias_renames=alias_renames)
+            if metrics:
+                diagnostics = {**diagnostics, 'mode': 'observe',
+                    'documented_metric_equations': metrics['documented_metric_equations'],
+                    'warnings': [*(diagnostics.get('warnings') or []), *metrics['warnings']]}
             if diagnostics:
                 result['result_quality'] = diagnostics
                 result['warnings'].extend(diagnostics['warnings'])
+        if self.semantic_observation_mode == "review":
+            from ..core.semantic_observations import inspect_sql_activity
+            try:
+                activity = inspect_sql_activity(sql, self.profile_samples, question=self.question,
+                    result_row_count=result['row_count'], result_rows=rows)
+            except (ValueError, TypeError, duckdb.Error) as exc:
+                activity = {"status": "unverified", "error_type": type(exc).__name__, "review_required": False}
+            result.setdefault("result_quality", {})["semantic_observations"] = activity
         if alias_renames:
             result["warnings"] = [
                 *result["warnings"],

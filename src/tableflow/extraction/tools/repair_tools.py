@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import time
+from collections import Counter
 from decimal import Decimal, InvalidOperation
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence
@@ -20,6 +21,7 @@ from tableflow.extraction.core.evidence_quality import (
     join_sample_evidence, normalized_key_expression, sample_key_profile,
 )
 from tableflow.extraction.core.native_engine import load_native_tables
+from tableflow.extraction.core.sql_binding import inspect_sql_bindings
 from tableflow.extraction.core.tooling import execute_sql_payload
 from tableflow.extraction.tools.core_tools import CoreToolContext
 
@@ -34,6 +36,8 @@ FAILURE_CLASSES = {
     "type_mismatch",
     "aggregation_or_order",
     "high_semantic_risk",
+    "public_result_violation",
+    "semantic_observation",
 }
 
 
@@ -272,66 +276,14 @@ def ast_diagnostics(
     )
     unsafe = any(tree.find(kind) is not None for kind in unsafe_types)
     known = _table_columns(table_profiles)
-    cte_names = {
-        str(cte.alias_or_name or "").lower()
-        for cte in tree.find_all(exp.CTE)
-        if str(cte.alias_or_name or "")
-    }
-    aliases: Dict[str, str] = {}
-    referenced_tables: List[str] = []
-    for table in tree.find_all(exp.Table):
-        name = str(table.name or "")
-        alias = str(table.alias_or_name or name)
-        if name:
-            referenced_tables.append(name)
-            if name.lower() in known:
-                aliases[alias.lower()] = name.lower()
-                aliases[name.lower()] = name.lower()
-
-    unknown_tables = sorted(
-        {
-            name
-            for name in referenced_tables
-            if name.lower() not in known and name.lower() not in cte_names
-        }
-    )
-    unknown_columns: List[str] = []
-    ambiguous_columns: List[str] = []
-    unbound_qualifiers: List[str] = []
-    referenced_columns: List[str] = []
-    source_tables = sorted(set(aliases.values()))
-    for column in tree.find_all(exp.Column):
-        name = str(column.name or "")
-        qualifier = str(column.table or "")
-        if name == "*":
-            continue
-        referenced_columns.append(
-            f"{qualifier}.{name}" if qualifier else name
-        )
-        if qualifier:
-            resolved_table = aliases.get(qualifier.lower())
-            if not resolved_table:
-                unbound_qualifiers.append(qualifier)
-            elif name.lower() not in known.get(resolved_table, set()):
-                unknown_columns.append(f"{qualifier}.{name}")
-        elif "." in name:
-            table_name, column_name = name.split(".", 1)
-            if column_name.lower() in known.get(table_name.lower(), set()):
-                unknown_columns.append(
-                    f"{name} (quoted qualified identifier)"
-                )
-            else:
-                unknown_columns.append(name)
-        elif source_tables:
-            matches = [
-                table_name
-                for table_name in source_tables
-                if name.lower() in known.get(table_name, set())
-            ]
-            if not matches:
-                unknown_columns.append(name)
-            elif len(matches) > 1:
-                ambiguous_columns.append(name)
+    bindings = inspect_sql_bindings(tree, known)
+    referenced_tables = [table.name for table in tree.find_all(exp.Table) if table.name]
+    referenced_columns = [column.sql(dialect='duckdb') for column in tree.find_all(exp.Column)
+                          if not column.is_star]
+    unknown_tables = bindings['unknown_tables']
+    unknown_columns = bindings['unknown_columns']
+    ambiguous_columns = bindings['ambiguous_unqualified_columns']
+    unbound_qualifiers = bindings['unbound_table_qualifiers']
 
     projected = {
         str(item.alias_or_name or "").strip().lower()
@@ -379,6 +331,7 @@ def ast_diagnostics(
         "unknown_columns": sorted(set(unknown_columns)),
         "unknown_column_candidates": unknown_column_candidates,
         "ambiguous_unqualified_columns": sorted(set(ambiguous_columns)),
+        "binding_analysis_warnings": bindings['binding_analysis_warnings'],
         "projected_output_names": sorted(projected),
         "missing_required_output_names": missing_required,
         "unexpected_output_names": unexpected_outputs,
@@ -599,6 +552,7 @@ class RepairPacket:
     attempted_sql_fingerprints: List[str]
     allowed_evidence_tools: List[str]
     semantic_context: str = ""
+    output_contract_mode: str = "enforce"
     mechanical_changes: List[Dict[str, str]] = field(default_factory=list)
 
     def payload(self) -> Dict[str, Any]:
@@ -680,6 +634,7 @@ class RepairToolContext:
     escalation_reasons: Sequence[str]
     config: ExtractionConfig
     semantic_context: str = ""
+    output_contract_mode: str = "enforce"
 
     core: CoreToolContext = field(init=False)
     packet: RepairPacket = field(init=False)
@@ -718,6 +673,7 @@ class RepairToolContext:
             preview_rows=self.config.preview_rows,
             sample_values=self.config.sample_values,
             semantic_contract_mode=self.config.semantic_contract_mode,
+            semantic_observation_mode="review" if self.config.repair_policy_mode == "adaptive_evidence" else "off",
         )
         self.core.resolved_tool_policy = "repair_specialist"
         self.packet = build_repair_packet(
@@ -725,6 +681,9 @@ class RepairToolContext:
             self.fast_result,
             self.escalation_reasons,
         )
+        if self.config.repair_policy_mode == "adaptive_evidence":
+            self._configure_adaptive_tools(self.fast_result)
+        self.packet.output_contract_mode = self.output_contract_mode
         if not self.config.repair_compact_context:
             full_schema = list(
                 self.core.schema_context.get("tables") or []
@@ -751,6 +710,116 @@ class RepairToolContext:
     @property
     def allowed_tools(self) -> List[str]:
         return list(self.packet.allowed_evidence_tools)
+
+    def _configure_adaptive_tools(self, fast_result: Dict[str, Any]) -> None:
+        from ..core.repair_policy import adaptive_failure_class
+        self.packet.failure_class = adaptive_failure_class(
+            fast_result, self.escalation_reasons, self.packet.failure_class)
+        primary = _allowed_evidence_tools(self.packet.failure_class)
+        if (self.packet.failure_class in {"type_mismatch", "aggregation_or_order", "public_result_violation", "semantic_observation"}
+                or not self.packet.ast_diagnostics.get("parseable")):
+            primary = ["inspect_repair_evidence", *primary]
+        else:
+            primary = [*primary, "inspect_repair_evidence"]
+        self.packet.allowed_evidence_tools = list(dict.fromkeys(primary))
+        self.packet.allowed_evidence_tools.append("accept_observed_result")
+        if self.packet.failure_class == "empty_result":
+            self.packet.allowed_evidence_tools.append("accept_empty_result")
+        if int(self.config.repair_max_evidence_calls) <= 0:
+            self.packet.allowed_evidence_tools = ["submit_repair"]
+
+    def inspect_repair_evidence(self, focus: str = "failure") -> Dict[str, Any]:
+        if self.config.repair_policy_mode != "adaptive_evidence" or focus not in {"failure", "source_search"}:
+            return _err({"success": False, "error_type": "unsupported_repair_diagnostic"})
+        args = {"focus": focus}
+        if focus == 'source_search':
+            from ..core.semantic_observations import sql_hash
+            previous = self.last_evidence or {}
+            if (previous.get('diagnostic_focus') == 'source_roles_and_actual_join_expressions'
+                    and previous.get('diagnostic_sql_sha256') == sql_hash(self.packet.normalized_sql)):
+                return _ok({'success': True, 'cached': True, 'new_evidence_calls': 0,
+                    'sql_sha256': previous['diagnostic_sql_sha256'],
+                    'remaining_evidence_calls': max(0, self.config.repair_max_evidence_calls - self.evidence_calls),
+                    'instruction': 'The preceding packet already searched these cached source roles for this original SQL. '
+                                   'Repeating it adds no evidence. Use the remaining budget to verify a specific uncertain key, '
+                                   'or submit a question-grounded repair; do not infer a foreign key from overlap alone.'})
+        budget = self._consume_evidence_budget("inspect_repair_evidence", args)
+        if budget:
+            return budget
+        from ..core.repair_policy import inspect_repair
+        payload = inspect_repair(self, focus)
+        self.last_evidence = payload
+        return self._store_evidence("inspect_repair_evidence", args, _ok(payload))
+
+    def accept_observed_result(self, rationale: str) -> Dict[str, Any]:
+        """Review a soft source observation without overriding hard contracts."""
+        from ..core.repair_policy import public_result_checks
+        from ..core.semantic_observations import saved_activity
+        if (self.config.repair_policy_mode != "adaptive_evidence" or self.evidence_calls <= 0
+                or len(str(rationale).strip()) < 20):
+            return _err({"success": False, "error_type": "review_requires_evidence_and_rationale"})
+        if self.submission_count >= max(1, self.config.repair_max_submissions):
+            return _err({"success": False, "error_type": "repair_budget_exhausted"})
+        sql = self.core.last_sql or self.packet.normalized_sql
+        self.submission_count += 1
+        response = _tool_payload(self.core.execute_sql(sql))
+        current = {"last_sql": sql, "query_result_data": self.core.last_success, "sql_history": self.core.sql_history}
+        reasons, checks = public_result_checks(current, self.semantic_context, contract_mode=self.output_contract_mode)
+        observed = saved_activity(current)
+        if (not response.get("success") or not self.core.last_success or self.core.last_success.get("row_count", 0) <= 0
+                or reasons or not observed.get("review_required")):
+            self.core.last_success = None
+            self.core.last_error = json.dumps(checks, default=str) if reasons else "No successful nonempty soft-observation result to accept."
+            return _err({"success": False, "error_type": "review_acceptance_refused", "checks": checks})
+        self.semantic_review_acceptance = {"sql_sha256": observed["sql_sha256"],
+            "evidence_sha256": observed["evidence_sha256"], "rationale": str(rationale).strip(),
+            "status": "agent_reviewed_not_semantically_proven"}
+        self.selected_source = "reviewed_observed_result"
+        return _ok({"success": True, "review": self.semantic_review_acceptance})
+
+    def accept_empty_result(self, rationale: str) -> Dict[str, Any]:
+        """Explicit model review plus a fresh execution, never broaden predicates."""
+        observed_empty = any(item["tool"] == "explain_empty_result"
+            and item.get("payload", {}).get("success")
+            and any(stage.get("stage") == "original" and stage.get("row_count") == 0
+                    for stage in item.get("payload", {}).get("stages", [])) for item in self.evidence_history)
+        if (self.config.repair_policy_mode != "adaptive_evidence" or self.packet.failure_class != "empty_result"
+                or not observed_empty or len(str(rationale).strip()) < 20):
+            return _err({"success": False, "error_type": "empty_review_requires_evidence_and_rationale"})
+        if self.submission_count >= max(1, int(self.config.repair_max_submissions)):
+            return _err({"success": False, "error_type": "repair_budget_exhausted"})
+        diagnostics = ast_diagnostics(self.packet.normalized_sql,
+            self.core.schema_context.get("tables", []), self.required_columns)
+        if diagnostics.get("blocking_issues") or diagnostics.get("missing_required_output_names"):
+            return _err({"success": False, "error_type": "repair_static_validation_failed", "diagnostics": diagnostics})
+        self.submission_count += 1
+        previous_policy = self.core.resolved_tool_policy
+        try:
+            self.core.resolved_tool_policy = "direct_fast"
+            payload = _tool_payload(self.core.execute_sql(self.packet.normalized_sql))
+        finally:
+            self.core.resolved_tool_policy = previous_policy
+        success = self.core.last_success
+        if not payload.get("success") or not success or success.get("row_count") != 0:
+            self.core.last_success = None
+            return _err({"success": False, "error_type": "empty_result_not_reconfirmed"})
+        from ..core.repair_policy import public_result_checks
+        reasons, checks = public_result_checks({"query_result_data": success}, self.semantic_context,
+            contract_mode=self.output_contract_mode)
+        if reasons:
+            self.core.last_success = None
+            self.core.last_error = json.dumps(checks, default=str)
+            return _err({"success": False, "error_type": "public_result_validation_failed", "checks": checks})
+        self.selected_source = "reviewed_empty_result"
+        self.empty_result_rationale = str(rationale).strip()
+        from ..core.semantic_observations import saved_activity
+        observed = saved_activity({"last_sql": self.packet.normalized_sql, "sql_history": self.core.sql_history})
+        if observed.get("review_required"):
+            self.semantic_review_acceptance = {"sql_sha256": observed["sql_sha256"],
+                "evidence_sha256": observed["evidence_sha256"], "rationale": self.empty_result_rationale,
+                "status": "agent_reviewed_not_semantically_proven"}
+        return _ok({"success": True, "row_count": 0, "empty_result_reviewed": True,
+                    "scope": "Observed empty population, not proof of semantic correctness."})
 
     def _load_frames(self) -> Dict[str, pd.DataFrame]:
         if self._frames is None:
@@ -1524,6 +1593,17 @@ class RepairToolContext:
         self.mechanical_repair_applied = True
         response = self.core.execute_sql(self.packet.normalized_sql)
         payload = _tool_payload(response)
+        if self.core.last_success and payload.get("success") and self.config.repair_policy_mode == "adaptive_evidence":
+            from ..core.repair_policy import public_result_checks
+            reasons, checks = public_result_checks({"query_result_data": self.core.last_success},
+                self.semantic_context, contract_mode=self.output_contract_mode)
+            from ..core.semantic_observations import activity_review_reasons
+            reasons.extend(activity_review_reasons({"last_sql": self.packet.normalized_sql,
+                "sql_history": self.core.sql_history}))
+            if reasons:
+                self.fast_result = {**self.fast_result, "query_result_data": self.core.last_success}
+                self.escalation_reasons = list(dict.fromkeys([*self.escalation_reasons, *reasons]))
+                payload.update(success=False, error=json.dumps(checks, default=str))
         if (
             self.core.last_success
             and int(self.core.last_success.get("row_count") or 0) > 0
@@ -1554,6 +1634,8 @@ class RepairToolContext:
         self.packet.allowed_evidence_tools = _allowed_evidence_tools(
             self.packet.failure_class
         )
+        if self.config.repair_policy_mode == "adaptive_evidence":
+            self._configure_adaptive_tools(updated_fast)
         normalized_fingerprint = sql_fingerprint(
             self.packet.normalized_sql
         )
@@ -1653,6 +1735,9 @@ class RepairToolContext:
                 )
         rows.sort(key=lambda row: row["score"], reverse=True)
         selected_rows = rows[:8]
+        if self.config.repair_policy_mode == "adaptive_evidence":
+            from ..core.repair_policy import role_evidence
+            selected_rows = role_evidence(self)['evidence']
         hit_tables = {
             str(row["table"]).lower() for row in selected_rows
         }
@@ -1668,7 +1753,7 @@ class RepairToolContext:
         output_rows = [
             row
             for row in selected_rows
-            if any(
+            if (self.config.repair_policy_mode == "adaptive_evidence" and 'output' in row.get('roles', [])) or any(
                 required_name in _norm(row["column"])
                 or _norm(row["column"]) in required_name
                 for required_name in required_names
@@ -1681,10 +1766,10 @@ class RepairToolContext:
             row
             for row in selected_rows
             if row not in output_rows
-            and any(
+            and ((self.config.repair_policy_mode == "adaptive_evidence" and 'filter' in row.get('roles', [])) or any(
                 concept in _norm(row["column"])
                 for concept in predicate_concepts
-            )
+            ))
         ]
         if not predicate_rows:
             predicate_rows = [
@@ -2045,20 +2130,12 @@ class RepairToolContext:
             1,
             min(len(left_values), len(right_values)),
         )
-        left_keys = pd.DataFrame(
-            {"_repair_join_key": left[left_column].map(_join_norm)}
-        )
-        right_keys = pd.DataFrame(
-            {"_repair_join_key": right[right_column].map(_join_norm)}
-        )
-        left_keys = left_keys[left_keys["_repair_join_key"] != ""]
-        right_keys = right_keys[right_keys["_repair_join_key"] != ""]
-        merged = left_keys.merge(
-            right_keys,
-            on="_repair_join_key",
-            how="inner",
-        )
-        fan_out = len(merged) / max(1, min(len(left), len(right)))
+        # Exact equality-join size is sum(freq_left * freq_right). Do not
+        # materialize a potentially quadratic many-to-many diagnostic join.
+        left_counts = Counter(value for value in left[left_column].map(_join_norm) if value)
+        right_counts = Counter(value for value in right[right_column].map(_join_norm) if value)
+        join_rows = sum(count * right_counts[key] for key, count in left_counts.items())
+        fan_out = join_rows / max(1, min(len(left), len(right)))
         support = (
             "high"
             if len(overlap) >= 2 and overlap_ratio >= 0.6
@@ -2086,7 +2163,7 @@ class RepairToolContext:
             "right_distinct": len(right_values),
             "overlap_count": len(overlap),
             "overlap_ratio": round(overlap_ratio, 4),
-            "join_rows": int(len(merged)),
+            "join_rows": int(join_rows),
             "fan_out": round(fan_out, 4),
             "left_null_rate": round(
                 float(left[left_column].isna().mean()),
@@ -2632,6 +2709,9 @@ class RepairToolContext:
                     )
                 )
         candidates.sort(key=lambda item: item[0], reverse=True)
+        if self.config.repair_policy_mode == "adaptive_evidence":
+            from ..core.repair_policy import rank_role_joins
+            return rank_role_joins(self, [row for _, row in candidates])
         return [row for _, row in candidates[:5]]
 
     @staticmethod
@@ -3088,6 +3168,18 @@ class RepairToolContext:
             and self.core.last_success
             and int(self.core.last_success.get("row_count") or 0) > 0
         )
+        if success and self.config.repair_policy_mode == "adaptive_evidence":
+            from ..core.repair_policy import public_result_checks
+            reasons, checks = public_result_checks({"query_result_data": self.core.last_success},
+                self.semantic_context, contract_mode=self.output_contract_mode)
+            from ..core.semantic_observations import activity_review_reasons, saved_activity
+            current = {"last_sql": submitted_sql, "sql_history": self.core.sql_history}
+            reasons.extend(activity_review_reasons(current))
+            checks["semantic_observations"] = saved_activity(current)
+            if reasons:
+                success = False
+                payload.update(success=False, error_type="public_result_validation_failed", public_checks=checks)
+                self.core.last_error = json.dumps(checks, default=str)
         result: Dict[str, Any] = {
             "success": success,
             "sql": submitted_sql,
@@ -3098,6 +3190,7 @@ class RepairToolContext:
             "submission_count": self.submission_count,
             "proposal_count": self.proposal_count,
             "candidate_id": candidate_id,
+            "public_checks": payload.get("public_checks", {}),
         }
         if success:
             self.selected_source = selected_source
@@ -3123,7 +3216,8 @@ class RepairToolContext:
                 "error": payload.get("error") or self.core.last_error,
             }
         )
-        if int(payload.get("row_count") or 0) == 0:
+        if (int(payload.get("row_count") or 0) == 0 if self.config.repair_policy_mode == "legacy"
+                else payload.get("row_count") == 0):
             result["empty_result"] = True
             result["empty_diagnosis"] = _tool_payload(
                 self._explain_empty_result(sql)
@@ -3166,6 +3260,10 @@ class RepairToolContext:
                 != canonical_sql(self.packet.previous_sql)
             ),
             "repair_selected_source": self.selected_source,
+            "repair_policy_mode": self.config.repair_policy_mode,
+            "semantic_review_acceptance": getattr(self, "semantic_review_acceptance", {}),
+            "empty_result_reviewed": self.selected_source == "reviewed_empty_result",
+            "empty_result_rationale": getattr(self, "empty_result_rationale", ""),
             "repair_recovery_status": (
                 "recovered" if success else "not_recovered"
             ),
@@ -3173,6 +3271,30 @@ class RepairToolContext:
 
 
 def build_repair_mcp_server(context: RepairToolContext) -> Any:
+    @tool("accept_observed_result",
+          "Retain a nonempty result after reviewing a concrete soft source observation. "
+          "Explain why the observed spelling or no-op is intentional. Cannot override hard output constraints.",
+          {"rationale": str})
+    async def accept_observed_result(args: Dict[str, Any]) -> Dict[str, Any]:
+        response = context.accept_observed_result(str(args.get("rationale") or ""))
+        return context.core.record_tool_call("accept_observed_result", args, response)
+
+    @tool("inspect_repair_evidence",
+          "Inspect failed expressions, grouping, public result violations, or bounded source samples. "
+          "focus is failure or source_search. Observations do not authorize changing business semantics.",
+          {"focus": str})
+    async def inspect_repair_evidence(args: Dict[str, Any]) -> Dict[str, Any]:
+        response = context.inspect_repair_evidence(str(args.get("focus") or "failure"))
+        return context.core.record_tool_call("inspect_repair_evidence", args, response)
+
+    @tool("accept_empty_result",
+          "After explain_empty_result, explicitly accept a legitimate empty population without changing SQL. "
+          "Requires rationale grounded in the question and measured evidence; public constraints are rechecked.",
+          {"rationale": str})
+    async def accept_empty_result(args: Dict[str, Any]) -> Dict[str, Any]:
+        response = context.accept_empty_result(str(args.get("rationale") or ""))
+        return context.core.record_tool_call("accept_empty_result", args, response)
+
     @tool(
         "repair_bindings",
         (
@@ -3353,6 +3475,9 @@ def build_repair_mcp_server(context: RepairToolContext) -> Any:
         )
 
     tools_by_name = {
+        "accept_observed_result": accept_observed_result,
+        "inspect_repair_evidence": inspect_repair_evidence,
+        "accept_empty_result": accept_empty_result,
         "repair_bindings": repair_bindings,
         "find_semantic_evidence": find_semantic_evidence,
         "build_semantic_repair_plan": build_semantic_repair_plan,

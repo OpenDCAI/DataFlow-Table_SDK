@@ -1,0 +1,117 @@
+"""Read-only canonical same-run outcomes and all-attempt accounting across resumptions."""
+
+import argparse
+from collections import Counter
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+
+from eval_file_io import write_json_atomic as write
+
+
+def read(path, default=None):
+    return json.loads(path.read_text(encoding='utf-8')) if path.exists() else default
+
+
+def linked_roots(root):
+    result, pending = set(), [root.resolve()]
+    while pending:
+        current = pending.pop()
+        if current in result:
+            continue
+        result.add(current)
+        plan = read(current / 'manifest.json', {})
+        pending += [Path(plan[key]).resolve() for key in ('continuation_from', 'shared_budget_origin') if plan.get(key)]
+    return sorted(result, key=lambda p: read(p / 'manifest.json', {}).get('created_utc', ''))
+
+
+def events(path, errors):
+    text = path.read_text(encoding='utf-8')
+    result = []
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if not line.strip():
+            continue
+        try:
+            result.append(json.loads(line))
+        except ValueError:
+            # A currently written tail is not a closed malformed record.
+            errors.append({'file': str(path), 'line': index + 1,
+                           'possible_live_tail': index == len(lines) - 1 and not text.endswith('\n')})
+    return result
+
+
+def audit(root):
+    roots = linked_roots(root)
+    canonical, bird, starts, receipts, malformed, duplicates = {}, {}, {}, {}, [], []
+    resource_blocks = {}
+    for segment in roots:
+        state = read(segment / 'spider/progress.json', {})
+        for job in state.get('jobs', []):
+            task = job['task_id']
+            if job['state'] == 'preflight_blocked':
+                resource_blocks[task] = str(segment / 'spider' / job['id'] / 'preflight/preflight.json')
+            if job['state'] == 'completed' and job.get('quality_valid'):
+                if task in canonical:
+                    duplicates.append({'kind': 'spider', 'task': task, 'segment': str(segment)})
+                else:
+                    canonical[task] = {**job, 'result_root': str(segment / 'spider')}
+        file = segment / 'bird/records.jsonl'
+        if file.exists():
+            for row in events(file, malformed):
+                if row['record'].get('error_class') not in ('infra_failure', 'cleanup_failure'):
+                    if row['task_id'] in bird:
+                        duplicates.append({'kind': 'bird', 'task': row['task_id'], 'segment': str(segment)})
+                    else:
+                        bird[row['task_id']] = row
+        for path in segment.rglob('*.jsonl'):
+            category = ('starts' if path.name == 'starts.jsonl' or path.parent.name == 'attempt-starts'
+                        else 'receipts' if path.name == 'receipts.jsonl' or path.parent.name == 'usage-ledger' else None)
+            if category is None:
+                continue
+            target = starts if category == 'starts' else receipts
+            for event in events(path, malformed):
+                identity = event.get('attempt_id')
+                if not identity or identity in target:
+                    duplicates.append({'kind': category, 'attempt_id': identity, 'file': str(path)})
+                else:
+                    target[identity] = {**event, 'ledger_file': str(path)}
+    tokens = Counter()
+    for row in receipts.values():
+        usage = row.get('usage') or {}
+        tokens['input'] += int(usage.get('prompt_tokens') or usage.get('input_tokens') or 0)
+        tokens['output'] += int(usage.get('completion_tokens') or usage.get('output_tokens') or 0)
+        tokens['cached_input_subset'] += int((usage.get('prompt_tokens_details') or {}).get('cached_tokens') or 0)
+    plan, quota = read(root / 'manifest.json'), read(root / 'shared_quota.json')
+    closed = [p for p in roots if read(p / 'progress.json', {}).get('state') == 'controllers_closed']
+    orphaned = [identity for identity in starts.keys() - receipts.keys()
+                if any(Path(starts[identity]['ledger_file']).is_relative_to(p) for p in closed)]
+    result = {'updated_utc': datetime.now(timezone.utc).isoformat(), 'model_calls_by_auditor': 0,
+        'segments': [str(p) for p in roots], 'spider': {'fixed_tasks': 67, 'valid': len(canonical),
+            'correct': sum(j.get('score', 0) for j in canonical.values()),
+            'submitted': sum(j.get('submitted', 0) for j in canonical.values()),
+            'resource_blocks': resource_blocks, 'jobs': list(canonical.values())},
+        'bird': {'fixed_tasks': 300, 'valid': len(bird),
+            'p1': sum(bool(j['record'].get('phase1_passed')) for j in bird.values()),
+            'p2': sum(bool(j['record'].get('phase2_passed')) for j in bird.values()),
+            'reward': sum(float(j['record'].get('total_reward') or 0) for j in bird.values())},
+        'accounting': {'starts': len(starts), 'receipts': len(receipts),
+            'unmatched_start_ids': sorted(starts.keys() - receipts.keys()),
+            'closed_segment_unreceipted_ids': sorted(orphaned),
+            'unmatched_receipt_ids': sorted(receipts.keys() - starts.keys()),
+            'unknown_usage': sum(not j.get('usage_known') for j in receipts.values()),
+            'tokens': dict(tokens), 'malformed': malformed, 'duplicates': duplicates,
+            'observed_shared_debit_usd': (plan['opening_quota']['total_available'] - quota['quota']['total_available']) / 500000,
+            'available_usd': quota['quota']['total_available'] / 500000,
+            'billing_note': 'Account movement is not an invoice; missing/unknown usage is not zero cost.'}}
+    write(root / 'canonical_readout.json', result)
+    print(json.dumps({'spider': {k: result['spider'][k] for k in ('valid', 'submitted', 'correct')},
+        'bird': result['bird'], 'starts': len(starts), 'receipts': len(receipts),
+        'malformed': len(malformed), 'unmatched': len(starts.keys() - receipts.keys()),
+        'observed_cost': result['accounting']['observed_shared_debit_usd']}))
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output', type=Path, required=True)
+    audit(parser.parse_args().output.resolve())
