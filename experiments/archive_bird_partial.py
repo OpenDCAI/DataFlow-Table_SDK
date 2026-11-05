@@ -90,9 +90,13 @@ def archive(root, output):
                   source_journals=journals, source_freeze_sha256=formal.digest(frozen / 'freeze_hashes.json'),
                   scoring_data_sha256=scoring['sha256'],
                   pending_prior_infra_attempt_numbers={task: row['attempt'] for task, row in infra.items() if task not in rows},
+                  pending_local_budget_cancellations=[task for task, row in infra.items()
+                      if task not in rows and 'Run stopped before upstream dispatch' in str(row['record'].get('error', ''))],
+                  segment_accounting=formal.read(root / 'bird/progress.json').get('accounting'),
                   shared_checkpoint_accounting=canonical['accounting'],
-                  accounting_scope='Cached shared R2 checkpoint includes Spider and BIRD; not a BIRD invoice. '
-                                   'Unknown/unreceipted calls are not zero cost.',
+                  accounting_scope='Shared campaign debit can include other benchmarks/repeats; ledger counters '
+                                   'cover the linked same-repeat segments only. Not a BIRD-only invoice. '
+                                   'Unknown/unreceipted calls are not zero cost. Local budget cancellations are not upstream HTTP errors.',
                   metric_scope='Rates and latency cover the valid prefix only, not a completed 300-task run. '
                                'No datasets, GT, SQL answers, requests, credentials or error payloads are exported.')
     formal.write(output, result)

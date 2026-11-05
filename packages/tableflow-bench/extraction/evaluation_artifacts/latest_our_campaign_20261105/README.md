@@ -7,6 +7,7 @@ Target: Our only, two benchmarks, three models, three independent repeats. Prior
 - Claude R1 is retained in ../latest_our_claude_r1_20261101/summary.json.
 - claude_r2_partial_1945.json is the November 5, 19:45 HKT checkpoint.
 - claude_bird_r2_partial_130_20261106.json supersedes its BIRD progress counts with 130 valid outcomes, P1 24, P2 17 and reward sum21.9. It includes per-task metrics, retained retry numbers and source journal hashes; 170 tasks are still pending. It is not a completed BIRD run.
+- The newer claude_bird_r2_partial_176_20261106.json contains176 valid outcomes, P1 33, P2 25 and reward sum30.6, leaving124 tasks pending. Dispatch stopped at the unchanged local budget threshold, not because the account balance was exhausted. Four pending local budget cancellations are separated from upstream transport failures; the latest recovery segment has669 starts/receipts and zero HTTP/usage errors.
 - campaign_matrix.json explicitly lists all 18 benchmark/model/repeat units, including those not yet run.
 - R2 BIRD recovery retains all valid correct and wrong outcomes; previous infrastructure attempts remain counted.
 - Spider project-task successes may reuse supplied inputs, as in the R1 protocol. They are not all new SQL-inference successes.

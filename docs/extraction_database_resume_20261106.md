@@ -43,3 +43,26 @@ quality. The startup gate then admitted all four workers. Observed agent and
 simulator request/response model labels were claude-sonnet-5, with known usage
 and no HTTP errors in the inspected receipts. This verifies local execution and
 reported identities, not the provider's hidden model weights or future accuracy.
+
+At06:54 HKT the unchanged cumulative100-dollar protection stopped new dispatch
+and the coordinator drained normally. Final valid R2 outcomes are176/300, with
+P1 33, P2 25 and reward sum30.6. The resumed segment has669 starts and669 receipts,
+zero upstream HTTP errors, zero unknown-usage receipts and no orphaned attempts.
+Four remaining records (mental_4/6/7/8) report local `Run stopped before upstream
+dispatch` cancellations. Although the legacy scheduler labels them infra and
+sets its consecutive-infrastructure circuit, the initiating parent stop marker
+is the shared budget protection, not a provider outage. Preserve this distinction
+without rewriting the original records. The valid46 newly completed tasks must
+not be retried.
+
+Fresh read-only quota at06:55 HKT showed cumulative campaign debit100.318226USD
+and available454.016414USD. The small overrun reflects in-flight settlement before
+the local dispatch guard, not a server-side hard spending cap. The previously
+asked200-dollar amendment was still unconfirmed, so no further queue was admitted.
+
+A read-only paired-prefix check used exactly the same176 valid task IDs in R1/R2:
+P1 counts40/33 and P2 counts29/25, respectively. P1 changed in both directions
+(18 R1-only wins,11 R2-only); P2 likewise(16/12). Paired mean latency was
+93.59/148.62s. These are partial-run descriptive observations, not a full300-task
+comparison or evidence identifying a gateway/model cause. No inference settings
+were changed in response to these quality differences.
