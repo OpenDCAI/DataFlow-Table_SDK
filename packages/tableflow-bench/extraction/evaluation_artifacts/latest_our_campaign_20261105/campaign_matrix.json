@@ -27,7 +27,8 @@
       "fixed_tasks": 300,
       "valid_outcomes": 130,
       "p1": 24,
-      "p2": 17
+      "p2": 17,
+      "result": "claude_bird_r2_partial_130_20261106.json"
     },
     {
       "benchmark": "spider2-dbt",
@@ -162,5 +163,5 @@
       "fixed_tasks": 67
     }
   ],
-  "updated_hkt": "2026-11-06 03:07"
+  "updated_hkt": "2026-11-06 03:30"
 }
