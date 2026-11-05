@@ -21,6 +21,7 @@ while ($true) {
     $parent = Read-State (Join-Path $ResultDir 'progress.json')
     $quota = Read-State (Join-Path $ResultDir 'shared_quota.json')
     $spiderOnly = $plan.active_benchmarks -and @($plan.active_benchmarks).Count -eq 1 -and $plan.active_benchmarks[0] -eq 'spider'
+    $birdOnly = $plan.active_benchmarks -and @($plan.active_benchmarks).Count -eq 1 -and $plan.active_benchmarks[0] -eq 'bird'
     if ($quota -and $plan) {
         $spent = ($plan.opening_quota.total_available - $quota.quota.total_available) / 500000
         $segmentSpent = ($plan.actual_preparation_quota.total_available - $quota.quota.total_available) / 500000
@@ -36,6 +37,9 @@ while ($true) {
     if ($bird.arms.current) {
         $a = $bird.arms.current
         Write-Host ("State {0} | records {1}/300 | valid {2} | infra {3}" -f $bird.state,$a.completed,$a.valid,$a.infra)
+        if ($bird.state -eq 'initial_pair_validation') {
+            Write-Host 'Startup gate: one live task first; the other three workers start automatically after a valid completion.' -ForegroundColor Yellow
+        }
         Write-Host ("Accepted P1 {0}/300 ({1:N1}%) | P2 {2}/300 ({3:N1}%) | reward {4:N2}" -f
             $a.p1,($a.p1/3),$a.p2,($a.p2/3),$a.reward)
         Write-Host 'Accepted phase counts can include partial infrastructure-interrupted tasks; final report separates them.' -ForegroundColor DarkGray
@@ -63,6 +67,11 @@ while ($true) {
     }
     Write-Host ''
     $spider = Read-State (Join-Path $ResultDir 'spider/progress.json')
+    if ($birdOnly) {
+        $retainedSpider = @(Read-State (Join-Path $ResultDir 'retained_spider_valid.json') | Where-Object { $_ })
+        $retainedCorrect = [int](($retainedSpider | Measure-Object -Property score -Sum).Sum)
+        Write-Host ("Spider is not running: retained valid {0}/67, correct {1}/67. This queue runs BIRD only." -f $retainedSpider.Count,$retainedCorrect) -ForegroundColor Gray
+    } else {
     Write-Host 'SPIDER2-DBT | historical source-available 67 tasks' -ForegroundColor Cyan
     if ($spider.jobs) {
         $retained = @(Read-State (Join-Path $ResultDir 'retained_spider_valid.json') | Where-Object { $_ })
@@ -85,6 +94,7 @@ while ($true) {
         if ($spider.circuit_breaker) { Write-Host ($spider.circuit_breaker | ConvertTo-Json -Compress) -ForegroundColor Yellow }
     } else { Write-Host 'Waiting for first offline gate; no scored outcomes yet.' -ForegroundColor Yellow }
     if ($spiderOnly) { Write-Host 'Retained valid outcomes included above; 4 reference-data blocks and 1 scorer error remain unscored.' -ForegroundColor Gray }
+    }
     Write-Host ''
     Write-Host $ResultDir -ForegroundColor DarkGray
     Write-Host 'Refresh 10 seconds. Ctrl+C closes only this monitor, not evaluations.' -ForegroundColor DarkGray

@@ -165,8 +165,19 @@ def start_native_simulator(output, worker, config):
 
 def canonical(output):
     result = {}
+    retained = events(output / 'retained-records.jsonl')
+    for item in retained:
+        if item['record'].get('error_class') in {'infra_failure', 'cleanup_failure'}:
+            raise ValueError('Only valid previous outcomes may be retained.')
+        identity = item['arm'], item['task_id']
+        if identity in result:
+            raise ValueError('Duplicate retained task outcomes.')
+        result[identity] = item
+    retained_ids = set(result)
     for item in events(output / 'records.jsonl'):
         identity = item['arm'], item['task_id']
+        if identity in retained_ids:
+            raise ValueError('A retained valid task was incorrectly dispatched again.')
         if identity not in result or result[identity]['record'].get('error_class') in {'infra_failure', 'cleanup_failure'}:
             result[identity] = item
     return result
@@ -222,7 +233,7 @@ def run(output, config):
         identity = entry['arm'], entry['task_id']
         attempts[identity] = max(attempts.get(identity, 0), entry['attempt'])
     queue = [(index, task) for index, task in queue if pending_arms(task, records, attempts, config['finite_infra_retries'], config.get('extra_infra_retries'), arms)]
-    smoke_passed = any(all((arm, task) in records and records[(arm, task)]['record'].get('error_class')
+    smoke_passed = not config.get('continuation_startup_gate', False) and any(all((arm, task) in records and records[(arm, task)]['record'].get('error_class')
                           not in {'infra_failure', 'cleanup_failure'} for arm in arms)
                        for task in config['task_ids'])
     quota_failures, admissions_paused, consecutive_infra = 0, False, 0

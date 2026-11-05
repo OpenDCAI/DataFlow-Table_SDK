@@ -82,12 +82,16 @@ def completion_body(response):
     if isinstance(body, dict):
         return body
     content, usage, reported_model, finish_reason = [], None, None, None
+    stream_error = None
     for line in response.content.decode('utf-8').splitlines():
         if not line.startswith('data:') or line[5:].strip() == '[DONE]':
             continue
         item = json.loads(line[5:])
         if item.get('error'):
-            return item
+            # Some gateways send the billable usage after an error frame.
+            # Keep the error, but consume its accounting tail rather than
+            # turning a known charge into unknown usage.
+            stream_error = item
         usage = item.get('usage') or usage
         reported_model = item.get('model') or reported_model
         for choice in item.get('choices') or []:
@@ -95,6 +99,15 @@ def completion_body(response):
             value = (choice.get('delta') or choice.get('message') or {}).get('content')
             if isinstance(value, str):
                 content.append(value)
+    if stream_error is not None:
+        body = {**stream_error}
+        if usage is not None:
+            body['usage'] = usage
+        if reported_model:
+            body['model'] = reported_model
+        response._content = json.dumps(body).encode('utf-8')
+        response.headers['content-type'] = 'application/json'
+        return body
     if not content:
         return {}
     body = {'model': reported_model, 'choices': [{'message': {'content': ''.join(content)}, 'finish_reason': finish_reason}]}

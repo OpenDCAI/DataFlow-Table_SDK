@@ -82,6 +82,10 @@ def prepare(root, previous):
 
 def run(root):
     plan = formal.read(root / 'manifest.json')
+    kinds = plan.get('active_benchmarks', ['spider'])
+    if len(kinds) != 1 or kinds[0] not in ('spider', 'bird'):
+        raise ValueError('Exactly one benchmark must be admitted by this continuation.')
+    kind = kinds[0]
     if plan['coordinator_sha256'] != formal.digest(Path(__file__)):
         raise ValueError('Coordinator hash changed.')
     if formal.read(root / 'progress.json')['state'] != 'prepared':
@@ -93,12 +97,12 @@ def run(root):
     if (datetime.now(timezone.utc) - datetime.fromisoformat(cached['checked_utc'])).total_seconds() >= 120:
         formal.write(root / 'shared_quota.json', {'verified': True, 'checked_utc': formal.now(),
                                                  'quota': formal.query_quota()})
-    with (root / 'spider.controller.log').open('wb') as log:
-        child = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), '--output', str(root), '--worker'],
+    with (root / (kind + '.controller.log')).open('wb') as log:
+        child = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), '--output', str(root), '--worker', '--kind', kind],
             cwd=formal.ROOT, stdout=log, stderr=subprocess.STDOUT,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
             env={**os.environ, 'PYTHONUTF8': '1', 'PYTHONUNBUFFERED': '1'})
-    formal.write(root / 'coordinator_pid.json', {'pid': os.getpid(), 'children': {'spider': child.pid}})
+    formal.write(root / 'coordinator_pid.json', {'pid': os.getpid(), 'children': {kind: child.pid}})
     checked, failures, interval = time.monotonic(), 0, 120
     while child.poll() is None:
         if time.monotonic() - checked >= interval:
@@ -122,12 +126,14 @@ def run(root):
                 if failures >= 3 or status in (401, 402, 403):
                     formal.write(root / 'dispatch-stop.json', {'reason': 'quota_unverified'})
             checked = time.monotonic()
+        if kind == 'bird' and (root / 'dispatch-stop.json').exists() and not (root / 'bird/dispatch-stop.json').exists():
+            formal.write(root / 'bird/dispatch-stop.json', formal.read(root / 'dispatch-stop.json'))
         formal.write(root / 'progress.json', {'state': 'running', 'updated_utc': formal.now(),
-            'children': {'spider': {'pid': child.pid, 'running': child.poll() is None, 'exit_code': child.poll()}},
+            'children': {kind: {'pid': child.pid, 'running': child.poll() is None, 'exit_code': child.poll()}},
             'stop_requested': (root / 'dispatch-stop.json').exists()})
         time.sleep(5)
     formal.write(root / 'progress.json', {'state': 'controllers_closed', 'updated_utc': formal.now(),
-        'children': {'spider': {'pid': child.pid, 'exit_code': child.returncode}},
+        'children': {kind: {'pid': child.pid, 'exit_code': child.returncode}},
         'note': 'Inspect canonical outcomes; closure does not imply every task scored.'})
     auditor.audit(root)
 
@@ -138,11 +144,12 @@ if __name__ == '__main__':
     parser.add_argument('--previous', type=Path)
     parser.add_argument('--prepare-only', action='store_true')
     parser.add_argument('--worker', action='store_true')
+    parser.add_argument('--kind', choices=('spider', 'bird'), default='spider')
     args = parser.parse_args()
     root = args.output.resolve()
     if args.prepare_only:
         prepare(root, args.previous.resolve())
     elif args.worker:
-        formal.worker(root, 'spider')
+        formal.worker(root, args.kind)
     else:
         run(root)
