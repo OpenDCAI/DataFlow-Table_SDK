@@ -84,6 +84,10 @@ def prepare(root, previous, bird_origin, *, allow_live_spider=False, first_servi
     with redirect_stdout(io.StringIO()):
         auditor.audit(previous)
     old = formal.read(previous / 'manifest.json')
+    if old['model'] != 'claude-sonnet-5':
+        confirmation = formal.read(previous / 'route-confirmation.json')
+        if confirmation.get('model') != old['model']:
+            raise ValueError('BIRD continuation model route was not explicitly confirmed.')
     config = formal.read(bird_origin / 'bird/runtime.json')
     cohort = config['task_ids']
     if len(cohort) != 300 or len(set(cohort)) != 300 or config['arms'] != ['current']:
@@ -107,6 +111,8 @@ def prepare(root, previous, bird_origin, *, allow_live_spider=False, first_servi
         with (previous / 'bird/recovery-claim.json').open('x', encoding='utf-8') as claim:
             json.dump({'continuation': str(root), 'created_utc': formal.now()}, claim)
     root.mkdir(parents=True)
+    if (previous / 'route-confirmation.json').exists():
+        shutil.copy2(previous / 'route-confirmation.json', root / 'route-confirmation.json')
     ignore = shutil.ignore_patterns('__pycache__', '*.pyc')
     shutil.copytree(frozen, root / 'bird_source', ignore=ignore)
     shutil.copytree(previous / 'stable_profile_r1/source', root / 'stable_profile_r1/source', ignore=ignore)

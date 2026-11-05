@@ -37,7 +37,7 @@ def main(args):
     os.environ.update(BIRD_API_BASE=credential['base'], BIRD_API_KEY=credential['key'])
     sys.path.insert(0, args.adk_root)
     os.environ.update(PG_HOST='127.0.0.1', PG_PORT='55432', PG_USER='root', PG_PASSWORD='123123',
-                      USER_SIM_MODEL='openai/claude-sonnet-5', SYSTEM_AGENT_MODEL='openai/claude-sonnet-5',
+                      USER_SIM_MODEL='openai/' + config['model'], SYSTEM_AGENT_MODEL='openai/' + config['model'],
                       DATASET='lite', PROMPT_VERSION='v2', NO_PROXY='127.0.0.1,localhost',
                       DB_ENV_PORT=str(args.port),
                       no_proxy='127.0.0.1,localhost')
@@ -61,7 +61,7 @@ def main(args):
             transports[identity] = AccountedTransport(folder / 'simulator', run, base, key,
                 'simulator', 100, job['task_id'], job['arm'], network_device=simulator_network_device,
                 **diagnostic_options)
-        response = transports[identity].call({'model': 'claude-sonnet-5', 'messages': messages,
+        response = transports[identity].call({'model': config['model'], 'messages': messages,
             'temperature': temperature, 'max_tokens': max_tokens, 'stream': False}, timeout=600)
         response.raise_for_status()
         return response.json()['choices'][0]['message']['content'].strip()

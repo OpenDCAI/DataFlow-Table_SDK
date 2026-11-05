@@ -49,6 +49,10 @@ def prepare(root, previous, *, allowed_tasks=None):
     if canonical['accounting']['duplicates']:
         raise ValueError('Audit duplicates must be resolved before paid work.')
     old = formal.read(previous / 'manifest.json')
+    if old['model'] != 'claude-sonnet-5':
+        confirmation = formal.read(previous / 'route-confirmation.json')
+        if confirmation.get('model') != old['model']:
+            raise ValueError('Continuation requires the same explicitly confirmed model route.')
     progress = formal.read(previous / 'spider/progress.json')
     scorer_errors = {job['task_id']: 'Existing scorer error; no paid retry'
                      for job in progress['jobs'] if job.get('scorer_error')}
@@ -69,6 +73,8 @@ def prepare(root, previous, *, allowed_tasks=None):
     root.mkdir(parents=True)
     shutil.copytree(previous / 'stable_profile_r1/source', root / 'stable_profile_r1/source')
     shutil.copy2(previous / 'runtime_lock.json', root / 'runtime_lock.json')
+    if (previous / 'route-confirmation.json').exists():
+        shutil.copy2(previous / 'route-confirmation.json', root / 'route-confirmation.json')
     formal.write(root / 'retained_spider_valid.json', retained)
     exclusions = {**{task: 'Existing reference-data preflight block' for task in blocked}, **scorer_errors}
     formal.write(root / 'offline_exclusions.json', exclusions)
@@ -104,6 +110,16 @@ def worker_environment(plan, kind):
             raise ValueError('Invalid frozen trial memory limit.')
         env['TABLEFLOW_TRIAL_MEMORY_LIMIT_MIB'] = str(limit)
     return env
+
+
+def bind_worker_model(root):
+    plan = formal.read(root / 'manifest.json')
+    model = plan['model']
+    if model not in ('claude-sonnet-5', 'gpt-5.6-terra', 'deepseek-v4-flash'):
+        raise ValueError('Unsupported continuation model; no default fallback.')
+    if model != 'claude-sonnet-5' and formal.read(root / 'route-confirmation.json').get('model') != model:
+        raise ValueError('Continuation model route was not explicitly confirmed.')
+    formal.common.MODEL = model
 
 
 def run(root):
@@ -176,6 +192,7 @@ if __name__ == '__main__':
     if args.prepare_only:
         prepare(root, args.previous.resolve())
     elif args.worker:
+        bind_worker_model(root)
         formal.worker(root, args.kind)
     else:
         run(root)
