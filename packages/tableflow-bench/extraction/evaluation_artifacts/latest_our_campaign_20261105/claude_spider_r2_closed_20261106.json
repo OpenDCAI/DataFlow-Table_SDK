@@ -40,7 +40,6 @@
       "atp_tour001"
     ]
   },
-  "trial_process_tree_memory_limit_mib": 8192,
   "product_commit": "e1448945df3e7cf77dc806ee43e7e16a5432475e",
   "actual_agent_request_limit": 20,
   "source_readout_sha256": "5cb833aaa928448708f993f1a2ee0172d5e8776e742795888b57dffe99e14570",
@@ -400,5 +399,7 @@
       "summary_sha256": "d3ba83c1b433306d7c128eac2a5138a59df8a631131bcd4d7c200544ca76d142"
     }
   ],
-  "cost_scope": "Full campaign usage also contains BIRD, failed attempts and setup; not a Spider-only invoice."
+  "cost_scope": "Full campaign usage also contains BIRD, failed attempts and setup; not a Spider-only invoice.",
+  "recovery_trial_tree_memory_limit_mib": 8192,
+  "memory_policy_scope": "The initial R2 segment was uncapped; the seven-task crash-recovery segment was capped at 8GiB. Retained valid results were not rerun. R3 caps all trial trees."
 }

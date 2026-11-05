@@ -1,5 +1,4 @@
 {
-  "updated_utc": "2026-11-05T11:44:59.538602+00:00",
   "status": "INCOMPLETE",
   "baseline_scope": "Earlier CLI baselines, not contemporary reruns.",
   "rows": [
@@ -24,23 +23,31 @@
       "model": "claude-sonnet-5",
       "agent": "our",
       "replicate": 2,
-      "state": "running_partial",
-      "fixed_tasks": 300
+      "state": "waiting_docker_partial",
+      "fixed_tasks": 300,
+      "valid_outcomes": 130,
+      "p1": 24,
+      "p2": 17
     },
     {
       "benchmark": "spider2-dbt",
       "model": "claude-sonnet-5",
       "agent": "our",
       "replicate": 2,
-      "state": "running_partial",
-      "fixed_tasks": 67
+      "state": "closed_with_disclosed_unscored_tasks",
+      "fixed_tasks": 67,
+      "valid_outcomes": 59,
+      "submitted": 55,
+      "correct": 23,
+      "unscored": 8,
+      "result": "claude_spider_r2_closed_20261106.json"
     },
     {
       "benchmark": "bird-interact",
       "model": "claude-sonnet-5",
       "agent": "our",
       "replicate": 3,
-      "state": "waiting_r2_and_credit",
+      "state": "waiting_docker_not_started",
       "fixed_tasks": 300
     },
     {
@@ -48,8 +55,10 @@
       "model": "claude-sonnet-5",
       "agent": "our",
       "replicate": 3,
-      "state": "waiting_r2_and_credit",
-      "fixed_tasks": 67
+      "state": "running",
+      "fixed_tasks": 67,
+      "trial_tree_memory_limit_mib": 8192,
+      "retained_prior_answers": 0
     },
     {
       "benchmark": "bird-interact",
@@ -147,5 +156,6 @@
       "state": "waiting_gateway_switch",
       "fixed_tasks": 67
     }
-  ]
+  ],
+  "updated_hkt": "2026-11-06 01:13"
 }
