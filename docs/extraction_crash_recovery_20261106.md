@@ -42,3 +42,23 @@ Windows API references:
 - https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_extended_limit_information
 - https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_basic_limit_information
 - https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_associate_completion_port
+
+## Finite Spider R3 transport recovery
+
+`experiments/finish_spider_transport_once.py` waits for actual main-owner processes
+to exit and for a complete terminal main sweep. It schedules at most one recovery
+per task, restricted to explicitly recorded `evaluation_transport_stopped` events.
+Both valid correct and valid wrong outcomes are retained. Reference/scorer failures,
+memory-limit events and wall-clock watchdog exits are not selected. The recovery
+shares the original cumulative spending threshold and inherits the 8 GiB trial-tree
+guard explicitly; it does not depend on the launching shell's environment.
+
+The first two observed R3 events were provider001 and asana001. Their receipts report
+HTTP 200 but no parsed completion, finish reason, response model or usage. Raw
+response bodies were not preserved for these events, so these fields alone cannot
+distinguish a truncated upstream stream from a local decoding failure. Costs remain
+unknown at the individual-request level and are included in account-level movement.
+No product, prompt, model-step, transport-decoding or scoring behavior was changed
+to arrange this one finite retry. The guard cannot recursively recover itself.
+The combined scheduler, recovery, accounting and memory-guard regression suite
+passed 72 offline tests before admission.

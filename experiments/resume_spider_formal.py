@@ -32,9 +32,16 @@ def verify_lock(root):
             raise ValueError('Frozen runtime changed: ' + name)
 
 
-def prepare(root, previous):
+def prepare(root, previous, *, allowed_tasks=None):
     if root.exists():
         raise ValueError('Use a fresh continuation directory.')
+    if formal.read(previous / 'progress.json')['state'] != 'controllers_closed':
+        raise ValueError('Previous controllers must be closed before preparing a continuation.')
+    import resume_bird_formal
+    owner = formal.read(previous / 'coordinator_pid.json')
+    if any(resume_bird_formal.process_alive(pid)
+           for pid in [owner['pid'], *owner.get('children', {}).values()]):
+        raise ValueError('Previous evaluation owner is still alive.')
     verify_lock(previous)
     with redirect_stdout(io.StringIO()):
         auditor.audit(previous)
@@ -49,6 +56,11 @@ def prepare(root, previous):
     retained = canonical['spider']['jobs']
     cohort = old['benchmarks']['spider']['task_ids']
     pending = selection(cohort, retained, blocked, scorer_errors)
+    if allowed_tasks is not None:
+        allowed_tasks = set(allowed_tasks)
+        if not allowed_tasks.issubset(pending):
+            raise ValueError('Recovery allowlist contains a retained or excluded task.')
+        pending = [task for task in pending if task in allowed_tasks]
     formal.common.credentials()
     quota = formal.query_quota()
     spent = spent_usd(old['opening_quota'], quota)
@@ -62,12 +74,15 @@ def prepare(root, previous):
     formal.write(root / 'offline_exclusions.json', exclusions)
     formal.write(root / 'spider_jobs.json', [{'task_id': task, 'profile': 'enhanced'} for task in pending])
     plan = {**old, 'created_utc': formal.now(), 'continuation_from': str(previous),
+            'independent_replicate': False, 'same_replicate_continuation': True,
             'actual_preparation_quota': quota, 'active_benchmarks': ['spider'],
             'workers': {'spider': 4, 'bird': 0}, 'spider_pending': len(pending),
             'spider_prior_valid_retained': len(retained),
             'coordinator': str(Path(__file__).resolve()), 'coordinator_sha256': formal.digest(Path(__file__)),
             'source_snapshot': str(root / 'stable_profile_r1/source'),
             'offline_exclusions': exclusions, 'automatic_paid_retry': False}
+    if allowed_tasks is not None:
+        plan['recovery_allowlist'] = pending
     formal.write(root / 'manifest.json', plan)
     formal.write(root / 'continuation_provenance.json', {
         'origin': str(previous), 'prior_progress_sha256': formal.digest(previous / 'spider/progress.json'),
@@ -79,6 +94,16 @@ def prepare(root, previous):
     formal.write(root / 'progress.json', {'state': 'prepared', 'updated_utc': formal.now()})
     print(json.dumps({'pending': pending, 'retained': len(retained), 'excluded': exclusions,
                       'available_usd': quota['total_available'] / 500000, 'shared_debit_usd': spent}))
+
+
+def worker_environment(plan, kind):
+    env = {**os.environ, 'PYTHONUTF8': '1', 'PYTHONUNBUFFERED': '1'}
+    if kind == 'spider':
+        limit = plan.get('trial_memory_limit_mib', 0)
+        if type(limit) is not int or limit < 0:
+            raise ValueError('Invalid frozen trial memory limit.')
+        env['TABLEFLOW_TRIAL_MEMORY_LIMIT_MIB'] = str(limit)
+    return env
 
 
 def run(root):
@@ -102,7 +127,7 @@ def run(root):
         child = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), '--output', str(root), '--worker', '--kind', kind],
             cwd=formal.ROOT, stdout=log, stderr=subprocess.STDOUT,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
-            env={**os.environ, 'PYTHONUTF8': '1', 'PYTHONUNBUFFERED': '1'})
+            env=worker_environment(plan, kind))
     formal.write(root / 'coordinator_pid.json', {'pid': os.getpid(), 'children': {kind: child.pid}})
     checked, failures, interval = time.monotonic(), 0, 120
     while child.poll() is None:
