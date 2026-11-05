@@ -45,3 +45,16 @@ Observed account movement is not an invoice and may include other account activi
 Latest Claude R1 exceeds historical Claude Code/Codex three-run means on both benchmarks.
 BIRD quality is still within previous Our ranges, not above the previous best run.
 The new result is one run, not a controlled mechanism ablation or full three-model result.
+
+## Finite BIRD recovery while Spider is live
+
+BIRD R2 stopped after six tasks received explicit upstream-error frames inside HTTP200 streams.
+All 68 valid outcomes are retained, including wrong answers. The separate recovery segment is
+replicate-02-bird-recovery01 under the same campaign; it is not another replicate.
+The original BIRD process was verified dead, while Spider remained live and was not restarted.
+The recovery uses fresh service ports, the same product/scorer/prompt/budgets and original
+account opening balance. One failed task first receives its second and final attempt;
+a valid outcome allows expansion, while failure closes the startup gate.
+Prior infrastructure attempt numbers are preserved so creating a directory cannot reset retries.
+The registry recovery_segments.json links both BIRD segments and the original Spider run.
+Thirty focused tests passed, including live-process exclusion and across-segment retry limits.
