@@ -58,3 +58,17 @@ a valid outcome allows expansion, while failure closes the startup gate.
 Prior infrastructure attempt numbers are preserved so creating a directory cannot reset retries.
 The registry recovery_segments.json links both BIRD segments and the original Spider run.
 Thirty focused tests passed, including live-process exclusion and across-segment retry limits.
+
+## R2 recovery join and R3 admission
+
+The initial R2 controller cannot observe a separate BIRD recovery segment.
+experiments/finish_recovered_claude_repeats.py reads recovery_segments.json and
+waits for both authoritative controller PIDs to exit before auditing the joined R2.
+It does not stop or restart the active workers. A complete BIRD valid cohort,
+complete Spider sweep with disclosed reference blocks, and clean accounting are
+required. Outstanding Spider infrastructure failures require finite recovery first.
+Once ready, a single atomic R3 admission lock prevents duplicate launches.
+R3 uses fresh service ports 9600--9900 and retains no R2 answers. The original
+product profile, prompts, step cap and campaign budget remain unchanged.
+Insufficient credit stops admission rather than starting a doomed round.
+Monitor state: rollover_progress.json. Forty-three focused tests passed.
