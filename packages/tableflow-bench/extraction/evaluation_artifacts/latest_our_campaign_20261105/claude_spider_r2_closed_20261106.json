@@ -1,0 +1,404 @@
+{
+  "status": "closed_with_disclosed_unscored_tasks",
+  "benchmark": "spider2-dbt",
+  "model": "claude-sonnet-5",
+  "agent": "our",
+  "replicate": 2,
+  "fixed_tasks": 67,
+  "valid_outcomes": 59,
+  "submitted": 55,
+  "correct": 23,
+  "fixed_denominator_accuracy": 0.34328358208955223,
+  "correct_mechanisms": {
+    "modeled_sql": 15,
+    "provided_relations_only": 2,
+    "provided_input_only": 6
+  },
+  "latency_valid_only": {
+    "mean": 313.10359322033895,
+    "p50": 264.9850000000006,
+    "p90": 519.2651999999973
+  },
+  "valid_record_tokens": {
+    "input_tokens": 12170914,
+    "output_tokens": 200214,
+    "cached_input_tokens": 2070082
+  },
+  "unscored": {
+    "reference_preflight": [
+      "chinook001",
+      "airbnb002",
+      "biketheft001",
+      "google_ads001"
+    ],
+    "scorer": [
+      "reddit001"
+    ],
+    "memory_limit": [
+      "airbnb001",
+      "nba001",
+      "atp_tour001"
+    ]
+  },
+  "trial_process_tree_memory_limit_mib": 8192,
+  "product_commit": "e1448945df3e7cf77dc806ee43e7e16a5432475e",
+  "actual_agent_request_limit": 20,
+  "source_readout_sha256": "5cb833aaa928448708f993f1a2ee0172d5e8776e742795888b57dffe99e14570",
+  "task_evidence": [
+    {
+      "task_id": "playbook001",
+      "score": 1,
+      "submitted": 1,
+      "summary_sha256": "3e33e5d4224b9494545c64fdd79ce3bb877d19fcf050df1ec3c444b47fcee088"
+    },
+    {
+      "task_id": "provider001",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "891107fe3ee27cefd03c4af3acd0a5404a5fc250f6010982d8ed06d0b52c5a9c"
+    },
+    {
+      "task_id": "asana001",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "be5c15929b0cdd4fc64603da2b6d9d48ce4ddcc63f7e396932876fdf88bc8f19"
+    },
+    {
+      "task_id": "asset001",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "2e0605f9ad38b3eb8dee15bc08ef98a967bca28e198feb08d3e47613d1e3e635"
+    },
+    {
+      "task_id": "flicks001",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "25df55aa736925bcf717213292de1ea0755e0424eef1ea5171301e2bbc26712d"
+    },
+    {
+      "task_id": "xero_new001",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "337aae6a4390804cf2f6e1b030b1bfee37dc491bae848a7081a35a21ac7cae2f"
+    },
+    {
+      "task_id": "f1001",
+      "score": 1,
+      "submitted": 1,
+      "summary_sha256": "c6244a9fe027d6c42bba52972af91914f81aaa8012c4c35ef9f63a5f700519d1"
+    },
+    {
+      "task_id": "netflix001",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "21156126bce2a52b3e4baa92237b5c176bf926760bdbf16a348213b2693cdc06"
+    },
+    {
+      "task_id": "workday002",
+      "score": 1,
+      "submitted": 1,
+      "summary_sha256": "cc4de2ddc7d9c19cf0b23e26be1770ac98e9960f9078cc81a77ff7c8034ff188"
+    },
+    {
+      "task_id": "pendo001",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "e35836da51e952c3ce27f50e7e5f0d10c7cdd8e31b59889d8e83f8bf5986d717"
+    },
+    {
+      "task_id": "synthea001",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "7b53d2ad7a7b50b9555baefd6eabbc85286f516572c34ca1917fb1a96908af97"
+    },
+    {
+      "task_id": "inzight001",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "d237b8e8af0676a7b9c12980d58f9f8eccc3239acf30b148d288138a10f1b609"
+    },
+    {
+      "task_id": "google_play001",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "036c89ada9efd4f322617f1fab58c5a43cd426d8bca68186250cc393e0f4e9b8"
+    },
+    {
+      "task_id": "tickit002",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "5740d31a36bca84823590a6322b323d34a7301185ff568976f1370e79551914c"
+    },
+    {
+      "task_id": "activity001",
+      "score": 1,
+      "submitted": 1,
+      "summary_sha256": "c9c3809cc49c5a229c5c8e1ac41d1e3d0131783aaf75e5e2fd2c8fdd7dc33db4"
+    },
+    {
+      "task_id": "scd001",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "6d49446c69e75500b0741e51a5c488211797802acf9039871e7f7c6a9cdf96cd"
+    },
+    {
+      "task_id": "lever001",
+      "score": 1,
+      "submitted": 1,
+      "summary_sha256": "44aef76f257ff90fb135bdac63e656fa30c2a348996c9e7f1e93937c513556a1"
+    },
+    {
+      "task_id": "greenhouse001",
+      "score": 1,
+      "submitted": 1,
+      "summary_sha256": "3525ed640979ed3fae9fc70386dc28ed420ff18f22647291bd868091f47efa50"
+    },
+    {
+      "task_id": "app_reporting002",
+      "score": 0,
+      "submitted": 0,
+      "summary_sha256": "2d9dc4078b213100875f0236521af43d17f9d5f489c7087b0fa0eed33b64180f"
+    },
+    {
+      "task_id": "mrr001",
+      "score": 1,
+      "submitted": 1,
+      "summary_sha256": "f5e0687dc57f912e42e031d662e8d905e1d4c20d9d5de1b6c54ee02ad6f6a8b6"
+    },
+    {
+      "task_id": "xero001",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "2179dd3be45798ff59422417c80343e768b65b70d25225657dd22672776ea1d6"
+    },
+    {
+      "task_id": "movie_recomm001",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "b19dbabbe24df387210dad098bcdf2635737f3fadd29a454b4cd2778a1df7b1c"
+    },
+    {
+      "task_id": "quickbooks003",
+      "score": 1,
+      "submitted": 1,
+      "summary_sha256": "b677321c8f3c25ef140365d6afcd2fceca86934fbc04d4df0b029c8751a525dd"
+    },
+    {
+      "task_id": "qualtrics001",
+      "score": 1,
+      "submitted": 1,
+      "summary_sha256": "0d1c05cccc2a344baf9445be71355efd3ac15ea657b6f93b567bc6ddfce69216"
+    },
+    {
+      "task_id": "recharge002",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "132c4a85f3a4e0fbb71bb28f7a82e59edd09396ad8edba839a83edad6267a4d6"
+    },
+    {
+      "task_id": "quickbooks002",
+      "score": 1,
+      "submitted": 1,
+      "summary_sha256": "ee02fc9144f364dba5ebe2e1a8d5da3e98775ce7865e9cda9c626bad05b81335"
+    },
+    {
+      "task_id": "airport001",
+      "score": 1,
+      "submitted": 1,
+      "summary_sha256": "b0c6c5b9dab87e43bce0e7269989c25d53a1962e48a26827e8ee2b882d444cc1"
+    },
+    {
+      "task_id": "tpch001",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "84158972dd9eaa50f8414e72a87ddb7eda0496ec3a8301352608ff93100e55f9"
+    },
+    {
+      "task_id": "salesforce001",
+      "score": 1,
+      "submitted": 1,
+      "summary_sha256": "eff518777c7101fe1fb6f276de3846a523dfe4772dbdbdc8672b222380abfb4d"
+    },
+    {
+      "task_id": "hubspot001",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "87e2ac9866c71db9536d0235322e3a228017ed7f9818f1a2cfaab52da712e40c"
+    },
+    {
+      "task_id": "shopify002",
+      "score": 1,
+      "submitted": 1,
+      "summary_sha256": "7ca8c69fb713b3e68c7985eb1735aadf6435851d0e6051b28a531a0694ad32bc"
+    },
+    {
+      "task_id": "social_media001",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "b72cb46191e90e6b14ce4b0905647232a0fdc4c53a57b0d89e24b293a7f5fc04"
+    },
+    {
+      "task_id": "xero_new002",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "ceda059bf617b0c465dc9bb3dba44719544b686066864136e27fb0e0f79a82d5"
+    },
+    {
+      "task_id": "divvy001",
+      "score": 1,
+      "submitted": 1,
+      "summary_sha256": "9c10c71fb9b6cffc234c73ea0e179b765afbb723c01cd2af1e18f3dc246a67a1"
+    },
+    {
+      "task_id": "playbook002",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "cb3237095d9d364df18a556a349546cd419672dc15f194f84f55faa7c41019a6"
+    },
+    {
+      "task_id": "apple_store001",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "4fdef363df1e0224acdd033e8d69d2889ead5e06bf6e6f396f4c6a911198a4b3"
+    },
+    {
+      "task_id": "jira001",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "594bc763427f3b581ed606b0a7d829d989a39b9a0fc11c5b98f8bcd88b50fc24"
+    },
+    {
+      "task_id": "zuora001",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "a70734985247f5b92d0e1094533039b892d50590b601a9150a753968c85bbfc9"
+    },
+    {
+      "task_id": "superstore001",
+      "score": 1,
+      "submitted": 1,
+      "summary_sha256": "48680ed5f40e326c8ee19dfaa418b027378b918e6d21806a40801963a69bb0b0"
+    },
+    {
+      "task_id": "marketo001",
+      "score": 1,
+      "submitted": 1,
+      "summary_sha256": "a26b8685a94fbed73fc736107f7972d8f1d5a4cf7d5b298f7cb5f060ebdfb1c7"
+    },
+    {
+      "task_id": "f1002",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "2480c109b4c73a722b287a5a1d6920fe254117dea5906ead4260997cac755dca"
+    },
+    {
+      "task_id": "shopify_holistic_reporting001",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "1242f5eb84c3e52220033680b330b763ae710d35376d35e47d4f1d077edfd0d1"
+    },
+    {
+      "task_id": "hive001",
+      "score": 1,
+      "submitted": 1,
+      "summary_sha256": "8b31c4e79b33434a93e563f715664e24d2a041d9cda9c0d170a6c1d0337007d2"
+    },
+    {
+      "task_id": "workday001",
+      "score": 1,
+      "submitted": 1,
+      "summary_sha256": "aae696e86b02d01e6f4a270757f33e856b59d5eff4951b872d4658aa97d7f929"
+    },
+    {
+      "task_id": "f1003",
+      "score": 1,
+      "submitted": 1,
+      "summary_sha256": "7b4864b660db784f712506844dd0f225d0b3261023b2feab365904ea7cf49e4e"
+    },
+    {
+      "task_id": "retail001",
+      "score": 1,
+      "submitted": 1,
+      "summary_sha256": "1456ddc3f2429dc84b27049849380edf18af8169fce7cef7e62fd05edb12736d"
+    },
+    {
+      "task_id": "google_play002",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "27a245ef757a48598770c9b39a7f06439e1bd04cff85788bfb4af92dcc3cc771"
+    },
+    {
+      "task_id": "sap001",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "b4b100653a8d597b7d1f0c98b8e0480a4c82fac3aa5a384554f449c958a0277f"
+    },
+    {
+      "task_id": "app_reporting001",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "9b14f0b5a484c3680f58521c171340415cda804032aa77bf8671a8a8297950f4"
+    },
+    {
+      "task_id": "mrr002",
+      "score": 1,
+      "submitted": 1,
+      "summary_sha256": "ebeea4b880d04e5029352b54e9bd11a85f8fc7c22aa74ccb2b07ef9acc93cd1d"
+    },
+    {
+      "task_id": "twilio001",
+      "score": 1,
+      "submitted": 1,
+      "summary_sha256": "8f4e038e0d2ea1e9f69dad5475b70baf6383401ccd488cb9d34aa939b2a01109"
+    },
+    {
+      "task_id": "intercom001",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "98eae350344f410e8c0cc420c04e13021b56161cb596eb96f50c01201ae9d0d9"
+    },
+    {
+      "task_id": "tickit001",
+      "score": 0,
+      "submitted": 0,
+      "summary_sha256": "aa97fd036dadeb1e5315fd253172920da3f7c8e07144fd51b604345047138c32"
+    },
+    {
+      "task_id": "recharge001",
+      "score": 0,
+      "submitted": 0,
+      "summary_sha256": "01d7c36e8381da9b5a3a718a74b5c598cbf63212f2796bbeb5180964fbcd7157"
+    },
+    {
+      "task_id": "maturity001",
+      "score": 1,
+      "submitted": 1,
+      "summary_sha256": "1f8f4082a953a49918e6570c3a62bf6c79ab8b798fb46038bdf96b9c8a62615e"
+    },
+    {
+      "task_id": "shopify001",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "50a4b3b19f6c101f3dd030251418dcc2bfb82450e5604ee4870ecb46733e2c28"
+    },
+    {
+      "task_id": "analytics_engineering001",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "9f424c6c5c25b3a6c6ae3e63b2299730b58871cbca3d99703e7aab3ca3ad5c1d"
+    },
+    {
+      "task_id": "tpch002",
+      "score": 0,
+      "submitted": 0,
+      "summary_sha256": "50de8b3be454cc5e7f821cf528bb707619934d6473496683660a4d1e2e961b27"
+    },
+    {
+      "task_id": "quickbooks001",
+      "score": 0,
+      "submitted": 1,
+      "summary_sha256": "d3ba83c1b433306d7c128eac2a5138a59df8a631131bcd4d7c200544ca76d142"
+    }
+  ],
+  "cost_scope": "Full campaign usage also contains BIRD, failed attempts and setup; not a Spider-only invoice."
+}

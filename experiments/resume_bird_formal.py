@@ -13,6 +13,7 @@ import sys
 import audit_claude_our_formal as auditor
 import resume_spider_formal as supervisor
 import run_claude_our_formal as formal
+from eval_quota import spent_usd
 
 
 def retained_records(previous, cohort):
@@ -96,7 +97,7 @@ def prepare(root, previous, bird_origin, *, allow_live_spider=False, first_servi
         raise ValueError('Official scoring data changed.')
     formal.common.credentials()
     quota = formal.query_quota()
-    spent = (old['opening_quota']['total_available'] - quota['total_available']) / 500000
+    spent = spent_usd(old['opening_quota'], quota)
     if spent >= old['observed_stop_usd'] or quota['total_available'] <= old['reserve_usd'] * 500000:
         raise ValueError('Original shared budget or reserve prevents new dispatch.')
     retained = retained_records(previous, set(cohort))

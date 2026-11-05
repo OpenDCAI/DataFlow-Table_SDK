@@ -20,6 +20,24 @@ No new paid model request was made during this checkpoint.
 - The targeted crash launcher is for this one recovery only; future continuation must include this segment's valid results, not replay its seven tasks blindly.
 - Product code, prompts, scorer and 20-step policy are unchanged.
 
+## Closed Spider R2 and independent Spider R3
+
+The finite R2 recovery finished with 59 valid outcomes, 55 submissions and 23 correct tasks
+over the fixed 67-task denominator (34.3%). Eight tasks remain explicitly unscored:
+four reference preflight blocks, one scorer error (reddit001), and three 8 GiB resource
+limits (airbnb001, nba001, atp_tour001). Correct outcomes comprise 15 modeled SQL
+workflows, six supplied-input database reuses and two supplied-relation completions.
+Mean/P50/P90 latency over the 59 valid records is 313.10/264.99/519.27 seconds;
+this excludes resource and infrastructure failures and is not the entire cohort wall time.
+
+experiments/start_independent_spider_r3.py verifies R2 owners have exited, then prepares
+a fresh 67-task R3 with no retained R2 answers, four workers, the same 20-step policy
+and the approved 8 GiB tree guard. It does not wait for unavailable Docker/BIRD.
+BIRD R2 (130 valid retained) and BIRD R3 remain pending Docker recovery.
+New R3 is runs/latest_our_claude_repeats_20261105/replicate-03.
+Fifty-nine focused regression tests passed. Prior CLI measurements remain historical
+baselines, not contemporaneous reruns.
+
 Windows API references:
 - https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_extended_limit_information
 - https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_basic_limit_information

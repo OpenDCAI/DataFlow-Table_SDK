@@ -13,6 +13,7 @@ import time
 
 import audit_claude_our_formal as auditor
 import run_claude_our_formal as formal
+from eval_quota import spent_usd
 
 
 def selection(cohort, canonical, blocked, scorer_errors):
@@ -50,7 +51,7 @@ def prepare(root, previous):
     pending = selection(cohort, retained, blocked, scorer_errors)
     formal.common.credentials()
     quota = formal.query_quota()
-    spent = (old['opening_quota']['total_available'] - quota['total_available']) / 500000
+    spent = spent_usd(old['opening_quota'], quota)
     if quota['total_available'] <= old['reserve_usd'] * 500000 or spent >= old['observed_stop_usd']:
         raise ValueError('Original shared budget/reserve prevents more admissions.')
     root.mkdir(parents=True)
@@ -110,7 +111,7 @@ def run(root):
                 quota = formal.query_quota()
                 formal.write(root / 'shared_quota.json', {'verified': True, 'checked_utc': formal.now(), 'quota': quota})
                 failures, interval = 0, 120
-                spent = (plan['opening_quota']['total_available'] - quota['total_available']) / 500000
+                spent = spent_usd(plan['opening_quota'], quota)
                 if spent >= plan['observed_stop_usd'] or quota['total_available'] <= plan['reserve_usd'] * 500000:
                     formal.write(root / 'dispatch-stop.json', {'reason': 'original_shared_budget_or_reserve'})
             except Exception as error:
