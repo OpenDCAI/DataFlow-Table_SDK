@@ -23,7 +23,9 @@
       "model": "claude-sonnet-5",
       "agent": "our",
       "replicate": 2,
-      "state": "waiting_docker_partial",
+      "state": "running_resumed",
+      "live_result_dir": "runs/latest_our_claude_repeats_20261105/replicate-02-bird-recovery02",
+      "counts_scope": "last_archived_checkpoint",
       "fixed_tasks": 300,
       "valid_outcomes": 130,
       "p1": 24,
@@ -163,5 +165,5 @@
       "fixed_tasks": 67
     }
   ],
-  "updated_hkt": "2026-11-06 03:30"
+  "updated_hkt": "2026-11-06 06:18"
 }
