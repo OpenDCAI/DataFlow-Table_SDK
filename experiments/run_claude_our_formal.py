@@ -12,6 +12,7 @@ import sys
 import time
 
 import requests
+from eval_quota import spent_usd
 
 import run_upgrade_crossbench as common
 from eval_file_io import write_json_atomic as write
@@ -112,6 +113,7 @@ def prepare(root, budget_origin=None, continue_from=None):
                   common_transport_revision='windows_official_simulator_sse_done_20261030')
     write(root / 'bird/runtime.json', config)
     locked = [ROOT / 'experiments/run_claude_our_formal.py']
+    locked += [ROOT / 'experiments' / name for name in ('windows_memory_guard.py', 'eval_quota.py')]
     for directory in (ROOT / 'experiments/spider33', ROOT / 'packages/tableflow-bench/extraction/src/extraction'):
         locked += list(directory.rglob('*.py'))
     scripts = ROOT / 'packages/tableflow-bench/extraction/scripts'
@@ -188,7 +190,10 @@ def run(root):
     if (datetime.now(timezone.utc) - datetime.fromisoformat(cached['checked_utc'])).total_seconds() >= 120:
         write(quota_file(root), {'verified': True, 'checked_utc': now(), 'quota': query_quota()})
     children = {}
-    for kind in ('spider', 'bird'):
+    kinds = plan.get('active_benchmarks', ['spider', 'bird'])
+    if not kinds or len(set(kinds)) != len(kinds) or not set(kinds) <= {'spider', 'bird'}:
+        raise ValueError('Explicit nonempty unique benchmark subset required.')
+    for kind in kinds:
         log = (root / (kind + '.controller.log')).open('wb')
         proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), '--output', str(root), '--worker', kind],
             cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
@@ -205,7 +210,7 @@ def run(root):
                 q = query_quota()
                 write(quota_file(root), {'verified': True, 'checked_utc': now(), 'quota': q})
                 failures, interval = 0, 120
-                spent = (plan['opening_quota']['total_available'] - q['total_available']) / 500000
+                spent = spent_usd(plan['opening_quota'], q)
                 if spent >= plan['observed_stop_usd'] or q['total_available'] <= plan['reserve_usd'] * 500000:
                     write(root / 'dispatch-stop.json', {'reason': 'shared_budget_or_reserve', 'time_utc': now()})
             except Exception as error:

@@ -25,6 +25,12 @@ while ($true) {
     if ($quota -and $plan) {
         $spent = ($plan.opening_quota.total_available - $quota.quota.total_available) / 500000
         $segmentSpent = ($plan.actual_preparation_quota.total_available - $quota.quota.total_available) / 500000
+        if ($null -ne $quota.quota.total_used -and $null -ne $plan.opening_quota.total_used) {
+            $spent = ($quota.quota.total_used - $plan.opening_quota.total_used) / 500000
+        }
+        if ($null -ne $quota.quota.total_used -and $null -ne $plan.actual_preparation_quota.total_used) {
+            $segmentSpent = ($quota.quota.total_used - $plan.actual_preparation_quota.total_used) / 500000
+        }
         Write-Host ("Observed shared cost: USD {0:N4} | available {1:N4} | checked {2} | verified {3}" -f
             $spent,($quota.quota.total_available/500000),$quota.checked_utc,$quota.verified) -ForegroundColor Cyan
         Write-Host ("Current segment: USD {0:N4}; cumulative above includes failed setup and diagnostics." -f $segmentSpent) -ForegroundColor Gray
@@ -32,7 +38,11 @@ while ($true) {
     Write-Host ("Coordinator: {0} | snapshot {1}" -f $parent.state,$parent.updated_utc)
     Write-Host ''
     $bird = Read-State (Join-Path $ResultDir 'bird/progress.json')
-    if ($spiderOnly) { Write-Host 'BIRD paused; this continuation runs Spider only.' -ForegroundColor Gray } else {
+    if ($spiderOnly) {
+        $canonical = Read-State (Join-Path $ResultDir 'canonical_readout.json')
+        Write-Host ("BIRD not running here; retained valid {0}/300, P1 {1}, P2 {2}." -f
+            $canonical.bird.valid,$canonical.bird.p1,$canonical.bird.p2) -ForegroundColor Gray
+    } else {
     Write-Host 'BIRD-INTERACT a-interact | fixed 300 tasks' -ForegroundColor Cyan
     if ($bird.arms.current) {
         $a = $bird.arms.current

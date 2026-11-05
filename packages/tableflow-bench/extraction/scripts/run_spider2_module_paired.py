@@ -294,6 +294,8 @@ def main():
                         help='Offline reference self-test guard; never changes model or candidate scoring limits.')
     parser.add_argument('--gate-task', help='Run this diagnostic pair first; do not expand until it demonstrates module use and candidate handoff.')
     parser.add_argument('--watchdog-seconds', type=int, default=1800)
+    parser.add_argument('--trial-memory-limit-mib', type=int,
+                        default=int(os.environ.get('TABLEFLOW_TRIAL_MEMORY_LIMIT_MIB', '0')))
     parser.add_argument('--minimum-remaining-quota', type=int,
                         help='Stop new jobs at this gateway quota floor; current jobs finish without retry.')
     parser.add_argument('--maximum-spend-quota', type=int,
@@ -390,6 +392,14 @@ def main():
                 if job['state'] == 'infra_watchdog':
                     continue
                 base = output / job_id
+                resource_file = base / 'trial-resource-limit.json'
+                if job['phase'] == 'trial' and resource_file.exists():
+                    resource = json.loads(resource_file.read_text(encoding='utf-8'))
+                    if resource.get('status') == 'resource_limit':
+                        job.update(state='resource_blocked', error_class='infra_failure',
+                                   quality_valid=False, score=0, submitted=0,
+                                   score_available=False, resource_limit=resource)
+                        continue
                 if job['phase'] == 'preflight':
                     proof = base / 'preflight/preflight.json'
                     ready = proof.is_file() and trial_proof_ready(
@@ -476,6 +486,10 @@ def main():
                         break
                     base = output / job['id']
                     command = trial_command(args, job, root, base)
+                    if job['phase'] == 'trial' and args.trial_memory_limit_mib:
+                        command = [sys.executable, str(ROOT / 'experiments/windows_memory_guard.py'),
+                            '--result', str(base / 'trial-resource-limit.json'), '--limit-mib',
+                            str(args.trial_memory_limit_mib), '--'] + command
                     base.mkdir(parents=True, exist_ok=True)
                     log = (base / (job['phase'] + '.stdout.log')).open('w', encoding='utf-8')
                     process = subprocess.Popen(command, cwd=ROOT, env=environment, stdout=log, stderr=subprocess.STDOUT)

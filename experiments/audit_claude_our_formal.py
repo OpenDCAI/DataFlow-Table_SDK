@@ -4,12 +4,21 @@ import argparse
 from collections import Counter
 from datetime import datetime, timezone
 import json
+import hashlib
 from pathlib import Path
 
 from eval_file_io import write_json_atomic as write
+from eval_quota import spent_usd
+
+READ_OVERRIDES = {}
 
 
 def read(path, default=None):
+    override = READ_OVERRIDES.get(str(path.resolve()))
+    if override:
+        if path.name != 'progress.json' or hashlib.sha256(path.read_bytes()).hexdigest() != override['original_sha256']:
+            raise ValueError('Crash metadata evidence changed: ' + str(path))
+        return override['value']
     return json.loads(path.read_text(encoding='utf-8')) if path.exists() else default
 
 
@@ -42,6 +51,17 @@ def events(path, errors):
 
 
 def audit(root):
+    global READ_OVERRIDES
+    old = READ_OVERRIDES
+    manifest = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))
+    READ_OVERRIDES = manifest.get('metadata_read_overrides', {})
+    try:
+        return _audit(root)
+    finally:
+        READ_OVERRIDES = old
+
+
+def _audit(root):
     roots = linked_roots(root)
     canonical, bird, starts, receipts, malformed, duplicates = {}, {}, {}, {}, [], []
     resource_blocks = {}
@@ -101,7 +121,7 @@ def audit(root):
             'unmatched_receipt_ids': sorted(receipts.keys() - starts.keys()),
             'unknown_usage': sum(not j.get('usage_known') for j in receipts.values()),
             'tokens': dict(tokens), 'malformed': malformed, 'duplicates': duplicates,
-            'observed_shared_debit_usd': (plan['opening_quota']['total_available'] - quota['quota']['total_available']) / 500000,
+            'observed_shared_debit_usd': spent_usd(plan['opening_quota'], quota['quota']),
             'available_usd': quota['quota']['total_available'] / 500000,
             'billing_note': 'Account movement is not an invoice; missing/unknown usage is not zero cost.'}}
     write(root / 'canonical_readout.json', result)
