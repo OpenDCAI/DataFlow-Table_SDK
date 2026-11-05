@@ -55,8 +55,13 @@
       "model": "claude-sonnet-5",
       "agent": "our",
       "replicate": 3,
-      "state": "running",
+      "state": "closed_with_disclosed_unscored_tasks",
       "fixed_tasks": 67,
+      "valid_outcomes": 59,
+      "submitted": 57,
+      "correct": 20,
+      "unscored": 8,
+      "result": "claude_spider_r3_closed_20261106.json",
       "trial_tree_memory_limit_mib": 8192,
       "retained_prior_answers": 0
     },
@@ -157,5 +162,5 @@
       "fixed_tasks": 67
     }
   ],
-  "updated_hkt": "2026-11-06 01:13"
+  "updated_hkt": "2026-11-06 03:07"
 }

@@ -1,0 +1,166 @@
+"""Export a closed same-replicate Spider readout without datasets or SQL answers."""
+
+import argparse
+from collections import Counter
+from contextlib import redirect_stdout
+import io
+import statistics
+from pathlib import Path
+
+import audit_claude_our_formal as auditor
+import resume_bird_formal as process_check
+import run_claude_our_formal as formal
+import run_latest_our_claude_repeats as repeats
+from eval_quota import spent_usd
+
+
+def percentile(values, fraction):
+    values = sorted(values)
+    index = (len(values) - 1) * fraction
+    lower = int(index)
+    upper = min(lower + 1, len(values) - 1)
+    return values[lower] + (index - lower) * (values[upper] - values[lower])
+
+
+def require_terminal_sweep(state, expected_ids):
+    jobs = state.get('jobs', [])
+    ids = [job['task_id'] for job in jobs]
+    if (state.get('state') not in ('completed', 'circuit_stopped')
+            or state.get('workers_active') or len(ids) != len(set(ids))
+            or set(ids) != set(expected_ids)
+            or any(job['state'] not in ('completed', 'preflight_blocked', 'resource_blocked',
+                                       'infra_watchdog', 'worker_error') for job in jobs)
+            or any(reason.get('reason') != 'worker_error' for reason in state.get('circuit_breaker', []))):
+        raise ValueError('Every scheduled task must be terminal before publication.')
+
+
+def summarize(cohort, canonical, latest, witnesses):
+    if len(set(cohort)) != len(cohort) or len(cohort) != 67:
+        raise ValueError('The fixed unique Spider67 cohort is required.')
+    ids = [job['task_id'] for job in canonical]
+    if len(set(ids)) != len(ids) or not set(ids).issubset(cohort):
+        raise ValueError('Duplicate or out-of-cohort valid outcome.')
+    latencies, tokens, mechanisms, evidence = [], Counter(), Counter(), []
+    for job in canonical:
+        summary, digest, guard = witnesses[job['task_id']]
+        record = summary['record']
+        if (record['task_id'] != job['task_id'] or not job.get('quality_valid')
+                or record.get('error_class') in ('infra_failure', 'cleanup_failure')
+                or summary.get('errors') or summary.get('unknown_usage')
+                or summary['score']['correct'] != job['score']
+                or summary['score']['submitted'] != job['submitted']):
+            raise ValueError('Canonical outcome does not match its valid trial evidence.')
+        budget = summary['request_budget']
+        zero_call_reuse = (job.get('delivery_mechanism') == 'provided_input_only'
+                           and summary.get('requests') == 0 and summary.get('module_calls') == 0
+                           and budget == {'used': 0, 'limit': 0}
+                           and not any(record.get(key) for key in
+                                       ('input_tokens', 'output_tokens', 'cached_input_tokens')))
+        if not zero_call_reuse and (budget['limit'] != 20 or not 0 <= budget['used'] <= 20):
+            raise ValueError('Trial did not respect the frozen 20-request limit.')
+        if (guard.get('memory_limit_bytes') != 8589934592
+                or not guard.get('assigned_before_execution')
+                or guard.get('status') != 'exited'):
+            raise ValueError('Expected uniform R3 8GiB preassigned memory protection.')
+        latencies.append(float(record['elapsed_seconds']))
+        for key in ('input_tokens', 'output_tokens', 'cached_input_tokens'):
+            tokens[key] += int(record.get(key) or 0)
+        if job['score']:
+            mechanisms[job.get('delivery_mechanism', 'unknown')] += job['score']
+        evidence.append({'task_id': job['task_id'], 'score': job['score'],
+                         'submitted': job['submitted'], 'summary_sha256': digest,
+                         'model_requests': budget['used'], 'zero_model_input_reuse': zero_call_reuse})
+    unscored = {}
+    for task in cohort:
+        if task in ids:
+            continue
+        job = latest[task]
+        state = job['state']
+        category = ('reference_preflight' if state == 'preflight_blocked' else
+                    'memory_limit' if state == 'resource_blocked' else
+                    'worker_runtime_failure' if state == 'worker_error' else
+                    'scorer' if job.get('scorer_error') else
+                    'wall_clock_watchdog' if state == 'infra_watchdog' else
+                    'transport' if job.get('error_class') == 'infra_failure' else 'other_unscored')
+        unscored.setdefault(category, []).append(task)
+    return {'fixed_tasks': len(cohort), 'valid_outcomes': len(canonical),
+            'submitted': sum(job['submitted'] for job in canonical),
+            'correct': sum(job['score'] for job in canonical),
+            'fixed_denominator_accuracy': sum(job['score'] for job in canonical) / len(cohort),
+            'correct_mechanisms': dict(mechanisms), 'valid_record_tokens': dict(tokens),
+            'latency_valid_only': ({'mean': statistics.mean(latencies),
+                                    'p50': percentile(latencies, .5),
+                                    'p90': percentile(latencies, .9)} if latencies else None),
+            'unscored': unscored, 'task_evidence': evidence}
+
+
+def archive(root, output):
+    if output.exists():
+        raise ValueError('Use a new artifact path; do not overwrite a published result.')
+    if formal.read(root / 'progress.json')['state'] != 'controllers_closed':
+        raise ValueError('Final controller must be closed before publication.')
+    owner = formal.read(root / 'coordinator_pid.json')
+    if any(process_check.process_alive(pid)
+           for pid in [owner['pid'], *owner.get('children', {}).values()]):
+        raise ValueError('Final evaluation processes are still alive.')
+    with redirect_stdout(io.StringIO()):
+        auditor.audit(root)
+    readout = formal.read(root / 'canonical_readout.json')
+    if readout['accounting']['duplicates'] or readout['accounting']['malformed']:
+        raise ValueError('Resolve duplicate or malformed evidence before publication.')
+    plan = formal.read(root / 'manifest.json')
+    expected = formal.read(Path(plan['campaign']) / 'campaign.json')['product_fingerprint']
+    if expected != repeats.source_fingerprint(repeats.R1 / 'stable_profile_r1/source'):
+        raise ValueError('Campaign product does not match the accepted R1 snapshot.')
+    reference = formal.read(formal.ROOT / 'packages/tableflow-bench/extraction/evaluation_artifacts'
+                            / 'latest_our_claude_r1_20261101/summary.json')
+    latest = {}
+    segments = auditor.linked_roots(root)
+    for segment in segments:
+        manifest = formal.read(segment / 'manifest.json')
+        if (manifest['model'], manifest['replicate']) != (plan['model'], plan['replicate']):
+            raise ValueError('Different models or replicates must never be unioned.')
+        if manifest['shared_model_steps_per_task'] != 20:
+            raise ValueError('The configured model-request limit changed.')
+        if repeats.source_fingerprint(segment / 'stable_profile_r1/source') != expected:
+            raise ValueError('Frozen product source changed.')
+        state = formal.read(segment / 'spider/progress.json')
+        scheduled = formal.read(segment / 'spider_jobs.json')
+        require_terminal_sweep(state, [job['task_id'] for job in scheduled])
+        latest.update({job['task_id']: job for job in state['jobs']})
+    witnesses = {}
+    for job in readout['spider']['jobs']:
+        folder = Path(job['result_root']) / job['id']
+        file = folder / 'trial/summary.json'
+        witnesses[job['task_id']] = (formal.read(file), formal.digest(file),
+                                     formal.read(folder / 'trial-resource-limit.json'))
+    result = summarize(plan['benchmarks']['spider']['task_ids'],
+                       readout['spider']['jobs'], latest, witnesses)
+    formal.common.credentials()
+    closing_quota = formal.query_quota()
+    initial_plan = formal.read(segments[0] / 'manifest.json')
+    opening_quota = initial_plan['actual_preparation_quota']
+    result.update(status='closed_with_disclosed_unscored_tasks', benchmark='spider2-dbt',
+                  model=plan['model'], agent='our', replicate=plan['replicate'],
+                  product_commit=reference['measured_product_commit'],
+                  actual_agent_request_limit=20, trial_tree_memory_limit_mib=8192,
+                  source_readout_sha256=formal.digest(root / 'canonical_readout.json'),
+                  all_attempt_accounting=readout['accounting'],
+                  observed_repeat_account_debit_usd=spent_usd(opening_quota, closing_quota),
+                  observed_campaign_account_debit_usd=spent_usd(plan['opening_quota'], closing_quota),
+                  available_usd=closing_quota['total_available'] / 500000,
+                  archived_utc=formal.now(), model_calls_by_exporter=0,
+                  cost_scope='Account movement includes failed attempts; not a provider invoice. '
+                             'Valid-only token/latency totals exclude unscored attempts. '
+                             'Unknown receipts are not zero cost. Earlier CLI baselines are historical.')
+    formal.write(output, result)
+    print({key: result[key] for key in ('valid_outcomes', 'submitted', 'correct', 'unscored',
+                                      'observed_repeat_account_debit_usd')})
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--root', required=True, type=Path)
+    args = parser.parse_args()
+    archive(args.root.resolve(), args.output.resolve())
