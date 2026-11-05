@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "status": "PARTIAL_NOT_FINAL",
+  "model": "claude-sonnet-5",
+  "agent": "our",
+  "replicate": 2,
+  "measured_product_commit": "e1448945df3e7cf77dc806ee43e7e16a5432475e",
+  "scheduler_commit": "21edd61",
+  "model_step_limit": 20,
+  "updated_utc": "2026-11-05T11:44:59.538602+00:00",
+  "bird": {
+    "fixed_tasks": 300,
+    "valid": 103,
+    "p1": 21,
+    "p2": 14,
+    "reward": 18.9
+  },
+  "spider": {
+    "fixed_tasks": 67,
+    "valid": 43,
+    "correct": 18,
+    "submitted": 42
+  },
+  "spider_reference_blocks": [
+    "chinook001",
+    "airbnb002",
+    "biketheft001",
+    "google_ads001"
+  ],
+  "spider_infra_tasks": [
+    "shopify001",
+    "analytics_engineering001",
+    "atp_tour001"
+  ],
+  "spider_state": "running",
+  "accounting": {
+    "starts": 1999,
+    "receipts": 1991,
+    "closed_segment_unreceipted_ids": [],
+    "unknown_usage": 3,
+    "tokens": {
+      "input": 45808641,
+      "output": 917704,
+      "cached_input_subset": 19341420
+    },
+    "malformed": [],
+    "duplicates": [],
+    "observed_shared_debit_usd": 27.388726,
+    "available_usd": 26.945914
+  },
+  "spider_succeeded_mechanisms": "See final per-task audit; do not assume all project successes are new SQL inference.",
+  "billing_scope": "Observed account movement since this Claude R2/R3 campaign opened; not an invoice. In-flight requests and unknown usage are not free.",
+  "baseline_scope": "Earlier CLI baselines, not contemporary reruns.",
+  "same_run_segments": [
+    "replicate-02",
+    "replicate-02-bird-recovery01"
+  ],
+  "retained_valid_tasks_not_retried": true,
+  "cross_replicate_answer_union": false
+}
