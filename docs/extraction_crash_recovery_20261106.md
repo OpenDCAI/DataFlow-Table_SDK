@@ -1,0 +1,20 @@
+# November 6 offline crash recovery checkpoint
+
+This is not a completed R2 and not a new replicate.
+No new paid model request was made during this checkpoint.
+
+- BIRD R2 journals retain 130 valid outcomes, P1 24, P2 17, with no duplicate valid task IDs.
+- Spider immutable trial summaries retain 55 valid outcomes and 23 correct tasks.
+- Controller progress files contain null/corrupt data; originals are preserved. Trial summaries and journals remain the recovery source.
+- The previously observed airbnb001 process committed about 79 GiB privately and coincided with MemoryError/WinError 1450 in controllers. The causal SQL/materialization path is not yet fully diagnosed.
+- All matching evaluation processes were confirmed absent on November 6; system memory has recovered.
+- The account now reports about USD519.35 after a new credit grant. Historical accounting must use total_used deltas across the grant, not subtract available balances.
+- User approved an 8 GiB limit per Spider trial process tree. The Windows Job Object component is implemented and passed three real-process, zero-model tests: normal stdout, allocation denial, and inherited descendant limits.
+- The protected child is created suspended, assigned to the job before execution, then resumed. Resource-limit notifications are recorded separately. Peak counters are telemetry, not the enforcement predicate.
+- Queue integration and crash-metadata restoration are still pending; the protected evaluation has NOT been relaunched.
+- Product code, prompts, scorer and 20-step policy are unchanged.
+
+Windows API references:
+- https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_extended_limit_information
+- https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_basic_limit_information
+- https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_associate_completion_port
