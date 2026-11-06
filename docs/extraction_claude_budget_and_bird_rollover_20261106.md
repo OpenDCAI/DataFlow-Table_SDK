@@ -219,3 +219,29 @@ or stop new dispatch and test policy differences in a separately labeled arm.
 Until a reply, no formal policy or valid result is changed. The diagnostic
 artifact is `claude_bird_old_new_r2_diagnostic_20261106.json`; it includes
 task-level scalar witnesses but no SQL, questions, GT or prompts.
+
+## Automatic recovery witnessed after87 valid tasks
+
+At14:54 recovery02 stopped with87 valid outcomes (P1 sixteen, P2 ten,
+reward14.2) and6 pending infrastructure attempts. All1,066 segment starts
+have receipts, including3 unknown-usage HTTP failures. A direct503 response
+reported system_cpu_overloaded with current94.3% and threshold90%; that is
+the server's returned claim, not a measurement of local worker CPU. Local
+HTTP500 wrappers and two cancellations followed the circuit stop. This
+explains the transport interruption, not the already-scored wrong answers.
+
+The guard verified owner exit, entered its90-second cooldown, rechecked
+the evidence, and at14:56 prepared `replicate-03-bird-auto-recovery02` without
+manual restart. It retained all87 valid outcomes and prior per-task attempt
+numbers, with213 tasks pending and the same cumulative200USD/reserve20USD
+policy. Preparation observed147.621962USD shared debit and406.712678USD
+available. Two of the maximum3 R3 recovery segments are now used. No answer
+from another replicate is retained. Follow the guard status for the current
+root; the public87-task artifact remains explicitly partial.
+
+A separate same-task prefix check on86 valid R3 outcomes found new R1/R2/R3
+P1 counts18/20/15 and P2 counts12/14/9. These are equal86-task cohorts, not
+comparisons of partial R3 rates to full-round R1/R2 rates. Both the actual
+agent source and agent_job caller hashes are identical across the three new
+rounds. R3 has not silently changed policy; the previously identified policy
+difference is between the historical configuration and all new rounds.
