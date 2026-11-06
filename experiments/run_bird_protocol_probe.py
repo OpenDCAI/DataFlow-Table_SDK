@@ -186,6 +186,8 @@ def response_shape(receipt, snapshot):
         'full_body_json_complete': complete,
         'submit_action_prefix_present': bool(action and action[1] == 'submit_sql'),
         'completion_tokens': (receipt.get('usage') or {}).get('completion_tokens'),
+        'upstream_error_codes': list(dict.fromkeys(str(frame['error']['code']) for frame in frames
+            if isinstance(frame.get('error'), dict) and frame['error'].get('code'))),
         'response_sha256': receipt['response_snapshot_sha256']}
 
 
@@ -196,7 +198,7 @@ def summarize(output, destination=None):
     result = formal.read(output / 'result.json')
     plan = formal.read(output / 'manifest.json')
     progress = result['progress']
-    if progress['state'] != 'completed' or any(w.get('pid') for w in progress['workers']):
+    if progress['state'] not in ('completed', 'stopped') or any(w.get('pid') for w in progress['workers']):
         raise ValueError('A closed diagnostic is required before summary publication.')
     starts, receipts, malformed = {}, {}, []
     for path in (output / 'bird/trials').rglob('*.jsonl'):
@@ -248,7 +250,10 @@ def summarize(output, destination=None):
         arms.append({'arm': row['arm'], 'task_id': row['task_id'], 'solver_calls': calls,
             'p1': bool(record.get('phase1_passed')), 'p2': bool(record.get('phase2_passed')),
             'reward': record.get('total_reward'), 'error_class': record.get('error_class'),
-            'error_category': 'unparseable_model_json' if 'valid JSON action object' in str(record.get('error')) else record.get('error_class'),
+            'error_category': ('upstream_error_envelope' if any(s['upstream_error_codes'] for s in shapes)
+                else 'unparseable_model_json' if 'valid JSON action object' in str(record.get('error'))
+                else record.get('error_class')),
+            'score_valid': record.get('error_class') not in ('infra_failure', 'cleanup_failure'),
             'elapsed_seconds': record['elapsed_seconds'], 'actions': [a['action'] for a in record['actions']],
             'submissions': sum(a['action'] == 'submit_sql' for a in record['actions']),
             'protocol_recoveries': recoveries,
@@ -256,6 +261,7 @@ def summarize(output, destination=None):
             'last_response_shapes': shapes,
             'record_sha256': formal.digest(Path(row['output']) / 'record.json')})
     public = {'kind': plan['kind'], 'model': plan['model'], 'task_ids': plan['task_ids'],
+        'closed_state': progress['state'],
         'base_product_commit': 'e1448945df3e7cf77dc806ee43e7e16a5432475e',
         'arm_labels': {arm: 'frozen_e144' if arm == 'control52' else
                       plan.get('candidate_product_profile', 'isolated_protocol_candidate')

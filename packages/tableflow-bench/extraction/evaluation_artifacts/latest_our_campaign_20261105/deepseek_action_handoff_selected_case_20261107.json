@@ -1,0 +1,108 @@
+{
+  "kind": "selected_case_diagnostic_not_formal",
+  "model": "deepseek-v4-flash",
+  "task_ids": [
+    "alien_5"
+  ],
+  "base_product_commit": "e1448945df3e7cf77dc806ee43e7e16a5432475e",
+  "arm_labels": {
+    "current": "shared_protocol_revision"
+  },
+  "candidate_only": true,
+  "formal_results_changed": false,
+  "candidate_patch_revision": "9a88581db539eb2d339fb202d851f83acea19232",
+  "candidate_product_profile": "shared_protocol_revision",
+  "allow_eof_object_closure": false,
+  "model_calls_by_exporter": 0,
+  "candidate_plan_max_tokens": 500,
+  "action_max_tokens": 4000,
+  "model_step_limit": 20,
+  "arms": [
+    {
+      "arm": "current",
+      "task_id": "alien_5",
+      "solver_calls": 8,
+      "p1": false,
+      "p2": false,
+      "reward": 0,
+      "error_class": "agent_failure",
+      "error_category": "unparseable_model_json",
+      "elapsed_seconds": 100.76718999999866,
+      "actions": [
+        "get_schema",
+        "get_all_external_knowledge_names",
+        "get_knowledge_definition",
+        "get_knowledge_definition",
+        "ask_user"
+      ],
+      "submissions": 0,
+      "protocol_recoveries": [],
+      "serialization_recoveries": [],
+      "last_response_shapes": [
+        {
+          "request_number": 6,
+          "time_utc": "2026-11-06T18:33:39.138496+00:00",
+          "api_request_id": null,
+          "completion_ids": [
+            "chatcmpl-249b85b6-0fdc-993c-b669-4e4d09479c6f"
+          ],
+          "max_tokens": 4000,
+          "reported_model": "deepseek-v4-flash",
+          "finish_reason": "stop",
+          "content_characters": 443,
+          "full_body_json_complete": true,
+          "submit_action_prefix_present": false,
+          "completion_tokens": 535,
+          "response_sha256": "270ce0734a14d25db4a5107e7db57890015c5de9a46037ee4adb30757e41229a"
+        },
+        {
+          "request_number": 7,
+          "time_utc": "2026-11-06T18:34:04.443675+00:00",
+          "api_request_id": null,
+          "completion_ids": [
+            "chatcmpl-c313bac7-b2ce-4a91-812a-135b24666487"
+          ],
+          "max_tokens": 4000,
+          "reported_model": "deepseek-v4-flash",
+          "finish_reason": "stop",
+          "content_characters": 451,
+          "full_body_json_complete": false,
+          "submit_action_prefix_present": false,
+          "completion_tokens": 140,
+          "response_sha256": "3a1e59c9c7f5373cc1d39e5fe9fe5993a90f9b959f383bedd0100811dda87da9"
+        },
+        {
+          "request_number": 8,
+          "time_utc": "2026-11-06T18:34:10.317804+00:00",
+          "api_request_id": null,
+          "completion_ids": [
+            "chatcmpl-7ac95e1a-c30b-4a7d-ad00-5b07e0a97745"
+          ],
+          "max_tokens": 4000,
+          "reported_model": "deepseek-v4-flash",
+          "finish_reason": "stop",
+          "content_characters": 459,
+          "full_body_json_complete": false,
+          "submit_action_prefix_present": false,
+          "completion_tokens": 153,
+          "response_sha256": "4ccbb5b36da1bee6a2ade494592c8245050169e9f17b3a91dad4928ddfef5fc7"
+        }
+      ],
+      "record_sha256": "ee9fbd4115b7a3051c5e588a2a73e3ea7988b7dc408689f3c267d44f0ddab697"
+    }
+  ],
+  "all_attempts": {
+    "starts": 10,
+    "receipts": 10,
+    "unknown_usage": 0,
+    "http_errors": 0,
+    "solver_requests": 8,
+    "simulator_requests": 2,
+    "input_tokens": 73262,
+    "cached_input_subset": 29849,
+    "output_tokens": 1280
+  },
+  "observed_shared_window_debit_usd": 0.041166,
+  "cost_scope": "Account movement may include concurrent checks; overlapping windows are not additive and are not a probe-only invoice. All failed and simulator requests are retained; unknown usage is not free.",
+  "interpretation": "Selected-case mechanism diagnosis, not a benchmark accuracy estimate. Independent trajectories do not isolate SQL-quality effects from sampling."
+}

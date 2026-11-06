@@ -35,6 +35,15 @@ def test_complete_nonstreamed_reply_is_reported_without_contents():
     assert 'PRIVATE_SQL' not in str(shape)
 
 
+def test_http_200_error_frame_is_not_misreported_as_a_model_json_mistake():
+    wire = 'data: ' + json.dumps({'error': {'code': 'get_channel_failed', 'message': 'PRIVATE_DETAIL'}}) + '\n'
+    wire += 'data: ' + json.dumps({'choices': [], 'usage': {'prompt_tokens': 5, 'completion_tokens': 0}}) + '\n'
+    wire += 'data: [DONE]\n'
+    shape = probe.response_shape(receipt(), {'redacted_wire_text': wire, 'choices': []})
+    assert shape['upstream_error_codes'] == ['get_channel_failed']
+    assert shape['content_characters'] == 0 and 'PRIVATE_DETAIL' not in str(shape)
+
+
 def test_prepare_requires_bird_to_be_held_before_any_credential_or_quota_call(tmp_path, monkeypatch):
     data = {'manifest.json': {'model': 'deepseek-v4-flash'},
             'runtime.json': {'task_ids': ['alien_5']},

@@ -1,7 +1,7 @@
 # Shared Completion Recovery: Offline Working Revision
 
 This refactor is not an admitted evaluation profile. Formal results still refer
-to frozen product e1448945df3e7cf77dc806ee43e7e16a5432475e. Both paid benchmarks
+to frozen product e1448945df3e7cf77dc806ee43e7e16a5432475e. Both DeepSeek benchmarks
 are held at the user's request; the waiting Spider R3 observer was cancelled
 before admission. Its unused temporary scheduler and tests were removed rather
 than introduced as another permanent runtime.
@@ -202,3 +202,62 @@ The optional shared policy still requires a separate bounded real-task check.
 The combined current-source regression run passed553 tests and4 subtests,
 including42 dedicated EOF-closure cases and legacy Spider action handling.
 No paid request is made by those tests. The experimental default remains off.
+
+## Closed Follow-up Diagnostics
+
+The first EOF-enabled Alien probe stopped on an HTTP200 SSE error envelope,
+`get_channel_failed`: the auto route had no available channel for the requested
+model at that instant. It made9 solver and2 simulator requests, all accounted.
+That is an infrastructure interruption, not a valid negative quality score and
+not evidence of an invalid credential or insufficient user balance. A fresh
+three-stage DeepSeek health check then passed. One finite infrastructure retry
+was performed; no valid answer was replaced.
+
+The retry completed with13 solver and2 simulator calls,139384 input and4034
+output tokens, all15 paired receipts and known usage. It executed schema,
+knowledge, SQL and clarification actions and made one submission; neither
+official phase passed. Following rejection, two internal-plan replies and two
+action replies had unfinished strings. These are not missing braces alone and
+were correctly refused by EOF closure. No restored envelope was used in this
+trajectory. The closed outcome remains an agent failure in the diagnostic;
+it is neither retried again nor included in a formal benchmark score.
+
+The incompatible cases therefore have distinct evidence:209 historical final
+plan replies hit their500-token cap, whereas these later actual action replies
+were incomplete with `finish_reason=stop` well below4000 tokens. The first
+issue has a bounded shared recovery path; the second has not been shown fixed.
+Raw-stream replay verifies only the locally captured text/normalizer boundary,
+not any invisible upstream implementation. The current callers already request
+JSON-object mode; adding that same parameter again would not be a new fix.
+[DeepSeek's JSON-output documentation](https://api-docs.deepseek.com/guides/json_mode/)
+also describes blank-content edge cases, but does not establish the cause of
+these particular unfinished strings. No model-name special case was introduced.
+
+## Frozen GPT Runtime Continuation
+
+Working Spider accounting changes intentionally no longer match the historical
+305-file runtime lock. Rather than update that lock or revert development, a
+small separate Git worktree restores each expected byte sequence from verified
+Git content and the accepted product snapshot. All305 runtime hashes and the
+72-file product snapshot were verified before dispatch. Data directories are
+referenced by junction, not duplicated; no credential value is copied. The
+restoration utility has8 offline tests. Together with the probe-export tests,
+the focused run passed17 tests without model calls.
+
+GPT's fresh direct/action/plan health check passed before a single additional
+manual BIRD continuation was admitted. It retains all46 prior valid answers,
+preserves prior infrastructure attempt numbers and the original cumulative
+budget origin, and uses4 workers with20 solver calls per task. The working
+recovery changes and experimental EOF policy are not used in that formal run.
+The initial task gate passed and all4 workers then advanced; at the03:36 HKT
+snapshot there were67 valid outcomes,12 P1 and11 P2 passes, with no HTTP errors
+or unknown receipts in the new continuation. This is partial progress, not a
+completed300-task result.
+
+A GPT-only observer adopts the complete existing continuation chains and may
+enter its remaining repeats after audited closure. Prior recovery counts are
+not reset, DeepSeek is not part of this observer's schedule, and the conservative
+USD350 raw-account stop plusUSD20 physical reserve are retained. Raw-account
+movement includes intervening DeepSeek work and must not be labeled GPT cost.
+The new preparation snapshot was294250232 used quota units, withUSD211.499536
+available. Earlier overlapping diagnostic account windows are not additive.

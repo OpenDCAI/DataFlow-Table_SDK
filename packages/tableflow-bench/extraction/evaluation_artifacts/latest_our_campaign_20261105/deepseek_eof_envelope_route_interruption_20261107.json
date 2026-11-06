@@ -1,0 +1,116 @@
+{
+  "kind": "selected_case_diagnostic_not_formal",
+  "model": "deepseek-v4-flash",
+  "task_ids": [
+    "alien_5"
+  ],
+  "closed_state": "stopped",
+  "base_product_commit": "e1448945df3e7cf77dc806ee43e7e16a5432475e",
+  "arm_labels": {
+    "current": "shared_protocol_revision"
+  },
+  "candidate_only": true,
+  "formal_results_changed": false,
+  "candidate_patch_revision": "71c17bd2c11463fd568a40fa080e317a8f20503a",
+  "candidate_product_profile": "shared_protocol_revision",
+  "allow_eof_object_closure": true,
+  "model_calls_by_exporter": 0,
+  "candidate_plan_max_tokens": 500,
+  "action_max_tokens": 4000,
+  "model_step_limit": 20,
+  "arms": [
+    {
+      "arm": "current",
+      "task_id": "alien_5",
+      "solver_calls": 9,
+      "p1": false,
+      "p2": false,
+      "reward": 0,
+      "error_class": "infra_failure",
+      "error_category": "upstream_error_envelope",
+      "score_valid": false,
+      "elapsed_seconds": 232.8524616000068,
+      "actions": [
+        "get_schema",
+        "get_all_external_knowledge_names",
+        "get_knowledge_definition",
+        "get_column_meaning",
+        "execute_sql",
+        "get_knowledge_definition",
+        "get_knowledge_definition",
+        "ask_user"
+      ],
+      "submissions": 0,
+      "protocol_recoveries": [],
+      "serialization_recoveries": [],
+      "last_response_shapes": [
+        {
+          "request_number": 7,
+          "time_utc": "2026-11-06T18:56:14.356544+00:00",
+          "api_request_id": null,
+          "completion_ids": [
+            "chatcmpl-5386ce49-de6f-9d5e-aa47-70d5538ade46"
+          ],
+          "max_tokens": 4000,
+          "reported_model": "deepseek-v4-flash",
+          "finish_reason": "stop",
+          "content_characters": 104,
+          "full_body_json_complete": true,
+          "submit_action_prefix_present": false,
+          "completion_tokens": 161,
+          "upstream_error_codes": [],
+          "response_sha256": "1ca5651ac60edbaa24b798716d9319047f2d0cea26f402ce07280935a880ec98"
+        },
+        {
+          "request_number": 8,
+          "time_utc": "2026-11-06T18:56:52.640911+00:00",
+          "api_request_id": null,
+          "completion_ids": [
+            "chatcmpl-83d2fcf9-453b-9326-acda-df0cce8df8bf"
+          ],
+          "max_tokens": 4000,
+          "reported_model": "deepseek-v4-flash",
+          "finish_reason": "stop",
+          "content_characters": 324,
+          "full_body_json_complete": true,
+          "submit_action_prefix_present": false,
+          "completion_tokens": 314,
+          "upstream_error_codes": [],
+          "response_sha256": "730666e6283d4457cb09b86b2eb61747b907a74cba911b07e03c5e8c7aae2364"
+        },
+        {
+          "request_number": 9,
+          "time_utc": "2026-11-06T18:57:14.197034+00:00",
+          "api_request_id": null,
+          "completion_ids": [],
+          "max_tokens": 4000,
+          "reported_model": null,
+          "finish_reason": null,
+          "content_characters": 0,
+          "full_body_json_complete": false,
+          "submit_action_prefix_present": false,
+          "completion_tokens": 0,
+          "upstream_error_codes": [
+            "get_channel_failed"
+          ],
+          "response_sha256": "f4622a6189a5440376e9dcf5c7a59a6c00faa72ff42becaeff1e2d0c05d5f3a4"
+        }
+      ],
+      "record_sha256": "cc328166cdab3ba489c13911d6671f7a4a628e7a76186ee7de5dd520d3b8e2fa"
+    }
+  ],
+  "all_attempts": {
+    "starts": 11,
+    "receipts": 11,
+    "unknown_usage": 0,
+    "http_errors": 0,
+    "solver_requests": 9,
+    "simulator_requests": 2,
+    "input_tokens": 80958,
+    "cached_input_subset": 59955,
+    "output_tokens": 2016
+  },
+  "observed_shared_window_debit_usd": 0.030268,
+  "cost_scope": "Account movement may include concurrent checks; overlapping windows are not additive and are not a probe-only invoice. All failed and simulator requests are retained; unknown usage is not free.",
+  "interpretation": "Selected-case mechanism diagnosis, not a benchmark accuracy estimate. Independent trajectories do not isolate SQL-quality effects from sampling."
+}
