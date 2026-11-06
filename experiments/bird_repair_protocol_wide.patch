@@ -1,0 +1,8 @@
+--- a/tableflow/extraction/agents/interactive_sql_agent.py
++++ b/tableflow/extraction/agents/interactive_sql_agent.py
+@@ -662 +662 @@
+-            payload, usage = self._request_json(planning_messages, max_tokens=500)
++            payload, usage = self._request_json(planning_messages, max_tokens=4000)
+@@ -688 +688 @@
+-                    max_tokens=500,
++                    max_tokens=4000,

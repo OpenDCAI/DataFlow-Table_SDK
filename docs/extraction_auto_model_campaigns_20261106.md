@@ -128,3 +128,30 @@ or controller exit it releases the request. It does not change a global power
 plan, keep the display on, override lid close/manual sleep/shutdown, or bypass
 an administrator-only powercfg query. The live status is recorded under the
 sequence's `awake.json`; the actual AC holding state was verified on November6.
+
+## Operator Hold and Isolated Validation (November7)
+
+The user explicitly chose to hold further BIRD dispatch after the R1 repair-plan
+truncation finding. R2 BIRD drained with 47 valid outcomes (P1=11, P2=10) and four
+local stop-interrupted tasks. All 643 BIRD starts have receipts, with no unknown
+usage or HTTP errors. These are incomplete R2 results, not a completed repeat.
+Spider continues under its existing frozen configuration. The sequence's
+`bird-operator-hold.json` records the decision; no formal BIRD configuration is
+changed and its valid correct/wrong results remain untouched.
+
+The separate protocol probe uses `run_bird_protocol_probe.py` and a reviewed
+isolated source patch staged by `stage_bird_protocol_candidate.py`. It cannot
+overwrite an admitted formal source. Its first selected-task pair keeps both
+500-token internal-plan and 4000-token action caps unchanged. A separately
+identified candidate-only diagnostic permits a 4000-token internal plan; both
+remain at most20 solver calls per arm, with every simulator/solver attempt logged.
+Selected-case diagnostics are not formal accuracy estimates. Automatic paid
+retries are disabled; a shared observed USD3 diagnostic stop and the original
+USD350 model-cycle/USD20 balance guards apply. Overlapping Spider work means
+that diagnostic-window account movement is not a diagnostic-only invoice.
+
+`eval_model_windows.py` is an offline projection with tested immutable origins,
+closed/disjoint foreign-model windows, exact integer account units, top-up
+independence, the USD350 net model cap and unchanged USD20 physical reserve.
+It is not connected to a live guard and does not authorize an exclusion. GPT
+cannot use a synthetic or still-open DeepSeek window as a new budget origin.

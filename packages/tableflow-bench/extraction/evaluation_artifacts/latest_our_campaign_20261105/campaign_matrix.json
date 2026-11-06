@@ -184,8 +184,12 @@
       "model": "deepseek-v4-flash",
       "agent": "our",
       "replicate": 2,
-      "state": "running",
+      "state": "operator_hold_for_protocol_validation",
       "fixed_tasks": 300,
+      "checkpoint_scope": "partial_not_a_completed_repeat",
+      "checkpoint_valid_outcomes": 47,
+      "checkpoint_result": "deepseek_bird_r2_operator_hold_partial_20261107.json",
+      "valid_answers_must_not_be_overwritten": true,
       "live_sequence_status": "runs/latest_our_deepseek_auto_20261106/progress.json",
       "follow_field": "bird_result_dir"
     },
@@ -219,7 +223,8 @@
   ],
   "closed_units": 9,
   "waiting_gateway_switch_units": 0,
-  "running_units": 2,
+  "running_units": 1,
+  "operator_held_units": 1,
   "waiting_provider_health_units": 1,
   "queued_units": 6,
   "gateway_mode": "auto_group_explicitly_confirmed_by_user_20261106",
@@ -227,10 +232,10 @@
   "reserve_usd": 20,
   "current_claude_campaign_observed_debit_usd": 207.98754,
   "claude_available_usd_at_closed_checkpoint": 346.3471,
-  "deepseek_available_usd_at_checkpoint": 223.226814,
-  "deepseek_account_checkpoint_utc": "2026-11-06T16:13:50.584315+00:00",
-  "deepseek_campaign_observed_debit_usd_at_checkpoint": 84.85569,
+  "deepseek_available_usd_at_checkpoint": 215.806134,
+  "deepseek_account_checkpoint_utc": "2026-11-06T16:56:38.914892+00:00",
+  "deepseek_campaign_observed_debit_usd_at_checkpoint": 92.27637,
   "gpt_exclusive_first_window_observed_debit_usd": 38.264596,
   "cost_scope": "Cumulative R2/R3 campaign account movement including both benchmarks and failed attempts; not a per-benchmark invoice. R1 has a separate campaign origin.",
-  "updated_hkt": "2026-11-07 00:14"
+  "updated_hkt": "2026-11-07 00:57"
 }

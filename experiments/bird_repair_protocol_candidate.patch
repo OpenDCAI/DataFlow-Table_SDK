@@ -1,0 +1,81 @@
+--- a/tableflow/extraction/agents/interactive_sql_agent.py
++++ b/tableflow/extraction/agents/interactive_sql_agent.py
+@@ -24,0 +25,10 @@
++
++
++class ModelJSONProtocolError(ValueError):
++    """Two accounted completions failed parsing; not an HTTP or budget failure."""
++
++    def __init__(self, usage, *, usage_known, finish_reasons):
++        super().__init__("Model did not return a valid JSON action object.")
++        self.usage = dict(usage)
++        self.usage_known = usage_known
++        self.finish_reasons = tuple(finish_reasons)
+@@ -637 +647,18 @@
+-        payload, usage = self._request_json(planning_messages, max_tokens=500)
++        def protocol_fallback(error, prior_usage=None):
++            if not error.usage_known:
++                raise error
++            plan = self._fallback_external_repair_plan(
++                turn, packet, must_clarify, must_submit
++            )
++            plan["protocol_recovery"] = {
++                "reason": "unparseable_internal_repair_plan",
++                "finish_reasons": list(error.finish_reasons),
++                "extra_model_calls": 0,
++                "answer_generated_by_fallback": False,
++            }
++            return plan, self._sum_usage(prior_usage or self._empty_usage(), error.usage)
++
++        try:
++            payload, usage = self._request_json(planning_messages, max_tokens=500)
++        except ModelJSONProtocolError as error:
++            return protocol_fallback(error)
+@@ -647,15 +674,18 @@
+-            retry_payload, retry_usage = self._request_json(
+-                [
+-                    *planning_messages,
+-                    {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)},
+-                    {
+-                        "role": "user",
+-                        "content": (
+-                            "That ExternalRepairPlan is invalid: " + str(exc)
+-                            + ". Return a corrected plan that obeys every required field "
+-                            "and action constraint."
+-                        ),
+-                    },
+-                ],
+-                max_tokens=500,
+-            )
++            try:
++                retry_payload, retry_usage = self._request_json(
++                    [
++                        *planning_messages,
++                        {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)},
++                        {
++                            "role": "user",
++                            "content": (
++                                "That ExternalRepairPlan is invalid: " + str(exc)
++                                + ". Return a corrected plan that obeys every required field "
++                                "and action constraint."
++                            ),
++                        },
++                    ],
++                    max_tokens=500,
++                )
++            except ModelJSONProtocolError as error:
++                return protocol_fallback(error, usage)
+@@ -866 +896,12 @@
+-            payload, retry_usage = parse(retry_body)
++            try:
++                payload, retry_usage = parse(retry_body)
++            except ValueError as error:
++                bodies = (first_body, retry_body)
++                known = all(isinstance(body.get("usage"), dict)
++                            and any(key in body["usage"] for key in ("prompt_tokens", "input_tokens"))
++                            for body in bodies)
++                reasons = [((body.get("choices") or [{}])[0]).get("finish_reason") for body in bodies]
++                raise ModelJSONProtocolError(
++                    self._sum_usage(usage_from_body(first_body), usage_from_body(retry_body)),
++                    usage_known=known, finish_reasons=reasons,
++                ) from error

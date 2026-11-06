@@ -1,0 +1,108 @@
+{
+  "kind": "selected_case_diagnostic_not_formal",
+  "base_product_commit": "e1448945df3e7cf77dc806ee43e7e16a5432475e",
+  "arm_labels": {"current": "isolated_protocol_candidate"},
+  "model": "deepseek-v4-flash",
+  "task_ids": [
+    "alien_5"
+  ],
+  "candidate_only": true,
+  "formal_results_changed": false,
+  "model_calls_by_exporter": 0,
+  "candidate_plan_max_tokens": 4000,
+  "action_max_tokens": 4000,
+  "model_step_limit": 20,
+  "arms": [
+    {
+      "arm": "current",
+      "task_id": "alien_5",
+      "solver_calls": 18,
+      "p1": false,
+      "p2": false,
+      "reward": 0,
+      "error_class": "agent_failure",
+      "error_category": "unparseable_model_json",
+      "elapsed_seconds": 280.4506362000102,
+      "actions": [
+        "get_schema",
+        "get_all_external_knowledge_names",
+        "get_knowledge_definition",
+        "get_knowledge_definition",
+        "execute_sql",
+        "execute_sql",
+        "ask_user",
+        "get_knowledge_definition",
+        "ask_user",
+        "get_column_meaning",
+        "execute_sql"
+      ],
+      "submissions": 0,
+      "protocol_recoveries": [],
+      "last_response_shapes": [
+        {
+          "request_number": 16,
+          "time_utc": "2026-11-06T16:48:58.456918+00:00",
+          "api_request_id": null,
+          "completion_ids": [
+            "chatcmpl-9ecbd02b-50a0-4a05-bb43-b35b8112f71f"
+          ],
+          "max_tokens": 4000,
+          "reported_model": "deepseek-v4-flash",
+          "finish_reason": "stop",
+          "content_characters": 419,
+          "full_body_json_complete": false,
+          "submit_action_prefix_present": true,
+          "completion_tokens": 125,
+          "response_sha256": "97986c5f9e7adfa0557cb14f395f77afb0586e179cdf577e93ae2f3622f0c982"
+        },
+        {
+          "request_number": 17,
+          "time_utc": "2026-11-06T16:49:04.057208+00:00",
+          "api_request_id": null,
+          "completion_ids": [
+            "chatcmpl-111f1eba-7dd0-479b-b3ce-1270cf883d47"
+          ],
+          "max_tokens": 4000,
+          "reported_model": "deepseek-v4-flash",
+          "finish_reason": "stop",
+          "content_characters": 419,
+          "full_body_json_complete": false,
+          "submit_action_prefix_present": true,
+          "completion_tokens": 125,
+          "response_sha256": "6102ea809f875562e584777008641f4969ec986636875ed51c287f5ea8edf5fe"
+        },
+        {
+          "request_number": 18,
+          "time_utc": "2026-11-06T16:49:08.815207+00:00",
+          "api_request_id": null,
+          "completion_ids": [
+            "chatcmpl-189c6634-0351-45f7-9f4a-76030eb95400"
+          ],
+          "max_tokens": 4000,
+          "reported_model": "deepseek-v4-flash",
+          "finish_reason": "stop",
+          "content_characters": 477,
+          "full_body_json_complete": false,
+          "submit_action_prefix_present": true,
+          "completion_tokens": 140,
+          "response_sha256": "57058d7b5b444e4cb132ca5a08e3f29951d517b600fbbb17bfb6b31a444ae104"
+        }
+      ],
+      "record_sha256": "717c3d1d7150365062c555fae00f71b14739793abb4c4bb7cfa1d438c562458c"
+    }
+  ],
+  "all_attempts": {
+    "starts": 22,
+    "receipts": 22,
+    "unknown_usage": 0,
+    "http_errors": 0,
+    "solver_requests": 18,
+    "simulator_requests": 4,
+    "input_tokens": 200474,
+    "cached_input_subset": 55418,
+    "output_tokens": 3981
+  },
+  "observed_shared_window_debit_usd": 0.85226,
+  "cost_scope": "Account movement also includes overlapping Spider work; not a probe-only invoice. All failed and simulator requests are retained; unknown usage is not free.",
+  "interpretation": "Selected-case mechanism diagnosis, not a benchmark accuracy estimate. Independent trajectories do not isolate SQL-quality effects from sampling."
+}
