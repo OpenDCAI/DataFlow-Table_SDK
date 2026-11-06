@@ -27,8 +27,8 @@ policy, output-token limit or scorer change is included in this scheduling updat
 
 ## Controllers and operational evidence
 
-`experiments/run_auto_model_repeats.py` sequences GPT R1/R2/R3, then DeepSeek
-R1/R2/R3. For each independent repeat, it starts only after prior controllers and
+`experiments/run_auto_model_repeats.py` supports an explicit model order (normally
+GPT R1/R2/R3, then DeepSeek R1/R2/R3). For each independent repeat, it starts only after prior controllers and
 trial owners are gone, both fixed cohorts have been scanned, and closed logs pass
 duplicate/malformed/unreceipted-start checks. Unscored reference/resource/runtime
 items remain explicit; a full scan does not falsely certify every item as scored.
@@ -82,3 +82,25 @@ powershell -NoProfile -File experiments/watch_claude_our_formal.ps1 `
 Despite the historical filename, its heading uses the actual manifest model,
 separate BIRD/Spider continuation roots and the newest shared quota snapshot.
 Closing this monitor does not stop paid evaluation workers.
+
+## Scheduling around a model-specific outage
+
+At19:25 HKT, a DeepSeek-only supervisor was launched with `--models deepseek-v4-flash`
+and `--after-sequence runs/latest_our_auto_20261106`. It only waits until the GPT
+supervisor and actual latest BIRD/Spider owners have drained; it does not treat
+unfinished GPT work as completed and does not launch another BIRD against a live
+task database. This keeps the second authorized model from being permanently
+blocked behind GPT's transport outage. Model calls do not begin during this wait.
+
+Before a fresh repeat's zero-model scorer check, the controller verifies that all
+eight DB/simulator ports are free. If a closed campaign still owns the default
+listeners, it records a fresh free block in the unstarted manifest and runtime
+configuration. It neither stops old services nor alters inference. An actual
+read-only check found old Claude R3 services on16000-16301 and a free candidate
+DeepSeek block on38000-38301; allocation occurs only when DeepSeek is admitted.
+
+The monitor follows `handoff.json` to the DeepSeek sequence only after a real
+manifest exists there. GPT's remaining units stay explicitly deferred until
+transport recovers. Account movement spanning another model's later work must
+not be mislabeled as isolated GPT cost when GPT eventually resumes; original
+spending is retained, and all model-tagged attempt ledgers remain available.

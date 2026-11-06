@@ -15,6 +15,13 @@ function Read-State([string]$Path) {
 while ($true) {
     $sequence = $null
     if ($AutoSequenceDir) {
+        $handoff = Read-State (Join-Path $AutoSequenceDir 'handoff.json')
+        if ($handoff.next_sequence) {
+            $next = Read-State (Join-Path $handoff.next_sequence 'progress.json')
+            if ($next.current_result_dir -and (Test-Path (Join-Path $next.current_result_dir 'manifest.json'))) {
+                $AutoSequenceDir = $handoff.next_sequence
+            }
+        }
         $sequence = Read-State (Join-Path $AutoSequenceDir 'progress.json')
         if ($sequence.current_result_dir -and (Test-Path (Join-Path $sequence.current_result_dir 'manifest.json'))) {
             $ResultDir = $sequence.current_result_dir

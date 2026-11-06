@@ -5,6 +5,7 @@ import contextlib
 import io
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import time
@@ -116,6 +117,45 @@ def preflight(root):
         raise ValueError('Zero-model official scorer gate did not complete.')
 
 
+def ports_available(ports):
+    held = []
+    try:
+        for port in ports:
+            listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            held.append(listener)
+            if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            listener.bind(('127.0.0.1', port))
+        return True
+    except OSError:
+        return False
+    finally:
+        for listener in held:
+            listener.close()
+
+
+def select_unstarted_ports(root):
+    if formal.read(root / 'progress.json')['state'] != 'prepared' or (root / 'coordinator_pid.json').exists():
+        raise ValueError('Only an unstarted service set may be reallocated.')
+    config = formal.read(root / 'bird/runtime.json')
+    prior = config['service_ports']
+    candidates = [prior] + [[start + 100 * i for i in range(4)] for start in range(
+        30000 + entry.MODELS.index(config['model']) * 4000, 46000, 400)]
+    for ports in candidates:
+        all_ports = [value for port in ports for value in (port, port + 1)]
+        if not ports_available(all_ports):
+            continue
+        if ports != prior:
+            config.update(service_ports=ports, simulator_service_ports=[port + 1 for port in ports])
+            plan = formal.read(root / 'manifest.json')
+            plan['service_port_reallocation'] = {'original': prior, 'allocated': ports,
+                'reason': 'Existing listener, including closed campaign services; inference unchanged.'}
+            formal.write(root / 'bird/runtime.json', config)
+            formal.write(root / 'manifest.json', plan)
+        return ports
+    raise ValueError('No isolated free service block is available; no paid dispatch.')
+
+
 def combined_spider(roots):
     jobs = {}
     for root in roots:
@@ -201,13 +241,28 @@ def bird_status(root):
     return state, bird
 
 
-def run(output, gpt_campaign, ds_campaign, *, confirmed_auto_group, poll_seconds=15, resume=False):
+def model_schedule(gpt_campaign, ds_campaign, models):
+    campaigns = {'gpt-5.6-terra': gpt_campaign, 'deepseek-v4-flash': ds_campaign}
+    if not models or len(set(models)) != len(models) or not set(models) <= set(campaigns):
+        raise ValueError('Explicit nonempty unique supported model order is required.')
+    return [(model, repeat, campaigns[model] / f'replicate-{repeat:02}')
+            for model in models for repeat in (1, 2, 3)]
+
+
+def sequence_has_live_work(sequence):
+    state = formal.read(sequence / 'progress.json')
+    pid = state.get('supervisor_pid')
+    if pid and alive(pid) and references_root(psutil.Process(pid).cmdline(), sequence):
+        return True
+    return any(owner_live(Path(state[key])) for key in ('bird_result_dir', 'spider_result_dir') if state.get(key))
+
+
+def run(output, gpt_campaign, ds_campaign, *, confirmed_auto_group, poll_seconds=15, resume=False,
+        models=('gpt-5.6-terra', 'deepseek-v4-flash'), after_sequence=None):
     if not confirmed_auto_group:
         raise ValueError('Explicit auto-group confirmation is required before any setup.')
     output.mkdir(parents=True, exist_ok=True)
-    schedule = [(model, repeat, campaign / f'replicate-{repeat:02}')
-                for model, campaign in (('gpt-5.6-terra', gpt_campaign), ('deepseek-v4-flash', ds_campaign))
-                for repeat in (1, 2, 3)]
+    schedule = model_schedule(gpt_campaign, ds_campaign, models)
     plan_file = output / 'schedule.json'
     units = [{'model': model, 'replicate': repeat, 'root': str(root)} for model, repeat, root in schedule]
     if resume:
@@ -237,6 +292,12 @@ def run(output, gpt_campaign, ds_campaign, *, confirmed_auto_group, poll_seconds
                      'supervisor_pid': os.getpid(), **extra})
 
     try:
+        if after_sequence:
+            while sequence_has_live_work(after_sequence):
+                publish('waiting_for_prior_paid_work_to_drain', dependency=str(after_sequence),
+                        scope='Prior incomplete units remain deferred, not completed.')
+                time.sleep(poll_seconds)
+            publish('prior_sequence_idle', dependency=str(after_sequence))
         for model, repeat, root in schedule:
             publish('preparing_or_adopting', model=model, replicate=repeat, current_result_dir=str(root))
             if not root.exists():
@@ -259,6 +320,7 @@ def run(output, gpt_campaign, ds_campaign, *, confirmed_auto_group, poll_seconds
             save_unit()
             if state == 'prepared':
                 set_unstarted_budget(root)
+                select_unstarted_ports(root)
                 preflight(root)
                 with (root / 'coordinator.stdout.log').open('xb') as stdout, (root / 'coordinator.stderr.log').open('xb') as stderr:
                     child = subprocess.Popen([sys.executable, '-u', str(formal.ROOT / 'experiments/run_our_model_formal.py'),
@@ -345,7 +407,7 @@ def run(output, gpt_campaign, ds_campaign, *, confirmed_auto_group, poll_seconds
                             return
                 publish('closed_repeat', model=model, replicate=repeat, current_result_dir=str(root))
                 break
-        publish('completed_all_six_repeats')
+        publish('completed_selected_model_repeats', models=list(models))
     except Exception as error:
         publish('needs_review', error_type=type(error).__name__)
         raise
@@ -358,6 +420,10 @@ if __name__ == '__main__':
     parser.add_argument('--ds-campaign', required=True, type=Path)
     parser.add_argument('--confirmed-auto-group', action='store_true')
     parser.add_argument('--resume', action='store_true')
+    parser.add_argument('--models', choices=('gpt-5.6-terra', 'deepseek-v4-flash'), nargs='+',
+                        default=['gpt-5.6-terra', 'deepseek-v4-flash'])
+    parser.add_argument('--after-sequence', type=Path)
     args = parser.parse_args()
     run(args.output.resolve(), args.gpt_campaign.resolve(), args.ds_campaign.resolve(),
-        confirmed_auto_group=args.confirmed_auto_group, resume=args.resume)
+        confirmed_auto_group=args.confirmed_auto_group, resume=args.resume, models=args.models,
+        after_sequence=args.after_sequence.resolve() if args.after_sequence else None)

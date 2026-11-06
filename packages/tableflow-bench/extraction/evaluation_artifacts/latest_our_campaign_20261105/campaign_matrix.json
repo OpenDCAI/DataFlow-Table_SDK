@@ -148,7 +148,9 @@
       "model": "deepseek-v4-flash",
       "agent": "our",
       "replicate": 1,
-      "state": "queued_after_gpt_campaign",
+      "state": "queued_after_current_gpt_paid_work_drains",
+      "live_sequence_status": "runs/latest_our_deepseek_auto_20261106/progress.json",
+      "follow_field": "bird_result_dir",
       "fixed_tasks": 300
     },
     {
@@ -156,7 +158,9 @@
       "model": "deepseek-v4-flash",
       "agent": "our",
       "replicate": 1,
-      "state": "queued_after_gpt_campaign",
+      "state": "queued_after_current_gpt_paid_work_drains",
+      "live_sequence_status": "runs/latest_our_deepseek_auto_20261106/progress.json",
+      "follow_field": "spider_result_dir",
       "fixed_tasks": 67
     },
     {
@@ -164,7 +168,7 @@
       "model": "deepseek-v4-flash",
       "agent": "our",
       "replicate": 2,
-      "state": "queued_after_gpt_campaign",
+      "state": "queued_after_previous_deepseek_repeat",
       "fixed_tasks": 300
     },
     {
@@ -172,7 +176,7 @@
       "model": "deepseek-v4-flash",
       "agent": "our",
       "replicate": 2,
-      "state": "queued_after_gpt_campaign",
+      "state": "queued_after_previous_deepseek_repeat",
       "fixed_tasks": 67
     },
     {
@@ -180,7 +184,7 @@
       "model": "deepseek-v4-flash",
       "agent": "our",
       "replicate": 3,
-      "state": "queued_after_gpt_campaign",
+      "state": "queued_after_previous_deepseek_repeat",
       "fixed_tasks": 300
     },
     {
@@ -188,7 +192,7 @@
       "model": "deepseek-v4-flash",
       "agent": "our",
       "replicate": 3,
-      "state": "queued_after_gpt_campaign",
+      "state": "queued_after_previous_deepseek_repeat",
       "fixed_tasks": 67
     }
   ],
@@ -203,5 +207,5 @@
   "current_claude_campaign_observed_debit_usd": 207.98754,
   "available_usd_at_checkpoint": 346.3471,
   "cost_scope": "Cumulative R2/R3 campaign account movement including both benchmarks and failed attempts; not a per-benchmark invoice. R1 has a separate campaign origin.",
-  "updated_hkt": "2026-11-06 19:04"
+  "updated_hkt": "2026-11-06 19:32"
 }

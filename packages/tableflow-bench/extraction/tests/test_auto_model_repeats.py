@@ -144,3 +144,40 @@ def test_preflight_launcher_is_live_before_coordinator_pid_file(tmp_path, monkey
     assert queue.owner_live(root)
     process.info['cmdline'] = ['powershell', '-File', 'watch.ps1', '-ResultDir', str(root)]
     assert not queue.owner_live(root)
+
+
+def test_deepseek_can_progress_without_claiming_incomplete_gpt_finished(tmp_path):
+    selected = queue.model_schedule(tmp_path/'gpt', tmp_path/'ds', ['deepseek-v4-flash'])
+    assert [(model, repeat) for model, repeat, root in selected] == [('deepseek-v4-flash', i) for i in (1, 2, 3)]
+    assert all(root.parent == tmp_path/'ds' for model, repeat, root in selected)
+
+
+@pytest.mark.parametrize('models', [[], ['gpt-5.6-terra', 'gpt-5.6-terra'], ['unknown']])
+def test_invalid_model_schedule_is_rejected(tmp_path, models):
+    with pytest.raises(ValueError, match='supported model'):
+        queue.model_schedule(tmp_path/'gpt', tmp_path/'ds', models)
+
+
+def test_dependency_drain_checks_paid_children_even_after_supervisor_exits(tmp_path, monkeypatch):
+    queue.formal.write(tmp_path/'progress.json', {'state': 'needs_review', 'supervisor_pid': 10,
+        'bird_result_dir': str(tmp_path/'bird'), 'spider_result_dir': str(tmp_path/'spider')})
+    monkeypatch.setattr(queue, 'alive', lambda pid: False)
+    monkeypatch.setattr(queue, 'owner_live', lambda root: root == tmp_path/'spider')
+    assert queue.sequence_has_live_work(tmp_path)
+    monkeypatch.setattr(queue, 'owner_live', lambda root: False)
+    assert not queue.sequence_has_live_work(tmp_path)
+
+
+def test_old_service_ports_are_not_reused_for_a_different_model(tmp_path, monkeypatch):
+    f = queue.formal
+    f.write(tmp_path/'progress.json', {'state': 'prepared'})
+    f.write(tmp_path/'manifest.json', {'model': 'deepseek-v4-flash', 'shared_model_steps_per_task': 20})
+    f.write(tmp_path/'bird/runtime.json', {'model': 'deepseek-v4-flash', 'model_step_limit': 20,
+        'service_ports': [16000, 16100, 16200, 16300]})
+    monkeypatch.setattr(queue, 'ports_available', lambda ports: 16000 not in ports)
+    assert queue.select_unstarted_ports(tmp_path) == [38000, 38100, 38200, 38300]
+    assert f.read(tmp_path/'bird/runtime.json')['model_step_limit'] == 20
+    assert f.read(tmp_path/'manifest.json')['shared_model_steps_per_task'] == 20
+    f.write(tmp_path/'coordinator_pid.json', {'pid': 1})
+    with pytest.raises(ValueError, match='unstarted'):
+        queue.select_unstarted_ports(tmp_path)
