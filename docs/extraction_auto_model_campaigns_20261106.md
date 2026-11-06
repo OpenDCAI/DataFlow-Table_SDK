@@ -104,3 +104,13 @@ manifest exists there. GPT's remaining units stay explicitly deferred until
 transport recovers. Account movement spanning another model's later work must
 not be mislabeled as isolated GPT cost when GPT eventually resumes; original
 spending is retained, and all model-tagged attempt ledgers remain available.
+
+## AC-only idle protection
+
+The existing `scripts/keep_extraction_eval_awake.ps1` is attached to the actual
+DeepSeek supervisor PID and UTC creation ticks, not just a reusable PID. On AC
+power it holds only that helper thread's system-idle sleep request; on battery
+or controller exit it releases the request. It does not change a global power
+plan, keep the display on, override lid close/manual sleep/shutdown, or bypass
+an administrator-only powercfg query. The live status is recorded under the
+sequence's `awake.json`; the actual AC holding state was verified on November6.
