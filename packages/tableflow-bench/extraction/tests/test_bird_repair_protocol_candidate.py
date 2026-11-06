@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import sys
 import types
+import shutil
+import subprocess
 
 import pytest
 import requests
@@ -15,8 +17,22 @@ import stage_bird_protocol_candidate as staging
 
 
 @pytest.fixture(scope='module')
-def candidate(tmp_path_factory):
-    source = ROOT / 'src'
+def historical_source(tmp_path_factory):
+    frozen = subprocess.run(['git', 'show',
+        'e1448945df3e7cf77dc806ee43e7e16a5432475e:src/tableflow/extraction/agents/interactive_sql_agent.py'],
+        cwd=ROOT, capture_output=True)
+    if frozen.returncode:
+        pytest.skip('Historical candidate reproduction requires the archived product revision.')
+    source = tmp_path_factory.mktemp('historical-base') / 'source'
+    shutil.copytree(ROOT / 'src', source, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+    (source / staging.MODULE).write_bytes(frozen.stdout)
+    assert staging.normalized_digest(source / staging.MODULE) == staging.BASE_SHA
+    return source
+
+
+@pytest.fixture(scope='module')
+def candidate(tmp_path_factory, historical_source):
+    source = historical_source
     destination = tmp_path_factory.mktemp('candidate-parent') / 'source'
     staging.stage(source, destination)
     prefix = '_bird_protocol_test_candidate'
@@ -127,10 +143,11 @@ def test_action_output_failure_is_not_replaced_by_a_fake_tool_call(candidate, mo
         agent._request_json([], max_tokens=4000)
 
 
-def test_wide_plan_is_a_separate_declared_variant(tmp_path):
-    destination = staging.stage(ROOT / 'src', tmp_path / 'wide', plan_output_limit=4000)
+def test_wide_plan_is_a_separate_declared_variant(tmp_path, historical_source):
+    before = staging.normalized_digest(ROOT / 'src' / staging.MODULE)
+    destination = staging.stage(historical_source, tmp_path / 'wide', plan_output_limit=4000)
     assert staging.normalized_digest(destination / staging.MODULE) == staging.WIDE_SHA
-    assert staging.normalized_digest(ROOT / 'src' / staging.MODULE) == staging.BASE_SHA
+    assert staging.normalized_digest(ROOT / 'src' / staging.MODULE) == before
 
 
 def test_unknown_plan_limit_does_not_create_a_snapshot(tmp_path):

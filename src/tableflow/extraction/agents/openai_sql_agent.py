@@ -19,7 +19,7 @@ import pandas as pd
 
 from ..config import ExtractionConfig
 from ..tools.core_tools import CoreToolContext
-from ..core.model_output import generation_plan, json_object
+from ..core.model_output import completion_response, generation_plan, json_object
 from ..core.evidence_policy import compact_planning_evidence, planning_evidence_policy
 from ..core.query_contract import SQL_GENERATION_GUIDANCE, query_requirements, sql_fingerprint
 
@@ -1063,22 +1063,16 @@ class OpenAISQLAgent:
         )
         if response.status_code >= 400:
             raise RuntimeError(f"OpenAI-compatible API error {response.status_code}: {response.text[:300]}")
-        payload = response.json()
-        choice = (payload.get("choices") or [{}])[0]
-        content = ((choice.get("message") or {}).get("content") or "").strip()
-        usage = payload.get("usage") or {}
-        input_tokens = int(usage.get("prompt_tokens") or 0)
-        output_tokens = int(usage.get("completion_tokens") or 0)
+        normalized = completion_response(response.json())
+        usage = normalized['usage']
+        input_tokens = usage['input_tokens']
+        output_tokens = usage['output_tokens']
         return {
-            "content": content,
-            "finish_reason": choice.get('finish_reason'),
+            "content": normalized['content'].strip(),
+            "finish_reason": normalized['finish_reason'],
             "usage": {
-                "input_tokens": input_tokens,
-                "output_tokens": output_tokens,
-                "total_tokens": int(usage.get("total_tokens") or input_tokens + output_tokens),
+                **usage,
                 "cost": _usage_cost(self.config.model_name, input_tokens, output_tokens),
-                "raw": usage,
-                "usage_known": bool(usage),
             },
         }
 

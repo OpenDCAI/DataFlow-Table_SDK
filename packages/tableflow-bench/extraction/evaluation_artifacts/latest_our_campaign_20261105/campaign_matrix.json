@@ -198,11 +198,14 @@
       "model": "deepseek-v4-flash",
       "agent": "our",
       "replicate": 2,
-      "state": "running",
+      "state": "operator_hold_for_shared_output_protocol_validation",
+      "checkpoint_valid_outcomes": 38,
+      "checkpoint_correct": 10,
+      "checkpoint_result": "deepseek_spider_r2_operator_hold_partial_20261107.json",
       "fixed_tasks": 67,
       "live_sequence_status": "runs/latest_our_deepseek_auto_20261106/progress.json",
       "follow_field": "spider_result_dir",
-      "local_runtime_note": "Known Provider Scope error is draining before bounded continuation; no inference change."
+      "local_runtime_note": "All workers drained at operator hold; R3 not admitted. Incomplete results are not a full-repeat accuracy estimate."
     },
     {
       "benchmark": "bird-interact",
@@ -223,8 +226,8 @@
   ],
   "closed_units": 9,
   "waiting_gateway_switch_units": 0,
-  "running_units": 1,
-  "operator_held_units": 1,
+  "running_units": 0,
+  "operator_held_units": 2,
   "waiting_provider_health_units": 1,
   "queued_units": 6,
   "gateway_mode": "auto_group_explicitly_confirmed_by_user_20261106",
@@ -232,10 +235,10 @@
   "reserve_usd": 20,
   "current_claude_campaign_observed_debit_usd": 207.98754,
   "claude_available_usd_at_closed_checkpoint": 346.3471,
-  "deepseek_available_usd_at_checkpoint": 215.806134,
-  "deepseek_account_checkpoint_utc": "2026-11-06T16:56:38.914892+00:00",
-  "deepseek_campaign_observed_debit_usd_at_checkpoint": 92.27637,
+  "deepseek_available_usd_at_checkpoint": 212.051502,
+  "deepseek_account_checkpoint_utc": "2026-11-06T17:34:30.396880+00:00",
+  "deepseek_campaign_observed_debit_usd_at_checkpoint": 96.031002,
   "gpt_exclusive_first_window_observed_debit_usd": 38.264596,
   "cost_scope": "Cumulative R2/R3 campaign account movement including both benchmarks and failed attempts; not a per-benchmark invoice. R1 has a separate campaign origin.",
-  "updated_hkt": "2026-11-07 00:57"
+  "updated_hkt": "2026-11-07 01:34"
 }

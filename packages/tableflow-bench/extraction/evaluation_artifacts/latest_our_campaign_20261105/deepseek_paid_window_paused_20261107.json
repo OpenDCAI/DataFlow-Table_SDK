@@ -1,0 +1,15 @@
+{
+  "model": "deepseek-v4-flash",
+  "state": "paid_window_closed_at_operator_hold_not_campaign_completed",
+  "opening_quota": {"total_available": 154041252, "total_granted": 400000000, "total_used": 245958748},
+  "opening_source": "runs/latest_our_deepseek_repeats_20261106/campaign.json",
+  "closing_quota": {"total_available": 106025751, "total_granted": 400000000, "total_used": 293974249},
+  "closing_checked_utc": "2026-11-06T17:34:30.396880+00:00",
+  "observed_debit_usd": 96.031002,
+  "available_usd": 212.051502,
+  "model_cycle_stop_usd": 350,
+  "reserve_usd": 20,
+  "no_live_evaluation_owners_at_check": true,
+  "r3_started": false,
+  "scope": "Shared account movement includes both benchmarks, diagnostics and failed attempts. Not a per-benchmark or per-request invoice. Any later model work must open a new observed paid interval without resetting this campaign's prior consumption."
+}

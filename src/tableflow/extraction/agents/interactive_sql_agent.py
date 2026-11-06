@@ -20,7 +20,7 @@ from typing import Any, Mapping, Sequence
 import requests
 import sqlglot
 from sqlglot import exp
-from ..core.model_output import json_object
+from ..core.model_output import completion_response, completion_usage, json_object
 from ..core.sql_repair_change import may_change_sql_result
 
 
@@ -834,18 +834,12 @@ class InteractiveSQLAgent:
             raise AssertionError("Transient request retry loop unexpectedly ended.")
 
         def usage_from_body(body: Mapping[str, Any]) -> dict[str, int]:
-            usage = body.get("usage") or {}
-            details = usage.get("prompt_tokens_details") or {}
-            return {
-                "input_tokens": int(usage.get("prompt_tokens") or 0),
-                "output_tokens": int(usage.get("completion_tokens") or 0),
-                "cached_input_tokens": int(details.get("cached_tokens") or 0),
-            }
+            usage = completion_usage(body)
+            return {key: usage[key] for key in ('input_tokens', 'output_tokens', 'cached_input_tokens')}
 
         def parse(body: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, int]]:
-            choice = (body.get("choices") or [{}])[0]
-            message = choice.get("message") or {}
-            return self._json_object(message.get("content")), usage_from_body(body)
+            normalized = completion_response(body)
+            return self._json_object(normalized['content']), usage_from_body(body)
 
         first_body = request_body(messages)
         try:
