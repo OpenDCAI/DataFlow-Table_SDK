@@ -43,3 +43,13 @@ def test_cannot_apply_to_another_campaign(tmp_path):
     old, previous, amendment = inputs(tmp_path)
     with pytest.raises(ValueError, match='out-of-scope'):
         recovery.amended_limit(old, tmp_path.parent / 'other-campaign', amendment)
+
+
+def test_approved_300_ceiling_does_not_reset_200_origin_or_other_policies(tmp_path):
+    old, previous, amendment = inputs(tmp_path)
+    old['observed_stop_usd'] = 200
+    amendment.update(previous_observed_stop_usd=200, new_observed_stop_usd=300)
+    before = dict(old['opening_quota'])
+    assert recovery.amended_limit(old, previous, amendment) == 300
+    assert old['opening_quota'] == before and old['reserve_usd'] == 20
+    assert old['observed_stop_usd'] == 200

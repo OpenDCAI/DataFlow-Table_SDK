@@ -15,6 +15,8 @@ from eval_quota import spent_usd
 
 
 MODELS = ('claude-sonnet-5', 'gpt-5.6-terra', 'deepseek-v4-flash')
+DEFAULT_CAMPAIGN_STOP_USD = 300
+DEFAULT_BUDGET_AUTHORIZATION = 'explicit_user_reply_20261106_f3f2552f0b714c76ab1c60d559de51f2'
 
 
 def validate_model(model):
@@ -74,7 +76,9 @@ def prepare(root, model, replicate, benchmarks=('spider', 'bird')):
     if campaign is None:
         campaign = {'created_utc': formal.now(), 'model': model, 'agent': 'our',
                     'replicates': [1, 2, 3], 'model_steps': 20, 'product_fingerprint': reference,
-                    'opening_quota': plan['opening_quota'], 'observed_stop_usd': 100,
+                    'opening_quota': plan['opening_quota'],
+                    'observed_stop_usd': DEFAULT_CAMPAIGN_STOP_USD,
+                    'budget_authorization': DEFAULT_BUDGET_AUTHORIZATION,
                     'reserve_usd': 20, 'cross_replicate_answer_reuse': False,
                     'baseline_scope': 'Previously measured CLI baselines, not contemporary reruns.'}
         with campaign_path.open('x', encoding='utf-8') as stream:

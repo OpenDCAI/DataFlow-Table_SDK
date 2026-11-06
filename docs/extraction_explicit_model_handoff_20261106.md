@@ -34,8 +34,11 @@ model name defaults silently to Claude.
 - Spider trial trees receive the approved 8GiB memory limit before execution.
 - Independent repeats never reuse previous-repeat answers. Same-run continuations
   retain valid wrong and valid correct outcomes alike.
-- Each model campaign defaults to a cumulative 100-dollar stop threshold across
-  its three repeats. A recharge does not reset spending: use total_used deltas.
+- Newly prepared model campaigns default to a cumulative 300-dollar stop threshold
+  across all three repeats and both benchmarks, per the user's November6 reply.
+  This is not 300 dollars per task, repeat or benchmark. Existing explicit campaign
+  limits remain unchanged unless separately amended. A recharge does not reset
+  spending: use total_used deltas. The20-dollar balance reserve remains active.
 - Non-Claude continuations retain the confirmed route and bind their child model
   explicitly; they must not fall back to the old Claude module default.
 

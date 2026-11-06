@@ -85,10 +85,17 @@ def test_actual_frozen_spider_worker_preserves_all_nonmodel_options(tmp_path, mo
     assert entry.os.environ['TABLEFLOW_TRIAL_MEMORY_LIMIT_MIB'] == '8192'
 
 
-def test_new_model_preparation_has_no_paid_request_and_keeps_product(tmp_path, monkeypatch):
+@pytest.mark.parametrize('existing_limit', [None, 150])
+def test_new_model_preparation_has_no_paid_request_and_keeps_product(tmp_path, monkeypatch, existing_limit):
     root = tmp_path / 'model-campaign/replicate-01'
     model = 'gpt-5.6-terra'
     fingerprint = {'tableflow/extraction/a.py': 'fixed'}
+    if existing_limit is not None:
+        entry.formal.write(root.parent / 'campaign.json', {
+            'model': model, 'product_fingerprint': fingerprint,
+            'opening_quota': {'total_used': 5, 'total_available': 90000000},
+            'observed_stop_usd': existing_limit, 'reserve_usd': 20,
+            'cross_replicate_answer_reuse': False, 'budget_authorization': 'earlier_explicit_limit'})
     monkeypatch.setattr(entry.repeats, 'source_fingerprint', lambda path: fingerprint)
     monkeypatch.setattr(entry.formal.common, 'MODEL', 'claude-sonnet-5')
     def fake_prepare(output):
@@ -112,6 +119,16 @@ def test_new_model_preparation_has_no_paid_request_and_keeps_product(tmp_path, m
     campaign = entry.formal.read(root.parent / 'campaign.json')
     assert campaign['product_fingerprint'] == fingerprint
     assert not campaign['cross_replicate_answer_reuse']
+    expected_limit = 300 if existing_limit is None else existing_limit
+    assert campaign['observed_stop_usd'] == result['observed_stop_usd'] == expected_limit
+    assert entry.formal.read(root / 'bird/runtime.json')['observed_stop_usd'] == expected_limit
+    assert campaign['reserve_usd'] == result['reserve_usd'] == 20
+    assert campaign['opening_quota'] == result['opening_quota']
+    if existing_limit is None:
+        assert campaign['budget_authorization'] == entry.DEFAULT_BUDGET_AUTHORIZATION
+    else:
+        assert campaign['budget_authorization'] == 'earlier_explicit_limit'
+        assert campaign['opening_quota']['total_used'] == 5
 
 
 def test_changed_product_is_rejected_before_worker_dispatch(tmp_path, monkeypatch):

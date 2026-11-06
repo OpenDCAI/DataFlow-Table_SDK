@@ -53,16 +53,17 @@
       "agent": "our",
       "replicate": 3,
       "state": "running_same_repeat_transport_recovery",
-      "live_result_dir": "runs/latest_our_claude_repeats_20261105/replicate-03-bird-auto-recovery02",
+      "live_result_dir": "runs/latest_our_claude_repeats_20261105/replicate-03-bird-budget-recovery01",
+      "approved_campaign_stop_usd": 300,
       "guard_status": "runs/latest_our_claude_repeats_20261105/bird-r3-transport-guard.json",
       "follow_guard_current_root": true,
       "counts_scope": "last_archived_checkpoint",
-      "valid_outcomes": 218,
-      "p1": 44,
-      "p2": 32,
-      "result": "claude_bird_r3_partial_218_20261106.json",
+      "valid_outcomes": 282,
+      "p1": 67,
+      "p2": 44,
+      "result": "claude_bird_r3_partial_282_20261106.json",
       "retained_other_replicate_bird_answers": 0,
-      "same_replicate_valid_retained_at_resume": 87,
+      "same_replicate_valid_retained_at_resume": 282,
       "transport_recoveries_used_at_checkpoint": 2,
       "max_transport_recoveries": 3,
       "admission_guard": "experiments/finish_claude_bird_repeats.py",
@@ -180,5 +181,5 @@
       "fixed_tasks": 67
     }
   ],
-  "updated_hkt": "2026-11-06 15:48"
+  "updated_hkt": "2026-11-06 16:34"
 }

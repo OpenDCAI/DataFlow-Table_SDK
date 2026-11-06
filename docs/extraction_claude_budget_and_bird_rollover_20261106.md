@@ -257,3 +257,37 @@ or duplicate evidence. Shared cumulative debit is177.990256USD, leaving
 is not the limiting authorization. The cap will not be silently expanded.
 The policy-choice question remains unanswered, so the original frozen
 configuration is still running and no extra paid policy probe was launched.
+
+## Approved300USD cumulative budget
+
+The user subsequently authorized a300USD ceiling for this continuation and
+as the default for future independent model campaigns, replying to question
+`call_f3f2552f0b714c76ab1c60d559de51f2/0`. The original billing origin
+total_used122832680 and20USD balance reserve are preserved. Local approval
+is recorded in `budget_amendment_300_20261106.json`; earlier100/200USD run
+manifests and approval files remain unchanged.
+
+The already-running processes had loaded their200USD cap at startup and
+closed under that old cap at16:14, retaining282 valid R3 outcomes. Three
+records explicitly report pre-dispatch budget cancellation; one reports a
+local HTTP500 during the stop. The segment has2,498 starts and2,498 known-usage
+receipts with zero upstream HTTP errors. Its raw P1 count includes one partial pass in an interrupted task;
+the canonical282 valid outcomes have67 P1 passes,44 P2 passes and60.1 reward.
+No partial infrastructure score was promoted into a valid outcome.
+
+At16:29 `replicate-03-bird-budget-recovery01` resumed only the18 pending
+tasks under the actual300USD configuration, with282 valid outcomes retained.
+Preparation observed200.778484USD cumulative debit and353.556156USD
+available. All four prior budget-cancelled attempt numbers were preserved.
+This explicitly authorized budget continuation does not reset the transport
+recovery count: the replacement observer retains2 of3 used, after verifying
+the old observer exited and preserving its lock/status. The real startup
+task completed and four-worker admission resumed, reaching284 valid tasks
+by16:33 without new HTTP errors. Product and interactive policies are unchanged.
+
+Future explicit-model preparations now default to300USD per complete model
+campaign (three repeats across both benchmarks), not per individual run.
+Existing explicit limits are not silently changed. Offline tests verify
+the300USD cap, original quota origin, reserve and preservation of older
+campaign authorizations. This budget reply did not authorize a policy change
+or additional paid ablation; those remain a separate unanswered choice.
