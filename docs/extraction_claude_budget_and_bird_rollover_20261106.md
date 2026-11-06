@@ -123,3 +123,33 @@ actual R2 owner PID was published and verified live, only that observer was
 relaunched and its previous lock preserved. Admission state then confirmed
 waiting_for_r2_processes for recovery05. Future manual observers must be
 started after the evaluation owner metadata exists, not alongside preflight.
+
+## R2 closed and independent R3 admitted
+
+At13:34 recovery05 closed successfully with300/300 valid outcomes and no
+unscored infrastructure tasks. The complete R2 result is73/300 P1 (24.3%),
+51/300 P2 (17.0%), reward sum66.4 and average reward0.221333. Mean/P50/P90
+valid task latency is156.920980/141.408097/262.075641 seconds. The300 valid
+records contain84,924,902 input,998,667 output and53,004,939 cached-input tokens
+(cached input is a subset, not extra input). Nine valid records are classified
+agent_failure; ordinary scored wrong answers need not carry that error class.
+Every valid correct and incorrect outcome was preserved across resumptions.
+
+The terminal recovery05 segment has1,175 starts and1,175 receipts, with zero
+HTTP errors, unknown usage or unclosed starts. The linked R2 accounting also
+includes its Spider work and earlier failed attempts:4,870 starts,4,868
+receipts,10 unknown-usage responses and2 old unreceipted starts, with no
+duplicates or malformed lines. These unknowns remain disclosed, not free.
+The shared campaign debit snapshot at13:33:16 is128.714986USD; this includes
+other benchmark/repeat work and is not a BIRD R2-only invoice.
+
+After the actual R2 owners exited, the existing guard prepared an independent
+R3 at `replicate-03-bird-recovery01`, verified zero retained BIRD answers and
+300 pending tasks, and passed both zero-model official scorer checks. R3 is
+now executing a real initial validation task with the same20-request solver
+limit, four service slots, frozen product and unchanged shared200USD cap.
+The R2 final artifact is `claude_bird_r2_closed_20261106.json` in the public
+`latest_our_campaign_20261105` artifact directory. Its exporter was exercised
+against the real closed cohort, not just unit-test fixtures, with zero model
+calls and no quota-network calls. R3 and the other two model groups remain
+incomplete; this closure is not a completion claim for the full campaign.
