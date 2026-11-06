@@ -153,3 +153,42 @@ The R2 final artifact is `claude_bird_r2_closed_20261106.json` in the public
 against the real closed cohort, not just unit-test fixtures, with zero model
 calls and no quota-network calls. R3 and the other two model groups remain
 incomplete; this closure is not a completion claim for the full campaign.
+
+## Finite R3 transport observer
+
+The first independent R3 segment stopped at13:46 after four upstream502
+receipts. It retained7 valid outcomes (P1 one, P2 zero); all133 started calls
+have receipts, with4 unknown-usage failures preserved. This is not a valid
+full-round accuracy estimate. At13:55 `replicate-03-bird-recovery02` resumed
+with those7 valid outcomes retained and all6 pending infrastructure attempt
+numbers preserved. Preparation observed130.937648USD shared debit and
+423.396992USD available. Its startup gate produced another valid outcome
+and admitted four workers around14:00. Frozen code, prompts and20 steps
+were not changed and the shared200USD cap was not reset.
+
+`experiments/guard_bird_transport_recovery.py` now observes that live owner.
+It admits a fresh same-repeat continuation only after all old owners are
+actually gone, the controller closed successfully, the stop reason is the
+three-consecutive-infrastructure circuit, the segment made new valid progress,
+and receipts prove recognized502/503/504 or network-read/stream failures.
+It cools down90 seconds and rechecks before using the existing preparation,
+scorer preflight, startup gate, finite per-task attempts and quota checks.
+No extra model probe is added. Auth/quota failures, budget markers, unknown
+successful usage, unexpected local/provider errors, unclosed ledgers and
+failed startup gates stop for review instead of being bypassed.
+
+There are at most3 recovery segments for this R3, including the manual
+recovery02 already used. The observer can therefore admit only2 more segments.
+Its exclusive lock prevents duplicate admission. State is recorded in
+`bird-r3-transport-guard.json`; follow its `current_root` after any automatic
+continuation rather than assuming recovery02 is always the active directory.
+It never starts another repeat or switches model groups. The combined guard,
+budget, archive and continuation test selection passed163 offline tests.
+
+The complete R1/R2 quality comparison against historical Our is29.0/19.0%
+and24.3/17.0% P1/P2 for the new version, versus28.7/19.3% and33.3/21.0% for
+historical Our. Equal two-round weighting gives26.7/18.0% versus31.0/20.2%.
+Thus the current data show a BIRD decline against historical Our, despite
+remaining above historical CLI baselines. Do not use the old low-scoring R3
+to claim a new-version improvement from an unequal two-versus-three-round
+comparison, or attribute the decline solely to the gateway without evidence.
