@@ -16,7 +16,8 @@ import run_claude_our_formal as formal
 NETWORK_ERRORS = {'ReadTimeout', 'ConnectTimeout', 'ConnectionError', 'ChunkedEncodingError'}
 
 
-def decision(parent, bird, *, live, root_stop, bird_stop, receipts, retained):
+def decision(parent, bird, *, live, root_stop, bird_stop, receipts, retained,
+             expected_model='claude-sonnet-5'):
     if live:
         return 'observing_live_owner'
     if rollover.readiness(parent, bird, False) == 'ready':
@@ -38,7 +39,7 @@ def decision(parent, bird, *, live, root_stop, bird_stop, receipts, retained):
     failures = 0
     for row in receipts:
         status, error = row.get('http_status'), row.get('error_type')
-        if row.get('requested_model') != 'claude-sonnet-5':
+        if row.get('requested_model') != expected_model:
             return 'needs_model_route_review'
         if status == 200 and not error and row.get('usage_known'):
             continue
@@ -68,7 +69,8 @@ def observe(root):
                      if (root / 'dispatch-stop.json').exists() else None,
                      bird_stop=formal.read(root / 'bird/dispatch-stop.json')
                      if (root / 'bird/dispatch-stop.json').exists() else {},
-                     receipts=receipts, retained=plan['bird_prior_valid_retained'])
+                     receipts=receipts, retained=plan.get('bird_prior_valid_retained', 0),
+                     expected_model=plan['model'])
     return state, bird
 
 

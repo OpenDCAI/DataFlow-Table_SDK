@@ -1,0 +1,84 @@
+# Latest Our: auto-group GPT and DeepSeek continuation
+
+## Scope and invariants
+
+The user confirmed on November 6 that auto routing supports explicit model names;
+manual group switching is no longer required. Claude's six closed units remain
+unchanged on branch `dev/extraction-release-20261101` (result commit `b325d08`).
+Continue Our only for GPT-5.6-terra and DeepSeek-v4-flash, each on BIRD-Interact300
+and Spider2-DBT67 for three independent repeats. CLI baselines remain historical.
+The measured product remains `e1448945df3e7cf77dc806ee43e7e16a5432475e`.
+Source snapshots are checked against the accepted R1; no prompt, product repair
+policy, output-token limit or scorer change is included in this scheduling update.
+
+- BIRD and Spider run concurrently, four workers each. A real BIRD startup task
+  must become valid before the other three BIRD workers are admitted.
+- Different BIRD repeats/models do not overlap because official task database
+  names lack a repeat namespace. Different API ports alone do not fix that.
+- Every solver attempt has the same 20-model-request cap. Simulator usage is
+  separately recorded. Spider trials retain the approved 8 GiB process-tree cap.
+- Every valid correct and wrong result is retained. A continuation keeps the
+  original budget origin and task-attempt counters, never best-of scores.
+- The updated user goal permits USD350 cumulative observed debit per model's
+  three-repeat/two-benchmark campaign and requires a USD20 balance reserve.
+  Existing admitted manifests are not rewritten; new repeats and the GPT BIRD
+  continuation use the new ceiling. The original active Spider segment's lower
+  USD300 ceiling remains conservative until that segment closes.
+
+## Controllers and operational evidence
+
+`experiments/run_auto_model_repeats.py` sequences GPT R1/R2/R3, then DeepSeek
+R1/R2/R3. For each independent repeat, it starts only after prior controllers and
+trial owners are gone, both fixed cohorts have been scanned, and closed logs pass
+duplicate/malformed/unreceipted-start checks. Unscored reference/resource/runtime
+items remain explicit; a full scan does not falsely certify every item as scored.
+
+State is stored in `runs/latest_our_auto_20261106/progress.json`; follow
+`bird_result_dir` and `spider_result_dir`, not the original R1 directory. Each
+`unit-<model>-r<repeat>.json` preserves the separate same-repeat branch lineages.
+Restarting the supervisor with `--resume` validates the exact schedule and frozen
+chains, refuses a live competing supervisor, and adopts live workers without
+relaunching their paid work. Windows PID reuse is checked against actual process
+arguments. A live preflight launcher is recognized before coordinator_pid.json
+exists. Unit tests cover those startup/PID cases.
+
+BIRD transport recovery is limited to three continuation segments per repeat,
+requires new valid progress, closed receipts and observed HTTP502/503/504 or
+supported connection errors, and waits 90 seconds before rechecking. It never
+automatically retries authentication, budget, unknown-success usage or unclassified
+errors. Original finite per-task attempt counters remain enforced.
+
+On the actual GPT R1 initial pass, 19 valid BIRD results preceded four observed
+HTTP502 nginx responses and two local stop-before-upstream cancellations. The
+first continuation retained all19 and reached29 valid results before another
+transport circuit; the supervisor prepared the next continuation retaining29.
+These are partial observations, not final success rates or a claim about the
+gateway's internal cause. Balance was positive; no invalid-token diagnosis was made.
+
+Spider reproduced the already disclosed frozen-product SQLGlot Scope attribute
+error on Provider and Quickbooks002. The exact traceback, not task name alone,
+allows an unscored runtime exclusion. Remaining unstarted tasks continue after
+the old Spider controller/trials drain; sibling BIRD need not stop. No paid retry
+of those runtime failures and no mid-evaluation product patch is performed.
+Unknown errors still require review rather than an unlimited restart loop.
+
+## Cost accounting and monitoring
+
+GPT's original account origin is total_used226826450, total_available173173550
+(USD346.34710). All GPT repeats share this origin; top-ups do not reset spending.
+Debit is `(current.total_used - 226826450) / 500000`; receipts with unknown usage
+or a failed HTTP request are not treated as free. DeepSeek records its own opening
+account snapshot only when that model starts, after the GPT campaign drains.
+Concurrent BIRD and Spider account movement is not a per-benchmark invoice.
+
+Read-only worker monitor (automatically follows future repeats and models):
+
+```powershell
+powershell -NoProfile -File experiments/watch_claude_our_formal.ps1 `
+  -ResultDir runs/latest_our_gpt_repeats_20261106/replicate-01 `
+  -AutoSequenceDir runs/latest_our_auto_20261106
+```
+
+Despite the historical filename, its heading uses the actual manifest model,
+separate BIRD/Spider continuation roots and the newest shared quota snapshot.
+Closing this monitor does not stop paid evaluation workers.

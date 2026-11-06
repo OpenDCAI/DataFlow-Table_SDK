@@ -90,7 +90,9 @@
       "model": "gpt-5.6-terra",
       "agent": "our",
       "replicate": 1,
-      "state": "waiting_gateway_switch",
+      "state": "running_with_finite_transport_recovery",
+      "live_sequence_status": "runs/latest_our_auto_20261106/progress.json",
+      "follow_field": "bird_result_dir",
       "fixed_tasks": 300
     },
     {
@@ -98,7 +100,9 @@
       "model": "gpt-5.6-terra",
       "agent": "our",
       "replicate": 1,
-      "state": "waiting_gateway_switch",
+      "state": "running_with_disclosed_local_runtime_exclusions",
+      "live_sequence_status": "runs/latest_our_auto_20261106/progress.json",
+      "follow_field": "spider_result_dir",
       "fixed_tasks": 67
     },
     {
@@ -106,7 +110,7 @@
       "model": "gpt-5.6-terra",
       "agent": "our",
       "replicate": 2,
-      "state": "waiting_gateway_switch",
+      "state": "queued_after_previous_repeat",
       "fixed_tasks": 300
     },
     {
@@ -114,7 +118,7 @@
       "model": "gpt-5.6-terra",
       "agent": "our",
       "replicate": 2,
-      "state": "waiting_gateway_switch",
+      "state": "queued_after_previous_repeat",
       "fixed_tasks": 67
     },
     {
@@ -122,7 +126,7 @@
       "model": "gpt-5.6-terra",
       "agent": "our",
       "replicate": 3,
-      "state": "waiting_gateway_switch",
+      "state": "queued_after_previous_repeat",
       "fixed_tasks": 300
     },
     {
@@ -130,7 +134,7 @@
       "model": "gpt-5.6-terra",
       "agent": "our",
       "replicate": 3,
-      "state": "waiting_gateway_switch",
+      "state": "queued_after_previous_repeat",
       "fixed_tasks": 67
     },
     {
@@ -138,7 +142,7 @@
       "model": "deepseek-v4-flash",
       "agent": "our",
       "replicate": 1,
-      "state": "waiting_gateway_switch",
+      "state": "queued_after_gpt_campaign",
       "fixed_tasks": 300
     },
     {
@@ -146,7 +150,7 @@
       "model": "deepseek-v4-flash",
       "agent": "our",
       "replicate": 1,
-      "state": "waiting_gateway_switch",
+      "state": "queued_after_gpt_campaign",
       "fixed_tasks": 67
     },
     {
@@ -154,7 +158,7 @@
       "model": "deepseek-v4-flash",
       "agent": "our",
       "replicate": 2,
-      "state": "waiting_gateway_switch",
+      "state": "queued_after_gpt_campaign",
       "fixed_tasks": 300
     },
     {
@@ -162,7 +166,7 @@
       "model": "deepseek-v4-flash",
       "agent": "our",
       "replicate": 2,
-      "state": "waiting_gateway_switch",
+      "state": "queued_after_gpt_campaign",
       "fixed_tasks": 67
     },
     {
@@ -170,7 +174,7 @@
       "model": "deepseek-v4-flash",
       "agent": "our",
       "replicate": 3,
-      "state": "waiting_gateway_switch",
+      "state": "queued_after_gpt_campaign",
       "fixed_tasks": 300
     },
     {
@@ -178,14 +182,19 @@
       "model": "deepseek-v4-flash",
       "agent": "our",
       "replicate": 3,
-      "state": "waiting_gateway_switch",
+      "state": "queued_after_gpt_campaign",
       "fixed_tasks": 67
     }
   ],
   "closed_units": 6,
-  "waiting_gateway_switch_units": 12,
+  "waiting_gateway_switch_units": 0,
+  "running_units": 2,
+  "queued_units": 10,
+  "gateway_mode": "auto_group_explicitly_confirmed_by_user_20261106",
+  "gpt_deepseek_campaign_stop_usd": 350,
+  "reserve_usd": 20,
   "current_claude_campaign_observed_debit_usd": 207.98754,
   "available_usd_at_checkpoint": 346.3471,
   "cost_scope": "Cumulative R2/R3 campaign account movement including both benchmarks and failed attempts; not a per-benchmark invoice. R1 has a separate campaign origin.",
-  "updated_hkt": "2026-11-06 17:01"
+  "updated_hkt": "2026-11-06 18:52"
 }

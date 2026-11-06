@@ -1,7 +1,7 @@
-param([Parameter(Mandatory=$true)][string]$ResultDir, [switch]$Once)
+param([Parameter(Mandatory=$true)][string]$ResultDir, [string]$AutoSequenceDir, [switch]$Once)
 $ErrorActionPreference = 'Continue'
 $last = @{}
-$Host.UI.RawUI.WindowTitle = 'Claude Our: BIRD300 + Spider67'
+$Host.UI.RawUI.WindowTitle = 'Our: BIRD300 + Spider67'
 function Read-State([string]$Path) {
     try {
         $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read,
@@ -13,13 +13,30 @@ function Read-State([string]$Path) {
     } catch { return $last[$Path] }
 }
 while ($true) {
-    Clear-Host
-    Write-Host 'Claude Sonnet 5 / Our | BIRD-Interact300 + Spider2-DBT67' -ForegroundColor Cyan
-    Write-Host (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
-    Write-Host '20 model steps/task; isolated workers; one fresh run; no historical answer union.' -ForegroundColor Gray
+    $sequence = $null
+    if ($AutoSequenceDir) {
+        $sequence = Read-State (Join-Path $AutoSequenceDir 'progress.json')
+        if ($sequence.current_result_dir -and (Test-Path (Join-Path $sequence.current_result_dir 'manifest.json'))) {
+            $ResultDir = $sequence.current_result_dir
+        }
+    }
     $plan = Read-State (Join-Path $ResultDir 'manifest.json')
+    $birdResultDir = $ResultDir
+    $spiderResultDir = $ResultDir
+    if ($sequence.bird_result_dir) { $birdResultDir = $sequence.bird_result_dir }
+    if ($sequence.spider_result_dir) { $spiderResultDir = $sequence.spider_result_dir }
+    Clear-Host
+    $Host.UI.RawUI.WindowTitle = ("Our {0} R{1}: BIRD + Spider" -f $plan.model,$plan.replicate)
+    Write-Host ("{0} / Our / R{1} | BIRD-Interact300 + Spider2-DBT67" -f $plan.model,$plan.replicate) -ForegroundColor Cyan
+    Write-Host (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
+    if ($sequence) { Write-Host ("Auto sequence: {0} | checked {1}" -f $sequence.state,$sequence.updated_utc) -ForegroundColor Gray }
+    Write-Host '20 model steps/task; isolated workers; one fresh run; no historical answer union.' -ForegroundColor Gray
     $parent = Read-State (Join-Path $ResultDir 'progress.json')
-    $quota = Read-State (Join-Path $ResultDir 'shared_quota.json')
+    $birdParent = Read-State (Join-Path $birdResultDir 'progress.json')
+    $spiderParent = Read-State (Join-Path $spiderResultDir 'progress.json')
+    $quota = @($ResultDir,$birdResultDir,$spiderResultDir) | Select-Object -Unique | ForEach-Object {
+        Read-State (Join-Path $_ 'shared_quota.json')
+    } | Where-Object { $_ } | Sort-Object checked_utc -Descending | Select-Object -First 1
     $spiderOnly = $plan.active_benchmarks -and @($plan.active_benchmarks).Count -eq 1 -and $plan.active_benchmarks[0] -eq 'spider'
     $birdOnly = $plan.active_benchmarks -and @($plan.active_benchmarks).Count -eq 1 -and $plan.active_benchmarks[0] -eq 'bird'
     if ($quota -and $plan) {
@@ -33,11 +50,11 @@ while ($true) {
         }
         Write-Host ("Observed shared cost: USD {0:N4} | available {1:N4} | checked {2} | verified {3}" -f
             $spent,($quota.quota.total_available/500000),$quota.checked_utc,$quota.verified) -ForegroundColor Cyan
-        Write-Host ("Current segment: USD {0:N4}; cumulative above includes failed setup and diagnostics." -f $segmentSpent) -ForegroundColor Gray
+        Write-Host ("Since this repeat's preparation: USD {0:N4}; cumulative above includes failed setup and diagnostics." -f $segmentSpent) -ForegroundColor Gray
     }
-    Write-Host ("Coordinator: {0} | snapshot {1}" -f $parent.state,$parent.updated_utc)
+    Write-Host ("Coordinators: BIRD {0} | Spider {1}" -f $birdParent.state,$spiderParent.state)
     Write-Host ''
-    $bird = Read-State (Join-Path $ResultDir 'bird/progress.json')
+    $bird = Read-State (Join-Path $birdResultDir 'bird/progress.json')
     if ($spiderOnly) {
         $canonical = Read-State (Join-Path $ResultDir 'canonical_readout.json')
         Write-Host ("BIRD not running here; retained valid {0}/300, P1 {1}, P2 {2}." -f
@@ -58,7 +75,7 @@ while ($true) {
             Write-Host ("  bird-{0:00} {1,-7} {2} | started {3}" -f $w.worker,
                 $(if($active){'ACTIVE'}else{'IDLE'}),$w.task_id,$w.started_at) -ForegroundColor $(if($active){'Green'}else{'Gray'})
             if ($w.task_id) {
-                $taskBase = Join-Path (Join-Path (Join-Path $ResultDir 'bird/trials') 'current') $w.task_id
+                $taskBase = Join-Path (Join-Path (Join-Path $birdResultDir 'bird/trials') 'current') $w.task_id
                 $attempt = Get-ChildItem -LiteralPath $taskBase -Directory -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
                 if ($attempt) {
                     foreach ($component in @('agent','simulator')) {
@@ -76,7 +93,7 @@ while ($true) {
     } else { Write-Host ("State {0}: preparing services / first task; scores not available yet." -f $bird.state) -ForegroundColor Yellow }
     }
     Write-Host ''
-    $spider = Read-State (Join-Path $ResultDir 'spider/progress.json')
+    $spider = Read-State (Join-Path $spiderResultDir 'spider/progress.json')
     if ($birdOnly) {
         $retainedSpider = @(Read-State (Join-Path $ResultDir 'retained_spider_valid.json') | Where-Object { $_ })
         $retainedCorrect = [int](($retainedSpider | Measure-Object -Property score -Sum).Sum)
@@ -84,7 +101,7 @@ while ($true) {
     } else {
     Write-Host 'SPIDER2-DBT | historical source-available 67 tasks' -ForegroundColor Cyan
     if ($spider.jobs) {
-        $retained = @(Read-State (Join-Path $ResultDir 'retained_spider_valid.json') | Where-Object { $_ })
+        $retained = @(Read-State (Join-Path $spiderResultDir 'retained_spider_valid.json') | Where-Object { $_ })
         $done = @($spider.jobs | Where-Object { $_.state -eq 'completed' }) + $retained
         $valid = @($done | Where-Object { $_.quality_valid })
         $correct = [int](($valid | Measure-Object -Property score -Sum).Sum)
@@ -100,13 +117,15 @@ while ($true) {
             Write-Host ("  spider-slot-{0:00} {1,-7} {2} | {3} | started {4}" -f $index,
                 $(if($live){'ACTIVE'}else{'STOPPED'}),$job.task_id,$job.phase,$job.started_utc) -ForegroundColor $(if($live){'Green'}else{'Yellow'})
         }
-        Write-Host ("Requests {0} | errors {1} | unknown usage {2}" -f ([int]$spider.usage.requests_started),([int]$spider.usage.request_errors),([int]$spider.usage.unknown_usage))
+        Write-Host ("Current Spider segment requests {0} | errors {1} | unknown usage {2}" -f ([int]$spider.usage.requests_started),([int]$spider.usage.request_errors),([int]$spider.usage.unknown_usage))
         if ($spider.circuit_breaker) { Write-Host ($spider.circuit_breaker | ConvertTo-Json -Compress) -ForegroundColor Yellow }
     } else { Write-Host 'Waiting for first offline gate; no scored outcomes yet.' -ForegroundColor Yellow }
     if ($spiderOnly) { Write-Host 'Retained valid outcomes included above; 4 reference-data blocks and 1 scorer error remain unscored.' -ForegroundColor Gray }
     }
     Write-Host ''
     Write-Host $ResultDir -ForegroundColor DarkGray
+    if ($birdResultDir -ne $ResultDir) { Write-Host ("BIRD continuation: {0}" -f $birdResultDir) -ForegroundColor DarkGray }
+    if ($spiderResultDir -ne $ResultDir) { Write-Host ("Spider continuation: {0}" -f $spiderResultDir) -ForegroundColor DarkGray }
     Write-Host 'Refresh 10 seconds. Ctrl+C closes only this monitor, not evaluations.' -ForegroundColor DarkGray
     if ($Once) { break }
     Start-Sleep -Seconds 10

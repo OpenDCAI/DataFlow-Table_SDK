@@ -32,16 +32,41 @@ def verify_lock(root):
             raise ValueError('Frozen runtime changed: ' + name)
 
 
-def prepare(root, previous, *, allowed_tasks=None):
+def require_spider_closed(previous, *, allow_live_bird=False):
+    import resume_bird_formal
+    state = formal.read(previous / 'progress.json')
+    owner = formal.read(previous / 'coordinator_pid.json')
+    if state.get('state') == 'controllers_closed':
+        if any(resume_bird_formal.process_alive(pid)
+               for pid in [owner['pid'], *owner.get('children', {}).values()]):
+            raise ValueError('Previous evaluation owner is still alive.')
+    else:
+        branch = state.get('children', {}).get('spider', {})
+        if (not allow_live_bird or branch.get('running') is not False
+                or branch.get('exit_code') != 0 or not branch.get('pid')
+                or resume_bird_formal.process_alive(branch['pid'])):
+            raise ValueError('Previous Spider controller must be confirmed closed.')
+    jobs = formal.read(previous / 'spider/progress.json').get('jobs', [])
+    if any(job.get('state') == 'running' for job in jobs):
+        raise ValueError('Previous Spider trial is still marked running.')
+
+
+def projection_runtime_failures(previous):
+    failures = {}
+    for job in formal.read(previous / 'spider/progress.json').get('jobs', []):
+        if job.get('state') != 'worker_error' or job.get('quality_valid'):
+            continue
+        path = previous / 'spider' / job['id'] / 'trial.stdout.log'
+        text = path.read_text(encoding='utf-8', errors='replace') if path.exists() else ''
+        if ('output_contract.py' in text and "AttributeError: 'Scope' object has no attribute 'set_operation_scopes'" in text):
+            failures[job['task_id']] = 'Frozen product SQLGlot projection runtime error; unscored, no paid retry'
+    return failures
+
+
+def prepare(root, previous, *, allowed_tasks=None, allow_live_bird=False, exclude_projection_errors=False):
     if root.exists():
         raise ValueError('Use a fresh continuation directory.')
-    if formal.read(previous / 'progress.json')['state'] != 'controllers_closed':
-        raise ValueError('Previous controllers must be closed before preparing a continuation.')
-    import resume_bird_formal
-    owner = formal.read(previous / 'coordinator_pid.json')
-    if any(resume_bird_formal.process_alive(pid)
-           for pid in [owner['pid'], *owner.get('children', {}).values()]):
-        raise ValueError('Previous evaluation owner is still alive.')
+    require_spider_closed(previous, allow_live_bird=allow_live_bird)
     verify_lock(previous)
     with redirect_stdout(io.StringIO()):
         auditor.audit(previous)
@@ -56,6 +81,9 @@ def prepare(root, previous, *, allowed_tasks=None):
     progress = formal.read(previous / 'spider/progress.json')
     scorer_errors = {job['task_id']: 'Existing scorer error; no paid retry'
                      for job in progress['jobs'] if job.get('scorer_error')}
+    inherited_exclusions = formal.read(previous / 'offline_exclusions.json') if (previous / 'offline_exclusions.json').exists() else {}
+    runtime_errors = projection_runtime_failures(previous) if exclude_projection_errors else {}
+    scorer_errors.update({**inherited_exclusions, **runtime_errors})
     blocked = canonical['spider']['resource_blocks']
     retained = canonical['spider']['jobs']
     cohort = old['benchmarks']['spider']['task_ids']
@@ -78,6 +106,7 @@ def prepare(root, previous, *, allowed_tasks=None):
     formal.write(root / 'retained_spider_valid.json', retained)
     exclusions = {**{task: 'Existing reference-data preflight block' for task in blocked}, **scorer_errors}
     formal.write(root / 'offline_exclusions.json', exclusions)
+    formal.write(root / 'runtime_exclusions.json', runtime_errors)
     formal.write(root / 'spider_jobs.json', [{'task_id': task, 'profile': 'enhanced'} for task in pending])
     plan = {**old, 'created_utc': formal.now(), 'continuation_from': str(previous),
             'independent_replicate': False, 'same_replicate_continuation': True,
@@ -87,6 +116,7 @@ def prepare(root, previous, *, allowed_tasks=None):
             'coordinator': str(Path(__file__).resolve()), 'coordinator_sha256': formal.digest(Path(__file__)),
             'source_snapshot': str(root / 'stable_profile_r1/source'),
             'offline_exclusions': exclusions, 'automatic_paid_retry': False}
+    plan['live_sibling_bird_permitted'] = allow_live_bird
     if allowed_tasks is not None:
         plan['recovery_allowlist'] = pending
     formal.write(root / 'manifest.json', plan)
