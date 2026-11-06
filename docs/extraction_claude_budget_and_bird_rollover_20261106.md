@@ -245,3 +245,15 @@ comparisons of partial R3 rates to full-round R1/R2 rates. Both the actual
 agent source and agent_job caller hashes are identical across the three new
 rounds. R3 has not silently changed policy; the previously identified policy
 difference is between the historical configuration and all new rounds.
+
+At15:48 the same automatic continuation reached218 valid R3 tasks, with
+P1 forty-four, P2 thirty-two, reward40.4 and82 tasks pending. This remains
+a partial cohort. The continuation was observed with four actual worker
+processes and no HTTP errors in its first1,625 receipts at15:46; valid
+outcomes were not retried. The linked audit at the checkpoint has3,634
+starts and3,630 receipts, with4 requests currently in flight and no malformed
+or duplicate evidence. Shared cumulative debit is177.990256USD, leaving
+22.009744USD before the approved local dispatch ceiling; account balance
+is not the limiting authorization. The cap will not be silently expanded.
+The policy-choice question remains unanswered, so the original frozen
+configuration is still running and no extra paid policy probe was launched.

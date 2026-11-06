@@ -57,10 +57,10 @@
       "guard_status": "runs/latest_our_claude_repeats_20261105/bird-r3-transport-guard.json",
       "follow_guard_current_root": true,
       "counts_scope": "last_archived_checkpoint",
-      "valid_outcomes": 87,
-      "p1": 16,
-      "p2": 10,
-      "result": "claude_bird_r3_partial_87_20261106.json",
+      "valid_outcomes": 218,
+      "p1": 44,
+      "p2": 32,
+      "result": "claude_bird_r3_partial_218_20261106.json",
       "retained_other_replicate_bird_answers": 0,
       "same_replicate_valid_retained_at_resume": 87,
       "transport_recoveries_used_at_checkpoint": 2,
@@ -180,5 +180,5 @@
       "fixed_tasks": 67
     }
   ],
-  "updated_hkt": "2026-11-06 14:57"
+  "updated_hkt": "2026-11-06 15:48"
 }
