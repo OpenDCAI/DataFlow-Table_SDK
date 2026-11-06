@@ -4,7 +4,85 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Callable, Sequence
+
+
+class StructuredOutputError(ValueError):
+    """Accounted model-format failure, distinct from transport/budget exceptions."""
+
+    def __init__(self, usages, finish_reason, *, category='json_content'):
+        super().__init__('Model did not return a valid JSON action object.')
+        self.usage = combine_completion_usage(usages)
+        self.finish_reason = finish_reason
+        self.category = category
+
+
+def combine_completion_usage(rows):
+    rows = list(rows)
+    if not rows:
+        raise ValueError('At least one completion usage record is required.')
+    return {**rows[-1],
+            **{key: sum(row[key] for row in rows) for key in
+               ('input_tokens', 'output_tokens', 'cached_input_tokens', 'total_tokens')},
+            'usage_known': all(row['usage_known'] for row in rows),
+            'cached_input_known': all(row['cached_input_known'] for row in rows),
+            'attempt_usage': [row['raw'] for row in rows]}
+
+
+def request_json_completion(
+    request: Callable, messages: Sequence[Mapping[str, Any]], *, max_tokens: int,
+    retry_max_tokens: int | None = None,
+    validate: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+):
+    """At most one format retry through the caller's existing accounted transport.
+
+    Only an explicit length finish can widen the configured output window.
+    Transport and call-budget exceptions propagate; incomplete SQL is never
+    completed locally. Missing billed usage prevents automatic retry.
+    """
+    if type(max_tokens) is not int or max_tokens <= 0 or (
+        retry_max_tokens is not None and (type(retry_max_tokens) is not int or retry_max_tokens <= 0)
+    ):
+        raise ValueError('Positive integer output limits are required.')
+    attempts, outgoing, limit = [], list(messages), max_tokens
+    for attempt in range(2):
+        category = 'json_content'
+        try:
+            body = request(outgoing, limit)
+        except Exception as error:
+            if attempts:
+                error.previous_completion_usage = combine_completion_usage(attempts)
+            raise
+        try:
+            if isinstance(body, Mapping) and body.get('error'):
+                raise ValueError('Completion endpoint returned an error envelope.')
+            reply = completion_response(body)
+        except ValueError as error:
+            usage = completion_usage(body) if isinstance(body, Mapping) else completion_usage({})
+            raise StructuredOutputError([*attempts, usage], None, category='completion_envelope') from error
+        attempts.append(reply['usage'])
+        try:
+            # Do not salvage a nested object from an unfinished outer command.
+            payload = json_object(reply['content'], first_object_only=True)
+            if validate is not None:
+                category = 'schema_validation'
+                payload = validate(payload)
+        except ValueError as error:
+            if attempt == 1 or not reply['usage']['usage_known']:
+                raise StructuredOutputError(attempts, reply['finish_reason'], category=category) from error
+            if reply['finish_reason'] == 'length' and retry_max_tokens is not None:
+                limit = max(max_tokens, retry_max_tokens)
+            correction = (
+                'Return the complete JSON object only. No prose or Markdown. '
+                'Do not omit its closing quotes or delimiters. '
+                'Obey all required fields and allowed actions in the original request.')
+            if category == 'schema_validation':
+                correction += ' Validation issue: ' + str(error)[:500]
+            outgoing = [*messages, {'role': 'user', 'content': correction}]
+            continue
+        return payload, {**reply, 'usage': combine_completion_usage(attempts),
+                         'protocol_attempts': len(attempts)}
+    raise AssertionError('Bounded format recovery unexpectedly ended.')
 
 
 def completion_usage(body: Mapping[str, Any]) -> dict[str, Any]:
@@ -61,7 +139,7 @@ def completion_response(body: Mapping[str, Any]) -> dict[str, Any]:
             'reported_model': body.get('model'), 'usage': completion_usage(body)}
 
 
-def json_object(content: Any) -> dict[str, Any]:
+def json_object(content: Any, *, first_object_only: bool = False) -> dict[str, Any]:
     if isinstance(content, Mapping):
         return dict(content)
     text = str(content or '').strip()
@@ -73,6 +151,8 @@ def json_object(content: Any) -> dict[str, Any]:
         try:
             value, _ = decoder.raw_decode(text, offset)
         except json.JSONDecodeError:
+            if first_object_only:
+                break
             continue
         if isinstance(value, dict):
             return value

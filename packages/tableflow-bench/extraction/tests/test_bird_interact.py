@@ -2,7 +2,7 @@ import asyncio
 import json
 import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tableflow_bench.extraction.bird_interact.metrics import summarize
 from tableflow_bench.extraction.bird_interact.replicates import summarize_replicates
@@ -72,6 +72,20 @@ def _task(index: int, database: str, follow_up: bool) -> dict:
         "amb_user_query": f"question {index}",
         "follow_up": {"query": "then what?"} if follow_up else {},
     }
+
+
+def _mock_model_replies(agent, replies):
+    agent.api_base, agent.api_key, agent.model = 'http://offline.invalid/v1', 'dummy', 'generic'
+    agent.timeout_seconds = 1
+    responses = []
+    for payload, usage in replies:
+        response = Mock(status_code=200, text='')
+        response.json.return_value = {
+            'choices': [{'message': {'content': json.dumps(payload)}, 'finish_reason': 'stop'}],
+            'usage': {'prompt_tokens': usage['input_tokens'], 'completion_tokens': usage['output_tokens']},
+        }
+        responses.append(response)
+    return patch('tableflow.extraction.agents.interactive_sql_agent.requests.post', side_effect=responses)
 
 
 class BirdInteractTests(unittest.TestCase):
@@ -2470,7 +2484,6 @@ class BirdInteractTests(unittest.TestCase):
                 ({"action": "submit_sql", "arguments": {"sql": "SELECT 1"}}, {"input_tokens": 3, "output_tokens": 2, "cached_input_tokens": 0}),
             ]
         )
-        agent._request_json = lambda *_args, **_kwargs: next(responses)
         turn = InteractiveExtractionTurn(
             task_id="generic-task",
             mode="interactive",
@@ -2480,7 +2493,8 @@ class BirdInteractTests(unittest.TestCase):
             allowed_actions=("submit_sql",),
             action_descriptions={},
         )
-        decision, usage = agent._request_decision([], turn)
+        with _mock_model_replies(agent, responses):
+            decision, usage = agent._request_decision([], turn)
         self.assertEqual(decision["action"], "submit_sql")
         self.assertEqual(usage["input_tokens"], 5)
 
@@ -2492,7 +2506,6 @@ class BirdInteractTests(unittest.TestCase):
                 ({"action": "ask_user", "arguments": {"text": "Which reporting period should I use?"}}, {"input_tokens": 3, "output_tokens": 2, "cached_input_tokens": 0}),
             ]
         )
-        agent._request_json = lambda *_args, **_kwargs: next(responses)
         turn = InteractiveExtractionTurn(
             task_id="generic-task",
             mode="interactive",
@@ -2502,7 +2515,8 @@ class BirdInteractTests(unittest.TestCase):
             allowed_actions=("ask_user", "submit_sql"),
             action_descriptions={},
         )
-        decision, usage = agent._request_decision([], turn)
+        with _mock_model_replies(agent, responses):
+            decision, usage = agent._request_decision([], turn)
         self.assertEqual(decision["action"], "ask_user")
         self.assertEqual(decision["arguments"]["text"], "Which reporting period should I use?")
         self.assertEqual(usage["input_tokens"], 5)
@@ -2601,7 +2615,7 @@ class BirdInteractTests(unittest.TestCase):
         self.assertEqual(post.call_count, 2)
         sleep.assert_called_once_with(5.0)
 
-    def test_interactive_agent_retries_non_json_gateway_response(self):
+    def test_interactive_agent_does_not_replay_non_json_reply_with_unknown_usage(self):
         from unittest.mock import Mock, patch
 
         agent = object.__new__(InteractiveSQLAgent)
@@ -2625,10 +2639,10 @@ class BirdInteractTests(unittest.TestCase):
             ) as post,
             patch("tableflow.extraction.agents.interactive_sql_agent.time.sleep") as sleep,
         ):
-            payload, _ = agent._request_json([], max_tokens=50)
-        self.assertEqual(payload["action"], "get_schema")
-        self.assertEqual(post.call_count, 2)
-        sleep.assert_called_once_with(0.5)
+            with self.assertRaisesRegex(RuntimeError, 'usage may be unknown'):
+                agent._request_json([], max_tokens=50)
+        self.assertEqual(post.call_count, 1)
+        sleep.assert_not_called()
 
     def test_interactive_agent_can_disable_reasoning_for_structured_actions(self):
         from unittest.mock import Mock, patch
@@ -2894,10 +2908,6 @@ class BirdInteractTests(unittest.TestCase):
                 },
             ]
         )
-        agent._request_json = lambda *_args, **_kwargs: (
-            next(responses),
-            {"input_tokens": 1, "output_tokens": 1, "cached_input_tokens": 0},
-        )
         turn = InteractiveExtractionTurn(
             task_id="generic-task",
             mode="interactive",
@@ -2907,9 +2917,10 @@ class BirdInteractTests(unittest.TestCase):
             allowed_actions=("ask_user", "submit_sql"),
             action_descriptions={},
         )
-        plan, usage = agent._request_external_repair_plan(
-            [], turn, {"failure_class": "execution_binding"}
-        )
+        with _mock_model_replies(agent, ((payload, {'input_tokens': 1, 'output_tokens': 1}) for payload in responses)):
+            plan, usage = agent._request_external_repair_plan(
+                [], turn, {"failure_class": "execution_binding"}
+            )
         self.assertEqual(plan["recommended_action"], "submit_sql")
         self.assertEqual(usage["input_tokens"], 2)
 
@@ -2933,10 +2944,6 @@ class BirdInteractTests(unittest.TestCase):
                 },
             ]
         )
-        agent._request_json = lambda *_args, **_kwargs: (
-            next(responses),
-            {"input_tokens": 1, "output_tokens": 1, "cached_input_tokens": 0},
-        )
         turn = InteractiveExtractionTurn(
             task_id="generic-task",
             mode="c-interact",
@@ -2950,9 +2957,10 @@ class BirdInteractTests(unittest.TestCase):
                 {"action": "submit_sql", "response": {"passed": False}},
             ),
         )
-        plan, usage = agent._request_external_repair_plan(
-            [], turn, {"failure_class": "semantic_contract_gap"}
-        )
+        with _mock_model_replies(agent, ((payload, {'input_tokens': 1, 'output_tokens': 1}) for payload in responses)):
+            plan, usage = agent._request_external_repair_plan(
+                [], turn, {"failure_class": "semantic_contract_gap"}
+            )
         self.assertEqual(plan["recommended_action"], "submit_sql")
         self.assertEqual(usage["input_tokens"], 2)
 

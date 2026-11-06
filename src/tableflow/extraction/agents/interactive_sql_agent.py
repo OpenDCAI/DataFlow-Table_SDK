@@ -15,12 +15,12 @@ import os
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 import requests
 import sqlglot
 from sqlglot import exp
-from ..core.model_output import completion_response, completion_usage, json_object
+from ..core.model_output import StructuredOutputError, json_object, request_json_completion
 from ..core.sql_repair_change import may_change_sql_result
 
 
@@ -126,6 +126,7 @@ class InteractiveSQLAgent:
         timeout_seconds: float = 120.0,
         external_feedback_repair: ExternalFeedbackRepairPolicy | None = None,
         semantic_contract: SemanticContractPolicy | None = None,
+        format_retry_max_output_tokens: int | None = None,
     ) -> None:
         self.model = str(model or "").strip()
         self.api_base = str(
@@ -141,6 +142,7 @@ class InteractiveSQLAgent:
             or ""
         )
         self.timeout_seconds = timeout_seconds
+        self.format_retry_max_output_tokens = format_retry_max_output_tokens
         self.external_feedback_repair = (
             external_feedback_repair or ExternalFeedbackRepairPolicy()
         )
@@ -634,43 +636,23 @@ class InteractiveSQLAgent:
             *messages,
             {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)},
         ]
-        payload, usage = self._request_json(planning_messages, max_tokens=500)
         try:
-            return self._validate_external_repair_plan(
-                payload, turn, packet, must_clarify, must_submit,
-                require_target_slot=bool(packet.get("semantic_contract")) and must_clarify,
-            ), usage
-        except ValueError as exc:
-            # A plan is an internal safety boundary. Let the model correct an
-            # invalid plan once rather than converting a recoverable planning
-            # mistake into a caller-visible task failure.
-            retry_payload, retry_usage = self._request_json(
-                [
-                    *planning_messages,
-                    {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)},
-                    {
-                        "role": "user",
-                        "content": (
-                            "That ExternalRepairPlan is invalid: " + str(exc)
-                            + ". Return a corrected plan that obeys every required field "
-                            "and action constraint."
-                        ),
-                    },
-                ],
+            return self._request_json(
+                planning_messages,
                 max_tokens=500,
-            )
-            try:
-                return self._validate_external_repair_plan(
-                    retry_payload, turn, packet, must_clarify, must_submit,
+                validate=lambda payload: self._validate_external_repair_plan(
+                    payload, turn, packet, must_clarify, must_submit,
                     require_target_slot=bool(packet.get("semantic_contract")) and must_clarify,
-                ), self._sum_usage(usage, retry_usage)
-            except ValueError:
-                # A second malformed internal plan must not turn a model output
-                # protocol error into an infrastructure outage. Preserve the
-                # caller's action budget and use only already-visible evidence.
-                return self._fallback_external_repair_plan(
-                    turn, packet, must_clarify, must_submit
-                ), self._sum_usage(usage, retry_usage)
+                ),
+            )
+        except StructuredOutputError as error:
+            if error.category not in {'json_content', 'schema_validation'} or not error.usage['usage_known']:
+                raise error
+            plan = self._fallback_external_repair_plan(turn, packet, must_clarify, must_submit)
+            plan['protocol_recovery'] = {'reason': 'unparseable_internal_repair_plan',
+                                         'answer_generated_by_fallback': False}
+            usage = {key: error.usage[key] for key in ('input_tokens', 'output_tokens', 'cached_input_tokens')}
+            return plan, usage
 
     @staticmethod
     def _fallback_external_repair_plan(
@@ -737,41 +719,19 @@ class InteractiveSQLAgent:
                 raise ValueError(f"{action} requires a non-empty sql or text argument.")
             return {"action": action, "arguments": arguments}
 
-        usage = self._empty_usage()
-        try:
-            payload, usage = self._request_json(messages, max_tokens=1200)
-            return validate(payload), usage
-        except ValueError as exc:
-            # OpenAI-compatible gateways can occasionally ignore json_object
-            # after a long repair context. One bounded format retry is safer
-            # than turning a recoverable output-shape error into task failure.
-            retry_messages = [
-                *messages,
-                {
-                    "role": "user",
-                    "content": (
-                        "Your previous response was not a valid allowed action: "
-                        + str(exc)
-                        + ". Return JSON only: {\"action\": one allowed action, "
-                        "\"arguments\": object}. Do not include explanation."
-                    ),
-                },
-            ]
-            retry_payload, retry_usage = self._request_json(
-                retry_messages, max_tokens=1200
-            )
-            return validate(retry_payload), self._sum_usage(usage, retry_usage)
+        return self._request_json(messages, max_tokens=1200, validate=validate)
 
     def _request_json(
-        self, messages: Sequence[Mapping[str, str]], *, max_tokens: int
+        self, messages: Sequence[Mapping[str, str]], *, max_tokens: int,
+        validate: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     ) -> tuple[dict[str, Any], dict[str, int]]:
-        def request_body(request_messages: Sequence[Mapping[str, str]]) -> dict[str, Any]:
+        def request_body(request_messages: Sequence[Mapping[str, str]], output_limit: int) -> dict[str, Any]:
             instruction = {"role": "system", "content": "Return exactly one valid json object."}
             prompt_mode = getattr(self, "structured_output_mode", "json_object") == "prompt"
             outgoing = ([instruction, *request_messages] if prompt_mode else
                         [*request_messages, {**instruction, "role": "user"}])
             payload = {
-                "model": self.model, "temperature": 0, "max_tokens": max_tokens,
+                "model": self.model, "temperature": 0, "max_tokens": output_limit,
                 "stream": False, "messages": outgoing,
             }
             if not prompt_mode:
@@ -824,41 +784,16 @@ class InteractiveSQLAgent:
                             return self._completion_from_sse(text)
                         except ValueError as framing_error:
                             raise RuntimeError("Malformed streamed completion; usage may be unknown.") from framing_error
-                    if attempt < self._MAX_TRANSIENT_REQUEST_RETRIES:
-                        time.sleep(0.5 * (2**attempt))
-                        continue
                     raise RuntimeError(
-                        "Interactive SQL model returned a non-JSON response: "
+                        "Interactive SQL model returned a non-JSON response; usage may be unknown: "
                         + self._safe_response_preview(text)
                     ) from error
             raise AssertionError("Transient request retry loop unexpectedly ended.")
 
-        def usage_from_body(body: Mapping[str, Any]) -> dict[str, int]:
-            usage = completion_usage(body)
-            return {key: usage[key] for key in ('input_tokens', 'output_tokens', 'cached_input_tokens')}
-
-        def parse(body: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, int]]:
-            normalized = completion_response(body)
-            return self._json_object(normalized['content']), usage_from_body(body)
-
-        first_body = request_body(messages)
-        try:
-            return parse(first_body)
-        except ValueError:
-            # This covers every structured stage (QuerySpec, repair plan, and
-            # action decision), not only the final action. The retry carries no
-            # new task evidence and only restates the output protocol.
-            retry_body = request_body(
-                [
-                    *messages,
-                    {
-                        "role": "user",
-                        "content": "Return one valid JSON object only. No prose or Markdown.",
-                    },
-                ]
-            )
-            payload, retry_usage = parse(retry_body)
-            return payload, self._sum_usage(usage_from_body(first_body), retry_usage)
+        payload, reply = request_json_completion(request_body, messages, max_tokens=max_tokens,
+            retry_max_tokens=getattr(self, 'format_retry_max_output_tokens', None), validate=validate)
+        return payload, {key: reply['usage'][key] for key in
+                         ('input_tokens', 'output_tokens', 'cached_input_tokens')}
 
     def _safe_response_preview(self, text: str) -> str:
         preview = str(text).replace(self.api_key, "[redacted]") if self.api_key else str(text)

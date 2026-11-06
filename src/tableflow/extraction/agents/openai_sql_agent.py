@@ -19,7 +19,7 @@ import pandas as pd
 
 from ..config import ExtractionConfig
 from ..tools.core_tools import CoreToolContext
-from ..core.model_output import completion_response, generation_plan, json_object
+from ..core.model_output import generation_plan, json_object, request_json_completion
 from ..core.evidence_policy import compact_planning_evidence, planning_evidence_policy
 from ..core.query_contract import SQL_GENERATION_GUIDANCE, query_requirements, sql_fingerprint
 
@@ -1049,21 +1049,25 @@ class OpenAISQLAgent:
         api_base = (self.api_base or os.getenv("OPENAI_API_BASE") or os.getenv("EVAL_API_BASE") or "").rstrip("/")
         if not api_base:
             raise RuntimeError("OpenAI-compatible backend requires OPENAI_API_BASE or EVAL_API_BASE.")
-        response = requests.post(
-            api_base + "/chat/completions",
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-            json={
-                "model": self.config.model_name,
-                "messages": messages,
-                "temperature": 0,
-                "max_tokens": max_tokens,
-                "response_format": {"type": "json_object"},
-            },
-            timeout=(15, self.config.fast_request_timeout_seconds),
-        )
-        if response.status_code >= 400:
-            raise RuntimeError(f"OpenAI-compatible API error {response.status_code}: {response.text[:300]}")
-        normalized = completion_response(response.json())
+        def request_body(outgoing, output_limit):
+            response = requests.post(
+                api_base + "/chat/completions",
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                json={
+                    "model": self.config.model_name,
+                    "messages": outgoing,
+                    "temperature": 0,
+                    "max_tokens": output_limit,
+                    "response_format": {"type": "json_object"},
+                },
+                timeout=(15, self.config.fast_request_timeout_seconds),
+            )
+            if response.status_code >= 400:
+                raise RuntimeError(f"OpenAI-compatible API error {response.status_code}: {response.text[:300]}")
+            return response.json()
+
+        _, normalized = request_json_completion(request_body, messages, max_tokens=max_tokens,
+            retry_max_tokens=getattr(self.config, 'format_retry_max_output_tokens', None))
         usage = normalized['usage']
         input_tokens = usage['input_tokens']
         output_tokens = usage['output_tokens']
@@ -1072,6 +1076,7 @@ class OpenAISQLAgent:
             "finish_reason": normalized['finish_reason'],
             "usage": {
                 **usage,
+                "model_requests": normalized['protocol_attempts'],
                 "cost": _usage_cost(self.config.model_name, input_tokens, output_tokens),
             },
         }
@@ -1085,7 +1090,7 @@ class OpenAISQLAgent:
             "llm_total_tokens": sum(int(row.get("total_tokens") or 0) for row in rows) or input_tokens + output_tokens,
             "cost": round(sum(float(row.get("cost") or 0.0) for row in rows), 8),
             "sdk_duration_ms": 0,
-            "sdk_num_turns": len(rows),
+            "sdk_num_turns": sum(row.get('model_requests', 1) for row in rows),
             "llm_usage_complete": all(row.get('usage_known', True) for row in rows),
         }
 

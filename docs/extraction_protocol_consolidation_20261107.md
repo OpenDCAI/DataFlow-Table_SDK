@@ -1,4 +1,4 @@
-# Shared Completion Parsing: Offline Working Revision
+# Shared Completion Recovery: Offline Working Revision
 
 This refactor is not an admitted evaluation profile. Formal results still refer
 to frozen product e1448945df3e7cf77dc806ee43e7e16a5432475e. Both paid benchmarks
@@ -8,7 +8,7 @@ than introduced as another permanent runtime.
 
 ## Small Product Change
 
-The existing `extraction/core/model_output.py` now owns two shared helpers:
+The existing `extraction/core/model_output.py` owns shared helpers:
 `completion_response` reads the assembled assistant text and finish metadata,
 and `completion_usage` normalizes compatible input/output/cache counters. Both
 the direct SQL agent and interactive SQL agent reuse these helpers. There is no
@@ -23,10 +23,50 @@ three-counter return contract. Complete per-attempt accounting still belongs to
 the journal. Existing price lookup is not changed or claimed to be a provider
 invoice.
 
-Requests, prompts, tool visibility, retries and output limits are unchanged in
-this first step. The short internal plan limit and isolated protocol fallback
-remain separate pending changes, not silently merged experiment patches. No
-quality gain or cross-provider live compatibility is established by this refactor.
+The first normalization-only revision did not change requests or policy. The
+follow-up working revision also consolidates bounded recovery in this same
+module; it does not introduce another provider runtime or copy the experimental
+agent patch. No quality gain or cross-provider live compatibility is established
+by offline tests.
+
+## Recovery Policy
+
+Both SQL callers now reuse `request_json_completion`. The caller still owns its
+HTTP transport; native conversion remains outside this helper. An optional local
+validator checks the action or internal-plan schema. JSON parsing and schema
+correction share at most two completions, rather than stacking their retry loops.
+Normal replies use one request and no judge model. On schema failure, the one
+retry includes the bounded validation issue, not a copy of the whole response.
+
+Only an explicit `finish_reason=length` can widen the retry output allowance,
+and only if `format_retry_max_output_tokens` is configured. Its default is None:
+there is no silent global increase from500 or1200 tokens. The setting is shared
+by compatible models and does not select a strategy by model name. A new formal
+profile must record its chosen value and freeze the working source separately.
+Every retry uses the original transport and remains subject to the external
+20-request harness; it is not an extra allowance outside that cap. Existing
+transient HTTP retries are separate transport policy and remain accounted there.
+
+An unfinished outer command is not reinterpreted as its nested arguments. The
+existing JSON parser has a first-object-only mode for this boundary; legacy
+tolerant callers keep their behavior. No missing delimiter or SQL is invented.
+Unknown billed usage or an invalid response envelope prevents format retry;
+HTTP200 non-JSON bodies are not automatically replayed with unknown usage.
+HTTP/authentication, transport, and call-budget errors never become successful
+internal plans. HTTP failures retain their existing transport retry policy.
+
+After two accounted syntax/schema failures in an internal repair plan, the
+interactive agent may use its existing public-evidence fallback route. It only
+chooses a legal clarification/SQL-repair action; it generates no SQL and submits
+nothing itself. Required clarification and semantic-contract slots are preserved.
+Invalid actual actions have no such fallback: they fail visibly after the shared
+retry allowance. This does not guarantee correct SQL or recover every task.
+
+All received completion usage is accumulated on success or typed format failure.
+If a later transport/budget exception occurs, preceding completion usage is
+attached without changing that exception type. Direct-call request counters also
+include protocol retries. The per-attempt journal remains authoritative for
+HTTP attempts and missing usage; product counters are not a complete invoice.
 
 ## Evidence and Remaining Work
 
@@ -44,11 +84,24 @@ invalid JSON:209 ended with length, three with stop. This rules out text loss
 in that local replayed segment, not failures before the saved response boundary.
 The audit exports numeric metadata and hashes, never SQL or response text.
 
-Next, general recovery must preserve all failed-call usage, distinguish protocol
-from HTTP/budget failures, and share the existing retry allowance. A truncated
-repair plan may use an explicit configured retry budget; an incomplete SQL
-action must not be fabricated or silently executed. These policies still need
-separate tests and small live validation before any new formal profile freezes.
+Current-source integration tests now exercise mixed syntax/schema failures,
+legal internal fallback, required clarification, unknown receipts, API errors,
+and a budget exception between the first reply and the retry. Both real caller
+implementations are exercised with intercepted HTTP and arbitrary model names.
+Historical patch reproduction remains pinned to its old revision. Small live
+protocol validation is still required before any new formal profile is admitted;
+offline fixtures are neither new accuracy results nor proof of gateway behavior.
+
+The focused offline regression run passed439 tests and4 subtests using the
+development worktree's `.venv/Scripts/python.exe`. Coverage includes the shared
+normalizer/recovery integration, existing BIRD agent behavior, historical
+candidate reproduction, saved-stream auditing, budget/account-window guards,
+automatic-repeat hold logic, SQL candidates/binding scopes, and bounded repair.
+The virtual environment's missing psutil test/runtime dependency was installed;
+no paid requests were issued. The open paper source and frozen formal snapshots
+were not edited. The four production files together add about20 net lines
+relative to the normalization-only revision, replacing duplicate loops rather
+than introducing a provider framework.
 
 At the stop audit, no paid evaluation owner remained. DeepSeek's observed shared
 window debit was USD96.031002 and available balance USD212.051502. R2 remains
