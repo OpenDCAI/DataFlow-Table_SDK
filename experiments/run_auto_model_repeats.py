@@ -60,15 +60,20 @@ def references_root(command, root):
     return False
 
 
+def evaluation_command(command):
+    scripts = {'run_our_model_formal.py', 'resume_bird_formal.py', 'resume_spider_formal.py',
+               'agent_job.py', 'windows_memory_guard.py', 'run_calculation_context_trial.py',
+               'run_spider2_module_trial.py'}
+    return any(Path(argument).name in scripts for argument in command)
+
+
 def owner_live(root):
     if not (root / 'coordinator_pid.json').exists():
         # BIRD's zero-model preflight runs before it writes coordinator_pid.json.
         # Identify that live launcher instead of mistaking startup for a crash.
         for process in psutil.process_iter(['pid', 'cmdline']):
             command = process.info.get('cmdline') or []
-            if (references_root(command, root) and any(any(name in arg for name in (
-                    'run_our_model_formal.py', 'resume_bird_formal.py', 'resume_spider_formal.py'))
-                    for arg in command)):
+            if references_root(command, root) and evaluation_command(command):
                 return True
         return False
     owner = formal.read(root / 'coordinator_pid.json')
@@ -82,8 +87,10 @@ def owner_live(root):
     # exact workspace is this job; a sibling "replicate-01-recovery" is not inside it.
     for pid in pids:
         try:
-            if alive(pid) and references_root(psutil.Process(pid).cmdline(), root):
-                return True
+            if alive(pid):
+                command = psutil.Process(pid).cmdline()
+                if references_root(command, root) and evaluation_command(command):
+                    return True
         except psutil.NoSuchProcess:
             continue
     return False
@@ -217,6 +224,7 @@ def launch_bird_continuation(previous, origin, destination, port):
     amendment = origin.parent / 'budget_amendment_350_20261106.json'
     bird_recovery.prepare(destination, previous, origin, allow_live_spider=True,
                           first_service_port=port, budget_amendment=amendment if amendment.exists() else None)
+    select_unstarted_ports(destination)
     with (destination / 'coordinator.stdout.log').open('xb') as stdout, (destination / 'coordinator.stderr.log').open('xb') as stderr:
         return subprocess.Popen([sys.executable, '-u', str(formal.ROOT / 'experiments/resume_bird_formal.py'),
             '--output', str(destination)], cwd=formal.ROOT, stdout=stdout, stderr=stderr,
@@ -282,7 +290,9 @@ def run(output, gpt_campaign, ds_campaign, *, confirmed_auto_group, poll_seconds
     if lock_file.exists():
         prior = int(lock_file.read_text())
         if alive(prior):
-            raise ValueError('A live supervisor already owns this schedule.')
+            command = psutil.Process(prior).cmdline()
+            if references_root(command, output) and any(Path(arg).name == Path(__file__).name for arg in command):
+                raise ValueError('A live supervisor already owns this schedule.')
         lock_file.rename(output / f'supervisor.closed-{prior}.lock')
     with lock_file.open('x') as stream:
         stream.write(str(os.getpid()))

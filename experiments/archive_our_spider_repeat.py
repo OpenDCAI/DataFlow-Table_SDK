@@ -8,7 +8,7 @@ import statistics
 from pathlib import Path
 
 import audit_claude_our_formal as auditor
-import resume_bird_formal as process_check
+import run_auto_model_repeats as live_check
 import run_claude_our_formal as formal
 import run_latest_our_claude_repeats as repeats
 from eval_quota import spent_usd
@@ -32,6 +32,23 @@ def require_terminal_sweep(state, expected_ids):
                                        'infra_watchdog', 'worker_error') for job in jobs)
             or any(reason.get('reason') != 'worker_error' for reason in state.get('circuit_breaker', []))):
         raise ValueError('Every scheduled task must be terminal before publication.')
+
+
+def merge_terminal_sweeps(cohort, snapshots):
+    latest = {}
+    for state, expected in snapshots:
+        jobs = state.get('jobs', [])
+        ids = [job['task_id'] for job in jobs]
+        if (state.get('state') not in ('completed', 'circuit_stopped') or state.get('workers_active')
+                or len(ids) != len(set(ids)) or set(ids) != set(expected)
+                or any(job['state'] == 'running' for job in jobs)
+                or any(reason.get('reason') != 'worker_error' for reason in state.get('circuit_breaker', []))):
+            raise ValueError('Each prior segment must be closed and match its scheduled cohort.')
+        latest.update({job['task_id']: job for job in jobs})
+    # A crashed segment can leave queued rows, but every such row must become
+    # terminal later in this same repeat. Never waive the final full-cohort gate.
+    require_terminal_sweep({'state': 'completed', 'jobs': list(latest.values())}, cohort)
+    return latest
 
 
 def summarize(cohort, canonical, latest, witnesses):
@@ -94,14 +111,12 @@ def summarize(cohort, canonical, latest, witnesses):
             'unscored': unscored, 'task_evidence': evidence}
 
 
-def archive(root, output):
+def archive(root, output, *, closing_quota_path=None):
     if output.exists():
         raise ValueError('Use a new artifact path; do not overwrite a published result.')
     if formal.read(root / 'progress.json')['state'] != 'controllers_closed':
         raise ValueError('Final controller must be closed before publication.')
-    owner = formal.read(root / 'coordinator_pid.json')
-    if any(process_check.process_alive(pid)
-           for pid in [owner['pid'], *owner.get('children', {}).values()]):
+    if live_check.owner_live(root):
         raise ValueError('Final evaluation processes are still alive.')
     with redirect_stdout(io.StringIO()):
         auditor.audit(root)
@@ -114,7 +129,7 @@ def archive(root, output):
         raise ValueError('Campaign product does not match the accepted R1 snapshot.')
     reference = formal.read(formal.ROOT / 'packages/tableflow-bench/extraction/evaluation_artifacts'
                             / 'latest_our_claude_r1_20261101/summary.json')
-    latest = {}
+    snapshots = []
     segments = auditor.linked_roots(root)
     for segment in segments:
         manifest = formal.read(segment / 'manifest.json')
@@ -126,8 +141,8 @@ def archive(root, output):
             raise ValueError('Frozen product source changed.')
         state = formal.read(segment / 'spider/progress.json')
         scheduled = formal.read(segment / 'spider_jobs.json')
-        require_terminal_sweep(state, [job['task_id'] for job in scheduled])
-        latest.update({job['task_id']: job for job in state['jobs']})
+        snapshots.append((state, [job['task_id'] for job in scheduled]))
+    latest = merge_terminal_sweeps(plan['benchmarks']['spider']['task_ids'], snapshots)
     witnesses = {}
     for job in readout['spider']['jobs']:
         folder = Path(job['result_root']) / job['id']
@@ -136,8 +151,20 @@ def archive(root, output):
                                      formal.read(folder / 'trial-resource-limit.json'))
     result = summarize(plan['benchmarks']['spider']['task_ids'],
                        readout['spider']['jobs'], latest, witnesses)
-    formal.common.credentials()
-    closing_quota = formal.query_quota()
+    quota_cutoff = None
+    if closing_quota_path:
+        from datetime import datetime
+        snapshot = formal.read(closing_quota_path)
+        closing_quota = snapshot['opening_quota']
+        quota_cutoff = snapshot['created_utc']
+        if (datetime.fromisoformat(quota_cutoff) < datetime.fromisoformat(formal.read(root / 'progress.json')['updated_utc'])
+                or any(type(closing_quota.get(key)) is not int for key in ('total_used', 'total_available', 'total_granted'))
+                or closing_quota['total_used'] < plan['opening_quota']['total_used']):
+            raise ValueError('Declared closing quota predates closure or the cumulative origin.')
+    else:
+        formal.common.credentials()
+        closing_quota = formal.query_quota()
+        quota_cutoff = formal.now()
     initial_plan = formal.read(segments[0] / 'manifest.json')
     opening_quota = initial_plan['actual_preparation_quota']
     result.update(status='closed_with_disclosed_unscored_tasks', benchmark='spider2-dbt',
@@ -150,6 +177,11 @@ def archive(root, output):
                   observed_campaign_account_debit_usd=spent_usd(plan['opening_quota'], closing_quota),
                   available_usd=closing_quota['total_available'] / 500000,
                   archived_utc=formal.now(), model_calls_by_exporter=0,
+                  closing_quota_source=str(closing_quota_path) if closing_quota_path else 'read_only_live_account_query',
+                  quota_cutoff_utc=quota_cutoff,
+                  accounting_scope='Attempt counters cover linked same-repeat segments only, including their original sibling work. '
+                                   'Separate BIRD continuation branches are not added to these counters. '
+                                   'Account debit covers the shared campaign up to the declared cutoff, not isolated Spider spending.',
                   cost_scope='Account movement includes failed attempts; not a provider invoice. '
                              'Valid-only token/latency totals exclude unscored attempts. '
                              'Unknown receipts are not zero cost. Earlier CLI baselines are historical.')
@@ -162,5 +194,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--root', required=True, type=Path)
+    parser.add_argument('--closing-quota-campaign', type=Path,
+                        help='Use the next nonoverlapping campaign opening as an explicit account cutoff, not its later spending.')
     args = parser.parse_args()
-    archive(args.root.resolve(), args.output.resolve())
+    archive(args.root.resolve(), args.output.resolve(),
+            closing_quota_path=args.closing_quota_campaign.resolve() if args.closing_quota_campaign else None)

@@ -181,3 +181,10 @@ def test_old_service_ports_are_not_reused_for_a_different_model(tmp_path, monkey
     f.write(tmp_path/'coordinator_pid.json', {'pid': 1})
     with pytest.raises(ValueError, match='unstarted'):
         queue.select_unstarted_ports(tmp_path)
+
+
+def test_reused_pid_of_a_same_run_idle_service_is_not_a_paid_worker():
+    assert queue.evaluation_command(['python', 'resume_bird_formal.py', '--output', 'run'])
+    assert queue.evaluation_command(['python', 'agent_job.py', '--output', 'run/trials/a'])
+    assert not queue.evaluation_command(['python', 'native_simulator_host.py', '--run-root', 'run/bird'])
+    assert not queue.evaluation_command(['python', 'service_host.py', '--run-root', 'run/bird'])

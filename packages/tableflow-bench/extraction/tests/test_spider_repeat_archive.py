@@ -89,3 +89,16 @@ def test_publication_cannot_ignore_a_budget_or_protocol_circuit():
              'jobs': [{'task_id': 'x', 'state': 'completed'}]}
     with pytest.raises(ValueError, match='terminal'):
         archive.require_terminal_sweep(state, ['x'])
+
+
+def test_continuation_can_finish_previously_queued_tasks_but_not_hide_them():
+    old = {'state': 'circuit_stopped', 'circuit_breaker': [{'reason': 'worker_error'}],
+           'jobs': [{'task_id': 'x', 'state': 'worker_error'}, {'task_id': 'y', 'state': 'queued'}]}
+    new = {'state': 'completed', 'jobs': [{'task_id': 'y', 'state': 'completed'}]}
+    result = archive.merge_terminal_sweeps(['x', 'y'], [(old, ['x', 'y']), (new, ['y'])])
+    assert result['x']['state'] == 'worker_error' and result['y']['state'] == 'completed'
+    with pytest.raises(ValueError, match='terminal'):
+        archive.merge_terminal_sweeps(['x', 'y'], [(old, ['x', 'y'])])
+    new['jobs'][0]['state'] = 'running'
+    with pytest.raises(ValueError, match='closed'):
+        archive.merge_terminal_sweeps(['x', 'y'], [(old, ['x', 'y']), (new, ['y'])])

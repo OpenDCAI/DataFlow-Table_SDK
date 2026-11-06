@@ -106,7 +106,12 @@
       "model": "gpt-5.6-terra",
       "agent": "our",
       "replicate": 1,
-      "state": "running_with_disclosed_local_runtime_exclusions",
+      "state": "closed_with_disclosed_unscored_tasks",
+      "valid_outcomes": 55,
+      "submitted": 52,
+      "correct": 20,
+      "unscored": 12,
+      "result": "gpt_spider_r1_closed_20261106.json",
       "live_sequence_status": "runs/latest_our_auto_20261106/progress.json",
       "follow_field": "spider_result_dir",
       "fixed_tasks": 67
@@ -148,7 +153,7 @@
       "model": "deepseek-v4-flash",
       "agent": "our",
       "replicate": 1,
-      "state": "queued_after_current_gpt_paid_work_drains",
+      "state": "running_after_pre_admission_port_repair",
       "live_sequence_status": "runs/latest_our_deepseek_auto_20261106/progress.json",
       "follow_field": "bird_result_dir",
       "fixed_tasks": 300
@@ -158,7 +163,12 @@
       "model": "deepseek-v4-flash",
       "agent": "our",
       "replicate": 1,
-      "state": "queued_after_current_gpt_paid_work_drains",
+      "state": "closed_with_disclosed_unscored_tasks",
+      "valid_outcomes": 58,
+      "submitted": 47,
+      "correct": 21,
+      "unscored": 9,
+      "result": "deepseek_spider_r1_closed_20261106.json",
       "live_sequence_status": "runs/latest_our_deepseek_auto_20261106/progress.json",
       "follow_field": "spider_result_dir",
       "fixed_tasks": 67
@@ -196,16 +206,16 @@
       "fixed_tasks": 67
     }
   ],
-  "closed_units": 6,
+  "closed_units": 8,
   "waiting_gateway_switch_units": 0,
   "running_units": 1,
   "waiting_provider_health_units": 1,
-  "queued_units": 10,
+  "queued_units": 8,
   "gateway_mode": "auto_group_explicitly_confirmed_by_user_20261106",
   "gpt_deepseek_campaign_stop_usd": 350,
   "reserve_usd": 20,
   "current_claude_campaign_observed_debit_usd": 207.98754,
   "available_usd_at_checkpoint": 346.3471,
   "cost_scope": "Cumulative R2/R3 campaign account movement including both benchmarks and failed attempts; not a per-benchmark invoice. R1 has a separate campaign origin.",
-  "updated_hkt": "2026-11-06 19:32"
+  "updated_hkt": "2026-11-06 22:43"
 }
