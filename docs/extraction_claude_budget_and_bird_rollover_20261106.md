@@ -192,3 +192,30 @@ Thus the current data show a BIRD decline against historical Our, despite
 remaining above historical CLI baselines. Do not use the old low-scoring R3
 to claim a new-version improvement from an unequal two-versus-three-round
 comparison, or attribute the decline solely to the gateway without evidence.
+
+## Offline R2 regression diagnosis
+
+`experiments/analyze_bird_regression.py` compares the same300 tasks using the
+historical Our R2 Git blob39aff2b7d6642b085575a908479df8251799b868 and the
+closed new R2 canonical outcomes, without any model calls. P1 has49 tasks
+passed by both versions,51 old-only passes and24 new-only passes, reconciling
+100 old passes to73 new passes. P2 has32 both-pass tasks,31 old-only and19
+new-only, reconciling63 to51. No new-side lost task exhausted20 model calls.
+Of the51 P1 losses,50 submitted SQL but did not pass; only1 has an explicit
+agent error. Of the31 P2 losses,28 already failed P1, so most are not isolated
+follow-up-phase regressions. These are observed terminal states, not a proof
+of the semantic cause of any rejected SQL.
+
+All300 historical records report direct_debug_repair, grounded_query_spec
+and join_evidence_repair enabled. Frozen-source AST inspection shows the new
+caller leaves direct_debug_on_generic_rejection, query_spec_planning,
+enforce_phase_delta_contract and include_join_evidence_in_repair disabled.
+The actual BIRD source hash matches the corresponding measured product file
+(7fb6fd2ebecaa30a57ae02ee5cb2296c0845dbc2f0a80e4d0149a4c514e4b007).
+This establishes a caller-policy difference, not that enabling those policies
+would recover all lost tasks; the historical and new model draws are not
+contemporaneous. The user has been asked whether to drain the frozen R3 first
+or stop new dispatch and test policy differences in a separately labeled arm.
+Until a reply, no formal policy or valid result is changed. The diagnostic
+artifact is `claude_bird_old_new_r2_diagnostic_20261106.json`; it includes
+task-level scalar witnesses but no SQL, questions, GT or prompts.
