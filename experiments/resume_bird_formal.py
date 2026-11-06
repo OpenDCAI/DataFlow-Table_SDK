@@ -5,6 +5,7 @@ import csv
 from contextlib import redirect_stdout
 import io
 import json
+import math
 from pathlib import Path
 import shutil
 import subprocess
@@ -76,7 +77,27 @@ def prior_infra_attempts(previous, cohort):
     return latest
 
 
-def prepare(root, previous, bird_origin, *, allow_live_spider=False, first_service_port=8800):
+def amended_limit(old, previous, amendment):
+    if amendment is None:
+        return old['observed_stop_usd']
+    limit = amendment.get('new_observed_stop_usd')
+    prior = amendment.get('previous_observed_stop_usd')
+    if (amendment.get('user_confirmed') is not True
+            or amendment.get('authorization_source') != 'explicit_user_reply'
+            or not amendment.get('question_id')
+            or amendment.get('model') != old['model']
+            or amendment.get('opening_quota') != old['opening_quota']
+            or amendment.get('reserve_usd') != old['reserve_usd']
+            or type(limit) not in (int, float) or not math.isfinite(limit)
+            or type(prior) not in (int, float) or not math.isfinite(prior)
+            or not (prior <= limit and (old['observed_stop_usd'] <= prior or old['observed_stop_usd'] == limit))
+            or not previous.resolve().is_relative_to(Path(amendment['campaign_root']).resolve())):
+        raise ValueError('Invalid or out-of-scope budget amendment; never reset cumulative spending.')
+    return limit
+
+
+def prepare(root, previous, bird_origin, *, allow_live_spider=False, first_service_port=8800,
+            budget_amendment=None):
     if root.exists():
         raise ValueError('Fresh continuation directory required.')
     require_bird_closed(previous, allow_live_spider)
@@ -84,6 +105,8 @@ def prepare(root, previous, bird_origin, *, allow_live_spider=False, first_servi
     with redirect_stdout(io.StringIO()):
         auditor.audit(previous)
     old = formal.read(previous / 'manifest.json')
+    amendment = formal.read(budget_amendment) if budget_amendment else None
+    limit = amended_limit(old, previous, amendment)
     if old['model'] != 'claude-sonnet-5':
         confirmation = formal.read(previous / 'route-confirmation.json')
         if confirmation.get('model') != old['model']:
@@ -102,7 +125,7 @@ def prepare(root, previous, bird_origin, *, allow_live_spider=False, first_servi
     formal.common.credentials()
     quota = formal.query_quota()
     spent = spent_usd(old['opening_quota'], quota)
-    if spent >= old['observed_stop_usd'] or quota['total_available'] <= old['reserve_usd'] * 500000:
+    if spent >= limit or quota['total_available'] <= old['reserve_usd'] * 500000:
         raise ValueError('Original shared budget or reserve prevents new dispatch.')
     retained = retained_records(previous, set(cohort))
     prior_infra = prior_infra_attempts(previous, set(cohort))
@@ -127,6 +150,7 @@ def prepare(root, previous, bird_origin, *, allow_live_spider=False, first_servi
                if formal.digest(runtime / name) != formal.digest(bird_origin / 'bird/runtime' / name)]
     ports = [first_service_port + 100 * i for i in range(4)]
     config.update(source_root=str(root / 'bird_source'), service_ports=ports,
+        observed_stop_usd=limit, reserve_usd=old['reserve_usd'],
         simulator_service_ports=[port + 1 for port in ports], workers=4,
         opening_quota={'time_utc': formal.now(), 'available_units': old['opening_quota']['total_available'],
                        'available_usd': old['opening_quota']['total_available'] / 500000},
@@ -145,6 +169,7 @@ def prepare(root, previous, bird_origin, *, allow_live_spider=False, first_servi
     readout = formal.read(previous / 'canonical_readout.json')
     formal.write(root / 'retained_spider_valid.json', readout['spider']['jobs'])
     plan = {**old, 'created_utc': formal.now(), 'continuation_from': str(previous),
+        'observed_stop_usd': limit,
         'bird_origin': str(bird_origin), 'actual_preparation_quota': quota,
         'active_benchmarks': ['bird'], 'workers': {'bird': 4, 'spider': 0},
         'bird_prior_valid_retained': len(retained), 'bird_pending': len(cohort) - len(retained),
@@ -156,6 +181,10 @@ def prepare(root, previous, bird_origin, *, allow_live_spider=False, first_servi
     plan.update(same_replicate_continuation=True, independent_replicate=False,
                 sibling_spider_may_be_running=allow_live_spider,
                 prior_infra_attempt_numbers_preserved=True)
+    if budget_amendment:
+        plan.update(budget_amendment_file=str(budget_amendment.resolve()),
+                    budget_amendment_sha256=formal.digest(budget_amendment),
+                    original_budget_opening_preserved=True)
     formal.write(root / 'manifest.json', plan)
     formal.write(root / 'continuation_provenance.json', {
         'origin': str(previous), 'bird_origin': str(bird_origin),
@@ -191,10 +220,12 @@ if __name__ == '__main__':
     parser.add_argument('--prepare-only', action='store_true')
     parser.add_argument('--allow-live-spider', action='store_true')
     parser.add_argument('--first-service-port', type=int, default=8800)
+    parser.add_argument('--budget-amendment', type=Path)
     args = parser.parse_args()
     if args.prepare_only:
         prepare(args.output.resolve(), args.previous.resolve(), args.bird_origin.resolve(),
-                allow_live_spider=args.allow_live_spider, first_service_port=args.first_service_port)
+                allow_live_spider=args.allow_live_spider, first_service_port=args.first_service_port,
+                budget_amendment=args.budget_amendment)
     else:
         root = args.output.resolve()
         preflight(root)

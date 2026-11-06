@@ -23,8 +23,9 @@
       "model": "claude-sonnet-5",
       "agent": "our",
       "replicate": 2,
-      "state": "waiting_for_budget_confirmation",
-      "live_result_dir": "runs/latest_our_claude_repeats_20261105/replicate-02-bird-recovery02",
+      "state": "running_resumed",
+      "live_result_dir": "runs/latest_our_claude_repeats_20261105/replicate-02-bird-recovery03",
+      "approved_campaign_stop_usd": 200,
       "counts_scope": "last_archived_checkpoint",
       "fixed_tasks": 300,
       "valid_outcomes": 176,
@@ -50,7 +51,8 @@
       "model": "claude-sonnet-5",
       "agent": "our",
       "replicate": 3,
-      "state": "waiting_for_bird_r2_and_budget",
+      "state": "queued_after_bird_r2",
+      "admission_guard": "experiments/finish_claude_bird_repeats.py",
       "fixed_tasks": 300
     },
     {
@@ -165,5 +167,5 @@
       "fixed_tasks": 67
     }
   ],
-  "updated_hkt": "2026-11-06 06:55"
+  "updated_hkt": "2026-11-06 11:38"
 }
