@@ -71,3 +71,24 @@ disclosed and contribute no passes or reward to the fixed300-task denominator;
 partial phase passes earned before an infrastructure interruption are reconciled
 separately. Token and latency totals for valid outcomes remain distinct from
 all-attempt accounting. The exporter makes no model or quota-network calls.
+
+## Parallelism and the203-task checkpoint
+
+At12:16 the canonical R2 cohort contains203 valid tasks,42 P1 passes,31 P2
+passes and38.7 reward;97 tasks remain. This is a partial cohort, not the final
+300-task accuracy. The new continuation has advanced beyond its single-task
+startup gate and is running four simultaneous solver processes. Its first226
+response receipts at12:15 contain no HTTP errors or unknown usage. Cumulative
+campaign debit at the12:16 quota checkpoint is106.558478USD, not a BIRD invoice.
+
+The official runner initializes with the unchanged task.instance_id, while
+`external/BIRD-Interact/BIRD-Interact-ADK/shared/db_utils.py:create_task_db`
+names the mutable clone as base_db + '__' + sanitized task_id. It does not
+include a replicate or service-port namespace. Separate API ports therefore
+do not isolate two simultaneous repeats of the same task on this PostgreSQL
+cluster: initialization/reset/cleanup could affect the other repeat. This is
+why the current R2-to-R3 guard serializes repeats, not individual tasks.
+Four is the configured worker count, not a measured hardware maximum.
+More workers within one unique-task queue do not have that same-task naming
+collision, but require a separate resource/load assessment. These checks were
+read-only, with no extra paid probes or changes to live solver settings.
