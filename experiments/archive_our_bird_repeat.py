@@ -10,6 +10,7 @@ import archive_bird_partial as partial
 import audit_claude_our_formal as auditor
 import finish_claude_bird_repeats as rollover
 import resume_bird_formal as recovery
+import run_auto_model_repeats as live_check
 import run_claude_our_formal as formal
 
 
@@ -63,14 +64,18 @@ def summarize(cohort, rows, prior_infra, model, parent, bird):
     return result
 
 
+def require_closed_accounting(accounting):
+    if (accounting['duplicates'] or accounting['malformed']
+            or accounting['unmatched_start_ids'] or accounting['unmatched_receipt_ids']
+            or accounting['starts'] != accounting['receipts']):
+        raise ValueError('Resolve unpaired, duplicate or malformed accounting before final publication.')
+
+
 def archive(root, output):
     if output.exists():
         raise ValueError('Use a new artifact path; never overwrite published evidence.')
     parent, bird = formal.read(root / 'progress.json'), formal.read(root / 'bird/progress.json')
-    owner = formal.read(root / 'coordinator_pid.json')
-    pids = [owner['pid'], *owner.get('children', {}).values()]
-    pids += [worker['pid'] for worker in bird.get('workers', []) if worker.get('pid')]
-    if any(recovery.process_alive(pid) for pid in pids):
+    if live_check.owner_live(root):
         raise ValueError('Evaluation processes must exit before final publication.')
     if rollover.readiness(parent, bird, False) != 'ready':
         raise ValueError('Partial, stopped or failed controllers cannot publish final results.')
@@ -90,8 +95,7 @@ def archive(root, output):
         auditor.audit(root)
     canonical = formal.read(root / 'canonical_readout.json')
     accounting = canonical['accounting']
-    if accounting['duplicates'] or accounting['malformed']:
-        raise ValueError('Resolve duplicate or malformed evidence before publication.')
+    require_closed_accounting(accounting)
     cohort = config['task_ids']
     rows = recovery.retained_records(root, set(cohort))
     result = summarize(cohort, rows, recovery.prior_infra_attempts(root, set(cohort)),

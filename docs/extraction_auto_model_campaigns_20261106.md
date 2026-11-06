@@ -83,6 +83,14 @@ Despite the historical filename, its heading uses the actual manifest model,
 separate BIRD/Spider continuation roots and the newest shared quota snapshot.
 Closing this monitor does not stop paid evaluation workers.
 
+Final BIRD publication also identifies live evaluation owners by their actual
+command and workspace, rather than rejecting an unrelated process that reused
+an old Windows PID. This does not waive terminal-controller or full-cohort gates.
+Every closed attempt must have a paired receipt, without duplicate, malformed or
+orphan entries. Failed requests with unknown token usage remain disclosed and
+included in observed account movement; a paired error receipt does not imply a
+free request. The archive checks are offline and make no new model calls.
+
 ## Scheduling around a model-specific outage
 
 At19:25 HKT, a DeepSeek-only supervisor was launched with `--models deepseek-v4-flash`

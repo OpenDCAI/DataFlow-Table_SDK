@@ -89,3 +89,35 @@ def test_fail_closed_on_unfinished_or_inconsistent_evidence(kind):
         args[5]['arms']['current']['reward'] = 1
     with pytest.raises(ValueError):
         archive.summarize(*args)
+
+
+def test_closed_ledger_retains_unknown_failed_usage_without_calling_it_free():
+    accounting = {'starts': 2, 'receipts': 2, 'duplicates': [], 'malformed': [],
+                  'unmatched_start_ids': [], 'unmatched_receipt_ids': [], 'unknown_usage': 1}
+    archive.require_closed_accounting(accounting)
+    assert accounting['unknown_usage'] == 1
+
+
+@pytest.mark.parametrize('field,value', [('duplicates', ['x']), ('malformed', ['x']),
+    ('unmatched_start_ids', ['x']), ('unmatched_receipt_ids', ['x']), ('receipts', 1)])
+def test_final_ledger_must_pair_every_attempt(field, value):
+    accounting = {'starts': 2, 'receipts': 2, 'duplicates': [], 'malformed': [],
+                  'unmatched_start_ids': [], 'unmatched_receipt_ids': []}
+    accounting[field] = value
+    with pytest.raises(ValueError, match='accounting'):
+        archive.require_closed_accounting(accounting)
+
+
+def test_final_publication_rejects_actual_live_owner_before_reading_results(tmp_path, monkeypatch):
+    monkeypatch.setattr(archive.formal, 'read', lambda path: {})
+    monkeypatch.setattr(archive.live_check, 'owner_live', lambda root: True)
+    with pytest.raises(ValueError, match='processes must exit'):
+        archive.archive(tmp_path, tmp_path / 'result.json')
+
+
+def test_recycled_pid_does_not_replace_the_terminal_sweep_gate(tmp_path, monkeypatch):
+    monkeypatch.setattr(archive.formal, 'read', lambda path: {})
+    monkeypatch.setattr(archive.live_check, 'owner_live', lambda root: False)
+    monkeypatch.setattr(archive.rollover, 'readiness', lambda *args: 'not_ready')
+    with pytest.raises(ValueError, match='Partial, stopped or failed'):
+        archive.archive(tmp_path, tmp_path / 'result.json')
