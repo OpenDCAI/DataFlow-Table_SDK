@@ -92,3 +92,34 @@ Four is the configured worker count, not a measured hardware maximum.
 More workers within one unique-task queue do not have that same-task naming
 collision, but require a separate resource/load assessment. These checks were
 read-only, with no extra paid probes or changes to live solver settings.
+
+## Later502 burst and recovery05
+
+Recovery04 retained208 valid tasks before another circuit stop at12:19.
+Its canonical results are43 P1 passes,31 P2 passes and39.4 reward;92 tasks
+remain. Three solver responses for news_3/news_5/news_6 returned an nginx
+HTTP502 page in10.23/3.60/7.44 seconds around12:19:30-12:19:40. A simulator
+response for news_4 had received HTTP200 but its body stream ended with
+ChunkedEncodingError. This is distinct from the earlier600-second read timeout.
+It identifies the failed HTTP boundary, not which gateway/upstream component
+caused it. There was no401/402/403 in this error burst. Local circuit
+cancellations of news_7/news_8 are not additional upstream errors.
+
+All309 new-segment starts have309 receipts, with4 unknown-usage responses;
+those failures remain billed/unknown in the audit, not silently dropped.
+At12:22 recovery05 was prepared with208 valid outcomes retained,92 pending,
+all prior infrastructure attempt numbers preserved,107.369628USD cumulative
+debit and446.965012USD available. It again uses the same single-task startup
+gate before four-worker admission, unchanged product and20-step solver cap.
+The replacement R3 guard follows recovery05 only after the old guard PID was
+verified absent and its closed lock archived. The shared200USD cap and20USD
+reserve are unchanged; this is finite per-task transport recovery, not a
+reset of attempt counters or an unrestricted paid retry loop.
+
+The first recovery05 rollover observer started before the R2 preflight had
+published coordinator_pid.json and exited with FileNotFoundError. It issued
+no model calls and did not restart or interrupt the evaluation. After the
+actual R2 owner PID was published and verified live, only that observer was
+relaunched and its previous lock preserved. Admission state then confirmed
+waiting_for_r2_processes for recovery05. Future manual observers must be
+started after the evaluation owner metadata exists, not alongside preflight.

@@ -24,14 +24,14 @@
       "agent": "our",
       "replicate": 2,
       "state": "running_resumed",
-      "live_result_dir": "runs/latest_our_claude_repeats_20261105/replicate-02-bird-recovery04",
+      "live_result_dir": "runs/latest_our_claude_repeats_20261105/replicate-02-bird-recovery05",
       "approved_campaign_stop_usd": 200,
       "counts_scope": "last_archived_checkpoint",
       "fixed_tasks": 300,
-      "valid_outcomes": 203,
-      "p1": 42,
+      "valid_outcomes": 208,
+      "p1": 43,
       "p2": 31,
-      "result": "claude_bird_r2_partial_203_20261106.json"
+      "result": "claude_bird_r2_partial_208_20261106.json"
     },
     {
       "benchmark": "spider2-dbt",
@@ -167,5 +167,5 @@
       "fixed_tasks": 67
     }
   ],
-  "updated_hkt": "2026-11-06 12:16"
+  "updated_hkt": "2026-11-06 12:23"
 }
