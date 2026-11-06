@@ -261,3 +261,15 @@ USD350 raw-account stop plusUSD20 physical reserve are retained. Raw-account
 movement includes intervening DeepSeek work and must not be labeled GPT cost.
 The new preparation snapshot was294250232 used quota units, withUSD211.499536
 available. Earlier overlapping diagnostic account windows are not additive.
+
+The next-repeat dry preparation caught a missing tracked task manifest in the
+minimal worktree before any model call. The code-only restoration list now also
+includes manifests and offline test gates; the existing DBT environment is a
+junction instead of another installation. The abandoned, unadmitted preparation
+was archived without deleting it. No active locked source was rewritten. Both
+R2 and R3 then prepared successfully and passed their two official BIRD oracle
+checks with zero model calls. A Spider Asana preflight also passed the real
+frozen Entry execution, logical-input round trip, official gold self-match and
+DBT parse, with model transport mocked out. Chinook remained the same recorded
+reference self-match block as R1; no reference data or scorer was changed to
+force it through. All of these are environment gates, not new accuracy results.

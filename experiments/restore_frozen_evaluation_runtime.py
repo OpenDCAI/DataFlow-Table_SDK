@@ -8,6 +8,11 @@ import subprocess
 
 
 ROOT = Path(__file__).resolve().parents[1]
+CODE_PATHS = ('src', 'experiments', 'packages/tableflow-bench/extraction/src',
+              'packages/tableflow-bench/extraction/scripts',
+              'packages/tableflow-bench/extraction/manifests',
+              'packages/tableflow-bench/extraction/tests', 'scripts',
+              '.gitignore', 'config.py', 'pyproject.toml')
 
 
 def digest(body):
@@ -37,9 +42,7 @@ def matching_bytes(relative, expected, *, repo=ROOT, revision='9197c89'):
 def populate_checkout(destination, commit):
     if destination == ROOT or destination.is_relative_to(ROOT) or ROOT.is_relative_to(destination):
         raise ValueError('Only a separate restored worktree may be populated.')
-    paths = ['src', 'experiments', 'packages/tableflow-bench/extraction/src',
-             'packages/tableflow-bench/extraction/scripts', 'scripts', '.gitignore', 'config.py', 'pyproject.toml']
-    subprocess.run(['git', '-C', str(destination), 'restore', '--source=' + commit, '--worktree', '--', *paths],
+    subprocess.run(['git', '-C', str(destination), 'restore', '--source=' + commit, '--worktree', '--', *CODE_PATHS],
                    cwd=ROOT, check=True)
 
 
@@ -96,7 +99,7 @@ def restore(previous, destination, revision='9197c89', *, complete_checkout=Fals
         'model_calls': 0, 'datasets_copied': False,
         'full_code_checkout_materialized': True,
         'state': 'code_restored_requires_readonly_verification_and_data_junctions',
-        'required_junctions': {name: str(ROOT / name) for name in ('runs', 'external')},
+        'required_junctions': {name: str(ROOT / name) for name in ('runs', 'external', '.venv-spider-dbt')},
         'note': 'The product subtree is restored from the accepted frozen snapshot, not inferred from Git HEAD. '
                 'No source changes, result replacement, admission-lock bypass, or credential copying.'}
     (destination / 'runtime_restore_manifest.json').write_text(json.dumps(summary, indent=2), encoding='utf-8')

@@ -35,7 +35,8 @@ def test_unknown_content_cannot_be_accepted_by_updating_the_lock(tmp_path, monke
         runtime.matching_bytes('tool.py', runtime.digest(b'expected code\n'), repo=tmp_path)
 
 
-@pytest.mark.parametrize('relative', ['../outside.py', '.git/config', 'config.local.py', '.env'])
+@pytest.mark.parametrize('relative', ['../outside.py', '.git/config', 'config.local.py', '.env',
+                                    'Config.Local.py', '.GIT/config'])
 def test_secret_or_escape_paths_are_never_materialized(tmp_path, relative):
     with pytest.raises(ValueError):
         runtime.safe_path(tmp_path, relative)
@@ -44,3 +45,10 @@ def test_secret_or_escape_paths_are_never_materialized(tmp_path, relative):
 def test_existing_destination_cannot_be_overwritten(tmp_path):
     with pytest.raises(ValueError, match='fresh sibling directory'):
         runtime.restore(tmp_path / 'not-read', tmp_path)
+
+
+def test_code_checkout_includes_manifest_and_offline_gates_but_not_datasets():
+    assert 'packages/tableflow-bench/extraction/manifests' in runtime.CODE_PATHS
+    assert 'packages/tableflow-bench/extraction/tests' in runtime.CODE_PATHS
+    assert all(name not in runtime.CODE_PATHS for name in ('runs', 'external', '.venv-spider-dbt'))
+    assert all(not name.endswith('/data') for name in runtime.CODE_PATHS)
