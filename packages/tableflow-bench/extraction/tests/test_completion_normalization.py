@@ -107,6 +107,15 @@ for model in ('provider-a', 'provider-b', 'future-model'):
             except shared.StructuredOutputError as error:
                 assert error.usage['input_tokens'] == 20
         assert mocked.call_count == 2
+    direct.config.allow_eof_object_closure = True
+    broken = requests.Response()
+    broken.status_code = 200
+    broken._content = json.dumps({'choices': [{'message': {'content': '{"sql":"SELECT 1"'},
+        'finish_reason': 'stop'}], 'usage': {'prompt_tokens': 10, 'completion_tokens': 5}}).encode()
+    with patch('requests.post', return_value=broken) as mocked:
+        reply = direct._chat([])
+    assert mocked.call_count == 1 and json.loads(reply['content']) == {'sql': 'SELECT 1'}
+    assert reply['usage']['json_object_closures'] == 1
 '''
     result = subprocess.run([sys.executable, '-c', script], cwd=ROOT, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr

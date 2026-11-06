@@ -18,7 +18,7 @@ ROOT = formal.ROOT
 MODELS = ('claude-sonnet-5', 'gpt-5.6-terra', 'deepseek-v4-flash')
 
 
-def run(output, model, request_snapshot=None):
+def run(output, model, request_snapshot=None, *, allow_eof_object_closure=False):
     if output.exists():
         raise ValueError('A fresh diagnostic directory is required; no automatic retry.')
     formal.common.credentials()
@@ -50,6 +50,7 @@ def run(output, model, request_snapshot=None):
         'source_sha256': {p: formal.digest(source / p) for p in source_paths},
         'opening_quota': opening, 'maximum_actual_requests': 6, 'observed_stop_usd': 1,
         'reserve_usd': 20, 'format_retry_max_output_tokens': 4000,
+        'allow_eof_object_closure': allow_eof_object_closure,
         'automatic_task_retry': False, 'formal_holds_unchanged': True,
         'authorization': 'standing_small_diagnostic_authorization_and_autonomy_20261107',
         'scope': 'Three synthetic caller stages; no task/GT access, SQL execution, or formal score changes.'}
@@ -71,10 +72,12 @@ def run(output, model, request_snapshot=None):
         return original_post(url, *args, **kwargs)
     requests.post = guarded_post
     interactive = InteractiveSQLAgent(model=model, api_base=base, api_key=key,
-        timeout_seconds=120, format_retry_max_output_tokens=4000)
+        timeout_seconds=120, format_retry_max_output_tokens=4000,
+        allow_eof_object_closure=allow_eof_object_closure)
     interactive._MAX_TRANSIENT_REQUEST_RETRIES = 0
     direct = OpenAISQLAgent(ExtractionConfig(model_name=model, fast_request_timeout_seconds=120,
-        format_retry_max_output_tokens=4000), api_base=base, api_key=key)
+        format_retry_max_output_tokens=4000, allow_eof_object_closure=allow_eof_object_closure),
+        api_base=base, api_key=key)
     turn = InteractiveExtractionTurn(task_id='synthetic-protocol', mode='interactive', phase=1,
         objective='Return one value using SELECT 1 AS value.', feedback='',
         allowed_actions=('submit_sql',), action_descriptions={'submit_sql': 'Supply read-only SQL.'})
@@ -102,7 +105,8 @@ def run(output, model, request_snapshot=None):
                         raise ValueError('An action name and arguments object are required.')
                     return action
                 _, _ = request_json_completion(request, snapshot['messages'],
-                    max_tokens=snapshot.get('max_tokens'), retry_max_tokens=4000, validate=validate)
+                    max_tokens=snapshot.get('max_tokens'), retry_max_tokens=4000, validate=validate,
+                    allow_eof_object_closure=allow_eof_object_closure)
                 valid = True
             elif stage == 'direct_sql':
                 reply = direct._chat([{'role': 'user', 'content':
@@ -158,5 +162,7 @@ if __name__ == '__main__':
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--model', choices=MODELS, required=True)
     parser.add_argument('--request-snapshot', type=Path)
+    parser.add_argument('--allow-eof-object-closure', action='store_true')
     args = parser.parse_args()
-    run(args.output.resolve(), args.model, args.request_snapshot.resolve() if args.request_snapshot else None)
+    run(args.output.resolve(), args.model, args.request_snapshot.resolve() if args.request_snapshot else None,
+        allow_eof_object_closure=args.allow_eof_object_closure)

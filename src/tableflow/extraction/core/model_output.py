@@ -21,18 +21,66 @@ def combine_completion_usage(rows):
     rows = list(rows)
     if not rows:
         raise ValueError('At least one completion usage record is required.')
+    closures = sum(row.get('json_object_closures', 0) for row in rows)
     return {**rows[-1],
             **{key: sum(row[key] for row in rows) for key in
                ('input_tokens', 'output_tokens', 'cached_input_tokens', 'total_tokens')},
             'usage_known': all(row['usage_known'] for row in rows),
             'cached_input_known': all(row['cached_input_known'] for row in rows),
-            'attempt_usage': [row['raw'] for row in rows]}
+            'attempt_usage': [row['raw'] for row in rows],
+            **({'json_object_closures': closures} if closures else {})}
+
+
+def _close_complete_object_values(content: str) -> tuple[dict[str, Any], int]:
+    """Experimental EOF-only envelope closure; never complete a value or a field."""
+    text = content.strip()
+    start = text.find('{')
+    if start < 0 or not text.endswith(('"', '}')):
+        raise ValueError('Not a complete value at an object boundary.')
+    try:
+        json.JSONDecoder().raw_decode(text, start)
+    except json.JSONDecodeError as error:
+        if error.pos != len(text) or error.msg != "Expecting ',' delimiter":
+            raise ValueError('The error is not missing object closure at EOF.') from error
+    else:
+        raise ValueError('The object already parses; closure is not needed.')
+    stack, quoted, escaped = [], False, False
+    for character in text[start:]:
+        if quoted:
+            if escaped:
+                escaped = False
+            elif character == '\\':
+                escaped = True
+            elif character == '"':
+                quoted = False
+        elif character == '"':
+            quoted = True
+        elif character in '{[':
+            stack.append(character)
+        elif character in '}]':
+            expected = '{' if character == '}' else '['
+            if not stack or stack.pop() != expected:
+                raise ValueError('Mismatched JSON containers.')
+    if quoted or not stack or len(stack) > 16 or any(value != '{' for value in stack):
+        raise ValueError('An unfinished value or non-object container cannot be restored.')
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError('Duplicate fields make envelope restoration ambiguous.')
+            result[key] = value
+        return result
+    def reject_constant(value):
+        raise ValueError('Non-finite constants are not valid JSON values.')
+    return json.loads(text[start:] + '}' * len(stack), object_pairs_hook=unique_object,
+                      parse_constant=reject_constant), len(stack)
 
 
 def request_json_completion(
     request: Callable, messages: Sequence[Mapping[str, Any]], *, max_tokens: int | None,
     retry_max_tokens: int | None = None,
     validate: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    allow_eof_object_closure: bool = False,
 ):
     """At most one format retry through the caller's existing accounted transport.
 
@@ -41,6 +89,8 @@ def request_json_completion(
     Transport and call-budget exceptions propagate; incomplete SQL is never
     completed locally. Missing billed usage prevents automatic retry.
     """
+    if type(allow_eof_object_closure) is not bool:
+        raise ValueError('The experimental EOF closure policy must be an explicit boolean.')
     if (max_tokens is not None and (type(max_tokens) is not int or max_tokens <= 0)) or (
         retry_max_tokens is not None and (type(retry_max_tokens) is not int or retry_max_tokens <= 0)
     ):
@@ -64,7 +114,13 @@ def request_json_completion(
         attempts.append(reply['usage'])
         try:
             # Do not salvage a nested object from an unfinished outer command.
-            payload = json_object(reply['content'], first_object_only=True)
+            try:
+                payload = json_object(reply['content'], first_object_only=True)
+            except ValueError:
+                if not allow_eof_object_closure or not reply['usage']['usage_known']:
+                    raise
+                payload, closures = _close_complete_object_values(reply['content'])
+                reply['usage']['json_object_closures'] = closures
             if validate is not None:
                 category = 'schema_validation'
                 payload = validate(payload)

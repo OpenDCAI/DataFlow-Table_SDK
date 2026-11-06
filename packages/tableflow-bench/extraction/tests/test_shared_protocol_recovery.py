@@ -196,3 +196,13 @@ def test_recovery_telemetry_is_preserved_for_audit_but_not_echoed_to_the_model(w
     assert decision.repair_metadata['external_repair_plan']['protocol_recovery'] == plan['protocol_recovery']
     assert 'protocol_recovery' not in str(calls[0]['messages'])
     assert len(calls) == 1
+
+
+def test_opt_in_complete_value_closure_is_visible_and_preserves_the_emitted_sql(working, monkeypatch):
+    emitted = '{"action":"submit_sql","arguments":{"sql":"SELECT 1"'
+    agent, turn, calls = setup(working, monkeypatch, [completion(emitted)], allow_eof_object_closure=True)
+    decision = agent.next_action(turn)
+    assert len(calls) == 1 and decision.arguments == {'sql': 'SELECT 1'}
+    assert decision.usage['json_object_closures'] == 2
+    assert decision.repair_metadata['serialization_recovery'] == {
+        'closed_object_containers': 2, 'values_synthesized': False}

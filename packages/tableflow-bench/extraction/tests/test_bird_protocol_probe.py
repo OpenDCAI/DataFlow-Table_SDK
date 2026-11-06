@@ -78,3 +78,9 @@ def test_port_selection_can_leave_an_unavailable_old_diagnostic_block(monkeypatc
 def test_no_port_pair_prevents_preparation_instead_of_choosing_an_occupied_port(monkeypatch):
     monkeypatch.setattr(probe.auto, 'ports_available', lambda ports: False)
     assert probe.select_probe_ports() is None
+
+
+def test_eof_policy_cannot_be_smuggled_into_a_historical_patch(tmp_path):
+    with pytest.raises(ValueError, match='explicit shared product revision'):
+        probe.prepare(tmp_path / 'new', tmp_path / 'formal', 'generic', allow_eof_object_closure=True)
+    assert not (tmp_path / 'new').exists()

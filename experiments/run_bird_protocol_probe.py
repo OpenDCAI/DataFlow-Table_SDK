@@ -39,9 +39,12 @@ def stage_shared_revision(revision, destination):
     return destination, commit
 
 
-def prepare(output, origin, task_id, *, plan_output_limit=500, candidate_only=False, candidate_revision=None):
+def prepare(output, origin, task_id, *, plan_output_limit=500, candidate_only=False, candidate_revision=None,
+            allow_eof_object_closure=False):
     if output.exists():
         raise ValueError('Fresh diagnostic output required; no automatic retry.')
+    if allow_eof_object_closure and not candidate_revision:
+        raise ValueError('Experimental envelope closure requires an explicit shared product revision.')
     old = formal.read(origin / 'manifest.json')
     config = formal.read(origin / 'bird/runtime.json')
     progress = formal.read(origin / 'bird/progress.json')
@@ -91,6 +94,11 @@ def prepare(output, origin, task_id, *, plan_output_limit=500, candidate_only=Fa
         if p.is_file() and p.name != 'freeze_hashes.json'})
     bird = output / 'bird'
     shutil.copytree(origin / 'bird/runtime', bird / 'runtime', ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+    if allow_eof_object_closure:
+        shim = subprocess.check_output(['git', 'show', candidate_revision + ':experiments/bird_interact/agent_job.py'],
+            cwd=formal.ROOT)
+        (bird / 'runtime/agent_job.py').write_bytes(shim)
+        config['product_protocol_options_by_arm'] = {'current': {'allow_eof_object_closure': True}}
     ports = select_probe_ports()
     if ports is None:
         raise ValueError('No fresh service port; no diagnostic model dispatch.')
@@ -113,6 +121,7 @@ def prepare(output, origin, task_id, *, plan_output_limit=500, candidate_only=Fa
         'candidate_normalized_sha256': candidate.normalized_digest(current / candidate.MODULE),
         'candidate_patch_revision': candidate_revision,
         'candidate_product_profile': 'shared_protocol_revision' if candidate_revision else 'historical_isolated_patch',
+        'allow_eof_object_closure': allow_eof_object_closure,
         'diagnostic_controller_sha256': formal.digest(Path(__file__)),
         'candidate_only': candidate_only, 'action_max_tokens_unchanged': 4000,
         'repair_plan_max_tokens': plan_output_limit,
@@ -216,11 +225,14 @@ def summarize(output, destination=None):
                 or record['metadata']['model'] != plan['model'] or recorded_hashes != actual_hashes):
             raise ValueError('The diagnostic arm changed its source, model or call limit.')
         recoveries = []
+        serialization_recoveries = []
         for action in record.get('actions', []):
             metadata = action.get('repair_metadata') or action.get('metadata') or {}
             recovery = metadata.get('external_repair_plan', {}).get('protocol_recovery')
             if recovery:
                 recoveries.append(recovery)
+            if metadata.get('serialization_recovery'):
+                serialization_recoveries.append(metadata['serialization_recovery'])
         agent_dir = Path(row['output']) / 'agent'
         agent_receipts = auto.auditor.events(agent_dir / 'receipts.jsonl', malformed)
         shapes = []
@@ -240,6 +252,7 @@ def summarize(output, destination=None):
             'elapsed_seconds': record['elapsed_seconds'], 'actions': [a['action'] for a in record['actions']],
             'submissions': sum(a['action'] == 'submit_sql' for a in record['actions']),
             'protocol_recoveries': recoveries,
+            'serialization_recoveries': serialization_recoveries,
             'last_response_shapes': shapes,
             'record_sha256': formal.digest(Path(row['output']) / 'record.json')})
     public = {'kind': plan['kind'], 'model': plan['model'], 'task_ids': plan['task_ids'],
@@ -250,6 +263,7 @@ def summarize(output, destination=None):
         'candidate_only': plan.get('candidate_only', False), 'formal_results_changed': False,
         'candidate_patch_revision': plan.get('candidate_patch_revision'),
         'candidate_product_profile': plan.get('candidate_product_profile', 'historical_isolated_patch'),
+        'allow_eof_object_closure': plan.get('allow_eof_object_closure', False),
         'model_calls_by_exporter': 0, 'candidate_plan_max_tokens': plan.get('repair_plan_max_tokens', 500),
         'action_max_tokens': 4000, 'model_step_limit': 20, 'arms': arms,
         'all_attempts': {'starts': len(starts), 'receipts': len(receipts),
@@ -262,7 +276,8 @@ def summarize(output, destination=None):
                                        for r in receipts.values()),
             'output_tokens': sum(int((r.get('usage') or {}).get('completion_tokens') or 0) for r in receipts.values())},
         'observed_shared_window_debit_usd': spent_usd(plan['opening_quota'], result['closing_quota']),
-        'cost_scope': 'Account movement also includes overlapping Spider work; not a probe-only invoice. '
+        'cost_scope': 'Account movement may include concurrent checks; overlapping windows are not additive '
+                      'and are not a probe-only invoice. '
                       'All failed and simulator requests are retained; unknown usage is not free.',
         'interpretation': 'Selected-case mechanism diagnosis, not a benchmark accuracy estimate. '
                           'Independent trajectories do not isolate SQL-quality effects from sampling.'}
@@ -279,6 +294,7 @@ if __name__ == '__main__':
     parser.add_argument('--plan-output-limit', type=int, choices=(500, 4000), default=500)
     parser.add_argument('--candidate-only', action='store_true')
     parser.add_argument('--candidate-revision', help='Immutable shared product revision, not a model-specific patch.')
+    parser.add_argument('--allow-eof-object-closure', action='store_true')
     parser.add_argument('--summarize', action='store_true')
     parser.add_argument('--summary-output', type=Path)
     args = parser.parse_args()
@@ -287,6 +303,6 @@ if __name__ == '__main__':
     elif args.prepare_only:
         prepare(args.output.resolve(), args.formal_origin.resolve(), args.task_id,
                 plan_output_limit=args.plan_output_limit, candidate_only=args.candidate_only,
-                candidate_revision=args.candidate_revision)
+                candidate_revision=args.candidate_revision, allow_eof_object_closure=args.allow_eof_object_closure)
     else:
         run(args.output.resolve())

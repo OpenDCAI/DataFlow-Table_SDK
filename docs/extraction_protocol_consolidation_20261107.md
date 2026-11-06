@@ -49,7 +49,8 @@ transient HTTP retries are separate transport policy and remain accounted there.
 
 An unfinished outer command is not reinterpreted as its nested arguments. The
 existing JSON parser has a first-object-only mode for this boundary; legacy
-tolerant callers keep their behavior. No missing delimiter or SQL is invented.
+tolerant callers keep their behavior. Default decoding supplies neither missing
+delimiters nor SQL. The separate experimental policy below remains opt-in.
 Unknown billed usage or an invalid response envelope prevents format retry;
 HTTP200 non-JSON bodies are not automatically replayed with unknown usage.
 HTTP/authentication, transport, and call-budget errors never become successful
@@ -160,7 +161,10 @@ contract naming all caller-allowed actions and the action/arguments shape. An
 assistant-side internal plan is evidence, not an action prefill. Recovery telemetry
 stays in audit metadata rather than being echoed into model-visible plans or
 later context. This is identical for all models, adds no model call and does not
-restrict the tool set. Its effect on a real task must be checked separately.
+restrict the tool set. The next selected real task emitted actions rather than
+repair plans, but still failed before submission: two complete execute_sql string
+values were followed by missing object-closing braces, despite finish_reason=stop.
+It used8 solver plus2 simulator calls, all accounted, and remains a failed probe.
 
 The Spider project harness separately fixes lost usage from syntactically invalid
 JSON and prefers final content over an action merely mentioned in reasoning.
@@ -168,3 +172,33 @@ The legacy reasoning-only compatible fallback is retained. It still has its own
 bounded project-action protocol, because importing new product helpers into old
 source-isolated comparisons would break their frozen module interfaces. No
 historical harness snapshot or score is modified by this worktree-only change.
+
+## Experimental EOF Envelope Closure (Default Off)
+
+`allow_eof_object_closure=False` remains the product default. The optional policy
+accepts only a parser error at the exact end of input, with a completed quoted
+value or completed nested object, balanced string escaping, and only object
+containers left open. It appends only their closing braces. It refuses unfinished
+strings, missing values, numeric/boolean/null prefixes, unfinished arrays,
+duplicate keys, non-finite constants, mismatched syntax, and unknown billed usage.
+Caller validation still checks the resulting action or plan. It does not invent
+SQL, a field value, or an allowed action, and does not execute anything itself.
+
+Two previous failed probes contained7 invalid replies. Offline examination could
+restore3 envelopes; only2 were SQL actions. Both decoded SQL strings were exactly
+equal to the strings already emitted in the saved replies. The other restorable
+object was still a repair plan, not an action, and cannot bypass action validation.
+The4 remaining invalid replies were refused. This is serialization evidence,
+not an accuracy gain. Synthetic string/escape/brace tests independently exercise
+the same algorithm without any benchmark-specific names or rules.
+
+Restoration counts propagate with completion usage and action audit metadata;
+the raw saved provider response is never overwritten. Direct SQL callers only
+canonicalize the restored JSON envelope, preserving decoded values. Explicit
+capability options are scoped to the candidate arm and checked against its frozen
+constructor signature; unsupported old products are rejected, not silently changed.
+The optional shared policy still requires a separate bounded real-task check.
+
+The combined current-source regression run passed553 tests and4 subtests,
+including42 dedicated EOF-closure cases and legacy Spider action handling.
+No paid request is made by those tests. The experimental default remains off.

@@ -88,6 +88,7 @@ class ExtractionConfig:
     fast_request_timeout_seconds: float = 90.0
     fast_max_output_tokens: int = 1200
     format_retry_max_output_tokens: Optional[int] = None
+    allow_eof_object_closure: bool = False
     repair_mode: str = DEFAULT_REPAIR_MODE
     repair_policy_mode: str = "legacy"
     repair_high_risk_gate: bool = False

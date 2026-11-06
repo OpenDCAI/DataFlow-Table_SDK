@@ -42,6 +42,22 @@ def classify_failure(record, accounting, *, run_stop_active=False):
     return result
 
 
+def product_protocol_options(config, arm, parameters):
+    by_arm = config.get('product_protocol_options_by_arm') or {}
+    if not isinstance(by_arm, dict):
+        raise ValueError('Protocol options must be explicitly scoped by arm.')
+    values = by_arm.get(arm, {})
+    allowed = {'allow_eof_object_closure', 'format_retry_max_output_tokens'}
+    if not isinstance(values, dict) or not set(values) <= allowed or not set(values) <= set(parameters):
+        raise ValueError('Explicit protocol options require a supporting frozen product signature.')
+    if 'allow_eof_object_closure' in values and type(values['allow_eof_object_closure']) is not bool:
+        raise ValueError('EOF closure requires an explicit boolean.')
+    limit = values.get('format_retry_max_output_tokens')
+    if limit is not None and (type(limit) is not int or limit <= 0):
+        raise ValueError('The format retry limit must be a positive integer or None.')
+    return dict(values)
+
+
 def main(args):
     run, output = Path(args.run_root), Path(args.output)
     config = read(run / 'runtime.json')
@@ -95,6 +111,8 @@ def main(args):
             preserve_accepted_phase=True))
     optional = {'structured_output_mode': 'json_object', 'action_max_tokens': 4000,
                 'repair_plan_max_tokens': 500, 'query_spec_max_tokens': 700, 'disable_reasoning': False}
+    protocol_options = product_protocol_options(config, args.arm, inspect.signature(InteractiveSQLAgent).parameters)
+    optional.update(protocol_options)
     options.update({key: value for key, value in optional.items() if key in inspect.signature(InteractiveSQLAgent).parameters})
     agent = object.__new__(OurAdapter)
     agent.model = config['model']
@@ -102,7 +120,8 @@ def main(args):
     agent._planner._MAX_TRANSIENT_REQUEST_RETRIES = 0
     agent.backend_name = 'our'
     agent.runtime_metadata = {'arm': args.arm, 'interactive_source': str(actual), 'model': config['model'],
-                              'model_step_limit': config['model_step_limit'], 'common_action_max_tokens': 4000}
+                              'model_step_limit': config['model_step_limit'], 'common_action_max_tokens': 4000,
+                              'product_protocol_options': protocol_options}
     port = config['service_ports'][args.worker - 1]
     simulator_port = config.get('simulator_service_ports', config['service_ports'])[args.worker - 1]
     client = make_client(BirdServiceClient, BirdServiceUrls(database=f'http://127.0.0.1:{port}/db',

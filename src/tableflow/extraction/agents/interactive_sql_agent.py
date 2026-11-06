@@ -127,6 +127,7 @@ class InteractiveSQLAgent:
         external_feedback_repair: ExternalFeedbackRepairPolicy | None = None,
         semantic_contract: SemanticContractPolicy | None = None,
         format_retry_max_output_tokens: int | None = None,
+        allow_eof_object_closure: bool = False,
     ) -> None:
         self.model = str(model or "").strip()
         self.api_base = str(
@@ -143,6 +144,7 @@ class InteractiveSQLAgent:
         )
         self.timeout_seconds = timeout_seconds
         self.format_retry_max_output_tokens = format_retry_max_output_tokens
+        self.allow_eof_object_closure = allow_eof_object_closure
         self.external_feedback_repair = (
             external_feedback_repair or ExternalFeedbackRepairPolicy()
         )
@@ -399,16 +401,17 @@ class InteractiveSQLAgent:
                 "content": json.dumps(decision, ensure_ascii=False),
             }
         )
+        final_metadata = (repair_metadata or dict(session.active_repair_plan)
+                          or ({"query_spec": session.query_spec} if session.query_spec else {}))
+        if usage.get('json_object_closures'):
+            final_metadata = {**final_metadata, 'serialization_recovery': {
+                'closed_object_containers': usage['json_object_closures'], 'values_synthesized': False}}
         return InteractiveExtractionDecision(
             action=decision["action"],
             arguments=decision["arguments"],
             usage=usage,
             model=self.model,
-            repair_metadata=(
-                repair_metadata
-                or dict(session.active_repair_plan)
-                or ({"query_spec": session.query_spec} if session.query_spec else {})
-            ),
+            repair_metadata=final_metadata,
         )
 
     def _initial_definition_question(
@@ -651,7 +654,9 @@ class InteractiveSQLAgent:
             plan = self._fallback_external_repair_plan(turn, packet, must_clarify, must_submit)
             plan['protocol_recovery'] = {'reason': 'unparseable_internal_repair_plan',
                                          'answer_generated_by_fallback': False}
-            usage = {key: error.usage[key] for key in ('input_tokens', 'output_tokens', 'cached_input_tokens')}
+            usage = {key: error.usage[key] for key in
+                     ('input_tokens', 'output_tokens', 'cached_input_tokens', 'json_object_closures')
+                     if key in error.usage}
             return plan, usage
 
     @staticmethod
@@ -807,9 +812,11 @@ class InteractiveSQLAgent:
             raise AssertionError("Transient request retry loop unexpectedly ended.")
 
         payload, reply = request_json_completion(request_body, messages, max_tokens=max_tokens,
-            retry_max_tokens=getattr(self, 'format_retry_max_output_tokens', None), validate=validate)
+            retry_max_tokens=getattr(self, 'format_retry_max_output_tokens', None), validate=validate,
+            allow_eof_object_closure=getattr(self, 'allow_eof_object_closure', False))
         return payload, {key: reply['usage'][key] for key in
-                         ('input_tokens', 'output_tokens', 'cached_input_tokens')}
+                         ('input_tokens', 'output_tokens', 'cached_input_tokens', 'json_object_closures')
+                         if key in reply['usage']}
 
     def _safe_response_preview(self, text: str) -> str:
         preview = str(text).replace(self.api_key, "[redacted]") if self.api_key else str(text)
@@ -2230,7 +2237,8 @@ class InteractiveSQLAgent:
     def _sum_usage(left: Mapping[str, int], right: Mapping[str, int]) -> dict[str, int]:
         return {
             key: int(left.get(key) or 0) + int(right.get(key) or 0)
-            for key in ("input_tokens", "output_tokens", "cached_input_tokens")
+            for key in ("input_tokens", "output_tokens", "cached_input_tokens", 'json_object_closures')
+            if key != 'json_object_closures' or left.get(key) or right.get(key)
         }
 
     @staticmethod

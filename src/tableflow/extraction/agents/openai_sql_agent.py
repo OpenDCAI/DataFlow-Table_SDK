@@ -1066,13 +1066,15 @@ class OpenAISQLAgent:
                 raise RuntimeError(f"OpenAI-compatible API error {response.status_code}: {response.text[:300]}")
             return response.json()
 
-        _, normalized = request_json_completion(request_body, messages, max_tokens=max_tokens,
-            retry_max_tokens=getattr(self.config, 'format_retry_max_output_tokens', None))
+        parsed, normalized = request_json_completion(request_body, messages, max_tokens=max_tokens,
+            retry_max_tokens=getattr(self.config, 'format_retry_max_output_tokens', None),
+            allow_eof_object_closure=getattr(self.config, 'allow_eof_object_closure', False))
         usage = normalized['usage']
         input_tokens = usage['input_tokens']
         output_tokens = usage['output_tokens']
         return {
-            "content": normalized['content'].strip(),
+            "content": (json.dumps(parsed, ensure_ascii=False) if usage.get('json_object_closures')
+                        else normalized['content'].strip()),
             "finish_reason": normalized['finish_reason'],
             "usage": {
                 **usage,
