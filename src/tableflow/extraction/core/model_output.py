@@ -30,17 +30,18 @@ def combine_completion_usage(rows):
 
 
 def request_json_completion(
-    request: Callable, messages: Sequence[Mapping[str, Any]], *, max_tokens: int,
+    request: Callable, messages: Sequence[Mapping[str, Any]], *, max_tokens: int | None,
     retry_max_tokens: int | None = None,
     validate: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
 ):
     """At most one format retry through the caller's existing accounted transport.
 
-    Only an explicit length finish can widen the configured output window.
+    Only an explicit length finish can widen a configured output window.
+    None preserves a caller's provider-default policy, without inventing a cap.
     Transport and call-budget exceptions propagate; incomplete SQL is never
     completed locally. Missing billed usage prevents automatic retry.
     """
-    if type(max_tokens) is not int or max_tokens <= 0 or (
+    if (max_tokens is not None and (type(max_tokens) is not int or max_tokens <= 0)) or (
         retry_max_tokens is not None and (type(retry_max_tokens) is not int or retry_max_tokens <= 0)
     ):
         raise ValueError('Positive integer output limits are required.')
@@ -70,7 +71,7 @@ def request_json_completion(
         except ValueError as error:
             if attempt == 1 or not reply['usage']['usage_known']:
                 raise StructuredOutputError(attempts, reply['finish_reason'], category=category) from error
-            if reply['finish_reason'] == 'length' and retry_max_tokens is not None:
+            if reply['finish_reason'] == 'length' and max_tokens is not None and retry_max_tokens is not None:
                 limit = max(max_tokens, retry_max_tokens)
             correction = (
                 'Return the complete JSON object only. No prose or Markdown. '

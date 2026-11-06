@@ -194,3 +194,13 @@ def test_invalid_limit_is_rejected_before_any_call(limit):
 def test_usage_aggregation_requires_at_least_one_receipt():
     with pytest.raises(ValueError):
         output.combine_completion_usage([])
+
+
+def test_provider_default_output_policy_is_not_replaced_by_an_our_only_token_cap():
+    replies = iter([body('{', 'length'), body('{"ok":true}')])
+    limits = []
+    def request(messages, limit):
+        limits.append(limit)
+        return next(replies)
+    payload, _ = output.request_json_completion(request, [], max_tokens=None, retry_max_tokens=4000)
+    assert payload == {'ok': True} and limits == [None, None]

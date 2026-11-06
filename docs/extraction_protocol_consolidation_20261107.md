@@ -107,3 +107,34 @@ At the stop audit, no paid evaluation owner remained. DeepSeek's observed shared
 window debit was USD96.031002 and available balance USD212.051502. R2 remains
 partial (BIRD47 valid; Spider38 valid,22 submitted,10 correct); no full-repeat
 score is claimed and no valid answer is reselected or overwritten.
+
+## Small Real-Endpoint Checks
+
+After the offline regression, the same f8cb398 product callers passed three
+synthetic stages for each of Claude, GPT and DeepSeek: direct SQL JSON,
+interactive action JSON, and an internal repair plan. All nine requests have
+paired write-ahead starts and receipts, known usage and HTTP200. No format retry
+or internal fallback was needed. These checks executed no SQL, used no hidden
+answers, and changed no formal results or holds. They establish simple-context
+compatibility, not long-context reliability or benchmark accuracy.
+
+The combined account window moved from293974249 to294043816 used quota units,
+USD0.139134 at the existing500000-units/USD conversion. GPT/Claude observations
+partly overlapped: their individual account deltas must NOT be added as separate
+invoices. The combined journal reports100610 input and681 output tokens.
+Provider input counters for tiny GPT/Claude prompts were much larger than local
+message character counts. Those are reported provider counters, not evidence
+that this refactor sent extra documents or tools, nor proof of an upstream cause.
+
+The diagnostic utility reuses the existing request journal, stream decoder,
+credential resolver and quota reader. Its optional saved-request check executes
+no tools; it preserves the original messages/model and absence of an output cap.
+The common completion helper accepts None for an already provider-default output
+policy rather than adding an Our-only cap. This does not alter the normal SQL
+callers' existing explicit output limits. No selected-case check may overwrite a
+formal record, and paid queue admission still requires a separate source/profile
+decision rather than silently substituting this worktree into e144 runs.
+
+The expanded offline run, including the diagnostic command's fake-HTTP tests
+and preservation of a provider-default output policy, passed447 tests and4
+subtests. Its failure/unknown-usage/reserve tests make no live requests.
