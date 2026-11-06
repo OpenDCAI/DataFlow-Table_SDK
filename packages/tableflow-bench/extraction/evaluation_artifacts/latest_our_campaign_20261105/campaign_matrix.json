@@ -153,7 +153,13 @@
       "model": "deepseek-v4-flash",
       "agent": "our",
       "replicate": 1,
-      "state": "running_after_pre_admission_port_repair",
+      "state": "closed_all_tasks_valid",
+      "valid_outcomes": 300,
+      "p1": 78,
+      "p2": 52,
+      "unscored": 0,
+      "result": "deepseek_bird_r1_closed_20261107.json",
+      "protocol_limit_diagnostic": "deepseek_bird_r1_protocol_limit_diagnostic_20261107.json",
       "live_sequence_status": "runs/latest_our_deepseek_auto_20261106/progress.json",
       "follow_field": "bird_result_dir",
       "fixed_tasks": 300
@@ -178,16 +184,21 @@
       "model": "deepseek-v4-flash",
       "agent": "our",
       "replicate": 2,
-      "state": "queued_after_previous_deepseek_repeat",
-      "fixed_tasks": 300
+      "state": "running",
+      "fixed_tasks": 300,
+      "live_sequence_status": "runs/latest_our_deepseek_auto_20261106/progress.json",
+      "follow_field": "bird_result_dir"
     },
     {
       "benchmark": "spider2-dbt",
       "model": "deepseek-v4-flash",
       "agent": "our",
       "replicate": 2,
-      "state": "queued_after_previous_deepseek_repeat",
-      "fixed_tasks": 67
+      "state": "running",
+      "fixed_tasks": 67,
+      "live_sequence_status": "runs/latest_our_deepseek_auto_20261106/progress.json",
+      "follow_field": "spider_result_dir",
+      "local_runtime_note": "Known Provider Scope error is draining before bounded continuation; no inference change."
     },
     {
       "benchmark": "bird-interact",
@@ -206,16 +217,20 @@
       "fixed_tasks": 67
     }
   ],
-  "closed_units": 8,
+  "closed_units": 9,
   "waiting_gateway_switch_units": 0,
-  "running_units": 1,
+  "running_units": 2,
   "waiting_provider_health_units": 1,
-  "queued_units": 8,
+  "queued_units": 6,
   "gateway_mode": "auto_group_explicitly_confirmed_by_user_20261106",
   "gpt_deepseek_campaign_stop_usd": 350,
   "reserve_usd": 20,
   "current_claude_campaign_observed_debit_usd": 207.98754,
-  "available_usd_at_checkpoint": 346.3471,
+  "claude_available_usd_at_closed_checkpoint": 346.3471,
+  "deepseek_available_usd_at_checkpoint": 223.226814,
+  "deepseek_account_checkpoint_utc": "2026-11-06T16:13:50.584315+00:00",
+  "deepseek_campaign_observed_debit_usd_at_checkpoint": 84.85569,
+  "gpt_exclusive_first_window_observed_debit_usd": 38.264596,
   "cost_scope": "Cumulative R2/R3 campaign account movement including both benchmarks and failed attempts; not a per-benchmark invoice. R1 has a separate campaign origin.",
-  "updated_hkt": "2026-11-06 22:43"
+  "updated_hkt": "2026-11-07 00:14"
 }

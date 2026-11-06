@@ -65,10 +65,16 @@ Unknown errors still require review rather than an unlimited restart loop.
 ## Cost accounting and monitoring
 
 GPT's original account origin is total_used226826450, total_available173173550
-(USD346.34710). All GPT repeats share this origin; top-ups do not reset spending.
-Debit is `(current.total_used - 226826450) / 500000`; receipts with unknown usage
-or a failed HTTP request are not treated as free. DeepSeek records its own opening
-account snapshot only when that model starts, after the GPT campaign drains.
+(USD346.34710). Top-ups do not reset spending. Its first exclusive paid window
+ended at19:40:44.871201 HKT with total_used245958748, so that window's observed
+debit is USD38.264596. All GPT paid owners had drained before DeepSeek's opening
+snapshot used that exact cumulative counter. DeepSeek's exclusive ongoing window
+is `(current.total_used - 245958748) / 500000` while no GPT work is admitted.
+Do not apply GPT's original raw delta after this handoff and label the intervening
+DeepSeek spend as GPT. Resuming GPT will require an explicit, evidenced accounting
+carry-forward that retains its USD38.264596 prior debit and USD350 model ceiling.
+No such continuation is admitted merely because a balance remains positive.
+Receipts with unknown usage or a failed HTTP request are not treated as free.
 Concurrent BIRD and Spider account movement is not a per-benchmark invoice.
 
 Read-only worker monitor (automatically follows future repeats and models):
