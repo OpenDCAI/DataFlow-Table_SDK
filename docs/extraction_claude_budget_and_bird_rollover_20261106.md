@@ -39,3 +39,35 @@ The intended fresh R3 output is `replicate-03-bird-recovery01` in that campaign.
 The local guard is single-admission and does not proceed to a fourth repeat.
 Like the original policy, the local ceiling stops new dispatch; already-in-flight
 settlement can slightly exceed the threshold and must remain included in costs.
+
+## November6 transport stop and finite recovery
+
+At11:56 the first200USD continuation stopped after three consecutive upstream
+600-second read timeouts. The circuit then cancelled the remaining in-flight
+work locally; one interrupted task had already earned a phase-one pass.
+The raw controller therefore showed36 P1 passes, but the canonical184 valid
+outcomes contain35 P1 passes and27 P2 passes. The interrupted partial score is
+not reported as a valid result. All121 segment starts have receipts, with3
+unknown-usage HTTP-error receipts; those unknowns are not free calls.
+
+At11:59 `replicate-02-bird-recovery04` was launched, retaining all184 valid
+results and116 pending tasks. Prior infrastructure attempt numbers remain
+preserved; the cumulative200USD cap and20USD reserve are unchanged. Preparation
+observed101.73836USD cumulative debit and452.59628USD available. The fresh
+continuation requires a real single-task startup gate before four-worker
+admission, plus the same zero-model scorer preflight. This is one finite
+transport recovery, not an unrestricted automatic restart loop.
+
+The prior R3 guard exited without admitting R3 because the R2 sweep was
+incomplete. After verifying its PID had exited, its lock was preserved as
+`bird-r3-after-r2-200.guard.closed-20261106-115724.lock`. The replacement guard
+follows recovery04 and retains the same independent R3 admission requirements.
+
+`experiments/archive_our_bird_repeat.py` is an offline final-result exporter.
+It requires a closed successful300-task sweep with no live owners or slots,
+validates frozen inputs and same-model/same-repeat journals, and reconciles
+canonical outcomes before publication. Unscored infrastructure tasks are
+disclosed and contribute no passes or reward to the fixed300-task denominator;
+partial phase passes earned before an infrastructure interruption are reconciled
+separately. Token and latency totals for valid outcomes remain distinct from
+all-attempt accounting. The exporter makes no model or quota-network calls.
