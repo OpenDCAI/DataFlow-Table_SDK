@@ -1,6 +1,6 @@
-# Latest Our campaign: partial checkpoint
+# Latest Our campaign: Claude closed, GPT/DeepSeek pending
 
-This is an incomplete progress checkpoint, not a final paper result.
+The overall three-model campaign is incomplete. All six Claude benchmark/repeat units are closed, with Spider unscored tasks explicitly disclosed. GPT/DeepSeek units have not started.
 
 Target: Our only, two benchmarks, three models, three independent repeats. Prior Claude Code/Codex results remain historical baselines. The measured product is frozen at e144894; scheduling/transport fixes do not change inference logic.
 
@@ -14,6 +14,10 @@ Target: Our only, two benchmarks, three models, three independent repeats. Prior
 - Claude Spider R2 and R3 are closed in claude_spider_r2_closed_20261106.json and claude_spider_r3_closed_20261106.json. With the retained R1, correct counts are 18/23/20 out of 67, mean 30.3%, range 26.9%-34.3%. Unscored tasks remain explicitly disclosed.
 - R3 includes all-attempt accounting: 729 starts and 729 receipts, four usage-unknown responses, no duplicate or malformed records. Its observed account movement is USD43.70 including failed attempts, not an invoice.
 - R3 retains a Provider worker-runtime failure reproduced offline in frozen output_contract.py with sqlglot30.13.0. Product code was not changed mid-campaign. See docs/extraction_provider_projection_incident_20261106.md.
-- BIRD Claude R2/R3, and all latest-product GPT/DeepSeek repeats remain pending. Do not compute a final mean by treating missing repeats as zeros.
+- BIRD Claude R2 and R3 are closed in claude_bird_r2_closed_20261106.json and claude_bird_r3_closed_20261106.json. Each has 300 valid outcomes and zero unscored tasks. Together with R1, P1 counts are 87/73/73 and P2 counts are 57/51/47, both out of 300. Three-run means are P1 25.9%, P2 17.2%, average reward 0.2329, and valid-only mean latency 117.93 seconds.
+- R3's linked same-repeat audit has 4,659 starts and 4,659 receipts, 11 usage-unknown receipts and no duplicates or malformed records. These linked records include Spider work; they are not a BIRD-only request count. R2 has two previously disclosed unreceipted starts. Unknown/unreceipted usage must not be treated as free.
+- At November 6, 17:01 HKT, read-only quota counters show USD207.98754 observed debit since the original R2/R3 campaign opening, and USD346.34710 available. The original cumulative debit was preserved across recharge and the user-approved cap change to USD300; USD20 balance protection remains. R1's separate mixed-benchmark campaign debit was USD67.480858. None of these account movements is a per-benchmark provider invoice.
+- The final R3 coordinator closed with exit code zero at 16:40 HKT; its transport guard closed_sweep and exited. No further Claude trial is running. GPT/DeepSeek remain waiting for an explicit gateway-group switch; do not compute their means by treating missing repeats as zeros.
+- Public three-run readouts: docs/extraction_latest_claude_bird_3run_20261106.md and docs/extraction_latest_claude_spider_3run_20261106.md. Earlier partial files remain immutable audit checkpoints, not competing final results.
 - Usage-unknown errors and in-flight calls are retained in audit records, not assigned zero cost. Account movement is not a provider invoice.
 - No datasets, ground truth, model request payloads or credentials are included here.
