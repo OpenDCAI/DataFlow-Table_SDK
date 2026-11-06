@@ -95,6 +95,7 @@
       "checkpoint_valid_outcomes": 46,
       "checkpoint_p1": 8,
       "checkpoint_p2": 7,
+      "checkpoint_result": "gpt_bird_r1_partial_46_20261106.json",
       "provider_error_code": "system_cpu_overloaded",
       "live_sequence_status": "runs/latest_our_auto_20261106/progress.json",
       "follow_field": "bird_result_dir",
