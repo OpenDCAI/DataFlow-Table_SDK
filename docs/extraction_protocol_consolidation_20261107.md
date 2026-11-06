@@ -138,3 +138,33 @@ decision rather than silently substituting this worktree into e144 runs.
 The expanded offline run, including the diagnostic command's fake-HTTP tests
 and preservation of a provider-default output policy, passed447 tests and4
 subtests. Its failure/unknown-usage/reserve tests make no live requests.
+
+## Longer Context and Stage Boundary
+
+Four previously malformed Spider action requests (Airport, Greenhouse, TPCH and
+Shopify) were reissued with their original saved messages, requested model and
+provider-default output policy. All four returned complete action JSON on their
+first request. This is selected-context evidence only; no project commands, SQL
+or official scoring were executed, and it does not prove a permanent recovery.
+
+The full selected Alien diagnostic using shared revision46a2c48 still failed:
+15 solver calls plus2 simulator calls, all17 accounted, one submission, neither
+phase accepted. Final replies repeatedly emitted repair-plan fields instead of
+action fields and were incomplete despite finish_reason=stop. The failure is
+retained, not replaced by a successful synthetic check. The original diagnostic
+port search also failed locally before any paid call; widening the free-port
+search fixed startup without changing database contents or inference policy.
+
+A follow-up product change makes each action request end with an explicit user
+contract naming all caller-allowed actions and the action/arguments shape. An
+assistant-side internal plan is evidence, not an action prefill. Recovery telemetry
+stays in audit metadata rather than being echoed into model-visible plans or
+later context. This is identical for all models, adds no model call and does not
+restrict the tool set. Its effect on a real task must be checked separately.
+
+The Spider project harness separately fixes lost usage from syntactically invalid
+JSON and prefers final content over an action merely mentioned in reasoning.
+The legacy reasoning-only compatible fallback is retained. It still has its own
+bounded project-action protocol, because importing new product helpers into old
+source-isolated comparisons would break their frozen module interfaces. No
+historical harness snapshot or score is modified by this worktree-only change.

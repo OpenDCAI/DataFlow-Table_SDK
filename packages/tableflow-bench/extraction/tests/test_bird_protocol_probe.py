@@ -45,3 +45,36 @@ def test_prepare_requires_bird_to_be_held_before_any_credential_or_quota_call(tm
     with pytest.raises(ValueError, match='held and drained'):
         probe.prepare(tmp_path / 'new', tmp_path / 'formal', 'alien_5')
     assert not (tmp_path / 'new').exists()
+
+
+def test_shared_revision_stages_only_the_four_reviewed_product_files(tmp_path):
+    import hashlib
+    import subprocess
+    commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=probe.formal.ROOT, text=True).strip()
+    staged, actual = probe.stage_shared_revision(commit, tmp_path / 'candidate')
+    assert actual == commit
+    paths = {path.relative_to(staged) for path in staged.rglob('*.py')}
+    assert paths == set(probe.SHARED_PRODUCT_FILES)
+    for path in probe.SHARED_PRODUCT_FILES:
+        original = subprocess.check_output(['git', 'show', commit + ':src/' + path.as_posix()], cwd=probe.formal.ROOT)
+        assert probe.formal.digest(staged / path) == hashlib.sha256(original).hexdigest()
+
+
+def test_shared_revision_will_not_overwrite_an_existing_snapshot(tmp_path):
+    with pytest.raises(ValueError, match='fresh candidate'):
+        probe.stage_shared_revision('HEAD', tmp_path)
+
+
+def test_port_selection_can_leave_an_unavailable_old_diagnostic_block(monkeypatch):
+    seen = []
+    def available(ports):
+        seen.append(ports)
+        return ports == [20000, 20001]
+    monkeypatch.setattr(probe.auto, 'ports_available', available)
+    assert probe.select_probe_ports() == [20000]
+    assert seen[0] == [47000, 47001] and seen[-1] == [20000, 20001]
+
+
+def test_no_port_pair_prevents_preparation_instead_of_choosing_an_occupied_port(monkeypatch):
+    monkeypatch.setattr(probe.auto, 'ports_available', lambda ports: False)
+    assert probe.select_probe_ports() is None

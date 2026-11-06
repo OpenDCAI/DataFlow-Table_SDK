@@ -779,6 +779,7 @@ class OurDbtGenerator:
         if response.status_code >= 400:
             raise RuntimeError(f"DBT project-action model error {response.status_code}: {response.text[-1000:]}")
         payload = response.json()
+        self.runtime_metadata["_last_invalid_usage"] = self._usage(payload)
         message = (payload.get("choices") or [{}])[0].get("message") or {}
         # Some compatible gateways put Claude's emitted JSON in a reasoning
         # field and leave content blank. Treat either public text channel as
@@ -794,17 +795,9 @@ class OurDbtGenerator:
                 )
             return ""
 
-        content_parts = [
-            text for text in (
-                public_text(message.get("content")),
-                public_text(message.get("reasoning_content")),
-                public_text(message.get("reasoning")),
-            )
-            if text
-        ]
-        content = "\n".join(content_parts).strip()
+        content = (public_text(message.get("content")) or public_text(message.get("reasoning_content"))
+                   or public_text(message.get("reasoning")))
         if not content:
-            self.runtime_metadata["_last_invalid_usage"] = self._usage(payload)
             raise ValueError(
                 "DBT project-action response was empty; message fields were: "
                 + ", ".join(sorted(str(key) for key in message))
@@ -822,15 +815,16 @@ class OurDbtGenerator:
                 decision, _ = json.JSONDecoder().raw_decode(content[start:]) if start >= 0 else ({}, 0)
             except json.JSONDecodeError as exc:
                 raise ValueError(f"DBT project-action response was not JSON: {content[:300]!r}") from exc
+        if not isinstance(decision, dict):
+            raise ValueError("DBT project-action response must be a JSON object.")
         action = str(decision.get("action") or "").strip()
         arguments = decision.get("arguments") or {}
         if action not in allowed_actions or not isinstance(arguments, dict):
-            self.runtime_metadata["_last_invalid_usage"] = self._usage(payload)
             raise ValueError(
                 "DBT project-action response selected an unavailable action or invalid arguments: "
                 f"action={action!r}, arguments_type={type(arguments).__name__}."
             )
-        return {"action": action, "arguments": arguments}, self._usage(payload)
+        return {"action": action, "arguments": arguments}, self.runtime_metadata.pop("_last_invalid_usage")
 
     def _request_action(
         self,
@@ -854,11 +848,13 @@ class OurDbtGenerator:
                     provider_json_mode=provider_json_mode,
                     timeout_seconds=timeout_seconds,
                 )
-            except ValueError:
+            except ValueError as error:
                 invalid_usage = self.runtime_metadata.pop("_last_invalid_usage", {})
                 for key in accumulated:
                     accumulated[key] += int(invalid_usage.get(key) or 0)
                 if attempt >= format_retries:
+                    error.usage = dict(accumulated)
+                    self.runtime_metadata['failed_action_protocol_usage'] = dict(accumulated)
                     raise
                 messages.append(
                     {

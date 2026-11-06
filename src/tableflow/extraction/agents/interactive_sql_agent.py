@@ -232,7 +232,7 @@ class InteractiveSQLAgent:
                     {
                         "role": "assistant",
                         "content": "ExternalRepairPlan:\n"
-                        + json.dumps(deterministic_plan, ensure_ascii=False),
+                        + json.dumps(self._visible_repair_plan(deterministic_plan), ensure_ascii=False),
                     }
                 )
                 usage_before_action = self._empty_usage()
@@ -251,7 +251,7 @@ class InteractiveSQLAgent:
                     {
                         "role": "assistant",
                         "content": "ExternalRepairPlan:\n"
-                        + json.dumps(plan, ensure_ascii=False),
+                        + json.dumps(self._visible_repair_plan(plan), ensure_ascii=False),
                     }
                 )
                 usage_before_action = plan_usage
@@ -719,7 +719,23 @@ class InteractiveSQLAgent:
                 raise ValueError(f"{action} requires a non-empty sql or text argument.")
             return {"action": action, "arguments": arguments}
 
-        return self._request_json(messages, max_tokens=1200, validate=validate)
+        # An assistant-side planning artifact must not become an action prefill.
+        # Every action request ends with the same explicit caller contract.
+        action_request = {
+            'instruction': 'Use prior plans as evidence and choose the next allowed tool action. '
+                'Return an action, not another repair plan, explanation, or internal metadata.',
+            'required_response': {'action': 'one allowed action', 'arguments': {}},
+            'allowed_actions': list(turn.allowed_actions),
+        }
+        return self._request_json(
+            [*messages, {'role': 'user', 'content': json.dumps(action_request, ensure_ascii=False)}],
+            max_tokens=1200, validate=validate,
+        )
+
+    @staticmethod
+    def _visible_repair_plan(plan: Mapping[str, Any]) -> dict[str, Any]:
+        """Keep operational recovery telemetry out of the model's planning evidence."""
+        return {key: value for key, value in plan.items() if key != 'protocol_recovery'}
 
     def _request_json(
         self, messages: Sequence[Mapping[str, str]], *, max_tokens: int,
@@ -1010,7 +1026,7 @@ class InteractiveSQLAgent:
             "clarification_remaining": turn.clarification_remaining,
             "debug_attempt": turn.debug_attempt,
             "latest_action": dict(turn.history[-1]) if turn.history else {},
-            "active_external_repair_plan": session.active_repair_plan,
+            "active_external_repair_plan": self._visible_repair_plan(session.active_repair_plan),
         }
         if packet.get("failure_class") != "none":
             payload["repair_packet"] = packet

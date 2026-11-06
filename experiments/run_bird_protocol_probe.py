@@ -13,9 +13,33 @@ import stage_bird_protocol_candidate as candidate
 from eval_quota import spent_usd
 
 formal = auto.formal
+SHARED_PRODUCT_FILES = (
+    candidate.MODULE, Path('tableflow/extraction/core/model_output.py'),
+    Path('tableflow/extraction/agents/openai_sql_agent.py'), Path('tableflow/extraction/config.py'),
+)
 
 
-def prepare(output, origin, task_id, *, plan_output_limit=500, candidate_only=False):
+def select_probe_ports():
+    candidates = [*range(47000, 49000, 100), *range(20000, 44000, 100), *range(51000, 63000, 100)]
+    return next(([port] for port in candidates if auto.ports_available([port, port + 1])), None)
+
+
+def stage_shared_revision(revision, destination):
+    """Stage only reviewed product files, never a dirty worktree or benchmark patch."""
+    commit = subprocess.check_output(['git', 'rev-parse', '--verify', '--end-of-options', revision + '^{commit}'],
+        cwd=formal.ROOT, text=True).strip()
+    if not re.fullmatch(r'[0-9a-f]{40}', commit) or destination.exists():
+        raise ValueError('An immutable commit and fresh candidate directory are required.')
+    data = {name: subprocess.check_output(['git', 'show', commit + ':src/' + name.as_posix()],
+        cwd=formal.ROOT) for name in SHARED_PRODUCT_FILES}
+    for name, body in data.items():
+        target = destination / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(body)
+    return destination, commit
+
+
+def prepare(output, origin, task_id, *, plan_output_limit=500, candidate_only=False, candidate_revision=None):
     if output.exists():
         raise ValueError('Fresh diagnostic output required; no automatic retry.')
     old = formal.read(origin / 'manifest.json')
@@ -35,31 +59,39 @@ def prepare(output, origin, task_id, *, plan_output_limit=500, candidate_only=Fa
     shutil.copytree(origin / 'bird_source', source, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     current = source / 'sources/current'
     shutil.copytree(current, source / 'sources/control52')
-    staged = candidate.stage(origin / 'stable_profile_r1/source', output / 'candidate_source',
-                             plan_output_limit=plan_output_limit)
-    shutil.copy2(staged / candidate.MODULE, current / candidate.MODULE)
+    if candidate_revision:
+        if plan_output_limit != 500:
+            raise ValueError('A shared product revision keeps its own default internal-plan policy.')
+        staged, candidate_revision = stage_shared_revision(candidate_revision, output / 'candidate_source')
+        for name in SHARED_PRODUCT_FILES:
+            shutil.copy2(staged / name, current / name)
+    else:
+        staged = candidate.stage(origin / 'stable_profile_r1/source', output / 'candidate_source',
+                                 plan_output_limit=plan_output_limit)
+        shutil.copy2(staged / candidate.MODULE, current / candidate.MODULE)
     source_plan = formal.read(source / 'plan.json')
     arms = ['current'] if candidate_only else ['control52', 'current']
     source_plan.update(arms=arms, model=old['model'],
         version='selected one-task protocol diagnostic, not a formal repeat',
         tasks_per_arm=1, job_count=len(arms),
         jobs=[{'task_id': task_id, 'arm': arm} for arm in arms],
-        arm_labels={'control52': 'frozen_e144', 'current': 'isolated_protocol_fallback_candidate'})
+        arm_labels={'control52': 'frozen_e144', 'current':
+            'shared_protocol_revision' if candidate_revision else 'isolated_protocol_fallback_candidate'})
     formal.write(source / 'plan.json', source_plan)
     hashes = {arm: {p.relative_to(source / 'sources' / arm).as_posix(): formal.digest(p)
                     for p in (source / 'sources' / arm).rglob('*.py')}
               for arm in ('control52', 'current')}
     changed = [name for name in hashes['current'] if hashes['current'][name] != hashes['control52'][name]]
-    if changed != [candidate.MODULE.as_posix()]:
-        raise ValueError('Only the reviewed product module may differ between paired arms.')
+    allowed_changes = {p.as_posix() for p in SHARED_PRODUCT_FILES} if candidate_revision else {candidate.MODULE.as_posix()}
+    if not changed or not set(changed) <= allowed_changes:
+        raise ValueError('Only the reviewed product files may differ between paired arms.')
     formal.write(source / 'source_hashes.json', hashes)
     formal.write(source / 'freeze_hashes.json', {
         p.relative_to(source).as_posix(): formal.digest(p) for p in source.rglob('*')
         if p.is_file() and p.name != 'freeze_hashes.json'})
     bird = output / 'bird'
     shutil.copytree(origin / 'bird/runtime', bird / 'runtime', ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
-    ports = next(([port] for port in range(47000, 49000, 100)
-                  if auto.ports_available([port, port + 1])), None)
+    ports = select_probe_ports()
     if ports is None:
         raise ValueError('No fresh service port; no diagnostic model dispatch.')
     config.update(source_root=str(source), arms=arms, task_ids=[task_id],
@@ -78,12 +110,16 @@ def prepare(output, origin, task_id, *, plan_output_limit=500, candidate_only=Fa
         'opening_quota': quota, 'campaign_opening_quota': old['opening_quota'],
         'model_cycle_stop_usd': 350, 'probe_observed_shared_stop_usd': 3, 'reserve_usd': 20,
         'candidate_changes': changed,
-        'candidate_normalized_sha256': candidate.CANDIDATE_SHA if plan_output_limit == 500 else candidate.WIDE_SHA,
+        'candidate_normalized_sha256': candidate.normalized_digest(current / candidate.MODULE),
+        'candidate_patch_revision': candidate_revision,
+        'candidate_product_profile': 'shared_protocol_revision' if candidate_revision else 'historical_isolated_patch',
+        'diagnostic_controller_sha256': formal.digest(Path(__file__)),
         'candidate_only': candidate_only, 'action_max_tokens_unchanged': 4000,
         'repair_plan_max_tokens': plan_output_limit,
         'selection_reason': 'Selected because a prior frozen run ended with a truncated internal repair plan.',
         'scope': 'Mechanism validation only; not a population accuracy estimate or replacement formal result. '
                  'The shared observed USD3 stop also includes overlapping Spider work and is not a hard invoice cap.'})
+    shutil.copy2(__file__, output / 'probe_controller.py')
     return config
 
 
@@ -91,6 +127,8 @@ def run(output):
     plan = formal.read(output / 'manifest.json')
     if (output / 'coordinator_pid.json').exists():
         raise ValueError('A started diagnostic is not automatically resumed or retried.')
+    if plan.get('diagnostic_controller_sha256') != formal.digest(Path(__file__)):
+        raise ValueError('Diagnostic controller changed after preparation; no paid dispatch.')
     formal.common.credentials()
     sys.path.insert(0, str(output / 'bird/runtime'))
     import run_comparison as bird
@@ -171,8 +209,11 @@ def summarize(output, destination=None):
         calls = record['metadata']['actual_model_calls']
         expected = candidate.BASE_SHA if row['arm'] == 'control52' else plan['candidate_normalized_sha256']
         source = output / 'source/sources' / row['arm'] / candidate.MODULE
+        recorded_hashes = formal.read(output / 'source/source_hashes.json')[row['arm']]
+        actual_hashes = {p.relative_to(output / 'source/sources' / row['arm']).as_posix(): formal.digest(p)
+            for p in (output / 'source/sources' / row['arm']).rglob('*.py')}
         if (not 0 <= calls <= 20 or candidate.normalized_digest(source) != expected
-                or record['metadata']['model'] != plan['model']):
+                or record['metadata']['model'] != plan['model'] or recorded_hashes != actual_hashes):
             raise ValueError('The diagnostic arm changed its source, model or call limit.')
         recoveries = []
         for action in record.get('actions', []):
@@ -203,9 +244,12 @@ def summarize(output, destination=None):
             'record_sha256': formal.digest(Path(row['output']) / 'record.json')})
     public = {'kind': plan['kind'], 'model': plan['model'], 'task_ids': plan['task_ids'],
         'base_product_commit': 'e1448945df3e7cf77dc806ee43e7e16a5432475e',
-        'arm_labels': {arm: 'frozen_e144' if arm == 'control52' else 'isolated_protocol_candidate'
+        'arm_labels': {arm: 'frozen_e144' if arm == 'control52' else
+                      plan.get('candidate_product_profile', 'isolated_protocol_candidate')
                        for arm in progress['arms']},
         'candidate_only': plan.get('candidate_only', False), 'formal_results_changed': False,
+        'candidate_patch_revision': plan.get('candidate_patch_revision'),
+        'candidate_product_profile': plan.get('candidate_product_profile', 'historical_isolated_patch'),
         'model_calls_by_exporter': 0, 'candidate_plan_max_tokens': plan.get('repair_plan_max_tokens', 500),
         'action_max_tokens': 4000, 'model_step_limit': 20, 'arms': arms,
         'all_attempts': {'starts': len(starts), 'receipts': len(receipts),
@@ -234,6 +278,7 @@ if __name__ == '__main__':
     parser.add_argument('--prepare-only', action='store_true')
     parser.add_argument('--plan-output-limit', type=int, choices=(500, 4000), default=500)
     parser.add_argument('--candidate-only', action='store_true')
+    parser.add_argument('--candidate-revision', help='Immutable shared product revision, not a model-specific patch.')
     parser.add_argument('--summarize', action='store_true')
     parser.add_argument('--summary-output', type=Path)
     args = parser.parse_args()
@@ -241,6 +286,7 @@ if __name__ == '__main__':
         summarize(args.output.resolve(), args.summary_output.resolve() if args.summary_output else None)
     elif args.prepare_only:
         prepare(args.output.resolve(), args.formal_origin.resolve(), args.task_id,
-                plan_output_limit=args.plan_output_limit, candidate_only=args.candidate_only)
+                plan_output_limit=args.plan_output_limit, candidate_only=args.candidate_only,
+                candidate_revision=args.candidate_revision)
     else:
         run(args.output.resolve())

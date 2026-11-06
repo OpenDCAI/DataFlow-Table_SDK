@@ -170,3 +170,29 @@ def test_retry_obeys_existing_call_budget_and_preserves_prior_receipt(working, m
         agent._request_external_repair_plan([], turn, {'failure_class': 'execution_binding'})
     assert len(calls) == 2
     assert raised.value.previous_completion_usage['input_tokens'] == 10
+
+
+def test_action_request_after_a_plan_has_an_explicit_user_side_action_contract(working, monkeypatch):
+    final = json.dumps({'action': 'submit_sql', 'arguments': {'sql': 'SELECT 1'}})
+    agent, turn, calls = setup(working, monkeypatch, [completion(final)])
+    agent._request_decision([{'role': 'assistant', 'content': 'ExternalRepairPlan: a public diagnosis'}], turn)
+    handoff = json.loads(calls[0]['messages'][-2]['content'])
+    assert handoff['allowed_actions'] == list(turn.allowed_actions)
+    assert handoff['required_response'] == {'action': 'one allowed action', 'arguments': {}}
+    assert 'not another repair plan' in handoff['instruction']
+    assert len(calls) == 1
+
+
+def test_recovery_telemetry_is_preserved_for_audit_but_not_echoed_to_the_model(working, monkeypatch):
+    valid = json.dumps({'action': 'submit_sql', 'arguments': {'sql': 'SELECT 2'}})
+    agent, turn, calls = setup(working, monkeypatch, [completion(valid)],
+        external_feedback_repair=working.ExternalFeedbackRepairPolicy(enabled=True))
+    turn = working.InteractiveExtractionTurn(**{**turn.__dict__, 'history': ({'phase': 1,
+        'action': 'submit_sql', 'arguments': {'sql': 'SELECT 1'}, 'response': {'passed': False}},)})
+    plan = {'recommended_action': 'submit_sql', 'changed_assumption': 'Review the supplied public evidence.',
+            'clarification_question': '', 'protocol_recovery': {'answer_generated_by_fallback': False}}
+    monkeypatch.setattr(agent, '_request_external_repair_plan', lambda *a: (plan, agent._empty_usage()))
+    decision = agent.next_action(turn)
+    assert decision.repair_metadata['external_repair_plan']['protocol_recovery'] == plan['protocol_recovery']
+    assert 'protocol_recovery' not in str(calls[0]['messages'])
+    assert len(calls) == 1
