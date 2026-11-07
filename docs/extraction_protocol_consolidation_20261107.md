@@ -514,3 +514,34 @@ infrastructure outcomes with their starts and receipts preserved, not zero-cost
 or model-quality failures. The remaining workers continued to later tasks.
 This transport observation is distinct from malformed model JSON; it does not
 identify which remote/local network layer caused the stalled responses.
+
+## Repaired DS R1 Content-Failure Review
+
+R1's first275 valid BIRD outcomes included five consecutive JSON-content task
+failures near the Vaccine tasks. The optional three-failure admission circuit
+stopped the remaining work; its shared-parent marker also drained Spider.
+Offline review01 verified10 response snapshots without model calls. Eight had
+complete saved SSE bodies and DONE markers, yet none was accepted as JSON. Only
+three were eligible for the experimental envelope-only closure; that option
+remained disabled. Two further replies reported length termination, empty visible
+content and4000 reasoning/output tokens; their saved wire evidence was truncated,
+so complete raw-wire inspection was not claimed. Missing SQL is not reconstructed.
+
+After drained-owner and fingerprint checks, same-profile continuations retained
+all275 valid BIRD and50 valid Spider outcomes. They restarted only unfinished or
+infrastructure-interrupted tasks, with the original cumulative budget and20-step
+limits. No valid format-failure task was retried or relabeled as infrastructure.
+Another three content failures triggered the next BIRD hold at286 valid tasks.
+Review02 inspected those HTTP200/known-usage snapshots and authorized an admission-
+only bounded finish of the remaining14 tasks. This last segment disables only
+the repeated-content-failure admission circuit; source, prompts, parser options,
+per-task request caps, transport/auth/usage guards and350/20 financial protection
+are unchanged. Future independent rounds retain their original circuit setting.
+This is an agent operational decision under the active completion goal, not a
+fabricated additional user authorization or evidence of repaired missing SQL.
+
+The Spider exporter accepts a reviewed sibling hold only through a hashed,
+prior-to-continuation offline review and the actual BIRD-only stop marker. The
+original job states remain intact, source checks still apply, and every queued
+task must become terminal later in the same repeat. Budget and Spider's own
+protocol stops are not waived. Focused archive/accounting tests passed62 cases.

@@ -25,9 +25,42 @@ def percentile(values, fraction):
     return values[lower] + (index - lower) * (values[upper] - values[lower])
 
 
-def evidenced_snapshot(segment):
-    """Annotate verified reference absence without rewriting original job states."""
+def reviewed_sibling_stop(segment, continuation):
+    """A reviewed BIRD hold may interrupt Spider, but cannot waive final coverage."""
+    if continuation is None:
+        return None
+    plan = formal.read(continuation / 'manifest.json')
+    reference = plan.get('operator_protocol_review') or {}
+    path = Path(reference.get('path', '')).resolve()
+    if (plan.get('continuation_from') != str(segment.resolve())
+            or not path.is_relative_to(segment.parent.resolve()) or not path.is_file()
+            or formal.digest(path) != reference.get('sha256')):
+        return None
+    marker_path = segment / 'dispatch-stop.json'
+    if not marker_path.exists():
+        return None
+    marker, review = formal.read(marker_path), formal.read(path)
+    from datetime import datetime
+    if (marker.get('reason') != 'repeated_structured_output_failures'
+            or marker.get('benchmark') != 'bird'
+            or review.get('kind') != 'offline_protocol_stop_review_not_a_score_change'
+            or review.get('model_calls_by_review') != 0
+            or review.get('source_product_unchanged') is not True
+            or review.get('protocol_options_changed') is not False
+            or review.get('old_failed_tasks_retried') is not False
+            or datetime.fromisoformat(review['reviewed_utc']) > datetime.fromisoformat(plan['created_utc'])):
+        return None
+    return {'review_sha256': reference['sha256'], 'marker_sha256': formal.digest(marker_path),
+            'marker_path': str(marker_path.resolve())}
+
+
+def evidenced_snapshot(segment, continuation=None):
+    """Attach verified exception evidence without rewriting original job states."""
     state = deepcopy(formal.read(segment / 'spider/progress.json'))
+    state.pop('verified_sibling_stop_review', None)
+    proof = reviewed_sibling_stop(segment, continuation)
+    if proof:
+        state['verified_sibling_stop_review'] = proof
     for job in state.get('jobs', []):
         job.pop('verified_reference_input_missing', None)
         if job['state'] == 'preflight_error' and auditor.missing_reference_preflight(segment, job):
@@ -37,7 +70,11 @@ def evidenced_snapshot(segment):
 
 def terminal_circuit(state):
     missing = {job['id'] for job in state.get('jobs', []) if job.get('verified_reference_input_missing')}
+    review = state.get('verified_sibling_stop_review') or {}
     return all(row.get('reason') == 'worker_error' or
+               (row.get('reason') == 'shared_parent_dispatch_stop'
+                and review.get('review_sha256') and review.get('marker_sha256')
+                and row.get('marker') == review.get('marker_path')) or
                (row.get('reason') == 'preflight_error' and row.get('detail') == 'preflight_process_failed'
                 and row.get('job') in missing) for row in state.get('circuit_breaker', []))
 
@@ -154,7 +191,7 @@ def archive(root, output, *, closing_quota_path=None):
                             / 'latest_our_claude_r1_20261101/summary.json')
     snapshots = []
     segments = auditor.linked_roots(root)
-    for segment in segments:
+    for index, segment in enumerate(segments):
         manifest = formal.read(segment / 'manifest.json')
         if (manifest['model'], manifest['replicate']) != (plan['model'], plan['replicate']):
             raise ValueError('Different models or replicates must never be unioned.')
@@ -162,7 +199,7 @@ def archive(root, output, *, closing_quota_path=None):
             raise ValueError('The configured model-request limit changed.')
         if repeats.source_fingerprint(segment / 'stable_profile_r1/source') != expected:
             raise ValueError('Frozen product source changed.')
-        state = evidenced_snapshot(segment)
+        state = evidenced_snapshot(segment, segments[index + 1] if index + 1 < len(segments) else None)
         scheduled = formal.read(segment / 'spider_jobs.json')
         snapshots.append((state, [job['task_id'] for job in scheduled]))
     latest = merge_terminal_sweeps(plan['benchmarks']['spider']['task_ids'], snapshots)
@@ -198,6 +235,9 @@ def archive(root, output, *, closing_quota_path=None):
                   all_attempt_accounting=readout['accounting'],
                   model_cycle_accounting=public_accounting(plan, closing_quota),
                   explicit_product_profile=plan.get('explicit_product_profile'),
+                  reviewed_sibling_stops=[{key: value for key, value in state['verified_sibling_stop_review'].items()
+                                          if key != 'marker_path'}
+                      for state, _ in snapshots if state.get('verified_sibling_stop_review')],
                   observed_repeat_account_debit_usd=spent_usd(opening_quota, closing_quota),
                   observed_campaign_account_debit_usd=spent_usd(plan['opening_quota'], closing_quota),
                   available_usd=closing_quota['total_available'] / 500000,

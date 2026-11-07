@@ -123,3 +123,51 @@ def test_missing_reference_is_not_a_model_wrong_answer():
     result = archive.summarize(*args)
     assert result['unscored']['reference_input_missing'] == ['4']
     assert result['correct'] == 1 and result['valid_outcomes'] == 2
+
+
+def reviewed_sibling_inputs(tmp_path):
+    old, new = tmp_path / 'old', tmp_path / 'new'
+    f = archive.formal
+    review = tmp_path / 'review.json'
+    f.write(review, {'kind': 'offline_protocol_stop_review_not_a_score_change',
+        'model_calls_by_review': 0, 'source_product_unchanged': True,
+        'protocol_options_changed': False, 'old_failed_tasks_retried': False,
+        'reviewed_utc': '2026-11-07T12:00:00+00:00'})
+    f.write(old / 'dispatch-stop.json', {'reason': 'repeated_structured_output_failures', 'benchmark': 'bird'})
+    f.write(new / 'manifest.json', {'continuation_from': str(old.resolve()),
+        'created_utc': '2026-11-07T12:01:00+00:00',
+        'operator_protocol_review': {'path': str(review), 'sha256': f.digest(review)}})
+    return old, new, review
+
+
+def test_verified_sibling_hold_can_only_close_with_all_queued_tasks_finished(tmp_path):
+    old, new, _ = reviewed_sibling_inputs(tmp_path)
+    proof = archive.reviewed_sibling_stop(old, new)
+    state = {'state': 'circuit_stopped', 'workers_active': 0,
+        'verified_sibling_stop_review': proof,
+        'circuit_breaker': [{'reason': 'shared_parent_dispatch_stop', 'marker': proof['marker_path']}],
+        'jobs': [{'task_id': 'x', 'state': 'queued'}]}
+    with pytest.raises(ValueError, match='terminal'):
+        archive.merge_terminal_sweeps(['x'], [(state, ['x'])])
+    final = {'state': 'completed', 'jobs': [{'task_id': 'x', 'state': 'completed'}]}
+    assert archive.merge_terminal_sweeps(['x'], [(state, ['x']), (final, ['x'])])['x']['state'] == 'completed'
+    state.pop('verified_sibling_stop_review')
+    with pytest.raises(ValueError, match='closed'):
+        archive.merge_terminal_sweeps(['x'], [(state, ['x']), (final, ['x'])])
+
+
+@pytest.mark.parametrize('change', ['hash', 'budget', 'same_branch', 'lineage', 'late_review'])
+def test_unverified_or_non_sibling_stop_cannot_be_waived(tmp_path, change):
+    old, new, review = reviewed_sibling_inputs(tmp_path)
+    f = archive.formal
+    if change == 'hash':
+        f.write(review, {})
+    elif change in ('budget', 'same_branch'):
+        f.write(old / 'dispatch-stop.json', {'reason': 'budget' if change == 'budget' else 'repeated_structured_output_failures',
+                                           'benchmark': 'bird' if change == 'budget' else 'spider'})
+    else:
+        plan = f.read(new / 'manifest.json')
+        plan['continuation_from' if change == 'lineage' else 'created_utc'] = (
+            str(tmp_path / 'unrelated') if change == 'lineage' else '2026-11-07T11:59:00+00:00')
+        f.write(new / 'manifest.json', plan)
+    assert archive.reviewed_sibling_stop(old, new) is None
