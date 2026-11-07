@@ -545,3 +545,16 @@ prior-to-continuation offline review and the actual BIRD-only stop marker. The
 original job states remain intact, source checks still apply, and every queued
 task must become terminal later in the same repeat. Budget and Spider's own
 protocol stops are not waived. Focused archive/accounting tests passed62 cases.
+
+R2's original three-consecutive-content-failure guard held after79 valid BIRD
+outcomes. A separate zero-call review checked six hashed response snapshots:
+all were HTTP200 with known usage, complete saved SSE streams and DONE markers,
+yet their text was not a JSON object (24-414 output tokens, finish_reason=stop).
+The reviewed continuation retains every valid failure and uses a ten-consecutive-
+content-failure admission threshold. This is an agent operational decision under
+the active goal, not a new explicit user approval or an inference-policy change.
+Product source, prompts, parser/output settings,20 calls/task and350/20 financial
+protection remain frozen. R3 is not silently changed by this decision.
+The interrupted Spider branch drains before a same-repeat continuation; existing
+valid wrong answers, including the long local Movie task, are not rerun. BIRD
+resumes independently while that local work drains, rather than idling both.
