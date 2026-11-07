@@ -1,0 +1,89 @@
+{
+  "model": "deepseek-v4-flash",
+  "agent": "our",
+  "replicate": 2,
+  "status": "both_units_closed_with_disclosed_unscored_spider_tasks",
+  "frozen_product_commit": "3102a594ca8ce755b448aa5add74ed4dbe6c2956",
+  "old_discarded_campaign_answers_merged": false,
+  "actual_agent_request_limit": 20,
+  "bird": {
+    "valid_outcomes": 300,
+    "unscored_count": 0,
+    "p1": 84,
+    "p2": 56,
+    "reward_sum": 75.6,
+    "fixed_denominator_p1_rate": 0.28,
+    "fixed_denominator_p2_rate": 0.18666666666666668,
+    "fixed_denominator_avg_reward": 0.252,
+    "valid_only_mean_latency_seconds": 84.71843797066764,
+    "valid_outcome_error_classes": {
+      "none": 271,
+      "agent_failure": 29
+    }
+  },
+  "spider": {
+    "valid_outcomes": 62,
+    "submitted": 42,
+    "correct": 16,
+    "fixed_denominator_accuracy": 0.23880597014925373,
+    "unscored": {
+      "reference_preflight": [
+        "chinook001",
+        "airbnb002",
+        "biketheft001",
+        "google_ads001"
+      ],
+      "memory_limit": [
+        "nba001"
+      ]
+    },
+    "correct_mechanisms": {
+      "modeled_sql": 8,
+      "provided_relations_only": 2,
+      "provided_input_only": 6
+    },
+    "latency_valid_only": {
+      "mean": 414.2419839612896,
+      "p50": 383.34228744999564,
+      "p90": 733.7334914300096
+    }
+  },
+  "all_attempt_accounting": {
+    "unique_segment_roots": 3,
+    "starts": 5505,
+    "receipts": 5505,
+    "unknown_usage": 6,
+    "unmatched": 0,
+    "duplicates": 0,
+    "malformed": 0,
+    "known_usage_tokens": {
+      "input": 68896238,
+      "output": 6033050,
+      "cached_input_subset": 56226661
+    },
+    "private_ledger_inventory_sha256": "791ebb9f5dcec6409febee83e7e4bac4ca38c569147ffa3bd031729b2a275069"
+  },
+  "accounting": {
+    "closing_cutoff_utc": "2026-11-07T15:39:25.091171+00:00",
+    "fresh_repeat_observed_numeric_debit": 38.084738,
+    "model_cycle_debit_including_superseded_work": 169.879892,
+    "available_at_cutoff": 363.44226,
+    "original_model_cycle_origin_reset": false,
+    "currency_note": "Numeric station balance units, not independently verified cash USD. All failed attempts retained; unknown usage not free; both benchmarks and operational work included, not separate invoices."
+  },
+  "sources": [
+    {
+      "file": "deepseek_repaired_bird_r2_closed_20261107.json",
+      "sha256": "0b7f5ab2e21366fd147a05eeaaacc556338c9326541e08d9f5f91abf57f96acc"
+    },
+    {
+      "file": "deepseek_repaired_spider_r2_closed_20261107.json",
+      "sha256": "e22744cf1bbe8919ce240f77ab7d230d986ad98f70868a365ad083fd4d328cf8"
+    },
+    {
+      "file": "deepseek_repaired_r2_protocol_stop_review_20261107.json",
+      "sha256": "201c368777598bad7f6179e343034236e37777afe4e607613a1ef571a2704f2c"
+    }
+  ],
+  "interpretation": "One independent repeat, not a three-run mean. All valid wrong outcomes retained. Only unfinished/infrastructure-interrupted work continued. Supplied-input reuse separated; earlier CLI baselines are historical. Operator-reviewed admission hold threshold changed3 to10 without changing per-task inference rules."
+}
