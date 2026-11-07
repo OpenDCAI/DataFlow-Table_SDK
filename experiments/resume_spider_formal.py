@@ -13,7 +13,8 @@ import time
 
 import audit_claude_our_formal as auditor
 import run_claude_our_formal as formal
-from eval_quota import spent_usd
+from eval_model_windows import attach_evidence, observed_plan_spend
+from eval_runtime_amendment import transitioned_lock
 
 
 def selection(cohort, canonical, blocked, scorer_errors):
@@ -26,10 +27,24 @@ def selection(cohort, canonical, blocked, scorer_errors):
     return [task for task in cohort if task not in valid and task not in excluded]
 
 
-def verify_lock(root):
-    for name, expected in formal.read(root / 'runtime_lock.json').items():
-        if formal.digest(formal.ROOT / name) != expected:
-            raise ValueError('Frozen runtime changed: ' + name)
+def verify_lock(root, amendment=None):
+    return transitioned_lock(root, formal.ROOT, amendment, formal.digest)
+
+
+def startup_error_tasks(previous):
+    """Only recover the evidenced zero-call ownership crash, not reference blocks."""
+    result = set()
+    for job in formal.read(previous / 'spider/progress.json')['jobs']:
+        directory = previous / 'spider' / job['id']
+        log = directory / 'preflight.stdout.log'
+        if (job.get('state') != 'preflight_blocked' or job.get('quality_valid')
+                or not log.exists() or 'ValueError: Owned trial directory required.' not in log.read_text(errors='replace')
+                or (directory / 'preflight/preflight.json').exists()):
+            continue
+        if any(file.stat().st_size for file in directory.rglob('*.jsonl')):
+            raise ValueError('Startup-error recovery requires zero paid/request journals.')
+        result.add(job['task_id'])
+    return result
 
 
 def require_spider_closed(previous, *, allow_live_bird=False):
@@ -63,17 +78,18 @@ def projection_runtime_failures(previous):
     return failures
 
 
-def prepare(root, previous, *, allowed_tasks=None, allow_live_bird=False, exclude_projection_errors=False):
+def prepare(root, previous, *, allowed_tasks=None, allow_live_bird=False, exclude_projection_errors=False,
+            accounting_evidence=None, runtime_amendment=None, recover_startup_errors=False):
     if root.exists():
         raise ValueError('Use a fresh continuation directory.')
     require_spider_closed(previous, allow_live_bird=allow_live_bird)
-    verify_lock(previous)
+    new_lock = verify_lock(previous, runtime_amendment)
     with redirect_stdout(io.StringIO()):
         auditor.audit(previous)
     canonical = formal.read(previous / 'canonical_readout.json')
     if canonical['accounting']['duplicates']:
         raise ValueError('Audit duplicates must be resolved before paid work.')
-    old = formal.read(previous / 'manifest.json')
+    old = attach_evidence(formal.read(previous / 'manifest.json'), accounting_evidence)
     if old['model'] != 'claude-sonnet-5':
         confirmation = formal.read(previous / 'route-confirmation.json')
         if confirmation.get('model') != old['model']:
@@ -84,7 +100,9 @@ def prepare(root, previous, *, allowed_tasks=None, allow_live_bird=False, exclud
     inherited_exclusions = formal.read(previous / 'offline_exclusions.json') if (previous / 'offline_exclusions.json').exists() else {}
     runtime_errors = projection_runtime_failures(previous) if exclude_projection_errors else {}
     scorer_errors.update({**inherited_exclusions, **runtime_errors})
-    blocked = canonical['spider']['resource_blocks']
+    recovered = startup_error_tasks(previous) if recover_startup_errors else set()
+    blocked = {task: reason for task, reason in canonical['spider']['resource_blocks'].items()
+               if task not in recovered}
     retained = canonical['spider']['jobs']
     cohort = old['benchmarks']['spider']['task_ids']
     pending = selection(cohort, retained, blocked, scorer_errors)
@@ -95,12 +113,12 @@ def prepare(root, previous, *, allowed_tasks=None, allow_live_bird=False, exclud
         pending = [task for task in pending if task in allowed_tasks]
     formal.common.credentials()
     quota = formal.query_quota()
-    spent = spent_usd(old['opening_quota'], quota)
+    spent = observed_plan_spend(old, quota)
     if quota['total_available'] <= old['reserve_usd'] * 500000 or spent >= old['observed_stop_usd']:
         raise ValueError('Original shared budget/reserve prevents more admissions.')
     root.mkdir(parents=True)
     shutil.copytree(previous / 'stable_profile_r1/source', root / 'stable_profile_r1/source')
-    shutil.copy2(previous / 'runtime_lock.json', root / 'runtime_lock.json')
+    formal.write(root / 'runtime_lock.json', new_lock)
     if (previous / 'route-confirmation.json').exists():
         shutil.copy2(previous / 'route-confirmation.json', root / 'route-confirmation.json')
     formal.write(root / 'retained_spider_valid.json', retained)
@@ -116,6 +134,10 @@ def prepare(root, previous, *, allowed_tasks=None, allow_live_bird=False, exclud
             'coordinator': str(Path(__file__).resolve()), 'coordinator_sha256': formal.digest(Path(__file__)),
             'source_snapshot': str(root / 'stable_profile_r1/source'),
             'offline_exclusions': exclusions, 'automatic_paid_retry': False}
+    plan['runtime_lock_sha256'] = formal.digest(root / 'runtime_lock.json')
+    if runtime_amendment:
+        plan['operational_amendment'] = {'path': str(Path(runtime_amendment).resolve()),
+                                         'sha256': formal.digest(runtime_amendment)}
     plan['live_sibling_bird_permitted'] = allow_live_bird
     if allowed_tasks is not None:
         plan['recovery_allowlist'] = pending
@@ -125,6 +147,7 @@ def prepare(root, previous, *, allowed_tasks=None, allow_live_bird=False, exclud
         'canonical_readout_sha256': formal.digest(previous / 'canonical_readout.json'),
         'all_valid_correct_and_wrong_retained': True, 'retained_tasks': [j['task_id'] for j in retained],
         'scheduled_tasks': pending, 'offline_exclusions': exclusions,
+        'zero_call_startup_errors_recovered': sorted(recovered),
         'source_hashes_equal': True, 'new_calls_for_retained_tasks': 0})
     formal.write(root / 'shared_quota.json', {'verified': True, 'checked_utc': formal.now(), 'quota': quota})
     formal.write(root / 'progress.json', {'state': 'prepared', 'updated_utc': formal.now()})
@@ -182,7 +205,7 @@ def run(root):
                 quota = formal.query_quota()
                 formal.write(root / 'shared_quota.json', {'verified': True, 'checked_utc': formal.now(), 'quota': quota})
                 failures, interval = 0, 120
-                spent = spent_usd(plan['opening_quota'], quota)
+                spent = observed_plan_spend(plan, quota)
                 if spent >= plan['observed_stop_usd'] or quota['total_available'] <= plan['reserve_usd'] * 500000:
                     formal.write(root / 'dispatch-stop.json', {'reason': 'original_shared_budget_or_reserve'})
             except Exception as error:

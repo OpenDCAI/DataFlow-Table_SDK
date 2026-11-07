@@ -146,7 +146,7 @@ def prepare(root, budget_origin=None, continue_from=None):
 
 def bird_quota(root):
     q = cached_quota(root)
-    return {'time_utc': read(quota_file(root))['checked_utc'], 'available_units': q['total_available'],
+    return {**q, 'time_utc': read(quota_file(root))['checked_utc'], 'available_units': q['total_available'],
             'available_usd': q['total_available'] / 500000}
 
 

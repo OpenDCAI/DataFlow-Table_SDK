@@ -8,6 +8,116 @@ from pathlib import Path
 import pytest
 
 
+def load_preflight_queue():
+    path = Path(__file__).resolve().parents[1] / 'scripts/run_spider2_module_paired.py'
+    spec = importlib.util.spec_from_file_location('preflight_outcome_queue', path)
+    queue = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(queue)
+    return queue
+
+
+@pytest.mark.parametrize('body', [None, '{broken', '[]', '{}',
+    '{"task_id":"another","profile":"enhanced","model_calls":0}',
+    '{"task_id":"task","profile":"enhanced","model_calls":false}',
+    '{"task_id":"task","profile":"enhanced","model_calls":1}'])
+def test_missing_or_untrusted_preflight_is_a_visible_queue_error(tmp_path, body):
+    queue = load_preflight_queue()
+    proof = tmp_path / 'preflight.json'
+    if body is not None:
+        proof.write_text(body, encoding='utf-8')
+    outcome = queue.preflight_outcome(proof, {'task_id': 'task', 'profile': 'enhanced'}, 0, 'off')
+    assert outcome['state'] == 'preflight_error'
+    assert not outcome['model_dispatch_allowed'] and not outcome['score_available']
+
+
+def test_nonzero_preflight_cannot_be_approved_by_a_stale_ready_proof(tmp_path):
+    queue = load_preflight_queue()
+    proof = tmp_path / 'preflight.json'
+    proof.write_text(json.dumps({'task_id': 'task', 'profile': 'enhanced',
+                                'model_calls': 0, 'ready_for_model': True}))
+    assert queue.preflight_outcome(proof, {'task_id': 'task', 'profile': 'enhanced'}, 1, 'off')[
+        'preflight_error_reason'] == 'preflight_process_failed'
+
+
+@pytest.mark.parametrize('ready', [True, False])
+def test_valid_offline_proof_distinguishes_ready_from_reference_data_block(tmp_path, ready):
+    queue = load_preflight_queue()
+    proof = tmp_path / 'preflight.json'
+    body = {'task_id': 'task', 'profile': 'enhanced', 'model_calls': 0, 'ready_for_model': ready}
+    if not ready:
+        body['gold_self_match'] = {'success': False, 'error': 'missing_reference_relation'}
+    proof.write_text(json.dumps(body))
+    outcome = queue.preflight_outcome(proof, {'task_id': 'task', 'profile': 'enhanced'}, 0, 'off')
+    assert outcome['state'] == ('preflight_ready' if ready else 'preflight_blocked')
+
+
+@pytest.mark.parametrize('extra', [
+    {'ready_for_model': False, 'project_state': 'environment_failure'},
+    {'ready_for_model': False, 'provided_completion_probe': 'malformed'},
+])
+def test_environment_or_malformed_gate_is_not_a_reference_data_block(tmp_path, extra):
+    queue = load_preflight_queue()
+    proof = tmp_path / 'preflight.json'
+    proof.write_text(json.dumps({'task_id': 'task', 'profile': 'enhanced', 'model_calls': 0, **extra}))
+    assert queue.preflight_outcome(proof, {'task_id': 'task', 'profile': 'enhanced'}, 0, 'all_missing')[
+        'state'] == 'preflight_error'
+
+
+def test_provided_input_zero_model_baseline_keeps_its_existing_admission(tmp_path):
+    queue = load_preflight_queue()
+    proof = tmp_path / 'preflight.json'
+    proof.write_text(json.dumps({'task_id': 'task', 'profile': 'enhanced', 'model_calls': 0,
+        'ready_for_model': False, 'ready_for_trial': True,
+        'pipeline': 'provided_input_database_reuse_baseline',
+        'provided_completion_probe': {'status': 'ready', 'origin': 'provided_at_start',
+                                      'covered_models': ['result']}}))
+    assert queue.preflight_outcome(proof, {'task_id': 'task', 'profile': 'enhanced'}, 0, 'all_missing') == {
+        'state': 'preflight_ready'}
+
+
+@pytest.mark.parametrize('failure', ['crash', 'timeout'])
+def test_preflight_process_error_stops_the_actual_queue_before_next_job(tmp_path, monkeypatch, failure):
+    from itertools import count
+    from types import SimpleNamespace
+
+    queue = load_preflight_queue()
+    public = tmp_path / 'public/examples'
+    public.mkdir(parents=True)
+    (public / 'spider2-dbt.jsonl').write_text('{"instance_id":"one"}\n{"instance_id":"two"}\n')
+    for name in ('one', 'two'):
+        (public / name).mkdir()
+        (public / name / 'provided.duckdb').touch()
+    launched = []
+
+    class FailedPreflight:
+        pid = 123456
+
+        def __init__(self, command, **kwargs):
+            self.returncode = 1 if failure == 'crash' else None
+            launched.append(command)
+
+        def poll(self):
+            return self.returncode
+
+    monkeypatch.setattr(queue.subprocess, 'Popen', FailedPreflight)
+    ticks = count(0, 10000)
+    monkeypatch.setattr(queue, 'time', SimpleNamespace(monotonic=lambda: next(ticks), sleep=lambda *_: None))
+    monkeypatch.setattr(queue, 'terminate_tree', lambda process: setattr(process, 'returncode', -9))
+    monkeypatch.setattr(queue.requests, 'get', lambda *a, **k: pytest.fail('No network permitted'))
+    output = tmp_path / 'output'
+    monkeypatch.setattr(queue.sys, 'argv', ['queue', '--root', str(tmp_path / 'public'),
+        '--output', str(output), '--control-source', str(tmp_path), '--enhanced-source', str(tmp_path),
+        '--dbt-executable', 'offline-only', '--workers', '1'])
+    queue.main()
+    state = json.loads((output / 'progress.json').read_text())
+    assert len(launched) == 1
+    assert state['state'] == 'circuit_stopped'
+    assert state['circuit_breaker'][0]['reason'] == 'preflight_error'
+    assert state['jobs'][0]['state'] == 'preflight_error'
+    assert all(job['state'] == 'queued' for job in state['jobs'][1:])
+    assert state['usage']['requests_started'] == 0
+
+
 def test_runtime_lock_stops_new_dispatch_after_code_changes_or_path_escape(tmp_path):
     path = Path(__file__).resolve().parents[1] / 'scripts/run_spider2_module_paired.py'
     spec = importlib.util.spec_from_file_location('locked_runtime_queue', path)

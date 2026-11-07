@@ -193,6 +193,15 @@ def pending_arms(task, records, attempts, retry_limit, extra_retries=None, arms=
              and attempts.get((arm, task), 0) <= retry_limit + extras.get(arm + '/' + task, 0))]
 
 
+def observed_spend(config, latest_quota):
+    if config.get('model_budget_evidence'):
+        from eval_model_windows import observed_plan_spend
+        plan = {**config, 'opening_quota': {key: config['opening_quota'][key]
+                for key in ('total_available', 'total_granted', 'total_used')}}
+        return observed_plan_spend(plan, latest_quota)
+    return (config['opening_quota']['available_units'] - latest_quota['available_units']) / 500000
+
+
 def publish(output, config, slots, state, latest_quota):
     records = canonical(output)
     values = {arm: [x['record'] for (a, _), x in records.items() if a == arm] for arm in config.get('arms', ('control52', 'current'))}
@@ -207,7 +216,7 @@ def publish(output, config, slots, state, latest_quota):
             'arm': slot.get('arm'), 'pid': slot['process'].pid if slot.get('process') else None,
             'started_at': slot.get('started_at')} for slot in slots],
         'accounting': audit(output / 'trials'), 'quota': latest_quota,
-        'observed_cost_usd': round((config['opening_quota']['available_units'] - latest_quota['available_units']) / 500000, 6)})
+        'observed_cost_usd': round(observed_spend(config, latest_quota), 6)})
 
 
 def run(output, config):
@@ -247,7 +256,7 @@ def run(output, config):
                     latest = quota()
                     quota_failures, admissions_paused = 0, False
                     last_quota = time.monotonic()
-                    if (config['opening_quota']['available_units'] - latest['available_units']) / 500000 >= config['observed_stop_usd'] or latest['available_usd'] <= config['reserve_usd']:
+                    if observed_spend(config, latest) >= config['observed_stop_usd'] or latest['available_usd'] <= config['reserve_usd']:
                         write(output / 'dispatch-stop.json', {'reason': 'account_spend_or_reserve_guard', 'quota': latest})
                 except Exception as error:
                     append(output / 'quota_errors.jsonl', {'time_utc': now(), 'type': type(error).__name__})

@@ -14,7 +14,7 @@ import sys
 import audit_claude_our_formal as auditor
 import resume_spider_formal as supervisor
 import run_claude_our_formal as formal
-from eval_quota import spent_usd
+from eval_model_windows import attach_evidence, observed_plan_spend
 
 
 def retained_records(previous, cohort):
@@ -97,14 +97,14 @@ def amended_limit(old, previous, amendment):
 
 
 def prepare(root, previous, bird_origin, *, allow_live_spider=False, first_service_port=8800,
-            budget_amendment=None):
+            budget_amendment=None, accounting_evidence=None, runtime_amendment=None):
     if root.exists():
         raise ValueError('Fresh continuation directory required.')
     require_bird_closed(previous, allow_live_spider)
-    supervisor.verify_lock(previous)
+    new_lock = supervisor.verify_lock(previous, runtime_amendment)
     with redirect_stdout(io.StringIO()):
         auditor.audit(previous)
-    old = formal.read(previous / 'manifest.json')
+    old = attach_evidence(formal.read(previous / 'manifest.json'), accounting_evidence)
     amendment = formal.read(budget_amendment) if budget_amendment else None
     limit = amended_limit(old, previous, amendment)
     if old['model'] != 'claude-sonnet-5':
@@ -124,7 +124,7 @@ def prepare(root, previous, bird_origin, *, allow_live_spider=False, first_servi
         raise ValueError('Official scoring data changed.')
     formal.common.credentials()
     quota = formal.query_quota()
-    spent = spent_usd(old['opening_quota'], quota)
+    spent = observed_plan_spend({**old, 'observed_stop_usd': limit}, quota)
     if spent >= limit or quota['total_available'] <= old['reserve_usd'] * 500000:
         raise ValueError('Original shared budget or reserve prevents new dispatch.')
     retained = retained_records(previous, set(cohort))
@@ -139,7 +139,7 @@ def prepare(root, previous, bird_origin, *, allow_live_spider=False, first_servi
     ignore = shutil.ignore_patterns('__pycache__', '*.pyc')
     shutil.copytree(frozen, root / 'bird_source', ignore=ignore)
     shutil.copytree(previous / 'stable_profile_r1/source', root / 'stable_profile_r1/source', ignore=ignore)
-    shutil.copy2(previous / 'runtime_lock.json', root / 'runtime_lock.json')
+    formal.write(root / 'runtime_lock.json', new_lock)
     runtime = root / 'bird/runtime'
     shutil.copytree(bird_origin / 'bird/runtime', runtime, ignore=ignore)
     # Transport accounting and retained-record scheduling only; no product,
@@ -152,11 +152,13 @@ def prepare(root, previous, bird_origin, *, allow_live_spider=False, first_servi
     config.update(source_root=str(root / 'bird_source'), service_ports=ports,
         observed_stop_usd=limit, reserve_usd=old['reserve_usd'],
         simulator_service_ports=[port + 1 for port in ports], workers=4,
-        opening_quota={'time_utc': formal.now(), 'available_units': old['opening_quota']['total_available'],
+        opening_quota={**old['opening_quota'], 'time_utc': formal.now(), 'available_units': old['opening_quota']['total_available'],
                        'available_usd': old['opening_quota']['total_available'] / 500000},
         common_transport_revision='sse_error_usage_tail_retained_outcomes_20261101',
         # Begin this continuation with one live task despite prior successes.
         continuation_startup_gate=True)
+    if old.get('model_budget_evidence'):
+        config.update(model=old['model'], model_budget_evidence=old['model_budget_evidence'])
     formal.write(root / 'bird/runtime.json', config)
     formal.write(root / 'bird/runtime_hashes.json', {
         p.relative_to(root / 'bird').as_posix(): formal.digest(p) for p in runtime.rglob('*') if p.is_file()})
@@ -181,6 +183,10 @@ def prepare(root, previous, bird_origin, *, allow_live_spider=False, first_servi
     plan.update(same_replicate_continuation=True, independent_replicate=False,
                 sibling_spider_may_be_running=allow_live_spider,
                 prior_infra_attempt_numbers_preserved=True)
+    plan['runtime_lock_sha256'] = formal.digest(root / 'runtime_lock.json')
+    if runtime_amendment:
+        plan['operational_amendment'] = {'path': str(Path(runtime_amendment).resolve()),
+                                         'sha256': formal.digest(runtime_amendment)}
     if budget_amendment:
         plan.update(budget_amendment_file=str(budget_amendment.resolve()),
                     budget_amendment_sha256=formal.digest(budget_amendment),

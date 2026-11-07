@@ -219,6 +219,36 @@ def phase_timeout_seconds(args, phase):
     return args.watchdog_seconds
 
 
+def preflight_outcome(proof_file, job, returncode, completion_mode):
+    """A crashed offline gate is a queue error, not an unscoreable task."""
+    def failed(reason):
+        return {'state': 'preflight_error', 'preflight_error_reason': reason,
+                'error_class': 'infra_failure', 'quality_valid': False,
+                'score_available': False, 'model_dispatch_allowed': False}
+
+    if returncode != 0:
+        return failed('preflight_process_failed')
+    try:
+        proof = json.loads(proof_file.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return failed('missing_or_invalid_preflight_proof')
+    if (not isinstance(proof, dict) or proof.get('task_id') != job['task_id']
+            or proof.get('profile') != job['profile']
+            or type(proof.get('model_calls')) is not int or proof['model_calls'] != 0):
+        return failed('wrong_job_or_nonoffline_preflight_proof')
+    if not isinstance(proof.get('provided_completion_probe') or {}, dict):
+        return failed('invalid_preflight_proof_shape')
+    if trial_proof_ready(proof, completion_mode):
+        return {'state': 'preflight_ready'}
+    reference = proof.get('gold_self_match')
+    if isinstance(reference, dict) and reference.get('success') is False:
+        return {'state': 'preflight_blocked',
+                'preflight_block_reason': 'official_reference_self_match_failed',
+                'quality_valid': False, 'score_available': False,
+                'model_dispatch_allowed': False}
+    return failed('offline_gate_not_ready')
+
+
 def reuse_offline_proofs(jobs, output, proof_root, hashes, *, allow_self_test_timeout=False):
     """Reuse immutable zero-call gates; unscoreable tasks remain in the cohort."""
     proof_root = proof_root.resolve()
@@ -390,6 +420,12 @@ def main():
                 active.pop(job_id)
                 job['exit_code'] = process.returncode
                 if job['state'] == 'infra_watchdog':
+                    if job['phase'] == 'preflight':
+                        job.update(state='preflight_error', preflight_error_reason='preflight_watchdog',
+                                   error_class='infra_failure', quality_valid=False,
+                                   score_available=False, model_dispatch_allowed=False)
+                        circuit.append({'reason': 'preflight_error', 'job': job_id,
+                                        'detail': 'preflight_watchdog'})
                     continue
                 base = output / job_id
                 resource_file = base / 'trial-resource-limit.json'
@@ -402,10 +438,12 @@ def main():
                         continue
                 if job['phase'] == 'preflight':
                     proof = base / 'preflight/preflight.json'
-                    ready = proof.is_file() and trial_proof_ready(
-                        json.loads(proof.read_text(encoding='utf-8')), args.provided_completion_mode)
-                    if process.returncode != 0 or not ready:
-                        job['state'] = 'preflight_blocked'
+                    outcome = preflight_outcome(proof, job, process.returncode, args.provided_completion_mode)
+                    if outcome['state'] != 'preflight_ready':
+                        job.update(outcome)
+                        if outcome['state'] == 'preflight_error':
+                            circuit.append({'reason': 'preflight_error', 'job': job_id,
+                                            'detail': outcome['preflight_error_reason']})
                     elif args.run_models:
                         job.update(state='queued', phase='trial')
                     else:
@@ -504,6 +542,7 @@ def main():
                 metrics[profile] = {'planned': len(selected), 'completed': sum(job['state'] == 'completed' for job in selected),
                     'submitted': sum(job.get('submitted', 0) for job in selected),
                     'correct': sum(job.get('score', 0) for job in selected),
+                    'preflight_error': sum(job['state'] == 'preflight_error' for job in selected),
                     'preflight_blocked': sum(job['state'] == 'preflight_blocked' for job in selected)}
                 metrics[profile]['mechanism_breakdown'] = mechanism_metrics(selected)
                 metrics[profile]['scorer_unknown'] = sum(bool(job.get('scorer_error')) for job in selected)

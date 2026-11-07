@@ -303,3 +303,65 @@ Asana task, logical inputs and calculation/ordering context: Entry execution,
 DBT parse and official gold self-match passed. This operational fix is in the
 working harness only; old frozen locks and recorded results are not rewritten.
 Paid recovery has not been admitted while the balance is below its reserve.
+
+The working queue now distinguishes a valid zero-call reference-data failure
+from a crashed, timed-out, missing, malformed or wrong-job preflight. Operational
+failures are explicit `preflight_error` infrastructure outcomes and stop further
+admission; they are not `preflight_blocked` reference exclusions. Existing legal
+provided-input baselines retain their admission policy. Fake-process integration
+tests execute the actual queue loop and demonstrate that both a crash and a
+timeout stop after the first worker instead of silently scanning every job.
+The focused queue/ownership/final-export regression run passed60 tests with no
+model calls. No old lock, old job state or source snapshot is rewritten by this
+working-only protection.
+
+GPT BIRD R1/R2 final artifacts and the R3 balance-stop partial artifact have now
+been exported using the existing immutable-outcome archivers. Exports recheck
+fixed manifests, scorer-data hashes, same-repeat lineage and closed accounting;
+no SQL, GT, model requests or credentials are published. The campaign matrix now
+explicitly labels Spider R2/R3 as operationally blocked, with unknown accuracy,
+rather than a successful sweep or zero model quality.
+
+## Authorized Operational Resume After Recharge
+
+The gateway's current policy and supplied billing export identify numeric
+station balance units (the export displays CNY), not independently verified
+USD cash. Historical `*_usd` field names remain for compatibility only. No
+currency conversion or reset of cumulative account usage is performed.
+
+The newly approved GPT continuation uses the original226826450 cumulative
+usage origin and unchanged350-unit model cap /20-unit physical reserve. Only
+the closed, locally exclusive DeepSeek interval245958748..293974249 is excluded,
+with hashed opening/closing snapshots and6312 matching local request records.
+Mixed diagnostics remain charged to the GPT allowance conservatively. At
+preparation, the physical balance was518.990578 and projected GPT-cycle debit
+was231.325520, leaving118.674480 before the original dispatch stop. This is
+account-counter movement, not a token-price invoice or proof against all
+possible outside account use.
+
+A separate operational runtime preserves the original305-file lock and72-file
+accepted product snapshot, then explicitly records narrow operational changes:
+the junction ownership check, fail-closed preflight classification, and cumulative
+budget accounting. Old locks, old outcomes, model prompts,20 solver requests,
+scorers, and8GiB protection are unchanged. New continuation locks cover the
+amended files and accounting/controller dependencies.
+
+GPT BIRD R3 retains151 valid answers and considers149 remaining tasks under
+the existing finite infrastructure retry counters. Spider R2/R3 each schedule67
+tasks because all prior preflights crashed before any model request; genuine
+reference self-match failures remain excluded when discovered by real preflight.
+Two zero-call prepared Spider manifests that retained the legacy exclusions
+were superseded before launch, not counted as evaluation. The actual recovery
+uses `preflight.stdout.log` as evidence and rejects any allegedly zero-call job
+with a nonempty request journal. Four BIRD slots and four Spider slots can run
+concurrently; the prepared Spider sequence enters R3 only after R2 closes
+without a controller/preflight/budget circuit. No automatic paid retry is added.
+DeepSeek formal remains on hold pending bounded full-flow protocol validation;
+its paid calls are not overlapped with this financial window.
+
+The expanded offline regression run passed117 tests. During live admission, both
+BIRD oracle/scorer checks passed without model calls, and Spider's actual
+wrapped Playbook trial completed with an official correct submission using three
+model requests. BIRD's first recovered task produced a valid scored outcome
+(not correct), bringing R3 to152 valid and opening the remaining four slots.
+These are startup observations, not final-run accuracy conclusions.

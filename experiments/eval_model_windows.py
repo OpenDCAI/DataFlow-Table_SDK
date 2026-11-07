@@ -1,12 +1,17 @@
 """Pure accounting projection for sequential model windows on one prepaid key.
 
-This module neither authorizes a window nor changes a live financial guard.
-Callers must establish exclusive ownership and retain source snapshots before
+This module never authorizes a new spending cap. Live callers must establish
+exclusive local ownership and retain source snapshots before
 using any foreign-model interval. Unknown receipt usage is not subtracted from
 its account movement. Model inference, result selection and retries are untouched.
 """
 
 from decimal import Decimal, InvalidOperation
+import csv
+from datetime import datetime
+import hashlib
+import json
+from pathlib import Path
 
 UNITS_PER_USD = 500000
 
@@ -20,16 +25,16 @@ def counter(snapshot):
 
 def usd_units(value):
     if type(value) not in (int, float, str, Decimal):
-        raise ValueError('An explicit finite nonnegative USD amount is required.')
+        raise ValueError('An explicit finite nonnegative balance amount is required.')
     try:
         amount = Decimal(str(value))
     except InvalidOperation as error:
-        raise ValueError('An explicit finite nonnegative USD amount is required.') from error
+        raise ValueError('An explicit finite nonnegative balance amount is required.') from error
     if not amount.is_finite() or amount < 0:
-        raise ValueError('An explicit finite nonnegative USD amount is required.')
+        raise ValueError('An explicit finite nonnegative balance amount is required.')
     units = amount * UNITS_PER_USD
     if units != units.to_integral_value():
-        raise ValueError('The USD amount must be representable in account units.')
+        raise ValueError('The balance amount must be representable in account units.')
     return int(units)
 
 
@@ -74,3 +79,75 @@ def project(model, opening, current, windows, *, authorized_stop_usd=350, reserv
             'must_stop_dispatch': net >= limit or available <= reserve,
             'scope': 'Observed exclusive account windows, not per-request invoices. '
                      'No origin reset, token-estimate substitution or live guard change.'}
+
+
+def evidence_reference(path):
+    path = Path(path).resolve()
+    return {'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
+
+
+def verified_windows(plan):
+    """Verify frozen account anchors and local model exclusivity, not token prices."""
+    reference = plan.get('model_budget_evidence')
+    if not reference:
+        return []
+    path = Path(reference['path'])
+    if hashlib.sha256(path.read_bytes()).hexdigest() != reference['sha256']:
+        raise ValueError('Model accounting evidence changed.')
+    evidence = json.loads(path.read_text(encoding='utf-8'))
+    if (evidence['model'] != plan['model'] or evidence['original_opening_quota'] != plan['opening_quota']
+            or evidence['authorized_stop_account_units'] != plan['observed_stop_usd']
+            or evidence['physical_reserve_account_units'] != plan['reserve_usd']):
+        raise ValueError('Accounting cannot change the original model, origin or authorization.')
+    workspace = Path(evidence['evidence_workspace']).resolve()
+    def verified_file(source):
+        file = (workspace / source['path']).resolve()
+        if not file.is_relative_to(workspace) or any(p.lower() in ('.git', 'config.local.py', '.env') for p in file.parts):
+            raise ValueError('Unsafe accounting evidence path.')
+        if hashlib.sha256(file.read_bytes()).hexdigest() != source['sha256']:
+            raise ValueError('An accounting source snapshot changed.')
+        return file
+    result = []
+    for window in evidence['foreign_windows']:
+        for name in ('opening', 'closing'):
+            source = window[name + '_source']
+            body = json.loads(verified_file(source).read_text(encoding='utf-8'))
+            if body[source['field']] != window[name + '_quota']:
+                raise ValueError('Foreign-window quota differs from its frozen source.')
+        inventory = verified_file(window['request_inventory'])
+        start = datetime.fromisoformat(window['start_utc'])
+        end = datetime.fromisoformat(window['end_utc'])
+        if start.tzinfo is None or end.tzinfo is None or start >= end:
+            raise ValueError('Explicit increasing financial-window times are required.')
+        count = 0
+        with inventory.open(encoding='utf-8-sig', newline='') as handle:
+            for row in csv.DictReader(handle):
+                a, b = datetime.fromisoformat(row['started_utc']), datetime.fromisoformat(row['estimated_finished_utc'])
+                if a < end and b >= start:
+                    if row['model'] != window['model']:
+                        raise ValueError('A foreign-model window contains another locally recorded model.')
+                    count += 1
+        if not count or count != window['local_request_count']:
+            raise ValueError('Foreign-model interval has incomplete or empty request evidence.')
+        result.append({**window, 'closed': True, 'exclusive': True})
+    return result
+
+
+def observed_plan_spend(plan, current):
+    """Legacy field names retain numeric account units; no FX conversion is made."""
+    if not plan.get('model_budget_evidence'):
+        from eval_quota import spent_usd
+        return spent_usd(plan['opening_quota'], current)
+    value = project(plan['model'], plan['opening_quota'], current, verified_windows(plan),
+                    authorized_stop_usd=plan['observed_stop_usd'], reserve_usd=plan['reserve_usd'])
+    return value['model_debit_units'] / UNITS_PER_USD
+
+
+def attach_evidence(plan, path=None):
+    result = dict(plan)
+    if path:
+        result['model_budget_evidence'] = evidence_reference(path)
+    if result.get('model_budget_evidence'):
+        verified_windows(result)
+        result['accounting_unit_note'] = 'Legacy *_usd fields are numeric station balance units; no cash-currency or FX claim.'
+    return result
