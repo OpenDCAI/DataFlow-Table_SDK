@@ -231,7 +231,7 @@ def markdown(report, baseline):
     text += ['## Interpretation And Accounting', '',
              'Claude/GPT source: `' + CLAUDE_COMMIT + '`. Repaired DeepSeek source: `' + DS_COMMIT + '`. '
              'The latter adds shared output-protocol recovery and SQLGlot compatibility; old DS '
-             'answers are excluded. Valid failed answers are never resampled. DS R1/R2 admission '
+             'answers are excluded. Valid failed answers are never resampled. DS R1/R2/R3 admission '
              'circuit reviews did not change per-task inference. Resource guards differ across '
              'Claude Spider segments; see the closed artifacts.', '',
              'Spider scores include legal supplied-input/relations reuse and are not pure SQL '

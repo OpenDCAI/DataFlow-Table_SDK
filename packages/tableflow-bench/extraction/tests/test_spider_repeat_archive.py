@@ -171,3 +171,68 @@ def test_unverified_or_non_sibling_stop_cannot_be_waived(tmp_path, change):
             str(tmp_path / 'unrelated') if change == 'lineage' else '2026-11-07T11:59:00+00:00')
         f.write(new / 'manifest.json', plan)
     assert archive.reviewed_sibling_stop(old, new) is None
+
+
+def preflight_timeout_inputs(tmp_path):
+    old, new = tmp_path / 'old', tmp_path / 'new'
+    f = archive.formal
+    job = {'id': 'x__enhanced', 'task_id': 'x', 'state': 'preflight_error',
+           'phase': 'preflight', 'exit_code': 1, 'quality_valid': False}
+    log = old / 'spider/x__enhanced/preflight.stdout.log'
+    log.parent.mkdir(parents=True)
+    log.write_text("subprocess.TimeoutExpired: Command '['dbt', 'parse']' timed out after 120 seconds")
+    plan = {'model': 'deepseek-v4-flash', 'replicate': 3,
+            'opening_quota': {'total_used': 10}, 'shared_model_steps_per_task': 20}
+    f.write(old / 'manifest.json', plan)
+    review = tmp_path / 'review.json'
+    f.write(review, {'kind': 'finite_same_repeat_infrastructure_recovery', 'model_calls_by_review': 0,
+        'unchanged_source_and20_model_step_limit': True, 'original_financial_origin_preserved': True,
+        'valid_wrong_answers_retried': False, 'zero_call_preflight_timeout_task': 'x',
+        'zero_call_preflight_log_sha256': f.digest(log)})
+    f.write(new / 'manifest.json', {**plan, 'continuation_from': str(old.resolve()),
+        'operator_infrastructure_recovery_review': {'path': str(review), 'sha256': f.digest(review)}})
+    f.write(new / 'spider_jobs.json', [{'task_id': 'x'}])
+    f.write(new / 'spider/progress.json', {'jobs': [{'task_id': 'x', 'state': 'completed'}]})
+    f.write(old / 'spider/progress.json', {'state': 'circuit_stopped', 'workers_active': 0,
+        'jobs': [job, {'task_id': 'y', 'id': 'y__enhanced', 'state': 'queued'}],
+        'circuit_breaker': [{'reason': 'preflight_error', 'detail': 'preflight_process_failed',
+                            'job': 'x__enhanced'}]})
+    return old, new, job, review
+
+
+def test_recovered_setup_timeout_never_waives_unfinished_cohort(tmp_path):
+    old, new, job, _ = preflight_timeout_inputs(tmp_path)
+    proof = archive.reviewed_preflight_timeout(old, job, new)
+    assert proof['task_id'] == 'x' and 'path' not in proof
+    state = archive.evidenced_snapshot(old, new)
+    assert archive.terminal_circuit(state)
+    with pytest.raises(ValueError, match='terminal'):
+        archive.merge_terminal_sweeps(['x', 'y'], [(state, ['x', 'y'])])
+    final = {'state': 'completed', 'jobs': [{'task_id': 'x', 'state': 'completed'},
+                                         {'task_id': 'y', 'state': 'completed'}]}
+    assert archive.merge_terminal_sweeps(['x', 'y'], [(state, ['x', 'y']),
+                                                     (final, ['x', 'y'])])['x']['state'] == 'completed'
+
+
+@pytest.mark.parametrize('change', ['paid', 'hash', 'lineage', 'budget', 'step',
+                                    'not_scheduled', 'still_running', 'other_error'])
+def test_preflight_recovery_requires_zero_calls_matching_lineage_and_final_task(tmp_path, change):
+    old, new, job, review = preflight_timeout_inputs(tmp_path)
+    f = archive.formal
+    if change == 'paid':
+        (old / 'spider/x__enhanced/receipts.jsonl').write_text('{}\n')
+    elif change == 'hash':
+        f.write(review, {})
+    elif change in ('lineage', 'budget', 'step'):
+        plan = f.read(new / 'manifest.json')
+        plan[{'lineage': 'continuation_from', 'budget': 'opening_quota',
+              'step': 'shared_model_steps_per_task'}[change]] = (
+            'elsewhere' if change == 'lineage' else {'total_used': 0} if change == 'budget' else 21)
+        f.write(new / 'manifest.json', plan)
+    elif change == 'not_scheduled':
+        f.write(new / 'spider_jobs.json', [])
+    elif change == 'still_running':
+        f.write(new / 'spider/progress.json', {'jobs': [{'task_id': 'x', 'state': 'running'}]})
+    else:
+        (old / 'spider/x__enhanced/preflight.stdout.log').write_text('SyntaxError: unrelated')
+    assert archive.reviewed_preflight_timeout(old, job, new) is None

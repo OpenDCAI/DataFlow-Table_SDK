@@ -54,10 +54,57 @@ def reviewed_sibling_stop(segment, continuation):
             'marker_path': str(marker_path.resolve())}
 
 
+def reviewed_preflight_timeout(segment, job, continuation):
+    """Accept a recovered zero-call setup timeout, never an uncompleted task."""
+    if continuation is None or job.get('state') != 'preflight_error' or job.get('quality_valid'):
+        return None
+    if job.get('phase') != 'preflight' or job.get('exit_code') != 1:
+        return None
+    directory = segment / 'spider' / job['id']
+    log = directory / 'preflight.stdout.log'
+    if not log.is_file() or any(path.stat().st_size for path in directory.rglob('*.jsonl')):
+        return None
+    text = log.read_text(encoding='utf-8', errors='replace')
+    if ('subprocess.TimeoutExpired:' not in text or "'parse'" not in text
+            or 'timed out after 120 seconds' not in text):
+        return None
+    old = formal.read(segment / 'manifest.json')
+    plan = formal.read(continuation / 'manifest.json')
+    if (plan.get('continuation_from') != str(segment.resolve())
+            or (plan.get('model'), plan.get('replicate'), plan.get('opening_quota'))
+            != (old.get('model'), old.get('replicate'), old.get('opening_quota'))
+            or plan.get('shared_model_steps_per_task') != 20):
+        return None
+    ref = plan.get('operator_infrastructure_recovery_review') or {}
+    path = Path(ref.get('path', '')).resolve()
+    if (not path.is_relative_to(segment.parent.resolve()) or not path.is_file()
+            or formal.digest(path) != ref.get('sha256')):
+        return None
+    review = formal.read(path)
+    if (review.get('kind') != 'finite_same_repeat_infrastructure_recovery'
+            or review.get('model_calls_by_review') != 0
+            or review.get('unchanged_source_and20_model_step_limit') is not True
+            or review.get('original_financial_origin_preserved') is not True
+            or review.get('valid_wrong_answers_retried') is not False
+            or review.get('zero_call_preflight_timeout_task') != job['task_id']
+            or review.get('zero_call_preflight_log_sha256') != formal.digest(log)):
+        return None
+    scheduled = formal.read(continuation / 'spider_jobs.json')
+    later = formal.read(continuation / 'spider/progress.json')
+    resumed = [row for row in later.get('jobs', []) if row.get('task_id') == job['task_id']]
+    if (job['task_id'] not in {row['task_id'] for row in scheduled} or len(resumed) != 1
+            or resumed[0].get('state') not in ('completed', 'preflight_blocked', 'resource_blocked',
+                                               'infra_watchdog', 'worker_error')):
+        return None
+    return {'job_id': job['id'], 'task_id': job['task_id'],
+            'log_sha256': formal.digest(log), 'review_sha256': ref['sha256']}
+
+
 def evidenced_snapshot(segment, continuation=None):
     """Attach verified exception evidence without rewriting original job states."""
     state = deepcopy(formal.read(segment / 'spider/progress.json'))
     state.pop('verified_sibling_stop_review', None)
+    state.pop('verified_zero_call_preflight_recoveries', None)
     proof = reviewed_sibling_stop(segment, continuation)
     if proof:
         state['verified_sibling_stop_review'] = proof
@@ -65,18 +112,22 @@ def evidenced_snapshot(segment, continuation=None):
         job.pop('verified_reference_input_missing', None)
         if job['state'] == 'preflight_error' and auditor.missing_reference_preflight(segment, job):
             job['verified_reference_input_missing'] = True
+        proof = reviewed_preflight_timeout(segment, job, continuation)
+        if proof:
+            state.setdefault('verified_zero_call_preflight_recoveries', []).append(proof)
     return state
 
 
 def terminal_circuit(state):
     missing = {job['id'] for job in state.get('jobs', []) if job.get('verified_reference_input_missing')}
+    recovered = {proof['job_id'] for proof in state.get('verified_zero_call_preflight_recoveries', [])}
     review = state.get('verified_sibling_stop_review') or {}
     return all(row.get('reason') == 'worker_error' or
                (row.get('reason') == 'shared_parent_dispatch_stop'
                 and review.get('review_sha256') and review.get('marker_sha256')
                 and row.get('marker') == review.get('marker_path')) or
                (row.get('reason') == 'preflight_error' and row.get('detail') == 'preflight_process_failed'
-                and row.get('job') in missing) for row in state.get('circuit_breaker', []))
+                and row.get('job') in missing | recovered) for row in state.get('circuit_breaker', []))
 
 
 def require_terminal_sweep(state, expected_ids):
@@ -238,6 +289,8 @@ def archive(root, output, *, closing_quota_path=None):
                   reviewed_sibling_stops=[{key: value for key, value in state['verified_sibling_stop_review'].items()
                                           if key != 'marker_path'}
                       for state, _ in snapshots if state.get('verified_sibling_stop_review')],
+                  reviewed_zero_call_preflight_recoveries=[proof for state, _ in snapshots
+                      for proof in state.get('verified_zero_call_preflight_recoveries', [])],
                   observed_repeat_account_debit_usd=spent_usd(opening_quota, closing_quota),
                   observed_campaign_account_debit_usd=spent_usd(plan['opening_quota'], closing_quota),
                   available_usd=closing_quota['total_available'] / 500000,
