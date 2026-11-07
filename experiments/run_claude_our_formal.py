@@ -114,6 +114,8 @@ def prepare(root, budget_origin=None, continue_from=None):
     write(root / 'bird/runtime.json', config)
     locked = [ROOT / 'experiments/run_claude_our_formal.py']
     locked += [ROOT / 'experiments' / name for name in ('windows_memory_guard.py', 'eval_quota.py')]
+    locked += [ROOT / 'experiments' / name for name in
+               ('eval_model_windows.py', 'eval_runtime_amendment.py', 'resume_spider_formal.py', 'resume_bird_formal.py')]
     for directory in (ROOT / 'experiments/spider33', ROOT / 'packages/tableflow-bench/extraction/src/extraction'):
         locked += list(directory.rglob('*.py'))
     scripts = ROOT / 'packages/tableflow-bench/extraction/scripts'

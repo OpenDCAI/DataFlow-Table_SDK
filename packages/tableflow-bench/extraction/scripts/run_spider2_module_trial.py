@@ -274,9 +274,15 @@ def main():
             if line.strip() for row in [json.loads(line)]}
     gold_rows = gold[args.task_id]['evaluation']
     gold_rows = gold_rows if isinstance(gold_rows, list) else [gold_rows]
-    for evaluation in gold_rows:
-        if not (root / 'evaluation_suite/gold' / args.task_id / evaluation['parameters']['gold']).is_file():
-            raise SystemExit('Task gold file missing; refusing billable work that cannot be scored.')
+    missing_gold = [row['parameters']['gold'] for row in gold_rows
+                    if not (root / 'evaluation_suite/gold' / args.task_id / row['parameters']['gold']).is_file()]
+    if missing_gold:
+        if args.preflight:
+            write(args.output / 'preflight.json', {'ready_for_model': False, 'task_id': args.task_id,
+                  'profile': args.profile, 'model_calls': 0, 'gold_self_match': {
+                      'success': False, 'error': 'official_reference_input_missing', 'missing_files': missing_gold}})
+            return
+        raise SystemExit('Task gold file missing; refusing billable work that cannot be scored.')
     project = root / 'examples' / args.task_id
     public_hashes = {}
     for file in sorted(project.rglob('*')):

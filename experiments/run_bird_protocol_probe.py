@@ -11,6 +11,7 @@ import sys
 import run_auto_model_repeats as auto
 import stage_bird_protocol_candidate as candidate
 from eval_quota import spent_usd
+from eval_model_windows import attach_evidence, observed_plan_spend
 
 formal = auto.formal
 SHARED_PRODUCT_FILES = (
@@ -55,12 +56,16 @@ def explicit_protocol_options(candidate_revision, allow_eof_object_closure, retr
 
 
 def prepare(output, origin, task_id, *, plan_output_limit=500, candidate_only=False, candidate_revision=None,
-            allow_eof_object_closure=False, format_retry_max_output_tokens=None):
+            allow_eof_object_closure=False, format_retry_max_output_tokens=None, accounting_evidence=None,
+            frozen_only=False):
     if output.exists():
         raise ValueError('Fresh diagnostic output required; no automatic retry.')
     protocol_options = explicit_protocol_options(candidate_revision, allow_eof_object_closure,
                                                  format_retry_max_output_tokens)
-    old = formal.read(origin / 'manifest.json')
+    if frozen_only and (candidate_revision or protocol_options or plan_output_limit != 500):
+        raise ValueError('Frozen health checks cannot alter product code or protocol settings.')
+    candidate_only = candidate_only or frozen_only
+    old = attach_evidence(formal.read(origin / 'manifest.json'), accounting_evidence)
     config = formal.read(origin / 'bird/runtime.json')
     progress = formal.read(origin / 'bird/progress.json')
     if (progress['state'] != 'stopped' or any(w.get('pid') for w in progress['workers'])
@@ -70,14 +75,18 @@ def prepare(output, origin, task_id, *, plan_output_limit=500, candidate_only=Fa
     auto.entry.verify_product(origin)
     formal.common.credentials()
     quota = formal.query_quota()
-    if spent_usd(old['opening_quota'], quota) >= 350 or quota['total_available'] <= 20 * 500000:
+    if observed_plan_spend(old, quota) >= 350 or quota['total_available'] <= 20 * 500000:
         raise ValueError('Original model-cycle budget/reserve prevents diagnostic dispatch.')
     output.mkdir(parents=True)
     source = output / 'source'
     shutil.copytree(origin / 'bird_source', source, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     current = source / 'sources/current'
     shutil.copytree(current, source / 'sources/control52')
-    if candidate_revision:
+    if frozen_only:
+        if candidate.normalized_digest(current / candidate.MODULE) != candidate.BASE_SHA:
+            raise ValueError('The frozen health check requires the original accepted agent.')
+        staged = current
+    elif candidate_revision:
         if plan_output_limit != 500:
             raise ValueError('A shared product revision keeps its own default internal-plan policy.')
         staged, candidate_revision = stage_shared_revision(candidate_revision, output / 'candidate_source')
@@ -94,6 +103,7 @@ def prepare(output, origin, task_id, *, plan_output_limit=500, candidate_only=Fa
         tasks_per_arm=1, job_count=len(arms),
         jobs=[{'task_id': task_id, 'arm': arm} for arm in arms],
         arm_labels={'control52': 'frozen_e144', 'current':
+            'frozen_e144' if frozen_only else
             'shared_protocol_revision' if candidate_revision else 'isolated_protocol_fallback_candidate'})
     formal.write(source / 'plan.json', source_plan)
     hashes = {arm: {p.relative_to(source / 'sources' / arm).as_posix(): formal.digest(p)
@@ -101,7 +111,7 @@ def prepare(output, origin, task_id, *, plan_output_limit=500, candidate_only=Fa
               for arm in ('control52', 'current')}
     changed = [name for name in hashes['current'] if hashes['current'][name] != hashes['control52'][name]]
     allowed_changes = {p.as_posix() for p in SHARED_PRODUCT_FILES} if candidate_revision else {candidate.MODULE.as_posix()}
-    if not changed or not set(changed) <= allowed_changes:
+    if ((frozen_only and changed) or (not frozen_only and not changed) or not set(changed) <= allowed_changes):
         raise ValueError('Only the reviewed product files may differ between paired arms.')
     formal.write(source / 'source_hashes.json', hashes)
     formal.write(source / 'freeze_hashes.json', {
@@ -131,21 +141,33 @@ def prepare(output, origin, task_id, *, plan_output_limit=500, candidate_only=Fa
         'model': old['model'], 'task_ids': [task_id], 'maximum_solver_calls': 20 * len(arms),
         'model_calls_per_arm': 20, 'automatic_retry': False, 'historical_scores_changed': False,
         'opening_quota': quota, 'campaign_opening_quota': old['opening_quota'],
+        **({'model_budget_evidence': old['model_budget_evidence']} if old.get('model_budget_evidence') else {}),
         'model_cycle_stop_usd': 350, 'probe_observed_shared_stop_usd': 3, 'reserve_usd': 20,
         'candidate_changes': changed,
         'candidate_normalized_sha256': candidate.normalized_digest(current / candidate.MODULE),
         'candidate_patch_revision': candidate_revision,
-        'candidate_product_profile': 'shared_protocol_revision' if candidate_revision else 'historical_isolated_patch',
+        'candidate_product_profile': ('frozen_e144_protocol_health' if frozen_only else
+                                     'shared_protocol_revision' if candidate_revision else 'historical_isolated_patch'),
+        'frozen_only': frozen_only,
         'allow_eof_object_closure': allow_eof_object_closure,
         'format_retry_max_output_tokens': format_retry_max_output_tokens,
         'diagnostic_controller_sha256': formal.digest(Path(__file__)),
         'candidate_only': candidate_only, 'action_max_tokens_unchanged': 4000,
         'repair_plan_max_tokens': plan_output_limit,
-        'selection_reason': 'Selected because a prior frozen run ended with a truncated internal repair plan.',
+        'selection_reason': ('Same predeclared pending task as the shared-protocol probe; frozen-profile health only.'
+                             if frozen_only else 'Selected because a prior frozen run ended with a truncated internal repair plan.'),
         'scope': 'Mechanism validation only; not a population accuracy estimate or replacement formal result. '
                  'The shared observed USD3 stop also includes overlapping Spider work and is not a hard invoice cap.'})
     shutil.copy2(__file__, output / 'probe_controller.py')
     return config
+
+
+def campaign_spend(plan, current):
+    budget = {'model': plan['model'], 'opening_quota': plan['campaign_opening_quota'],
+              'observed_stop_usd': plan['model_cycle_stop_usd'], 'reserve_usd': plan['reserve_usd']}
+    if plan.get('model_budget_evidence'):
+        budget['model_budget_evidence'] = plan['model_budget_evidence']
+    return observed_plan_spend(budget, current)
 
 
 def run(output):
@@ -160,7 +182,7 @@ def run(output):
     config = formal.read(output / 'bird/runtime.json')
     def quota():
         current = formal.query_quota()
-        if spent_usd(plan['campaign_opening_quota'], current) >= 350 or current['total_available'] <= 10000000:
+        if campaign_spend(plan, current) >= 350 or current['total_available'] <= 10000000:
             formal.write(output / 'bird/dispatch-stop.json', {'reason': 'original_model_cycle_budget_or_reserve'})
         elif spent_usd(plan['opening_quota'], current) >= 3:
             formal.write(output / 'bird/dispatch-stop.json', {'reason': 'diagnostic_shared_window_stop'})
@@ -283,6 +305,7 @@ def summarize(output, destination=None):
                       plan.get('candidate_product_profile', 'isolated_protocol_candidate')
                        for arm in progress['arms']},
         'candidate_only': plan.get('candidate_only', False), 'formal_results_changed': False,
+        'frozen_only': plan.get('frozen_only', False),
         'candidate_patch_revision': plan.get('candidate_patch_revision'),
         'candidate_product_profile': plan.get('candidate_product_profile', 'historical_isolated_patch'),
         'allow_eof_object_closure': plan.get('allow_eof_object_closure', False),
@@ -316,10 +339,13 @@ if __name__ == '__main__':
     parser.add_argument('--prepare-only', action='store_true')
     parser.add_argument('--plan-output-limit', type=int, choices=(500, 4000), default=500)
     parser.add_argument('--candidate-only', action='store_true')
+    parser.add_argument('--frozen-only', action='store_true', help='Single original accepted-product health check; no code or protocol changes.')
     parser.add_argument('--candidate-revision', help='Immutable shared product revision, not a model-specific patch.')
     parser.add_argument('--allow-eof-object-closure', action='store_true')
     parser.add_argument('--format-retry-max-output-tokens', type=int,
                         help='Explicit candidate-only allowance after a length-truncated format reply; not extra model steps.')
+    parser.add_argument('--accounting-evidence', type=Path,
+                        help='Hashed closed foreign-model window evidence; preserves the original model-cycle origin and cap.')
     parser.add_argument('--summarize', action='store_true')
     parser.add_argument('--summary-output', type=Path)
     args = parser.parse_args()
@@ -329,6 +355,7 @@ if __name__ == '__main__':
         prepare(args.output.resolve(), args.formal_origin.resolve(), args.task_id,
                 plan_output_limit=args.plan_output_limit, candidate_only=args.candidate_only,
                 candidate_revision=args.candidate_revision, allow_eof_object_closure=args.allow_eof_object_closure,
-                format_retry_max_output_tokens=args.format_retry_max_output_tokens)
+                format_retry_max_output_tokens=args.format_retry_max_output_tokens,
+                accounting_evidence=args.accounting_evidence, frozen_only=args.frozen_only)
     else:
         run(args.output.resolve())

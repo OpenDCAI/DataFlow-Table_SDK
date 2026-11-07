@@ -1,11 +1,12 @@
 {
   "status": "INCOMPLETE",
   "review_date_hkt": "2026-11-07",
-  "observed_account_balance_usd": 496.567144,
-  "balance_checkpoint_utc": "2026-11-07T06:44:19.815803+00:00",
+  "observed_account_balance_usd": 436.739184,
+  "balance_checkpoint_utc": "2026-11-07T09:56:06.674334+00:00",
   "balance_unit_note": "Legacy *_usd fields denote numeric station balance units, not verified USD cash; no FX conversion.",
   "physical_balance_reserve_usd": 20,
-  "any_live_paid_evaluation_owner_at_review": true,
+  "any_live_paid_evaluation_owner_at_review": false,
+  "gpt_complete_summary": "gpt_3run_closed_summary_20261107.json",
   "baseline_scope": "Earlier CLI baselines, not contemporary reruns.",
   "rows": [
     {
@@ -141,12 +142,17 @@
       "model": "gpt-5.6-terra",
       "agent": "our",
       "replicate": 2,
-      "state": "running_formal_recovery",
+      "state": "closed_with_disclosed_unscored_tasks",
       "fixed_tasks": 67,
+      "valid_outcomes": 59,
+      "submitted": 56,
+      "correct": 20,
+      "unscored": 8,
+      "result": "gpt_spider_r2_closed_20261107.json",
       "previous_zero_call_preflight_process_errors": 67,
       "live_sequence_status": "runs/latest_our_gpt_operational_resume_20261107/parser-guard05/progress.json",
       "follow_field": "root",
-      "accuracy": null,
+      "accuracy": 0.29850746268656714,
       "review": "gpt_progress_and_local_block_review_20261107.json"
     },
     {
@@ -154,8 +160,13 @@
       "model": "gpt-5.6-terra",
       "agent": "our",
       "replicate": 3,
-      "state": "running_after_recharge_same_replicate",
+      "state": "closed_all_tasks_valid",
       "fixed_tasks": 300,
+      "valid_outcomes": 300,
+      "unscored": 0,
+      "p1": 75,
+      "p2": 53,
+      "result": "gpt_bird_r3_closed_20261107.json",
       "live_result_dir": "runs/latest_our_gpt_repeats_20261106/replicate-03-bird-operational-recovery02",
       "retained_valid_before_recovery": 151,
       "checkpoint_result": "gpt_bird_r3_balance_stop_partial_20261107.json"
@@ -165,12 +176,15 @@
       "model": "gpt-5.6-terra",
       "agent": "our",
       "replicate": 3,
-      "state": "prepared_waiting_for_gpt_spider_r2_closure",
+      "state": "closed_with_disclosed_unscored_tasks",
       "fixed_tasks": 67,
-      "valid_outcomes": 0,
-      "model_requests": 0,
-      "preflight_process_errors": 67,
-      "accuracy": null,
+      "valid_outcomes": 59,
+      "submitted": 56,
+      "correct": 21,
+      "unscored": 8,
+      "result": "gpt_spider_r3_closed_20261107.json",
+      "previous_zero_call_preflight_process_errors": 67,
+      "accuracy": 0.31343283582089554,
       "review": "gpt_progress_and_local_block_review_20261107.json"
     },
     {
@@ -249,12 +263,12 @@
       "fixed_tasks": 67
     }
   ],
-  "closed_units": 11,
+  "closed_units": 14,
   "waiting_gateway_switch_units": 0,
-  "running_units": 2,
+  "running_units": 0,
   "operator_held_units": 2,
   "waiting_provider_health_units": 0,
-  "queued_units": 3,
+  "queued_units": 2,
   "gateway_mode": "auto_group_explicitly_confirmed_by_user_20261106",
   "gpt_deepseek_campaign_stop_usd": 350,
   "reserve_usd": 20,
@@ -264,6 +278,8 @@
   "deepseek_account_checkpoint_utc": "2026-11-06T17:34:30.396880+00:00",
   "deepseek_campaign_observed_debit_usd_at_checkpoint": 96.031002,
   "gpt_exclusive_first_window_observed_debit_usd": 38.264596,
+  "gpt_closed_model_cycle_numeric_balance_debit": 313.576914,
+  "deepseek_next_step": "Await explicit profile decision after the shared candidate completed its selected flow but original frozen health check still emitted unfinished JSON. Formal queues remain held; both diagnostic attempts and costs are preserved separately.",
   "cost_scope": "Cumulative R2/R3 campaign account movement including both benchmarks and failed attempts; not a per-benchmark invoice. R1 has a separate campaign origin.",
-  "updated_hkt": "2026-11-07 14:44"
+  "updated_hkt": "2026-11-07 18:12"
 }

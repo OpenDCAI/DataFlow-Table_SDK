@@ -29,6 +29,26 @@ def result(rows, columns=None, count=None):
             'data': rows, 'row_count': len(rows) if count is None else count}
 
 
+@pytest.mark.parametrize('operator', ['UNION ALL', 'INTERSECT', 'EXCEPT'])
+def test_set_operation_projection_supports_installed_sqlglot_scope(operator):
+    from tableflow.extraction.core.output_contract import declared_projection_columns
+    assert declared_projection_columns(f'SELECT a FROM first_table {operator} SELECT b FROM second_table') == ['a']
+    assert declared_projection_columns(f'SELECT a FROM first_table {operator} SELECT b, c FROM second_table') == []
+
+
+@pytest.mark.parametrize('attribute', ['union_scopes', 'set_operation_scopes'])
+def test_scope_api_compatibility_does_not_change_projection_semantics(monkeypatch, attribute):
+    import sqlglot
+    import sqlglot.optimizer.scope as scopes
+    from tableflow.extraction.core.output_contract import declared_projection_columns
+    left = scopes.build_scope(sqlglot.parse_one('SELECT a FROM first_table'))
+    right = scopes.build_scope(sqlglot.parse_one('SELECT b FROM second_table'))
+    tree = SimpleNamespace(expression=sqlglot.parse_one('SELECT a FROM first_table UNION ALL SELECT b FROM second_table'),
+                           outer_columns=[], **{attribute: [left, right]})
+    monkeypatch.setattr(scopes, 'build_scope', lambda value: tree)
+    assert declared_projection_columns('SELECT a FROM first_table UNION ALL SELECT b FROM second_table') == ['a']
+
+
 def test_all_constraints_are_checked_and_no_values_or_rows_are_changed():
     data = result([{'id': 1, 'name': None}, {'id': 1, 'name': 'PRIVATE VALUE'}, {'id': 2, 'name': None}])
     before = deepcopy(data)

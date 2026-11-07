@@ -12,6 +12,7 @@ import run_claude_our_formal as formal
 import run_latest_our_claude_repeats as repeats
 import resume_spider_formal as recovery
 from eval_quota import spent_usd
+from eval_model_windows import attach_evidence, observed_plan_spend
 
 
 MODELS = ('claude-sonnet-5', 'gpt-5.6-terra', 'deepseek-v4-flash')
@@ -47,8 +48,21 @@ def check_binding(plan, bird_config, confirmation):
     return model
 
 
+def accepted_product(root):
+    campaign = formal.read(root.parent / 'campaign.json') if (root.parent / 'campaign.json').exists() else {}
+    profile = campaign.get('explicit_product_profile')
+    if not profile:
+        return repeats.source_fingerprint(repeats.R1 / 'stable_profile_r1/source')
+    if (profile.get('authorization_source') != 'explicit_user_reply'
+            or not profile.get('question_id') or not profile.get('source_commit')
+            or profile.get('new_measurement_campaign') is not True
+            or not campaign.get('product_fingerprint')):
+        raise ValueError('An explicitly authorized new product campaign is required.')
+    return campaign['product_fingerprint']
+
+
 def verify_product(root):
-    expected = repeats.source_fingerprint(repeats.R1 / 'stable_profile_r1/source')
+    expected = accepted_product(root)
     sources = (root / 'stable_profile_r1/source', root / 'bird_source/sources/current')
     if not expected or any(repeats.source_fingerprint(source) != expected for source in sources):
         raise ValueError('Frozen product snapshots no longer match accepted R1.')
@@ -60,7 +74,7 @@ def prepare(root, model, replicate, benchmarks=('spider', 'bird')):
         raise ValueError('Independent replicate must be 1, 2 or 3.')
     if not benchmarks or len(set(benchmarks)) != len(benchmarks) or not set(benchmarks) <= {'spider', 'bird'}:
         raise ValueError('Explicit nonempty benchmark subset required.')
-    reference = repeats.source_fingerprint(repeats.R1 / 'stable_profile_r1/source')
+    reference = accepted_product(root)
     campaign_path = root.parent / 'campaign.json'
     campaign = formal.read(campaign_path) if campaign_path.exists() else None
     if campaign and (campaign['model'] != model or campaign['product_fingerprint'] != reference):
@@ -91,6 +105,11 @@ def prepare(root, model, replicate, benchmarks=('spider', 'bird')):
     config['opening_quota'] = {'available_units': campaign['opening_quota']['total_available'],
                                'available_usd': campaign['opening_quota']['total_available'] / 500000}
     config.update(observed_stop_usd=campaign['observed_stop_usd'], reserve_usd=campaign['reserve_usd'])
+    if campaign.get('model_budget_evidence'):
+        config.update(opening_quota={**campaign['opening_quota'], **config['opening_quota']},
+                      model_budget_evidence=campaign['model_budget_evidence'])
+    if campaign.get('product_protocol_options'):
+        config['product_protocol_options_by_arm'] = {'current': campaign['product_protocol_options']}
     formal.write(root / 'bird/runtime.json', config)
     # This is a new, unlaunched preparation. Only model metadata changes; public
     # task data, scoring data, product code and prompts stay byte-identical.
@@ -109,6 +128,13 @@ def prepare(root, model, replicate, benchmarks=('spider', 'bird')):
                 reserve_usd=campaign['reserve_usd'],
                 required_route_confirmation=model, route_confirmed=False,
                 coordinator_sha256=formal.digest(Path(__file__)))
+    if campaign.get('model_budget_evidence'):
+        plan = attach_evidence({**plan, 'model_budget_evidence': campaign['model_budget_evidence']})
+    if campaign.get('explicit_product_profile'):
+        plan['explicit_product_profile'] = campaign['explicit_product_profile']
+        plan['product_equal_to_r1'] = False
+    if campaign.get('maximum_consecutive_protocol_failures'):
+        plan['maximum_consecutive_protocol_failures'] = campaign['maximum_consecutive_protocol_failures']
     lock = formal.read(root / 'runtime_lock.json')
     lock[str(Path(__file__).relative_to(formal.ROOT).as_posix())] = formal.digest(Path(__file__))
     formal.write(root / 'runtime_lock.json', lock)
@@ -147,7 +173,7 @@ def run(root, confirmed_model):
             raise RuntimeError('Docker Server is unavailable; no paid worker was admitted.')
     formal.common.credentials()
     q = formal.query_quota()
-    if spent_usd(plan['opening_quota'], q) >= plan['observed_stop_usd'] or q['total_available'] <= plan['reserve_usd'] * 500000:
+    if observed_plan_spend(plan, q) >= plan['observed_stop_usd'] or q['total_available'] <= plan['reserve_usd'] * 500000:
         raise ValueError('Shared spending or reserve protection prevents dispatch.')
     # Exclusive admission happens after read-only gates, before any paid worker.
     with (root / 'model-admission.lock').open('x') as lock:
@@ -178,7 +204,7 @@ def run(root, confirmed_model):
                 q = formal.query_quota()
                 formal.write(root / 'shared_quota.json', {'verified': True, 'checked_utc': formal.now(), 'quota': q})
                 failures, interval = 0, 120
-                if spent_usd(plan['opening_quota'], q) >= plan['observed_stop_usd'] or q['total_available'] <= plan['reserve_usd'] * 500000:
+                if observed_plan_spend(plan, q) >= plan['observed_stop_usd'] or q['total_available'] <= plan['reserve_usd'] * 500000:
                     formal.write(root / 'dispatch-stop.json', {'reason': 'shared_budget_or_reserve'})
             except Exception as error:
                 failures += 1

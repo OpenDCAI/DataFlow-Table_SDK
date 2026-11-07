@@ -12,6 +12,7 @@ import audit_claude_our_formal as auditor
 import run_auto_model_repeats as live_check
 import run_claude_our_formal as formal
 import run_latest_our_claude_repeats as repeats
+from run_our_model_formal import accepted_product
 from eval_quota import spent_usd
 
 
@@ -146,7 +147,7 @@ def archive(root, output, *, closing_quota_path=None):
         raise ValueError('Resolve duplicate or malformed evidence before publication.')
     plan = formal.read(root / 'manifest.json')
     expected = formal.read(Path(plan['campaign']) / 'campaign.json')['product_fingerprint']
-    if expected != repeats.source_fingerprint(repeats.R1 / 'stable_profile_r1/source'):
+    if expected != accepted_product(root):
         raise ValueError('Campaign product does not match the accepted R1 snapshot.')
     reference = formal.read(formal.ROOT / 'packages/tableflow-bench/extraction/evaluation_artifacts'
                             / 'latest_our_claude_r1_20261101/summary.json')
@@ -190,7 +191,7 @@ def archive(root, output, *, closing_quota_path=None):
     opening_quota = initial_plan['actual_preparation_quota']
     result.update(status='closed_with_disclosed_unscored_tasks', benchmark='spider2-dbt',
                   model=plan['model'], agent='our', replicate=plan['replicate'],
-                  product_commit=reference['measured_product_commit'],
+                  product_commit=(plan.get('explicit_product_profile') or {}).get('source_commit') or reference['measured_product_commit'],
                   actual_agent_request_limit=20, trial_tree_memory_limit_mib=8192,
                   source_readout_sha256=formal.digest(root / 'canonical_readout.json'),
                   all_attempt_accounting=readout['accounting'],

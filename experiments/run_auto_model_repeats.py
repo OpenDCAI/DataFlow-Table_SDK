@@ -18,7 +18,7 @@ import resume_bird_formal as bird_recovery
 import run_our_model_formal as entry
 
 formal = entry.formal
-TERMINAL_JOBS = {'completed', 'preflight_blocked', 'resource_blocked', 'runtime_blocked'}
+TERMINAL_JOBS = {'completed', 'preflight_blocked', 'resource_blocked', 'runtime_blocked', 'infra_watchdog'}
 
 
 def closure(parent, bird, spider, *, live):
@@ -39,6 +39,37 @@ def closure(parent, bird, spider, *, live):
             or any(job.get('state') not in TERMINAL_JOBS for job in jobs)):
         return 'needs_spider_review'
     return 'closed_sweep'
+
+
+def stop_on_repeated_protocol_failure(root, kind):
+    """Optional cost protection; never relabel or retry a valid failed task."""
+    limit = formal.read(root / 'manifest.json').get('maximum_consecutive_protocol_failures', 0)
+    if not limit:
+        return False
+    if type(limit) is not int or not 1 <= limit <= 10:
+        raise ValueError('Invalid explicit protocol-failure stop threshold.')
+    records = []
+    if kind == 'bird':
+        path = root / 'bird/records.jsonl'
+        if path.exists():
+            records = [row['record'] for row in auditor.events(path, [])]
+    else:
+        paths = sorted((root / 'spider').glob('*/trial/summary.json'), key=lambda p: p.stat().st_mtime)
+        records = [formal.read(path)['record'] for path in paths]
+    def malformed(record):
+        message = str(record.get('error') or '').lower()
+        return record.get('error_class') == 'agent_failure' and any(text in message for text in (
+            'valid json action object', 'invalid json', 'jsondecodeerror', 'unterminated string'))
+    if len(records) < limit or not all(malformed(record) for record in records[-limit:]):
+        return False
+    marker = root / 'dispatch-stop.json'
+    if not marker.exists():
+        formal.write(marker, {'reason': 'repeated_structured_output_failures', 'benchmark': kind,
+                             'threshold': limit, 'updated_utc': formal.now(),
+                             'recorded_failures_unchanged': True, 'automatic_paid_retry': False})
+    if kind == 'bird' and not (root / 'bird/dispatch-stop.json').exists():
+        formal.write(root / 'bird/dispatch-stop.json', formal.read(marker))
+    return True
 
 
 def alive(pid):
@@ -271,6 +302,7 @@ def run(output, gpt_campaign, ds_campaign, *, confirmed_auto_group, poll_seconds
         raise ValueError('Explicit auto-group confirmation is required before any setup.')
     output.mkdir(parents=True, exist_ok=True)
     schedule = model_schedule(gpt_campaign, ds_campaign, models)
+    campaigns = {'gpt-5.6-terra': gpt_campaign, 'deepseek-v4-flash': ds_campaign}
     plan_file = output / 'schedule.json'
     units = [{'model': model, 'replicate': repeat, 'root': str(root)} for model, repeat, root in schedule]
     if resume:
@@ -280,9 +312,16 @@ def run(output, gpt_campaign, ds_campaign, *, confirmed_auto_group, poll_seconds
     else:
       with plan_file.open('x', encoding='utf-8') as stream:
         import json
+        profile_commits = {}
+        for selected_model in models:
+            campaign_path = campaigns[selected_model] / 'campaign.json'
+            campaign = formal.read(campaign_path) if campaign_path.exists() else {}
+            profile = campaign.get('explicit_product_profile') or {}
+            profile_commits[selected_model] = profile.get('source_commit', 'e1448945df3e7cf77dc806ee43e7e16a5432475e')
         json.dump({'created_utc': formal.now(), 'operator_confirmed_auto_group': True,
                    'authorization': 'user_20261106_auto_group_continue_gpt_and_deepseek',
-                   'product_commit': 'e1448945df3e7cf77dc806ee43e7e16a5432475e',
+                   'product_commits_by_model': profile_commits,
+                   'product_commit': next(iter(set(profile_commits.values()))) if len(set(profile_commits.values())) == 1 else None,
                    'model_steps': 20, 'cross_replicate_answer_reuse': False,
                    'automatic_repeat_of_started_run': False,
                    'units': units}, stream, indent=2)
@@ -341,6 +380,8 @@ def run(output, gpt_campaign, ds_campaign, *, confirmed_auto_group, poll_seconds
                 raise ValueError('Started or interrupted work requires audited recovery, not a new run.')
             while True:
                 bird_root = bird_roots[-1]
+                for kind, current in (('bird', bird_root), ('spider', spider_roots[-1])):
+                    stop_on_repeated_protocol_failure(current, kind)
                 if (bird_root / 'coordinator_pid.json').exists() and not owner_live(bird_root):
                     verdict, unused = bird_status(bird_root)
                     if verdict == 'recover_transport':

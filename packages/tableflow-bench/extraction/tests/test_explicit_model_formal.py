@@ -167,3 +167,17 @@ def test_missing_docker_server_does_not_admit_or_set_up_network(tmp_path, monkey
     with pytest.raises(RuntimeError, match='Docker Server'):
         entry.run(tmp_path, p['model'])
     assert not (tmp_path / 'model-admission.lock').exists()
+
+
+def test_new_profile_requires_explicit_fresh_campaign_authorization(tmp_path):
+    root = tmp_path / 'replicate-01'
+    profile = {'source_commit': 'immutable', 'authorization_source': 'explicit_user_reply',
+               'question_id': 'explicit-profile-reply', 'new_measurement_campaign': True}
+    data = {'product_fingerprint': {'tableflow/extraction/example.py': 'expected'},
+            'explicit_product_profile': profile}
+    entry.formal.write(tmp_path / 'campaign.json', data)
+    assert entry.accepted_product(root) == data['product_fingerprint']
+    profile['new_measurement_campaign'] = False
+    entry.formal.write(tmp_path / 'campaign.json', data)
+    with pytest.raises(ValueError, match='authorized new product'):
+        entry.accepted_product(root)

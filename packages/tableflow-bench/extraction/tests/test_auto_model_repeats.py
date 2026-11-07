@@ -19,6 +19,28 @@ def test_live_owner_always_waits_even_with_terminal_files():
     assert queue.closure(*closed(), live=True) == 'observing_live_owner'
 
 
+def test_protocol_guard_stops_only_after_explicit_consecutive_format_failures(tmp_path):
+    import json
+    (tmp_path / 'manifest.json').write_text(json.dumps({'maximum_consecutive_protocol_failures': 3}))
+    (tmp_path / 'bird').mkdir()
+    rows = [dict(record={'error_class': 'agent_failure', 'error': 'Model did not return a valid JSON action object.'})] * 3
+    path = tmp_path / 'bird/records.jsonl'
+    path.write_text('\n'.join(json.dumps(row) for row in rows[:2]))
+    assert not queue.stop_on_repeated_protocol_failure(tmp_path, 'bird')
+    path.write_text('\n'.join(json.dumps(row) for row in rows))
+    assert queue.stop_on_repeated_protocol_failure(tmp_path, 'bird')
+    assert (tmp_path / 'dispatch-stop.json').exists() and (tmp_path / 'bird/dispatch-stop.json').exists()
+
+
+def test_protocol_guard_does_not_stop_on_incorrect_sql_or_official_action_budget(tmp_path):
+    import json
+    (tmp_path / 'manifest.json').write_text(json.dumps({'maximum_consecutive_protocol_failures': 3}))
+    (tmp_path / 'bird').mkdir()
+    rows = [dict(record={'error_class': 'agent_failure', 'error': 'BIRD budget exhausted before submit_sql'})] * 3
+    (tmp_path / 'bird/records.jsonl').write_text('\n'.join(json.dumps(row) for row in rows))
+    assert not queue.stop_on_repeated_protocol_failure(tmp_path, 'bird')
+
+
 def test_full_scan_can_close_with_explicitly_unscored_infra():
     assert queue.closure(*closed(), live=False) == 'closed_sweep'
 

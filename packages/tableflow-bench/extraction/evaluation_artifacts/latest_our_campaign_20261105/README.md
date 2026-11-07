@@ -1,6 +1,10 @@
 # Latest Our campaign: Claude closed, auto-group continuation active
 
-The overall three-model campaign is incomplete. All six Claude units, both DeepSeek R1 units, and GPT BIRD R1/R2 plus Spider R1 are closed, with unscored tasks explicitly disclosed. GPT BIRD R3 and Spider R2 are now in same-replicate recovery; Spider R3 follows audited R2 closure. DeepSeek R2 remains held for protocol validation, and its R3 has not started. Earlier partial checkpoints below are historical, not live results.
+The overall three-model campaign is incomplete. All six Claude units, all six GPT units, and both DeepSeek R1 units are closed, with unscored tasks explicitly disclosed. DeepSeek R2 remains held for protocol-profile validation, and its R3 has not started. Earlier partial checkpoints below are historical, not live results.
+
+GPT three-run results are in `gpt_3run_closed_summary_20261107.json`: BIRD P1 counts74/74/75 and P2 counts52/49/53 (mean24.8%/17.1%); Spider correct20/20/21 out of67 per run (mean30.3%). GPT's closing model-cycle numeric debit is313.576914 station balance units, including mixed diagnostics conservatively and excluding only the evidenced closed DeepSeek interval. A full12269 GPT request starts/receipts were retained;39 receipts have unknown usage and are not free. No per-benchmark invoice is inferred. R1 BIRD has one unscored task; Spider has12/8/8 unscored tasks.
+
+The separate DeepSeek `deepseek_complete_flow_retry4000_diagnostic_20261107.json` has15 solver plus4 simulator requests, all paired/known, two submissions, P1 passed and P2 failed on official action budget exhaustion. Its15 solver replies were complete JSON; the500-token internal plan ended normally, so this trajectory does not show that the optional4000-token length retry caused its success. The original-product `deepseek_frozen_profile_health_20261107.json` has9 solver plus2 simulator requests, no submission, and unfinished action JSON despite stop finishes. These two selected trajectories are protocol evidence, not a population accuracy estimate or formal answers. The question of admitting a new shared-protocol profile while retaining old valid results is explicit, not a silent rewrite of the frozen source.
 
 ## November 7 Accounting And Recovery Note
 

@@ -419,3 +419,74 @@ It does not solve or explain unfinished strings with finish_reason=stop, and
 no DeepSeek paid request was issued during the current GPT financial window.
 Sixteen diagnostic tests and the real product's offline recovery fixtures remain
 the gate before a newly configured bounded full-flow check, not accuracy evidence.
+
+## GPT Closure And Two DeepSeek Health Trajectories
+
+GPT BIRD R3 completed300 valid tasks (P1=75,P2=53,reward68.4) at15:10 HKT.
+The Spider observer completed both remaining rounds at16:53 HKT. Official
+Spider correct counts are20/20/21 of67 for R1/R2/R3; R2/R3 each retain59 valid
+outcomes,56 submissions and8 explicitly unscored tasks. Their unscored cases
+are three frozen SQLGlot worker crashes, four scoring-input/reference failures,
+and the NBA8GiB resource exit. R1 retains12 unscored tasks. No failed valid SQL
+was resampled. Closed exports recheck full terminal cohorts, source fingerprints,
+actual trial summaries, memory guards and20-step receipts before publication.
+
+No GPT evaluation owner remained at the17:55 review. The settled closing snapshot
+at17:56 records431630408 used ticks, with436.739184 numeric station balance units
+available. The original GPT origin226826450 is preserved and only the evidenced
+DeepSeek245958748..293974249 interval is subtracted: projected GPT-cycle debit
+is313.576914, below350. The full local inventory contains12269 GPT starts and
+receipts,39 usage-unknown receipts and no unmatched requests. These are all
+attempts across both benchmarks and diagnostics, not per-benchmark invoices.
+The new closed GPT summary retains each round, mean/range, input-reuse mechanisms
+and source artifact hashes. Earlier partial checkpoints are not final results.
+
+After this GPT window closed, the predeclared Credit_M_3 shared-protocol candidate
+used15 solver plus4 simulator requests, all paired and known. All15 solver JSON
+bodies parsed; two SQL submissions were made, P1 passed, and P2 ended on the
+official action budget. No EOF restoration or length-expanded retry occurred:
+the500-token internal plan finished normally at348 output tokens. Its observed
+numeric account movement was0.117908. This is evidence of a complete flow, not
+proof that the retry-ceiling option caused the result or that all contexts work.
+
+A separate original-frozen-product health trajectory of the same predeclared
+task used9 solver plus2 simulator requests, all paired and known, and ended with
+unfinished JSON despite stop finishes. It made no submission and passed neither
+phase; observed movement was0.044548. This is not a valid-answer retry or an
+addition to formal R2. Independent trajectories do not prove causal quality lift,
+but reverting to the original profile is not supported as a protocol fix.
+
+The existing accepted product and generic protocol candidate differ in exactly
+four reviewed product modules. No provider-name branch, SQL rule or judge was
+added; however, the candidate adds an action-boundary reminder on every action
+request as well as shared format recovery. Normal-path prompts are not therefore
+byte-identical. A profile decision was explicitly requested before any further
+DeepSeek formal admission: retain old valid results and disclose the amended
+continuation profile, or retain the old profile and its known format failures.
+No formal source or historic outcome has been silently replaced.
+
+## Explicit Fresh DeepSeek Measurement Authorization
+
+The user's reply to call_1588760caf024b3a85336ca5eb69ab40 prefers repaired-profile
+reruns rather than keeping a mixed main result. The old DS campaign has443 valid
+outcomes (BIRD300+47, Spider58+38), so its files are retained for audit and cost,
+not physically deleted or merged into the new main results. A separate fresh DS
+campaign measures all three repeats under one pinned repaired source/profile.
+Claude and GPT are not rerun. This is an explicit exception to the earlier
+valid-result-retention policy for DS, not an automatic score-selected retry.
+
+The new product also includes the small provider-neutral SQLGlot scope API
+compatibility fix: use set_operation_scopes when available, otherwise the
+equivalent union_scopes; unsupported shapes fail closed. Offline tests cover
+UNION/INTERSECT/EXCEPT, unequal projections and both scope attribute names. No
+SQL/data rewrite, benchmark name or hidden-answer rule is added. Missing official
+reference files now produce an explicit zero-call preflight proof instead of a
+crashed preflight, preserving the same unscored cohort policy without repeatedly
+stopping the queue. A real trial watchdog is terminal and disclosed, not a pass.
+
+The fresh measurement keeps the original DS financial origin and350-unit cap,
+including prior failures and both diagnostics; it does not receive a fresh350
+allowance. Three consecutive structured-output failures stop further admissions
+for review, without changing those recorded outcomes or automatically retrying
+them. Ordinary wrong SQL or official action-budget exhaustion does not trigger
+that protocol circuit. The expanded offline focused suite passed174 tests.

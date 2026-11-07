@@ -110,3 +110,22 @@ def test_invalid_retry_allowance_is_rejected(limit):
 def test_retry_allowance_cannot_be_added_to_historical_patch():
     with pytest.raises(ValueError, match='explicit shared product revision'):
         probe.explicit_protocol_options(None, False, 4000)
+
+
+def test_probe_model_budget_keeps_campaign_origin_not_new_diagnostic_balance(monkeypatch):
+    plan = {'model': 'generic', 'opening_quota': {'total_used': 1000},
+            'campaign_opening_quota': {'total_used': 100}, 'model_cycle_stop_usd': 350,
+            'reserve_usd': 20, 'model_budget_evidence': {'path': 'frozen', 'sha256': 'hash'}}
+    seen = []
+    monkeypatch.setattr(probe, 'observed_plan_spend', lambda budget, current: seen.append(budget) or 7)
+    assert probe.campaign_spend(plan, {'total_used': 1100}) == 7
+    assert seen == [{'model': 'generic', 'opening_quota': {'total_used': 100},
+                     'observed_stop_usd': 350, 'reserve_usd': 20,
+                     'model_budget_evidence': {'path': 'frozen', 'sha256': 'hash'}}]
+
+
+def test_frozen_health_profile_refuses_implicit_candidate_change(tmp_path):
+    with pytest.raises(ValueError, match='cannot alter'):
+        probe.prepare(tmp_path / 'fresh', tmp_path / 'formal', 'generic',
+                      frozen_only=True, candidate_revision='some-commit')
+    assert not (tmp_path / 'fresh').exists()

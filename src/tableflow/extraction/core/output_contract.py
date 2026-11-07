@@ -41,7 +41,12 @@ def declared_projection_columns(sql):
         if isinstance(scope.expression, exp.SetOperation):
             if scope.expression.args.get('by_name'):
                 return []
-            shapes = [columns(child, seen) for child in scope.set_operation_scopes]
+            children = getattr(scope, 'set_operation_scopes', None)
+            if children is None:
+                children = getattr(scope, 'union_scopes', None)
+            if not isinstance(children, (list, tuple)) or len(children) < 2:
+                return []
+            shapes = [columns(child, seen) for child in children]
             return shapes[0] if shapes and all(shape and len(shape) == len(shapes[0]) for shape in shapes) else []
         if not isinstance(scope.expression, exp.Select):
             return []
