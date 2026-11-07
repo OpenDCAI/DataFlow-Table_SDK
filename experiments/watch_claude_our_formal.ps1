@@ -32,7 +32,7 @@ while ($true) {
     $spiderResultDir = $ResultDir
     if ($sequence.bird_result_dir) { $birdResultDir = $sequence.bird_result_dir }
     if ($sequence.spider_result_dir) { $spiderResultDir = $sequence.spider_result_dir }
-    Clear-Host
+    if (-not $Once) { Clear-Host }
     $Host.UI.RawUI.WindowTitle = ("Our {0} R{1}: BIRD + Spider" -f $plan.model,$plan.replicate)
     Write-Host ("{0} / Our / R{1} | BIRD-Interact300 + Spider2-DBT67" -f $plan.model,$plan.replicate) -ForegroundColor Cyan
     Write-Host (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
@@ -41,6 +41,7 @@ while ($true) {
     $parent = Read-State (Join-Path $ResultDir 'progress.json')
     $birdParent = Read-State (Join-Path $birdResultDir 'progress.json')
     $spiderParent = Read-State (Join-Path $spiderResultDir 'progress.json')
+    $bird = Read-State (Join-Path $birdResultDir 'bird/progress.json')
     $quota = @($ResultDir,$birdResultDir,$spiderResultDir) | Select-Object -Unique | ForEach-Object {
         Read-State (Join-Path $_ 'shared_quota.json')
     } | Where-Object { $_ } | Sort-Object checked_utc -Descending | Select-Object -First 1
@@ -55,13 +56,22 @@ while ($true) {
         if ($null -ne $quota.quota.total_used -and $null -ne $plan.actual_preparation_quota.total_used) {
             $segmentSpent = ($quota.quota.total_used - $plan.actual_preparation_quota.total_used) / 500000
         }
-        Write-Host ("Observed shared cost: USD {0:N4} | available {1:N4} | checked {2} | verified {3}" -f
-            $spent,($quota.quota.total_available/500000),$quota.checked_utc,$quota.verified) -ForegroundColor Cyan
-        Write-Host ("Since this repeat's preparation: USD {0:N4}; cumulative above includes failed setup and diagnostics." -f $segmentSpent) -ForegroundColor Gray
+        if ($plan.model_budget_evidence) {
+            # Display the controller's verified projection, not the shared key's gross debit.
+            if ($null -ne $bird.observed_cost_usd -and $bird.quota) {
+                Write-Host ("Model-cycle debit: {0:N4} station units | available {1:N4} | checked {2}" -f
+                    $bird.observed_cost_usd,($bird.quota.total_available/500000),$bird.quota.time_utc) -ForegroundColor Cyan
+            } else {
+                Write-Host 'Model-cycle debit: waiting for verified controller projection; shared-key debit is not a model invoice.' -ForegroundColor Yellow
+            }
+        } else {
+            Write-Host ("Observed shared debit: {0:N4} station units | available {1:N4} | checked {2} | verified {3}" -f
+                $spent,($quota.quota.total_available/500000),$quota.checked_utc,$quota.verified) -ForegroundColor Cyan
+        }
+        Write-Host ("Since this repeat's preparation: {0:N4} station units; includes failed attempts, not verified cash USD." -f $segmentSpent) -ForegroundColor Gray
     }
     Write-Host ("Coordinators: BIRD {0} | Spider {1}" -f $birdParent.state,$spiderParent.state)
     Write-Host ''
-    $bird = Read-State (Join-Path $birdResultDir 'bird/progress.json')
     if ($spiderOnly) {
         $canonical = Read-State (Join-Path $ResultDir 'canonical_readout.json')
         Write-Host ("BIRD not running here; retained valid {0}/300, P1 {1}, P2 {2}." -f
