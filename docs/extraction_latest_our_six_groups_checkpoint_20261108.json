@@ -1,0 +1,928 @@
+{
+  "status": "incomplete",
+  "closed_units": 16,
+  "expected_units": 18,
+  "model_calls_by_reporter": 0,
+  "groups": [
+    {
+      "benchmark": "bird-interact",
+      "model": "claude-sonnet-5",
+      "agent": "our",
+      "closed_rounds": 3,
+      "missing_rounds": [],
+      "rounds": [
+        {
+          "run": 1,
+          "fixed_tasks": 300,
+          "valid": 300,
+          "unscored": 0,
+          "mean_latency_seconds": 85.97951446200008,
+          "valid_record_tokens": {
+            "input_tokens": 62737828,
+            "output_tokens": 482810,
+            "cached_input_tokens": 35973590
+          },
+          "source_file": "summary.json",
+          "source_sha256": "4a90ad2c74ba00e9a48c688de2fcea7f4bb7aed343e0862114bff87c49fca337",
+          "p1": 87,
+          "p2": 57,
+          "avg_reward": 0.26
+        },
+        {
+          "run": 2,
+          "fixed_tasks": 300,
+          "valid": 300,
+          "unscored": 0,
+          "mean_latency_seconds": 156.9209796510002,
+          "valid_record_tokens": {
+            "input_tokens": 84924902,
+            "output_tokens": 998667,
+            "cached_input_tokens": 53004939
+          },
+          "source_file": "claude_bird_r2_closed_20261106.json",
+          "source_sha256": "9db0197980104a897945393219049f7373f64b2800da285bc5bac5adc3e99a58",
+          "p1": 73,
+          "p2": 51,
+          "avg_reward": 0.22133333333333335
+        },
+        {
+          "run": 3,
+          "fixed_tasks": 300,
+          "valid": 300,
+          "unscored": 0,
+          "mean_latency_seconds": 110.89642700866675,
+          "valid_record_tokens": {
+            "input_tokens": 81488067,
+            "output_tokens": 1231158,
+            "cached_input_tokens": 56701893
+          },
+          "source_file": "claude_bird_r3_closed_20261106.json",
+          "source_sha256": "50bee9934f8da0ebff74d4cd6824fb9285f86bfe752415a655cc586da3abb0bc",
+          "p1": 73,
+          "p2": 47,
+          "avg_reward": 0.21733333333333335
+        }
+      ],
+      "statistics_over_closed_rounds": {
+        "p1": {
+          "mean": 77.66666666666667,
+          "minimum": 73,
+          "maximum": 87,
+          "range": 14
+        },
+        "p2": {
+          "mean": 51.666666666666664,
+          "minimum": 47,
+          "maximum": 57,
+          "range": 10
+        },
+        "avg_reward": {
+          "mean": 0.2328888888888889,
+          "minimum": 0.21733333333333335,
+          "maximum": 0.26,
+          "range": 0.04266666666666666
+        },
+        "mean_latency_seconds": {
+          "mean": 117.93230704055568,
+          "minimum": 85.97951446200008,
+          "maximum": 156.9209796510002,
+          "range": 70.94146518900013
+        },
+        "p1_rate": {
+          "mean": 0.2588888888888889,
+          "minimum": 0.24333333333333335,
+          "maximum": 0.29,
+          "range": 0.046666666666666634
+        },
+        "p2_rate": {
+          "mean": 0.17222222222222222,
+          "minimum": 0.15666666666666668,
+          "maximum": 0.19,
+          "range": 0.033333333333333326
+        }
+      }
+    },
+    {
+      "benchmark": "bird-interact",
+      "model": "gpt-5.6-terra",
+      "agent": "our",
+      "closed_rounds": 3,
+      "missing_rounds": [],
+      "rounds": [
+        {
+          "run": 1,
+          "fixed_tasks": 300,
+          "valid": 299,
+          "unscored": 1,
+          "mean_latency_seconds": 85.51097181070239,
+          "valid_record_tokens": {
+            "input_tokens": 87854105,
+            "output_tokens": 691486,
+            "cached_input_tokens": 62267679
+          },
+          "source_file": "gpt_bird_r1_closed_20261107.json",
+          "source_sha256": "ba9129fc3163ddfe968f31915e7cc7225aaee2bc9970cbb178eaaba12652097a",
+          "p1": 74,
+          "p2": 52,
+          "avg_reward": 0.22466666666666668
+        },
+        {
+          "run": 2,
+          "fixed_tasks": 300,
+          "valid": 300,
+          "unscored": 0,
+          "mean_latency_seconds": 74.04086060066629,
+          "valid_record_tokens": {
+            "input_tokens": 89146060,
+            "output_tokens": 692148,
+            "cached_input_tokens": 63247642
+          },
+          "source_file": "gpt_bird_r2_closed_20261107.json",
+          "source_sha256": "9a4f293ae47081ff3f2561cfa0501447133adc02e08937dd2b3c15125e9564a2",
+          "p1": 74,
+          "p2": 49,
+          "avg_reward": 0.22166666666666668
+        },
+        {
+          "run": 3,
+          "fixed_tasks": 300,
+          "valid": 300,
+          "unscored": 0,
+          "mean_latency_seconds": 77.72903964366657,
+          "valid_record_tokens": {
+            "input_tokens": 90200669,
+            "output_tokens": 702557,
+            "cached_input_tokens": 63696045
+          },
+          "source_file": "gpt_bird_r3_closed_20261107.json",
+          "source_sha256": "8ec1af41a5723403ed984c6a0435b1200bb9a46e27c450deade8966aef16fa29",
+          "p1": 75,
+          "p2": 53,
+          "avg_reward": 0.228
+        }
+      ],
+      "statistics_over_closed_rounds": {
+        "p1": {
+          "mean": 74.33333333333333,
+          "minimum": 74,
+          "maximum": 75,
+          "range": 1
+        },
+        "p2": {
+          "mean": 51.333333333333336,
+          "minimum": 49,
+          "maximum": 53,
+          "range": 4
+        },
+        "avg_reward": {
+          "mean": 0.2247777777777778,
+          "minimum": 0.22166666666666668,
+          "maximum": 0.228,
+          "range": 0.00633333333333333
+        },
+        "mean_latency_seconds": {
+          "mean": 79.09362401834508,
+          "minimum": 74.04086060066629,
+          "maximum": 85.51097181070239,
+          "range": 11.470111210036094
+        },
+        "p1_rate": {
+          "mean": 0.2477777777777778,
+          "minimum": 0.24666666666666667,
+          "maximum": 0.25,
+          "range": 0.003333333333333327
+        },
+        "p2_rate": {
+          "mean": 0.1711111111111111,
+          "minimum": 0.16333333333333333,
+          "maximum": 0.17666666666666667,
+          "range": 0.013333333333333336
+        }
+      }
+    },
+    {
+      "benchmark": "bird-interact",
+      "model": "deepseek-v4-flash",
+      "agent": "our",
+      "closed_rounds": 2,
+      "missing_rounds": [
+        3
+      ],
+      "rounds": [
+        {
+          "run": 1,
+          "fixed_tasks": 300,
+          "valid": 300,
+          "unscored": 0,
+          "mean_latency_seconds": 89.061871883001,
+          "valid_record_tokens": {
+            "input_tokens": 44884274,
+            "output_tokens": 2378221,
+            "cached_input_tokens": 40157096
+          },
+          "source_file": "deepseek_repaired_bird_r1_closed_20261107.json",
+          "source_sha256": "335807015d06c925a2da97e777733c3b6306f4689c7cece942779a9cc85dd209",
+          "p1": 87,
+          "p2": 53,
+          "avg_reward": 0.256
+        },
+        {
+          "run": 2,
+          "fixed_tasks": 300,
+          "valid": 300,
+          "unscored": 0,
+          "mean_latency_seconds": 84.71843797066764,
+          "valid_record_tokens": {
+            "input_tokens": 44168781,
+            "output_tokens": 2288145,
+            "cached_input_tokens": 38780270
+          },
+          "source_file": "deepseek_repaired_bird_r2_closed_20261107.json",
+          "source_sha256": "0b7f5ab2e21366fd147a05eeaaacc556338c9326541e08d9f5f91abf57f96acc",
+          "p1": 84,
+          "p2": 56,
+          "avg_reward": 0.252
+        }
+      ],
+      "statistics_over_closed_rounds": {
+        "p1": {
+          "mean": 85.5,
+          "minimum": 84,
+          "maximum": 87,
+          "range": 3
+        },
+        "p2": {
+          "mean": 54.5,
+          "minimum": 53,
+          "maximum": 56,
+          "range": 3
+        },
+        "avg_reward": {
+          "mean": 0.254,
+          "minimum": 0.252,
+          "maximum": 0.256,
+          "range": 0.0040000000000000036
+        },
+        "mean_latency_seconds": {
+          "mean": 86.89015492683433,
+          "minimum": 84.71843797066764,
+          "maximum": 89.061871883001,
+          "range": 4.343433912333367
+        },
+        "p1_rate": {
+          "mean": 0.28500000000000003,
+          "minimum": 0.28,
+          "maximum": 0.29,
+          "range": 0.009999999999999953
+        },
+        "p2_rate": {
+          "mean": 0.18166666666666667,
+          "minimum": 0.17666666666666667,
+          "maximum": 0.18666666666666668,
+          "range": 0.010000000000000009
+        }
+      }
+    },
+    {
+      "benchmark": "spider2-dbt",
+      "model": "claude-sonnet-5",
+      "agent": "our",
+      "closed_rounds": 3,
+      "missing_rounds": [],
+      "rounds": [
+        {
+          "run": 1,
+          "fixed_tasks": 67,
+          "valid": 61,
+          "unscored": 6,
+          "mean_latency_seconds": 386.3237540983607,
+          "valid_record_tokens": {
+            "input_tokens": 46180455,
+            "output_tokens": 227260,
+            "cached_input_tokens": 27781597
+          },
+          "source_file": "summary.json",
+          "source_sha256": "4a90ad2c74ba00e9a48c688de2fcea7f4bb7aed343e0862114bff87c49fca337",
+          "correct": 18,
+          "submitted": 56,
+          "accuracy": 0.26865671641791045,
+          "correct_mechanisms": {
+            "modeled_sql": 11,
+            "provided_relations_only": 2,
+            "provided_input_only": 5
+          }
+        },
+        {
+          "run": 2,
+          "fixed_tasks": 67,
+          "valid": 59,
+          "unscored": 8,
+          "mean_latency_seconds": 313.10359322033895,
+          "valid_record_tokens": {
+            "input_tokens": 12170914,
+            "output_tokens": 200214,
+            "cached_input_tokens": 2070082
+          },
+          "source_file": "claude_spider_r2_closed_20261106.json",
+          "source_sha256": "b84f01f4bd8e3f7b96e81d1b6d5c826b02c95536a76730e1a6b853bd17c9fb75",
+          "correct": 23,
+          "submitted": 55,
+          "accuracy": 0.34328358208955223,
+          "correct_mechanisms": {
+            "modeled_sql": 15,
+            "provided_relations_only": 2,
+            "provided_input_only": 6
+          }
+        },
+        {
+          "run": 3,
+          "fixed_tasks": 67,
+          "valid": 59,
+          "unscored": 8,
+          "mean_latency_seconds": 389.07380791525424,
+          "valid_record_tokens": {
+            "input_tokens": 14888967,
+            "output_tokens": 277182,
+            "cached_input_tokens": 529757
+          },
+          "source_file": "claude_spider_r3_closed_20261106.json",
+          "source_sha256": "c59bd346948334ec4775d74122914a4449b97952c4293b420513e3737ab7a9b7",
+          "correct": 20,
+          "submitted": 57,
+          "accuracy": 0.29850746268656714,
+          "correct_mechanisms": {
+            "modeled_sql": 12,
+            "provided_relations_only": 2,
+            "provided_input_only": 6
+          }
+        }
+      ],
+      "statistics_over_closed_rounds": {
+        "correct": {
+          "mean": 20.333333333333332,
+          "minimum": 18,
+          "maximum": 23,
+          "range": 5
+        },
+        "submitted": {
+          "mean": 56,
+          "minimum": 55,
+          "maximum": 57,
+          "range": 2
+        },
+        "accuracy": {
+          "mean": 0.3034825870646766,
+          "minimum": 0.26865671641791045,
+          "maximum": 0.34328358208955223,
+          "range": 0.07462686567164178
+        },
+        "mean_latency_seconds": {
+          "mean": 362.833718411318,
+          "minimum": 313.10359322033895,
+          "maximum": 389.07380791525424,
+          "range": 75.97021469491528
+        }
+      }
+    },
+    {
+      "benchmark": "spider2-dbt",
+      "model": "gpt-5.6-terra",
+      "agent": "our",
+      "closed_rounds": 3,
+      "missing_rounds": [],
+      "rounds": [
+        {
+          "run": 1,
+          "fixed_tasks": 67,
+          "valid": 55,
+          "unscored": 12,
+          "mean_latency_seconds": 174.60375456545458,
+          "valid_record_tokens": {
+            "input_tokens": 14056166,
+            "output_tokens": 100287,
+            "cached_input_tokens": 12501471
+          },
+          "source_file": "gpt_spider_r1_closed_20261106.json",
+          "source_sha256": "b92446621acc7ee7eaee50e0dafec45b15660cadcfb85319ab202dbfff72036f",
+          "correct": 20,
+          "submitted": 52,
+          "accuracy": 0.29850746268656714,
+          "correct_mechanisms": {
+            "modeled_sql": 12,
+            "provided_relations_only": 2,
+            "provided_input_only": 6
+          }
+        },
+        {
+          "run": 2,
+          "fixed_tasks": 67,
+          "valid": 59,
+          "unscored": 8,
+          "mean_latency_seconds": 159.8024172169478,
+          "valid_record_tokens": {
+            "input_tokens": 14787379,
+            "output_tokens": 114591,
+            "cached_input_tokens": 12952184
+          },
+          "source_file": "gpt_spider_r2_closed_20261107.json",
+          "source_sha256": "6ed1aed0f0bbf193b8e511f9150a17ea87c9ea26aa5326f000683ab64ae3dd73",
+          "correct": 20,
+          "submitted": 56,
+          "accuracy": 0.29850746268656714,
+          "correct_mechanisms": {
+            "modeled_sql": 12,
+            "provided_relations_only": 2,
+            "provided_input_only": 6
+          }
+        },
+        {
+          "run": 3,
+          "fixed_tasks": 67,
+          "valid": 59,
+          "unscored": 8,
+          "mean_latency_seconds": 159.96342239830489,
+          "valid_record_tokens": {
+            "input_tokens": 15037001,
+            "output_tokens": 104977,
+            "cached_input_tokens": 13337493
+          },
+          "source_file": "gpt_spider_r3_closed_20261107.json",
+          "source_sha256": "78a463ae3235dafa294da6b0dfbd602b41206a6298ae04b706eb4e77dd6eb141",
+          "correct": 21,
+          "submitted": 56,
+          "accuracy": 0.31343283582089554,
+          "correct_mechanisms": {
+            "modeled_sql": 13,
+            "provided_relations_only": 2,
+            "provided_input_only": 6
+          }
+        }
+      ],
+      "statistics_over_closed_rounds": {
+        "correct": {
+          "mean": 20.333333333333332,
+          "minimum": 20,
+          "maximum": 21,
+          "range": 1
+        },
+        "submitted": {
+          "mean": 54.666666666666664,
+          "minimum": 52,
+          "maximum": 56,
+          "range": 4
+        },
+        "accuracy": {
+          "mean": 0.3034825870646766,
+          "minimum": 0.29850746268656714,
+          "maximum": 0.31343283582089554,
+          "range": 0.014925373134328401
+        },
+        "mean_latency_seconds": {
+          "mean": 164.7898647269024,
+          "minimum": 159.8024172169478,
+          "maximum": 174.60375456545458,
+          "range": 14.801337348506792
+        }
+      }
+    },
+    {
+      "benchmark": "spider2-dbt",
+      "model": "deepseek-v4-flash",
+      "agent": "our",
+      "closed_rounds": 2,
+      "missing_rounds": [
+        3
+      ],
+      "rounds": [
+        {
+          "run": 1,
+          "fixed_tasks": 67,
+          "valid": 60,
+          "unscored": 7,
+          "mean_latency_seconds": 414.771593989996,
+          "valid_record_tokens": {
+            "input_tokens": 10858237,
+            "output_tokens": 1068673,
+            "cached_input_tokens": 9223547
+          },
+          "source_file": "deepseek_repaired_spider_r1_closed_20261107.json",
+          "source_sha256": "022b0284771b02c9e4357c398ca1271e80cde1d49da50260182ca8fa160c96d6",
+          "correct": 20,
+          "submitted": 42,
+          "accuracy": 0.29850746268656714,
+          "correct_mechanisms": {
+            "modeled_sql": 12,
+            "provided_relations_only": 2,
+            "provided_input_only": 6
+          }
+        },
+        {
+          "run": 2,
+          "fixed_tasks": 67,
+          "valid": 62,
+          "unscored": 5,
+          "mean_latency_seconds": 414.2419839612896,
+          "valid_record_tokens": {
+            "input_tokens": 10404238,
+            "output_tokens": 1047695,
+            "cached_input_tokens": 8838447
+          },
+          "source_file": "deepseek_repaired_spider_r2_closed_20261107.json",
+          "source_sha256": "e22744cf1bbe8919ce240f77ab7d230d986ad98f70868a365ad083fd4d328cf8",
+          "correct": 16,
+          "submitted": 42,
+          "accuracy": 0.23880597014925373,
+          "correct_mechanisms": {
+            "modeled_sql": 8,
+            "provided_relations_only": 2,
+            "provided_input_only": 6
+          }
+        }
+      ],
+      "statistics_over_closed_rounds": {
+        "correct": {
+          "mean": 18,
+          "minimum": 16,
+          "maximum": 20,
+          "range": 4
+        },
+        "submitted": {
+          "mean": 42,
+          "minimum": 42,
+          "maximum": 42,
+          "range": 0
+        },
+        "accuracy": {
+          "mean": 0.26865671641791045,
+          "minimum": 0.23880597014925373,
+          "maximum": 0.29850746268656714,
+          "range": 0.05970149253731341
+        },
+        "mean_latency_seconds": {
+          "mean": 414.5067889756428,
+          "minimum": 414.2419839612896,
+          "maximum": 414.771593989996,
+          "range": 0.5296100287064291
+        }
+      }
+    }
+  ],
+  "accounting_sources": [
+    {
+      "file": "gpt_3run_closed_summary_20261107.json",
+      "sha256": "34d6be8ba5a5513e5ca7fae9085aabc23f747b71e41e87e302d8f4575f7073b9",
+      "data": {
+        "model": "gpt-5.6-terra",
+        "agent": "our",
+        "state": "six_units_closed_with_disclosed_unscored_tasks",
+        "frozen_product_commit": "e1448945df3e7cf77dc806ee43e7e16a5432475e",
+        "model_request_limit": 20,
+        "benchmarks": {
+          "bird": {
+            "rounds": [
+              {
+                "replicate": 1,
+                "valid": 299,
+                "unscored": 1,
+                "p1": 74,
+                "p2": 52,
+                "reward_sum": 67.4,
+                "mean_latency_seconds": 85.51097181070239
+              },
+              {
+                "replicate": 2,
+                "valid": 300,
+                "unscored": 0,
+                "p1": 74,
+                "p2": 49,
+                "reward_sum": 66.5,
+                "mean_latency_seconds": 74.04086060066629
+              },
+              {
+                "replicate": 3,
+                "valid": 300,
+                "unscored": 0,
+                "p1": 75,
+                "p2": 53,
+                "reward_sum": 68.4,
+                "mean_latency_seconds": 77.72903964366657
+              }
+            ],
+            "p1_rate": {
+              "mean": 0.2477777777777778,
+              "minimum": 0.24666666666666667,
+              "maximum": 0.25,
+              "range": 0.003333333333333327
+            },
+            "p2_rate": {
+              "mean": 0.1711111111111111,
+              "minimum": 0.16333333333333333,
+              "maximum": 0.17666666666666667,
+              "range": 0.013333333333333336
+            },
+            "average_reward": {
+              "mean": 0.2247777777777778,
+              "minimum": 0.22166666666666668,
+              "maximum": 0.228,
+              "range": 0.00633333333333333
+            },
+            "run_mean_latency_seconds": {
+              "mean": 79.09362401834508,
+              "minimum": 74.04086060066629,
+              "maximum": 85.51097181070239,
+              "range": 11.470111210036094
+            },
+            "sources": [
+              {
+                "file": "gpt_bird_r1_closed_20261107.json",
+                "sha256": "ba9129fc3163ddfe968f31915e7cc7225aaee2bc9970cbb178eaaba12652097a"
+              },
+              {
+                "file": "gpt_bird_r2_closed_20261107.json",
+                "sha256": "9a4f293ae47081ff3f2561cfa0501447133adc02e08937dd2b3c15125e9564a2"
+              },
+              {
+                "file": "gpt_bird_r3_closed_20261107.json",
+                "sha256": "8ec1af41a5723403ed984c6a0435b1200bb9a46e27c450deade8966aef16fa29"
+              }
+            ]
+          },
+          "spider": {
+            "rounds": [
+              {
+                "replicate": 1,
+                "valid": 55,
+                "submitted": 52,
+                "correct": 20,
+                "unscored_count": 12,
+                "mean_latency_seconds": 174.60375456545458,
+                "correct_mechanisms": {
+                  "modeled_sql": 12,
+                  "provided_relations_only": 2,
+                  "provided_input_only": 6
+                }
+              },
+              {
+                "replicate": 2,
+                "valid": 59,
+                "submitted": 56,
+                "correct": 20,
+                "unscored_count": 8,
+                "mean_latency_seconds": 159.8024172169478,
+                "correct_mechanisms": {
+                  "modeled_sql": 12,
+                  "provided_relations_only": 2,
+                  "provided_input_only": 6
+                }
+              },
+              {
+                "replicate": 3,
+                "valid": 59,
+                "submitted": 56,
+                "correct": 21,
+                "unscored_count": 8,
+                "mean_latency_seconds": 159.96342239830489,
+                "correct_mechanisms": {
+                  "modeled_sql": 13,
+                  "provided_relations_only": 2,
+                  "provided_input_only": 6
+                }
+              }
+            ],
+            "fixed_denominator_accuracy": {
+              "mean": 0.3034825870646766,
+              "minimum": 0.29850746268656714,
+              "maximum": 0.31343283582089554,
+              "range": 0.014925373134328401
+            },
+            "run_mean_latency_seconds": {
+              "mean": 164.7898647269024,
+              "minimum": 159.8024172169478,
+              "maximum": 174.60375456545458,
+              "range": 14.801337348506792
+            },
+            "sources": [
+              {
+                "file": "gpt_spider_r1_closed_20261106.json",
+                "sha256": "b92446621acc7ee7eaee50e0dafec45b15660cadcfb85319ab202dbfff72036f"
+              },
+              {
+                "file": "gpt_spider_r2_closed_20261107.json",
+                "sha256": "6ed1aed0f0bbf193b8e511f9150a17ea87c9ea26aa5326f000683ab64ae3dd73"
+              },
+              {
+                "file": "gpt_spider_r3_closed_20261107.json",
+                "sha256": "78a463ae3235dafa294da6b0dfbd602b41206a6298ae04b706eb4e77dd6eb141"
+              }
+            ]
+          }
+        },
+        "accounting": {
+          "model_cycle_numeric_balance_debit": 313.576914,
+          "original_opening_total_used": 226826450,
+          "closing_total_used": 431630408,
+          "excluded_DeepSeek_interval_quota_ticks": 48015501,
+          "quota_ticks_per_balance_unit": 500000,
+          "model_requests_and_receipts": 12269,
+          "unknown_usage_receipts": 39,
+          "missing_receipts": 0,
+          "currency_note": "Numeric station balance units, not independently verified USD cash. No FX conversion. Mixed diagnostics retained conservatively; no per-benchmark allocation.",
+          "closing_quota_cutoff_utc": "2026-11-07T09:56:06.674334+00:00",
+          "private_inventory_sha256": "c354bb324a851d7f521b1ff49fef8061f925e4e38bb710e7cdb19f9776d104b6"
+        },
+        "interpretation": "Rates use fixed300/67 denominators. Unscored tasks are not claimed as scored wrong answers. Latency summaries are the unweighted mean/range of three valid-only run means, not pooled percentiles. Scores include separately reported legal supplied-input reuse. Historical CLI baselines are not contemporary reruns. These artifacts do not establish causal improvement."
+      }
+    },
+    {
+      "file": "deepseek_repaired_r1_closed_summary_20261107.json",
+      "sha256": "a094ffd9c91d6ce20156cec6d5882001745443dcbc85a818e1cd15848ca1a6f3",
+      "data": {
+        "model": "deepseek-v4-flash",
+        "agent": "our",
+        "replicate": 1,
+        "status": "both_units_closed_with_disclosed_unscored_spider_tasks",
+        "frozen_product_commit": "3102a594ca8ce755b448aa5add74ed4dbe6c2956",
+        "old_discarded_campaign_answers_merged": false,
+        "actual_agent_request_limit": 20,
+        "bird": {
+          "valid_outcomes": 300,
+          "unscored_count": 0,
+          "p1": 87,
+          "p2": 53,
+          "reward_sum": 76.8,
+          "fixed_denominator_p1_rate": 0.29,
+          "fixed_denominator_p2_rate": 0.17666666666666667,
+          "fixed_denominator_avg_reward": 0.256,
+          "valid_only_mean_latency_seconds": 89.061871883001,
+          "valid_outcome_error_classes": {
+            "none": 263,
+            "agent_failure": 37
+          }
+        },
+        "spider": {
+          "valid_outcomes": 60,
+          "submitted": 42,
+          "correct": 20,
+          "fixed_denominator_accuracy": 0.29850746268656714,
+          "unscored": {
+            "reference_preflight": [
+              "chinook001",
+              "airbnb002",
+              "biketheft001",
+              "google_ads001"
+            ],
+            "transport": [
+              "intercom001",
+              "tpch002"
+            ],
+            "memory_limit": [
+              "nba001"
+            ]
+          },
+          "correct_mechanisms": {
+            "modeled_sql": 12,
+            "provided_relations_only": 2,
+            "provided_input_only": 6
+          },
+          "latency_valid_only": {
+            "mean": 414.771593989996,
+            "p50": 376.61114805001125,
+            "p90": 706.7131010199781
+          }
+        },
+        "all_attempt_accounting": {
+          "unique_segment_roots": 4,
+          "starts": 5482,
+          "receipts": 5482,
+          "unknown_usage": 5,
+          "unmatched": 0,
+          "duplicates": 0,
+          "malformed": 0,
+          "known_usage_tokens": {
+            "input": 66762613,
+            "output": 5807601,
+            "cached_input_subset": 56233128
+          },
+          "private_ledger_inventory_sha256": "ab19711e00dfa50566dac62dfe8d832f7d72a221f6e777f68c897c352b113398"
+        },
+        "accounting": {
+          "closing_cutoff_utc": "2026-11-07T13:02:44.670954+00:00",
+          "fresh_repeat_observed_numeric_debit": 35.03857,
+          "model_cycle_debit_including_superseded_work": 131.795154,
+          "available_at_cutoff": 401.526998,
+          "original_model_cycle_origin_reset": false,
+          "currency_note": "Numeric station balance units, not independently verified cash USD. All failures retained; unknown usage is not free. Both benchmarks and operational work included, not separate benchmark invoices."
+        },
+        "sources": [
+          {
+            "file": "deepseek_repaired_bird_r1_closed_20261107.json",
+            "sha256": "335807015d06c925a2da97e777733c3b6306f4689c7cece942779a9cc85dd209"
+          },
+          {
+            "file": "deepseek_repaired_spider_r1_closed_20261107.json",
+            "sha256": "022b0284771b02c9e4357c398ca1271e80cde1d49da50260182ca8fa160c96d6"
+          },
+          {
+            "file": "deepseek_repaired_r1_protocol_stop_review_20261107.json",
+            "sha256": "93945f85e41a4019c62c661cec9a3600b6a1bda06c10c078bc1b1e350fd81e4c"
+          }
+        ],
+        "interpretation": "One fresh independent repeat, not a three-run mean. Retains all valid wrong results and reviewed protocol failures; only unfinished/infrastructure-interrupted work continued. Legal supplied-input reuse is separated. Claude/GPT retain an earlier product profile; historical CLI baselines are not contemporaneous."
+      }
+    },
+    {
+      "file": "deepseek_repaired_r2_closed_summary_20261107.json",
+      "sha256": "f444d2f8e6e210833e164040db145f274427f10ebab71b73a83eb562bf8e82a6",
+      "data": {
+        "model": "deepseek-v4-flash",
+        "agent": "our",
+        "replicate": 2,
+        "status": "both_units_closed_with_disclosed_unscored_spider_tasks",
+        "frozen_product_commit": "3102a594ca8ce755b448aa5add74ed4dbe6c2956",
+        "old_discarded_campaign_answers_merged": false,
+        "actual_agent_request_limit": 20,
+        "bird": {
+          "valid_outcomes": 300,
+          "unscored_count": 0,
+          "p1": 84,
+          "p2": 56,
+          "reward_sum": 75.6,
+          "fixed_denominator_p1_rate": 0.28,
+          "fixed_denominator_p2_rate": 0.18666666666666668,
+          "fixed_denominator_avg_reward": 0.252,
+          "valid_only_mean_latency_seconds": 84.71843797066764,
+          "valid_outcome_error_classes": {
+            "none": 271,
+            "agent_failure": 29
+          }
+        },
+        "spider": {
+          "valid_outcomes": 62,
+          "submitted": 42,
+          "correct": 16,
+          "fixed_denominator_accuracy": 0.23880597014925373,
+          "unscored": {
+            "reference_preflight": [
+              "chinook001",
+              "airbnb002",
+              "biketheft001",
+              "google_ads001"
+            ],
+            "memory_limit": [
+              "nba001"
+            ]
+          },
+          "correct_mechanisms": {
+            "modeled_sql": 8,
+            "provided_relations_only": 2,
+            "provided_input_only": 6
+          },
+          "latency_valid_only": {
+            "mean": 414.2419839612896,
+            "p50": 383.34228744999564,
+            "p90": 733.7334914300096
+          }
+        },
+        "all_attempt_accounting": {
+          "unique_segment_roots": 3,
+          "starts": 5505,
+          "receipts": 5505,
+          "unknown_usage": 6,
+          "unmatched": 0,
+          "duplicates": 0,
+          "malformed": 0,
+          "known_usage_tokens": {
+            "input": 68896238,
+            "output": 6033050,
+            "cached_input_subset": 56226661
+          },
+          "private_ledger_inventory_sha256": "791ebb9f5dcec6409febee83e7e4bac4ca38c569147ffa3bd031729b2a275069"
+        },
+        "accounting": {
+          "closing_cutoff_utc": "2026-11-07T15:39:25.091171+00:00",
+          "fresh_repeat_observed_numeric_debit": 38.084738,
+          "model_cycle_debit_including_superseded_work": 169.879892,
+          "available_at_cutoff": 363.44226,
+          "original_model_cycle_origin_reset": false,
+          "currency_note": "Numeric station balance units, not independently verified cash USD. All failed attempts retained; unknown usage not free; both benchmarks and operational work included, not separate invoices."
+        },
+        "sources": [
+          {
+            "file": "deepseek_repaired_bird_r2_closed_20261107.json",
+            "sha256": "0b7f5ab2e21366fd147a05eeaaacc556338c9326541e08d9f5f91abf57f96acc"
+          },
+          {
+            "file": "deepseek_repaired_spider_r2_closed_20261107.json",
+            "sha256": "e22744cf1bbe8919ce240f77ab7d230d986ad98f70868a365ad083fd4d328cf8"
+          },
+          {
+            "file": "deepseek_repaired_r2_protocol_stop_review_20261107.json",
+            "sha256": "201c368777598bad7f6179e343034236e37777afe4e607613a1ef571a2704f2c"
+          }
+        ],
+        "interpretation": "One independent repeat, not a three-run mean. All valid wrong outcomes retained. Only unfinished/infrastructure-interrupted work continued. Supplied-input reuse separated; earlier CLI baselines are historical. Operator-reviewed admission hold threshold changed3 to10 without changing per-task inference rules."
+      }
+    }
+  ],
+  "historical_baseline_sha256": "0eefd0808ae9f8b75e6f0b186e5db96cd1bd3a8a9c0e9f6a8c02c9e5c40e7ddc"
+}
