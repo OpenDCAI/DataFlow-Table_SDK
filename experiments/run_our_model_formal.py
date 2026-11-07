@@ -172,7 +172,10 @@ def run(root, confirmed_model):
         if server.returncode != 0 or not server.stdout.strip():
             raise RuntimeError('Docker Server is unavailable; no paid worker was admitted.')
     formal.common.credentials()
-    q = formal.query_quota()
+    try:
+        q = formal.cached_quota(root)
+    except (OSError, KeyError, RuntimeError):
+        q = formal.query_quota()
     if observed_plan_spend(plan, q) >= plan['observed_stop_usd'] or q['total_available'] <= plan['reserve_usd'] * 500000:
         raise ValueError('Shared spending or reserve protection prevents dispatch.')
     # Exclusive admission happens after read-only gates, before any paid worker.
