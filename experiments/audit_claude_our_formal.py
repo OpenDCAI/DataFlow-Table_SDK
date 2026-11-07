@@ -61,6 +61,17 @@ def audit(root):
         READ_OVERRIDES = old
 
 
+def legacy_ownership_crash(segment, job):
+    """A missing proof plus the known zero-call wrapper crash is not a GT block."""
+    directory = segment / 'spider' / job['id']
+    log = directory / 'preflight.stdout.log'
+    return (job.get('exit_code') == 1
+            and not (directory / 'preflight/preflight.json').exists()
+            and log.is_file()
+            and 'ValueError: Owned trial directory required.' in log.read_text(encoding='utf-8', errors='replace')
+            and not any(file.stat().st_size for file in directory.rglob('*.jsonl')))
+
+
 def _audit(root):
     roots = linked_roots(root)
     canonical, bird, starts, receipts, malformed, duplicates = {}, {}, {}, {}, [], []
@@ -69,7 +80,7 @@ def _audit(root):
         state = read(segment / 'spider/progress.json', {})
         for job in state.get('jobs', []):
             task = job['task_id']
-            if job['state'] == 'preflight_blocked':
+            if job['state'] == 'preflight_blocked' and not legacy_ownership_crash(segment, job):
                 resource_blocks[task] = str(segment / 'spider' / job['id'] / 'preflight/preflight.json')
             if job['state'] == 'completed' and job.get('quality_valid'):
                 if task in canonical:

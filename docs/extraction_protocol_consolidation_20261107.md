@@ -365,3 +365,22 @@ wrapped Playbook trial completed with an official correct submission using three
 model requests. BIRD's first recovered task produced a valid scored outcome
 (not correct), bringing R3 to152 valid and opening the remaining four slots.
 These are startup observations, not final-run accuracy conclusions.
+
+The next Spider trial (Provider) hit the previously known frozen-product
+SQLGlot `Scope.set_operation_scopes` compatibility crash. The four in-flight
+jobs drained: four valid scored outcomes, one correct; Provider remains unscored
+with its failed attempts charged. A narrowly bounded observer continues only
+unstarted jobs, excluding evidenced instances of this same parser crash without
+retrying them; unknown faults stop it. It permits at most three such continuations
+per round and enters R3 only after terminal, non-circuit closure.
+
+Recovery also exposed a readout-only lineage bug: the auditor inherited the old
+ownership-crash preflight labels as reference blocks even after startup recovery.
+It now recognizes that exact exit1/missing-proof/ownership-traceback/zero-journal
+combination as an operational crash, not a reference-data exclusion. Actual
+reference failures and any task with request journals retain their prior policy.
+No old event journal is rewritten. The first empty prepared continuation from
+this readout bug was not a model evaluation. The corrected continuation retains
+all four valid answers, excludes the one observed parser crash, and schedules62
+remaining jobs. Four new regression tests cover this distinction, unknown-error
+refusal, and the original model-budget check before a new launcher starts.
