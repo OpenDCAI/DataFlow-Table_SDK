@@ -72,6 +72,30 @@ def legacy_ownership_crash(segment, job):
             and not any(file.stat().st_size for file in directory.rglob('*.jsonl')))
 
 
+def missing_reference_preflight(segment, job, *, gold_root=None):
+    """Recognize the explicit zero-call refusal before a missing gold input."""
+    directory = segment / 'spider' / job['id']
+    log = directory / 'preflight.stdout.log'
+    if (job.get('phase') != 'preflight' or job.get('exit_code') != 1
+            or not log.is_file() or log.read_text(encoding='utf-8', errors='replace').strip()
+            != 'Task gold file missing; refusing billable work that cannot be scored.'
+            or any(file.stat().st_size for file in directory.rglob('*.jsonl'))):
+        return False
+    # Verify the refusal against the official input inventory, not just a log label.
+    manifest = read(segment / 'manifest.json', {})
+    repo = Path(__file__).resolve().parents[1]
+    root = Path(gold_root) if gold_root else repo / 'external/spider2-upstream/spider2-dbt/evaluation_suite/gold'
+    inventory = root / 'spider2_eval.jsonl'
+    if not inventory.is_file() or job['task_id'] not in manifest.get('benchmarks', {}).get('spider', {}).get('task_ids', []):
+        return False
+    rows = [json.loads(line) for line in inventory.read_text(encoding='utf-8').splitlines() if line.strip()]
+    row = next((row for row in rows if row['instance_id'] == job['task_id']), None)
+    if row is None:
+        return False
+    evaluations = row['evaluation'] if isinstance(row['evaluation'], list) else [row['evaluation']]
+    return any(not (root / job['task_id'] / value['parameters']['gold']).is_file() for value in evaluations)
+
+
 def _audit(root):
     roots = linked_roots(root)
     canonical, bird, starts, receipts, malformed, duplicates = {}, {}, {}, {}, [], []
@@ -82,6 +106,8 @@ def _audit(root):
             task = job['task_id']
             if job['state'] == 'preflight_blocked' and not legacy_ownership_crash(segment, job):
                 resource_blocks[task] = str(segment / 'spider' / job['id'] / 'preflight/preflight.json')
+            elif job['state'] == 'preflight_error' and missing_reference_preflight(segment, job):
+                resource_blocks[task] = 'Official scoring input missing; zero-call preflight refusal: ' + str(segment)
             if job['state'] == 'completed' and job.get('quality_valid'):
                 if task in canonical:
                     duplicates.append({'kind': 'spider', 'task': task, 'segment': str(segment)})

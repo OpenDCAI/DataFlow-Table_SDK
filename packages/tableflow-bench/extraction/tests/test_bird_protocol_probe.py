@@ -93,3 +93,20 @@ def test_eof_policy_cannot_be_smuggled_into_a_historical_patch(tmp_path):
     with pytest.raises(ValueError, match='explicit shared product revision'):
         probe.prepare(tmp_path / 'new', tmp_path / 'formal', 'generic', allow_eof_object_closure=True)
     assert not (tmp_path / 'new').exists()
+
+
+def test_length_retry_allowance_is_explicit_and_does_not_enable_eof_salvage():
+    assert probe.explicit_protocol_options('frozen-shared', False, 4000) == {
+        'format_retry_max_output_tokens': 4000}
+    assert probe.explicit_protocol_options('frozen-shared', False, None) == {}
+
+
+@pytest.mark.parametrize('limit', [True, 0, -1, 4000.0, '4000'])
+def test_invalid_retry_allowance_is_rejected(limit):
+    with pytest.raises(ValueError, match='positive integer'):
+        probe.explicit_protocol_options('frozen-shared', False, limit)
+
+
+def test_retry_allowance_cannot_be_added_to_historical_patch():
+    with pytest.raises(ValueError, match='explicit shared product revision'):
+        probe.explicit_protocol_options(None, False, 4000)

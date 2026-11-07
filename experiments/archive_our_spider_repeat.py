@@ -5,6 +5,7 @@ from collections import Counter
 from contextlib import redirect_stdout
 import io
 import statistics
+from copy import deepcopy
 from pathlib import Path
 
 import audit_claude_our_formal as auditor
@@ -22,6 +23,23 @@ def percentile(values, fraction):
     return values[lower] + (index - lower) * (values[upper] - values[lower])
 
 
+def evidenced_snapshot(segment):
+    """Annotate verified reference absence without rewriting original job states."""
+    state = deepcopy(formal.read(segment / 'spider/progress.json'))
+    for job in state.get('jobs', []):
+        job.pop('verified_reference_input_missing', None)
+        if job['state'] == 'preflight_error' and auditor.missing_reference_preflight(segment, job):
+            job['verified_reference_input_missing'] = True
+    return state
+
+
+def terminal_circuit(state):
+    missing = {job['id'] for job in state.get('jobs', []) if job.get('verified_reference_input_missing')}
+    return all(row.get('reason') == 'worker_error' or
+               (row.get('reason') == 'preflight_error' and row.get('detail') == 'preflight_process_failed'
+                and row.get('job') in missing) for row in state.get('circuit_breaker', []))
+
+
 def require_terminal_sweep(state, expected_ids):
     jobs = state.get('jobs', [])
     ids = [job['task_id'] for job in jobs]
@@ -29,8 +47,10 @@ def require_terminal_sweep(state, expected_ids):
             or state.get('workers_active') or len(ids) != len(set(ids))
             or set(ids) != set(expected_ids)
             or any(job['state'] not in ('completed', 'preflight_blocked', 'resource_blocked',
-                                       'infra_watchdog', 'worker_error') for job in jobs)
-            or any(reason.get('reason') != 'worker_error' for reason in state.get('circuit_breaker', []))):
+                                       'infra_watchdog', 'worker_error')
+                   and not (job['state'] == 'preflight_error' and job.get('verified_reference_input_missing'))
+                   for job in jobs)
+            or not terminal_circuit(state)):
         raise ValueError('Every scheduled task must be terminal before publication.')
 
 
@@ -42,7 +62,7 @@ def merge_terminal_sweeps(cohort, snapshots):
         if (state.get('state') not in ('completed', 'circuit_stopped') or state.get('workers_active')
                 or len(ids) != len(set(ids)) or set(ids) != set(expected)
                 or any(job['state'] == 'running' for job in jobs)
-                or any(reason.get('reason') != 'worker_error' for reason in state.get('circuit_breaker', []))):
+                or not terminal_circuit(state)):
             raise ValueError('Each prior segment must be closed and match its scheduled cohort.')
         latest.update({job['task_id']: job for job in jobs})
     # A crashed segment can leave queued rows, but every such row must become
@@ -93,7 +113,8 @@ def summarize(cohort, canonical, latest, witnesses):
             continue
         job = latest[task]
         state = job['state']
-        category = ('reference_preflight' if state == 'preflight_blocked' else
+        category = ('reference_input_missing' if job.get('verified_reference_input_missing') else
+                    'reference_preflight' if state == 'preflight_blocked' else
                     'memory_limit' if state == 'resource_blocked' else
                     'worker_runtime_failure' if state == 'worker_error' else
                     'scorer' if job.get('scorer_error') else
@@ -139,7 +160,7 @@ def archive(root, output, *, closing_quota_path=None):
             raise ValueError('The configured model-request limit changed.')
         if repeats.source_fingerprint(segment / 'stable_profile_r1/source') != expected:
             raise ValueError('Frozen product source changed.')
-        state = formal.read(segment / 'spider/progress.json')
+        state = evidenced_snapshot(segment)
         scheduled = formal.read(segment / 'spider_jobs.json')
         snapshots.append((state, [job['task_id'] for job in scheduled]))
     latest = merge_terminal_sweeps(plan['benchmarks']['spider']['task_ids'], snapshots)

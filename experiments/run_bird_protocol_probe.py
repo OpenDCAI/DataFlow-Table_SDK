@@ -39,12 +39,27 @@ def stage_shared_revision(revision, destination):
     return destination, commit
 
 
+def explicit_protocol_options(candidate_revision, allow_eof_object_closure, retry_limit):
+    if type(allow_eof_object_closure) is not bool:
+        raise ValueError('Envelope recovery must be an explicit boolean.')
+    if retry_limit is not None and (type(retry_limit) is not int or retry_limit <= 0):
+        raise ValueError('The format retry output limit must be a positive integer.')
+    if (allow_eof_object_closure or retry_limit is not None) and not candidate_revision:
+        raise ValueError('Protocol options require an explicit shared product revision.')
+    options = {}
+    if allow_eof_object_closure:
+        options['allow_eof_object_closure'] = True
+    if retry_limit is not None:
+        options['format_retry_max_output_tokens'] = retry_limit
+    return options
+
+
 def prepare(output, origin, task_id, *, plan_output_limit=500, candidate_only=False, candidate_revision=None,
-            allow_eof_object_closure=False):
+            allow_eof_object_closure=False, format_retry_max_output_tokens=None):
     if output.exists():
         raise ValueError('Fresh diagnostic output required; no automatic retry.')
-    if allow_eof_object_closure and not candidate_revision:
-        raise ValueError('Experimental envelope closure requires an explicit shared product revision.')
+    protocol_options = explicit_protocol_options(candidate_revision, allow_eof_object_closure,
+                                                 format_retry_max_output_tokens)
     old = formal.read(origin / 'manifest.json')
     config = formal.read(origin / 'bird/runtime.json')
     progress = formal.read(origin / 'bird/progress.json')
@@ -94,11 +109,11 @@ def prepare(output, origin, task_id, *, plan_output_limit=500, candidate_only=Fa
         if p.is_file() and p.name != 'freeze_hashes.json'})
     bird = output / 'bird'
     shutil.copytree(origin / 'bird/runtime', bird / 'runtime', ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
-    if allow_eof_object_closure:
+    if protocol_options:
         shim = subprocess.check_output(['git', 'show', candidate_revision + ':experiments/bird_interact/agent_job.py'],
             cwd=formal.ROOT)
         (bird / 'runtime/agent_job.py').write_bytes(shim)
-        config['product_protocol_options_by_arm'] = {'current': {'allow_eof_object_closure': True}}
+        config['product_protocol_options_by_arm'] = {'current': protocol_options}
     ports = select_probe_ports()
     if ports is None:
         raise ValueError('No fresh service port; no diagnostic model dispatch.')
@@ -122,6 +137,7 @@ def prepare(output, origin, task_id, *, plan_output_limit=500, candidate_only=Fa
         'candidate_patch_revision': candidate_revision,
         'candidate_product_profile': 'shared_protocol_revision' if candidate_revision else 'historical_isolated_patch',
         'allow_eof_object_closure': allow_eof_object_closure,
+        'format_retry_max_output_tokens': format_retry_max_output_tokens,
         'diagnostic_controller_sha256': formal.digest(Path(__file__)),
         'candidate_only': candidate_only, 'action_max_tokens_unchanged': 4000,
         'repair_plan_max_tokens': plan_output_limit,
@@ -270,6 +286,7 @@ def summarize(output, destination=None):
         'candidate_patch_revision': plan.get('candidate_patch_revision'),
         'candidate_product_profile': plan.get('candidate_product_profile', 'historical_isolated_patch'),
         'allow_eof_object_closure': plan.get('allow_eof_object_closure', False),
+        'format_retry_max_output_tokens': plan.get('format_retry_max_output_tokens'),
         'model_calls_by_exporter': 0, 'candidate_plan_max_tokens': plan.get('repair_plan_max_tokens', 500),
         'action_max_tokens': 4000, 'model_step_limit': 20, 'arms': arms,
         'all_attempts': {'starts': len(starts), 'receipts': len(receipts),
@@ -301,6 +318,8 @@ if __name__ == '__main__':
     parser.add_argument('--candidate-only', action='store_true')
     parser.add_argument('--candidate-revision', help='Immutable shared product revision, not a model-specific patch.')
     parser.add_argument('--allow-eof-object-closure', action='store_true')
+    parser.add_argument('--format-retry-max-output-tokens', type=int,
+                        help='Explicit candidate-only allowance after a length-truncated format reply; not extra model steps.')
     parser.add_argument('--summarize', action='store_true')
     parser.add_argument('--summary-output', type=Path)
     args = parser.parse_args()
@@ -309,6 +328,7 @@ if __name__ == '__main__':
     elif args.prepare_only:
         prepare(args.output.resolve(), args.formal_origin.resolve(), args.task_id,
                 plan_output_limit=args.plan_output_limit, candidate_only=args.candidate_only,
-                candidate_revision=args.candidate_revision, allow_eof_object_closure=args.allow_eof_object_closure)
+                candidate_revision=args.candidate_revision, allow_eof_object_closure=args.allow_eof_object_closure,
+                format_retry_max_output_tokens=args.format_retry_max_output_tokens)
     else:
         run(args.output.resolve())

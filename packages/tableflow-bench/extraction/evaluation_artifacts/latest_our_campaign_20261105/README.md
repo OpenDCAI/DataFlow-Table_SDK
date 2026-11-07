@@ -1,6 +1,14 @@
 # Latest Our campaign: Claude closed, auto-group continuation active
 
-The overall three-model campaign is incomplete. All six Claude benchmark/repeat units are closed, with Spider unscored tasks explicitly disclosed. GPT and DeepSeek Spider R1 are also closed; DeepSeek BIRD R1 is active after a pre-admission port repair, and GPT BIRD R1 remains partial after remote overload. Remaining repeats are not waiting for manual group switches, but are not completed.
+The overall three-model campaign is incomplete. All six Claude units, both DeepSeek R1 units, and GPT BIRD R1/R2 plus Spider R1 are closed, with unscored tasks explicitly disclosed. GPT BIRD R3 and Spider R2 are now in same-replicate recovery; Spider R3 follows audited R2 closure. DeepSeek R2 remains held for protocol validation, and its R3 has not started. Earlier partial checkpoints below are historical, not live results.
+
+## November 7 Accounting And Recovery Note
+
+Historical `*_usd` names below and in JSON artifacts denote numeric station balance units at 500000 quota ticks per unit, not independently verified USD cash. The supplied gateway export displays CNY; no foreign-exchange conversion is applied. Shared debit windows overlap and must not be added as task/model invoices. Unknown usage is never assigned zero cost.
+
+GPT BIRD R1 closes at299 valid /300, P1=74 and P2=52. R2 has300 valid, P1=74 and P2=49; see `gpt_bird_r1_closed_20261107.json` and `gpt_bird_r2_closed_20261107.json`. The R3 balance-stop checkpoint remains in `gpt_bird_r3_balance_stop_partial_20261107.json`, but is superseded operationally by its live recovery. The campaign matrix follows the current continuation directories rather than treating the old stopped coordinator as live.
+
+GPT Spider R2/R3's original134 preflight failures were zero-call local ownership crashes, not measured zero accuracy. Recovery retains every valid correct/wrong answer, uses the accepted frozen product and20 solver calls, and distinguishes genuine missing/scorer-reference inputs from crashes. Observed frozen SQLGlot crashes remain disclosed unscored tasks without paid retry; no SQL or product policy is changed mid-run. See `docs/extraction_protocol_consolidation_20261107.md` for operational amendment and ledger evidence. The working DeepSeek protocol candidate is not silently substituted into GPT's frozen profile.
 
 Target: Our only, two benchmarks, three models, three independent repeats. Prior Claude Code/Codex results remain historical baselines. The measured product is frozen at e144894; scheduling/transport fixes do not change inference logic.
 

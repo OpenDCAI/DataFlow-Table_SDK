@@ -1,5 +1,11 @@
 {
   "status": "INCOMPLETE",
+  "review_date_hkt": "2026-11-07",
+  "observed_account_balance_usd": 496.567144,
+  "balance_checkpoint_utc": "2026-11-07T06:44:19.815803+00:00",
+  "balance_unit_note": "Legacy *_usd fields denote numeric station balance units, not verified USD cash; no FX conversion.",
+  "physical_balance_reserve_usd": 20,
+  "any_live_paid_evaluation_owner_at_review": true,
   "baseline_scope": "Earlier CLI baselines, not contemporary reruns.",
   "rows": [
     {
@@ -90,14 +96,14 @@
       "model": "gpt-5.6-terra",
       "agent": "our",
       "replicate": 1,
-      "state": "stopped_after_bounded_recovery_waiting_provider_health",
-      "checkpoint_scope": "partial_not_a_completed_repeat",
-      "checkpoint_valid_outcomes": 46,
-      "checkpoint_p1": 8,
-      "checkpoint_p2": 7,
-      "checkpoint_result": "gpt_bird_r1_partial_46_20261106.json",
-      "provider_error_code": "system_cpu_overloaded",
-      "live_sequence_status": "runs/latest_our_auto_20261106/progress.json",
+      "state": "closed_with_disclosed_unscored_tasks",
+      "counts_scope": "complete_fixed_cohort",
+      "valid_outcomes": 299,
+      "p1": 74,
+      "p2": 52,
+      "unscored": 1,
+      "result": "gpt_bird_r1_closed_20261107.json",
+      "live_sequence_status": "runs/latest_our_gpt_frozen_resume_20261107/progress.json",
       "follow_field": "bird_result_dir",
       "fixed_tasks": 300
     },
@@ -112,7 +118,7 @@
       "correct": 20,
       "unscored": 12,
       "result": "gpt_spider_r1_closed_20261106.json",
-      "live_sequence_status": "runs/latest_our_auto_20261106/progress.json",
+      "live_sequence_status": "runs/latest_our_gpt_frozen_resume_20261107/progress.json",
       "follow_field": "spider_result_dir",
       "fixed_tasks": 67
     },
@@ -121,32 +127,51 @@
       "model": "gpt-5.6-terra",
       "agent": "our",
       "replicate": 2,
-      "state": "queued_after_previous_repeat",
-      "fixed_tasks": 300
+      "state": "closed_all_tasks_valid",
+      "fixed_tasks": 300,
+      "valid_outcomes": 300,
+      "p1": 74,
+      "p2": 49,
+      "unscored": 0,
+      "counts_scope": "complete_fixed_cohort",
+      "result": "gpt_bird_r2_closed_20261107.json"
     },
     {
       "benchmark": "spider2-dbt",
       "model": "gpt-5.6-terra",
       "agent": "our",
       "replicate": 2,
-      "state": "queued_after_previous_repeat",
-      "fixed_tasks": 67
+      "state": "running_formal_recovery",
+      "fixed_tasks": 67,
+      "previous_zero_call_preflight_process_errors": 67,
+      "live_sequence_status": "runs/latest_our_gpt_operational_resume_20261107/parser-guard05/progress.json",
+      "follow_field": "root",
+      "accuracy": null,
+      "review": "gpt_progress_and_local_block_review_20261107.json"
     },
     {
       "benchmark": "bird-interact",
       "model": "gpt-5.6-terra",
       "agent": "our",
       "replicate": 3,
-      "state": "queued_after_previous_repeat",
-      "fixed_tasks": 300
+      "state": "running_after_recharge_same_replicate",
+      "fixed_tasks": 300,
+      "live_result_dir": "runs/latest_our_gpt_repeats_20261106/replicate-03-bird-operational-recovery02",
+      "retained_valid_before_recovery": 151,
+      "checkpoint_result": "gpt_bird_r3_balance_stop_partial_20261107.json"
     },
     {
       "benchmark": "spider2-dbt",
       "model": "gpt-5.6-terra",
       "agent": "our",
       "replicate": 3,
-      "state": "queued_after_previous_repeat",
-      "fixed_tasks": 67
+      "state": "prepared_waiting_for_gpt_spider_r2_closure",
+      "fixed_tasks": 67,
+      "valid_outcomes": 0,
+      "model_requests": 0,
+      "preflight_process_errors": 67,
+      "accuracy": null,
+      "review": "gpt_progress_and_local_block_review_20261107.json"
     },
     {
       "benchmark": "bird-interact",
@@ -224,12 +249,12 @@
       "fixed_tasks": 67
     }
   ],
-  "closed_units": 9,
+  "closed_units": 11,
   "waiting_gateway_switch_units": 0,
-  "running_units": 0,
+  "running_units": 2,
   "operator_held_units": 2,
-  "waiting_provider_health_units": 1,
-  "queued_units": 6,
+  "waiting_provider_health_units": 0,
+  "queued_units": 3,
   "gateway_mode": "auto_group_explicitly_confirmed_by_user_20261106",
   "gpt_deepseek_campaign_stop_usd": 350,
   "reserve_usd": 20,
@@ -240,5 +265,5 @@
   "deepseek_campaign_observed_debit_usd_at_checkpoint": 96.031002,
   "gpt_exclusive_first_window_observed_debit_usd": 38.264596,
   "cost_scope": "Cumulative R2/R3 campaign account movement including both benchmarks and failed attempts; not a per-benchmark invoice. R1 has a separate campaign origin.",
-  "updated_hkt": "2026-11-07 01:34"
+  "updated_hkt": "2026-11-07 14:44"
 }

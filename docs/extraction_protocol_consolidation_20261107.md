@@ -384,3 +384,38 @@ this readout bug was not a model evaluation. The corrected continuation retains
 all four valid answers, excludes the one observed parser crash, and schedules62
 remaining jobs. Four new regression tests cover this distinction, unknown-error
 refusal, and the original model-budget check before a new launcher starts.
+
+## Continued Offline Verification And Reference-Input Gates
+
+Airbnb002 and Biketheft expose the same official scoring-input absence already
+disclosed in R1. The frozen preflight exits before writing a proof or dispatching
+a model when its required gold file is absent. The readout and bounded observer
+now verify that exact zero-journal refusal against the official evaluation
+inventory and the physical missing file. This is not a generic waiver for failed
+preflights. Unknown crashes still stop; missing reference inputs remain unscored,
+and original job/event journals are unchanged. The public archiver preserves the
+original preflight_error state with independently verified reference-absence
+metadata rather than hiding it as an answer failure.
+
+A read-only quota request temporarily returned HTTP429 during continuation
+preparation. This is the balance endpoint, not a failed inference or invalid
+credential. The observer retries only that read with bounded backoff and honors
+Retry-After; a freshly verified prepared snapshot is reused at launch. Authentication
+errors and model requests do not receive this retry policy. Local continuations
+are bounded to six per round, covering the already evidenced reference/parser
+interruptions without retrying excluded tasks. A zero-job continuation closes
+without a child only after exact retained-valid plus excluded fixed-cohort
+coverage, no active owner/journal, and frozen-lock verification. All-valid and
+unscored counts remain separate. The guardian handoff to parser-guard05 terminated
+only the old monitoring parent; the live trial coordinator15552 was preserved.
+
+Offline inspection also found that synthetic shared-protocol checks explicitly
+set format_retry_max_output_tokens=4000 but previous full BIRD probes left it
+None. Those full probes therefore did not test the widened retry following a
+500-token length finish. The diagnostic command now exposes this existing
+provider-neutral product option, scoped only to a declared candidate revision,
+without enabling EOF closure or adding requests beyond the original20-step cap.
+It does not solve or explain unfinished strings with finish_reason=stop, and
+no DeepSeek paid request was issued during the current GPT financial window.
+Sixteen diagnostic tests and the real product's offline recovery fixtures remain
+the gate before a newly configured bounded full-flow check, not accuracy evidence.

@@ -102,3 +102,24 @@ def test_continuation_can_finish_previously_queued_tasks_but_not_hide_them():
     new['jobs'][0]['state'] = 'running'
     with pytest.raises(ValueError, match='closed'):
         archive.merge_terminal_sweeps(['x', 'y'], [(old, ['x', 'y']), (new, ['y'])])
+
+
+def test_preflight_crash_only_closes_with_verified_reference_absence():
+    state = {'state': 'circuit_stopped', 'workers_active': 0,
+             'circuit_breaker': [{'reason': 'preflight_error', 'detail': 'preflight_process_failed', 'job': 'x__enhanced'}],
+             'jobs': [{'id': 'x__enhanced', 'task_id': 'x', 'state': 'preflight_error'}]}
+    with pytest.raises(ValueError, match='terminal'):
+        archive.require_terminal_sweep(state, ['x'])
+    state['jobs'][0]['verified_reference_input_missing'] = True
+    archive.require_terminal_sweep(state, ['x'])
+    state['circuit_breaker'][0]['job'] = 'other__enhanced'
+    with pytest.raises(ValueError, match='terminal'):
+        archive.require_terminal_sweep(state, ['x'])
+
+
+def test_missing_reference_is_not_a_model_wrong_answer():
+    args = inputs()
+    args[2]['4'].update(state='preflight_error', verified_reference_input_missing=True)
+    result = archive.summarize(*args)
+    assert result['unscored']['reference_input_missing'] == ['4']
+    assert result['correct'] == 1 and result['valid_outcomes'] == 2
