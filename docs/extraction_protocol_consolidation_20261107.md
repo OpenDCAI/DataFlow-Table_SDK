@@ -273,3 +273,33 @@ frozen Entry execution, logical-input round trip, official gold self-match and
 DBT parse, with model transport mocked out. Chinook remained the same recorded
 reference self-match block as R1; no reference data or scorer was changed to
 force it through. All of these are environment gates, not new accuracy results.
+
+## Full-Queue Review at 12:37 HKT
+
+The GPT observer completed the BIRD R1 continuation (299 valid,74 P1,52 P2;
+one retained infrastructure failure) and R2 (300 valid,74 P1,49 P2). R3 stopped
+at151 valid outcomes after the physical balance protection triggered. The latest
+read-only balance wasUSD18.990578. Account movement since the03:29 preparation
+snapshot wasUSD192.508958, not a provider invoice or a GPT-only historical total.
+The USD350 conservative raw-account threshold was not reached; the USD20
+physical reserve was the binding condition. In-flight settlement can overshoot
+that stop threshold. No paid evaluation owner remained at the review.
+
+The earlier direct Spider trial preflight was insufficient: the queue also
+wraps each trial in `run_calculation_context_trial.py`. That wrapper resolved
+the output path through the runs junction but compared it with an unresolved
+ownership root. Consequently every R2/R3 preflight (134 logs) raised the same
+`Owned trial directory required` error before a model request. Both rounds
+reported terminal preflight blocks, not valid model failures or zero accuracy.
+The unattended controller proceeded to BIRD R3; Spider R2/R3 are not complete
+quality evaluations. This local restoration/integration error is not a gateway
+failure and is not hidden by the successful direct preflight.
+
+The wrapper now canonicalizes both paths, still rejecting the runs directory
+itself, sibling-prefix paths, traversal, and nested aliases escaping the owned
+root. Six tests include real Windows junctions. A separate zero-call integration
+then executed this actual wrapper with the restored runtime, frozen R2 product,
+Asana task, logical inputs and calculation/ordering context: Entry execution,
+DBT parse and official gold self-match passed. This operational fix is in the
+working harness only; old frozen locks and recorded results are not rewritten.
+Paid recovery has not been admitted while the balance is below its reserve.

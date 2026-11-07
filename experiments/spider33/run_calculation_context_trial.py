@@ -8,15 +8,22 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'packages/tableflow-bench/extraction/scripts'))
 
 
+def owned_trial_directory(value):
+    """Compare canonical paths on both sides, including approved data junctions."""
+    destination = Path(value).resolve()
+    runs = (ROOT / 'runs').resolve(strict=True)
+    if destination == runs or not destination.is_relative_to(runs):
+        raise ValueError('Owned trial directory required.')
+    return destination
+
+
 def main():
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument('--calculation-context-arm', choices=['off', 'on'], required=True)
     parser.add_argument('--ordering-context-pair', action='store_true')
     options, arguments = parser.parse_known_args()
     import run_spider2_module_trial as trial
-    destination = Path(arguments[arguments.index('--output') + 1]).resolve()
-    if not destination.is_relative_to(ROOT / 'runs'):
-        raise ValueError('Owned trial directory required.')
+    destination = owned_trial_directory(arguments[arguments.index('--output') + 1])
     trial.write(destination / 'calculation_context_arm.json', {'arm': options.calculation_context_arm,
         'maximum_reference_characters': 6000, 'maximum_reference_documents': 1,
         'shared_request_limit': 20, 'additional_model_allowance': 0,
