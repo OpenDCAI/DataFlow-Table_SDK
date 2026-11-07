@@ -143,6 +143,21 @@ def observed_plan_spend(plan, current):
     return value['model_debit_units'] / UNITS_PER_USD
 
 
+def public_accounting(plan, current):
+    """Expose verified numeric debit scopes without private evidence paths."""
+    from eval_quota import spent_usd
+
+    return {
+        'unit': 'numeric station balance units; not verified cash USD',
+        'shared_account_debit': spent_usd(plan['opening_quota'], current),
+        'model_cycle_debit': observed_plan_spend(plan, current),
+        'foreign_windows_excluded': bool(plan.get('model_budget_evidence')),
+        'evidence_sha256': (plan.get('model_budget_evidence') or {}).get('sha256'),
+        'scope': 'Both benchmarks, diagnostics and failed attempts since the original '
+                 'financial origin; not a per-benchmark invoice or a new allowance.',
+    }
+
+
 def attach_evidence(plan, path=None):
     result = dict(plan)
     if path:

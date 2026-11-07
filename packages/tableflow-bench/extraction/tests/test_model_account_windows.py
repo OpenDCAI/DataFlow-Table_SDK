@@ -86,3 +86,40 @@ def test_no_windows_is_the_original_conservative_cumulative_rule():
     result = project(*args)
     assert result['model_debit_units'] == args[2]['total_used'] - args[1]['total_used']
     assert result['excluded_foreign_window_units'] == 0
+
+
+def test_public_archive_projection_does_not_expose_private_evidence_paths(monkeypatch):
+    import eval_model_windows as windows
+
+    model, origin, current, intervals = inputs()
+    plan = {'model': model, 'opening_quota': origin, 'observed_stop_usd': 350,
+            'reserve_usd': 20, 'model_budget_evidence': {'path': 'private.json', 'sha256': 'digest'}}
+    monkeypatch.setattr(windows, 'verified_windows', lambda value: intervals)
+    result = windows.public_accounting(plan, current)
+    assert result['model_cycle_debit'] == pytest.approx(38.264596)
+    assert result['shared_account_debit'] == pytest.approx(146.3471)
+    assert result['foreign_windows_excluded'] is True
+    assert result['evidence_sha256'] == 'digest'
+    assert 'private.json' not in str(result)
+    assert 'not verified cash USD' in result['unit']
+
+
+def test_public_archive_without_evidence_retains_conservative_gross_debit():
+    from eval_model_windows import public_accounting
+
+    model, origin, current, _ = inputs()
+    result = public_accounting({'model': model, 'opening_quota': origin}, current)
+    assert result['model_cycle_debit'] == result['shared_account_debit']
+    assert result['foreign_windows_excluded'] is False
+
+
+def test_public_archive_rejects_changed_financial_evidence(tmp_path):
+    from eval_model_windows import public_accounting
+
+    model, origin, current, _ = inputs()
+    file = tmp_path / 'evidence.json'
+    file.write_text('{}', encoding='utf-8')
+    with pytest.raises(ValueError, match='evidence changed'):
+        public_accounting({'model': model, 'opening_quota': origin,
+                           'observed_stop_usd': 350, 'reserve_usd': 20,
+                           'model_budget_evidence': {'path': str(file), 'sha256': 'wrong'}}, current)

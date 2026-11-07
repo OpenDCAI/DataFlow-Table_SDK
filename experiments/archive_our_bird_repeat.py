@@ -12,6 +12,7 @@ import finish_claude_bird_repeats as rollover
 import resume_bird_formal as recovery
 import run_auto_model_repeats as live_check
 import run_claude_our_formal as formal
+from eval_model_windows import public_accounting
 
 
 def percentile(values, fraction):
@@ -110,6 +111,8 @@ def archive(root, output):
                   source_freeze_sha256=formal.digest(frozen / 'freeze_hashes.json'),
                   scoring_data_sha256=scoring['sha256'],
                   all_attempt_accounting=accounting,
+                  model_cycle_accounting=public_accounting(plan, formal.read(root / 'shared_quota.json')['quota']),
+                  explicit_product_profile=plan.get('explicit_product_profile'),
                   quota_checkpoint_utc=formal.read(root / 'shared_quota.json')['checked_utc'],
                   metric_scope='Full fixed 300-task denominator; unscored infrastructure tasks '
                                'contribute no passes or reward and remain explicitly unscored. '

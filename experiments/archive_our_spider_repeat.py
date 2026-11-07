@@ -14,6 +14,7 @@ import run_claude_our_formal as formal
 import run_latest_our_claude_repeats as repeats
 from run_our_model_formal import accepted_product
 from eval_quota import spent_usd
+from eval_model_windows import public_accounting
 
 
 def percentile(values, fraction):
@@ -195,6 +196,8 @@ def archive(root, output, *, closing_quota_path=None):
                   actual_agent_request_limit=20, trial_tree_memory_limit_mib=8192,
                   source_readout_sha256=formal.digest(root / 'canonical_readout.json'),
                   all_attempt_accounting=readout['accounting'],
+                  model_cycle_accounting=public_accounting(plan, closing_quota),
+                  explicit_product_profile=plan.get('explicit_product_profile'),
                   observed_repeat_account_debit_usd=spent_usd(opening_quota, closing_quota),
                   observed_campaign_account_debit_usd=spent_usd(plan['opening_quota'], closing_quota),
                   available_usd=closing_quota['total_available'] / 500000,

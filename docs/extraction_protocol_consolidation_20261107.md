@@ -490,3 +490,27 @@ allowance. Three consecutive structured-output failures stop further admissions
 for review, without changing those recorded outcomes or automatically retrying
 them. Ordinary wrong SQL or official action-budget exhaustion does not trigger
 that protocol circuit. The expanded offline focused suite passed174 tests.
+
+### Fresh Campaign Startup And Export Scope
+
+The repaired DS runtime is pinned at3102a594ca8ce755b448aa5add74ed4dbe6c2956;
+the later monitoring/export changes do not rewrite that admitted runtime. Offline
+verification from that runtime confirmed both product fingerprints and its full
+runtime lock. R1 passed both zero-model BIRD scorer oracles and started four
+BIRD plus four Spider workers. The two complete-flow diagnostics remain excluded
+from its formal outcomes. R2/R3 are separate fresh cohorts, not prior-answer unions.
+
+Final exporters now attach the explicit product profile and a verified public
+model-cycle accounting projection alongside the legacy shared-account debit.
+This prevents a shared key's intervening GPT window from being misreported as DS
+spending. The projection preserves the original DS financial origin, verifies its
+hashed closed-window evidence, omits private evidence paths, and makes no extra
+model calls. Gross debit fields remain for compatibility and must not be added
+to the projected model debit. Archive/accounting tests passed56 cases.
+
+At the18:50HKT startup review, two Spider tasks had connection/read failures after
+about600 seconds (Asana and Shopify), with unknown usage. They remain unscored
+infrastructure outcomes with their starts and receipts preserved, not zero-cost
+or model-quality failures. The remaining workers continued to later tasks.
+This transport observation is distinct from malformed model JSON; it does not
+identify which remote/local network layer caused the stalled responses.
