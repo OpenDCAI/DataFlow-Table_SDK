@@ -30,6 +30,15 @@ def policies():
             'steps': {'decision_seconds': 600, 'task_seconds': None}}
 
 
+def scoring_task(path, task_id):
+    for line in path.read_text(encoding='utf-8').splitlines():
+        if line.strip():
+            task = json.loads(line)
+            if task['instance_id'] == task_id:
+                return task
+    raise ValueError('The task is absent from the frozen scoring input.')
+
+
 def fingerprints():
     source = ROOT / 'packages/tableflow-bench/extraction/src/extraction/bird_interact'
     return {str(path.relative_to(ROOT)): formal.digest(path)
@@ -133,8 +142,7 @@ def worker(output, policy):
     os.environ.pop('TABLEFLOW_USAGE_LEDGER', None)
     factory = adapters.CodexAdapter if backend == 'codex' else adapters.ClaudeCodeAdapter
     agent = factory(model=config['model'], api_base=base, api_key=token)
-    raw = next(json.loads(line) for line in Path(config['scoring_data']).read_text().splitlines()
-               if line.strip() and json.loads(line)['instance_id'] == plan['task_ids'][0])
+    raw = scoring_task(Path(config['scoring_data']), plan['task_ids'][0])
     client = BirdServiceClient(BirdServiceUrls(database=f'http://127.0.0.1:{config["service_ports"][0]}/db',
                          user_simulator=f'http://127.0.0.1:{config["simulator_service_ports"][0]}/user'))
     try:

@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import json
 import sys
 
 import pytest
@@ -13,6 +14,15 @@ import probe_cli_step_budget as probe
 def test_deadline_comparison_has_identical_cap_but_explicit_wall_clock_difference():
     assert probe.policies() == {'legacy': {'decision_seconds': 90, 'task_seconds': 180},
                                 'steps': {'decision_seconds': 600, 'task_seconds': None}}
+
+
+def test_scoring_input_uses_utf8_independently_of_windows_locale(tmp_path):
+    file = tmp_path / 'tasks.jsonl'
+    task = {'instance_id': 'demo', 'amb_user_query': 'Use \u201cvalue\u201d.'}
+    file.write_text(json.dumps(task, ensure_ascii=False) + '\n', encoding='utf-8')
+    assert probe.scoring_task(file, 'demo') == task
+    with pytest.raises(ValueError, match='absent'):
+        probe.scoring_task(file, 'not-in-manifest')
 
 
 def context(monkeypatch):
