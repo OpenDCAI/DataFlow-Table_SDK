@@ -12,6 +12,35 @@ from urllib.parse import urlsplit
 from runtime_common import AccountedTransport, diagnostic_transport_options, read
 
 
+def visible_completion(call, payload, *, retry_max_tokens=None):
+    """Optional one length retry; never expose reasoning or invent a user answer."""
+    if retry_max_tokens is not None and (
+            type(retry_max_tokens) is not int or not payload['max_tokens'] < retry_max_tokens <= 8192):
+        raise ValueError('Simulator retry requires an explicit larger output window up to 8192 tokens.')
+    outgoing = dict(payload)
+    for attempt in range(2 if retry_max_tokens is not None else 1):
+        response = call(outgoing, timeout=600)
+        response.raise_for_status()
+        body = response.json()
+        choices = body.get('choices') or []
+        if not choices or not isinstance(choices[0], dict):
+            raise ValueError('Simulator completion has no first choice; no fabricated answer.')
+        choice = choices[0]
+        text = (choice.get('message') or {}).get('content')
+        if isinstance(text, str) and text.strip():
+            return text.strip()
+        usage = body.get('usage') or {}
+        def count(value):
+            return ((type(value) is int and value >= 0)
+                    or (isinstance(value, str) and value.isascii() and value.isdecimal()))
+        known = (count(usage.get('prompt_tokens', usage.get('input_tokens')))
+                 and count(usage.get('completion_tokens', usage.get('output_tokens'))))
+        if attempt or retry_max_tokens is None or choice.get('finish_reason') != 'length' or not known:
+            raise RuntimeError('Simulator model returned no visible answer; no synthetic answer or unbounded retry.')
+        outgoing = {**payload, 'max_tokens': retry_max_tokens}
+    raise AssertionError('Bounded simulator recovery unexpectedly ended.')
+
+
 def main(args):
     root = Path(args.run_root).resolve()
     config = read(root / 'runtime.json')
@@ -36,10 +65,10 @@ def main(args):
         if str(output) not in transports:
             transports[str(output)] = AccountedTransport(output / 'simulator', root, base, key,
                 'simulator', 100, job['task_id'], job['arm'], **diagnostic_transport_options(config))
-        response = transports[str(output)].call({'model': config['model'], 'messages': [{'role': 'user', 'content': prompt}],
-            'temperature': 0, 'max_tokens': max_tokens, 'stream': False}, timeout=600)
-        response.raise_for_status()
-        return response.json()['choices'][0]['message']['content'].strip()
+        payload = {'model': config['model'], 'messages': [{'role': 'user', 'content': prompt}],
+                   'temperature': 0, 'max_tokens': max_tokens, 'stream': False}
+        return visible_completion(transports[str(output)].call, payload,
+            retry_max_tokens=config.get('simulator_length_retry_max_tokens'))
 
     # Preserve official successful prompts/results, propagate upstream failure instead of fictional answers.
     simulator._call_llm = call

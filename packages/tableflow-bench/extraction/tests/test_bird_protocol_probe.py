@@ -10,6 +10,51 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'experiments'))
 import run_bird_protocol_probe as probe
 
 
+def test_same_product_option_pair_is_explicit_not_a_fake_source_upgrade():
+    probe.require_declared_change([], {'reviewed.py'}, False, {'allow_eof_object_closure': True})
+    with pytest.raises(ValueError):
+        probe.require_declared_change([], {'reviewed.py'}, False, {})
+    with pytest.raises(ValueError):
+        probe.require_declared_change([], {'reviewed.py'}, True, {'allow_eof_object_closure': True})
+    with pytest.raises(ValueError):
+        probe.require_declared_change(['unreviewed.py'], {'reviewed.py'}, False,
+                                      {'allow_eof_object_closure': True})
+
+
+def test_diagnostic_control_identity_is_not_assumed_to_be_the_older_product():
+    declared = {'arm_agent_normalized_sha256': {'control52': 'a' * 64, 'current': 'a' * 64}}
+    assert probe.arm_source_identity(declared, 'control52') == 'a' * 64
+    assert probe.arm_source_identity(declared, 'current') == 'a' * 64
+    with pytest.raises(ValueError):
+        probe.arm_source_identity(declared, 'missing')
+    assert probe.arm_source_identity({'candidate_normalized_sha256': 'b' * 64}, 'control52') == probe.candidate.BASE_SHA
+
+
+def test_option_pair_preserves_original_format_retry_policy_in_both_arms():
+    original = {'product_protocol_options_by_arm': {'current': {'format_retry_max_output_tokens': 4000}}}
+    actual = probe.inherited_arm_protocol_options(original, ['control52', 'current'],
+                                                  {'allow_eof_object_closure': True})
+    assert actual == {'control52': {'format_retry_max_output_tokens': 4000},
+                      'current': {'format_retry_max_output_tokens': 4000, 'allow_eof_object_closure': True}}
+    assert original == {'product_protocol_options_by_arm': {'current': {'format_retry_max_output_tokens': 4000}}}
+    with pytest.raises(ValueError):
+        probe.inherited_arm_protocol_options({'product_protocol_options_by_arm': {'current': []}}, ['current'], {})
+
+
+def test_transport_amendment_replaces_only_one_function_not_accounting_or_budget():
+    original = 'LIMIT = 20\n\ndef completion_body(response):\n    return {}\n\ndef admission():\n    return LIMIT\n'
+    reviewed = 'LIMIT = 999\n\ndef completion_body(response):\n    return {"usage": 5}\n\ndef admission():\n    return False\n'
+    actual, proof = probe.replace_completion_normalizer(original, reviewed)
+    assert actual == original.replace('return {}', 'return {"usage": 5}')
+    assert len(proof['before_function_sha256']) == 64
+    assert proof['before_function_sha256'] != proof['after_function_sha256']
+    with pytest.raises(ValueError, match='already present'):
+        probe.replace_completion_normalizer(reviewed, reviewed)
+    probe.require_declared_change([], set(), False, {}, True)
+    with pytest.raises(ValueError):
+        probe.require_declared_change([], set(), True, {}, True)
+
+
 def receipt():
     return {'request_number': 1, 'time_utc': '2026-11-07T00:00:00+08:00',
             'max_tokens': 4000, 'reported_model': 'test', 'usage': {'completion_tokens': 125},
@@ -33,6 +78,19 @@ def test_complete_nonstreamed_reply_is_reported_without_contents():
                                             'choices': [{'finish_reason': 'stop'}]})
     assert shape['full_body_json_complete'] and shape['submit_action_prefix_present']
     assert 'PRIVATE_SQL' not in str(shape)
+
+
+def test_saved_wire_accounting_is_visible_even_if_the_recorded_normalizer_lost_it():
+    wire = 'data: ' + json.dumps({'model': 'reported-alias', 'choices': [
+        {'index': 0, 'delta': {'reasoning_content': 'PRIVATE_REASONING'}, 'finish_reason': 'length'}]}) + '\n'
+    wire += 'data: ' + json.dumps({'choices': [], 'usage': {'prompt_tokens': 7, 'completion_tokens': 500}}) + '\n'
+    wire += 'data: [DONE]\n'
+    row = receipt() | {'usage': None, 'usage_known': False, 'reported_model': None}
+    shape = probe.response_shape(row, {'redacted_wire_text': wire, 'choices': []})
+    assert shape['finish_reason'] == 'length' and shape['completion_tokens'] == 500
+    assert shape['usage_present_in_saved_wire'] and not shape['recorded_usage_known']
+    assert shape['reported_model'] == 'reported-alias' and shape['content_characters'] == 0
+    assert 'PRIVATE_REASONING' not in str(shape)
 
 
 def test_truncated_capture_is_unknown_not_a_false_protocol_success_or_failure():

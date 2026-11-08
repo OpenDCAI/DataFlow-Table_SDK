@@ -1,6 +1,8 @@
 """One-task diagnostic pair; never merge this selected-case probe into formal results."""
 
 import argparse
+import ast
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -55,22 +57,88 @@ def explicit_protocol_options(candidate_revision, allow_eof_object_closure, retr
     return options
 
 
+def require_declared_change(changed, allowed_changes, unchanged_health, protocol_options, transport_changed=False):
+    if ((unchanged_health and (changed or protocol_options or transport_changed))
+            or not set(changed) <= allowed_changes
+            or (not unchanged_health and not changed and not protocol_options and not transport_changed)):
+        raise ValueError('The independent diagnostic requires a declared source or protocol-option change.')
+
+
+def replace_completion_normalizer(original, reviewed):
+    def span(text):
+        matches = [node for node in ast.parse(text).body
+                   if isinstance(node, ast.FunctionDef) and node.name == 'completion_body']
+        if len(matches) != 1 or matches[0].decorator_list:
+            raise ValueError('Exactly one undecorated completion normalizer is required.')
+        return matches[0].lineno - 1, matches[0].end_lineno
+    before, after = original.splitlines(keepends=True), reviewed.splitlines(keepends=True)
+    start, end = span(original)
+    new_start, new_end = span(reviewed)
+    old_function, new_function = ''.join(before[start:end]), ''.join(after[new_start:new_end])
+    if old_function == new_function:
+        raise ValueError('The reviewed normalizer is already present; no fake amendment.')
+    return ''.join(before[:start]) + new_function + ''.join(before[end:]), {
+        'before_function_sha256': hashlib.sha256(old_function.encode()).hexdigest(),
+        'after_function_sha256': hashlib.sha256(new_function.encode()).hexdigest()}
+
+
+def stage_completion_normalizer(path, revision):
+    commit = subprocess.check_output(['git', 'rev-parse', '--verify', '--end-of-options', revision + '^{commit}'],
+        cwd=formal.ROOT, text=True).strip()
+    if not re.fullmatch(r'[0-9a-f]{40}', commit):
+        raise ValueError('An immutable reviewed transport revision is required.')
+    reviewed = subprocess.check_output(['git', 'show', commit + ':experiments/bird_interact/runtime_common.py'],
+        cwd=formal.ROOT).decode('utf-8')
+    before_sha = formal.digest(path)
+    replacement, proof = replace_completion_normalizer(path.read_text(encoding='utf-8'), reviewed)
+    path.write_text(replacement, encoding='utf-8', newline='\n')
+    return {**proof, 'source_commit': commit, 'file': 'runtime_common.py',
+            'before_file_sha256': before_sha, 'after_file_sha256': formal.digest(path),
+            'scope': 'Only completion_body changes after line-ending normalization; no prompt, '
+                     'product, retry count, model-call allowance or source data change.'}
+
+
+def arm_source_identity(plan, arm):
+    declared = plan.get('arm_agent_normalized_sha256')
+    if declared is not None:
+        if not isinstance(declared, dict) or arm not in declared or not re.fullmatch(r'[0-9a-f]{64}', declared[arm]):
+            raise ValueError('Missing or invalid frozen diagnostic arm identity.')
+        return declared[arm]
+    # Earlier published probes retain their original e144 control identity.
+    return candidate.BASE_SHA if arm == 'control52' else plan['candidate_normalized_sha256']
+
+
+def inherited_arm_protocol_options(config, arms, changes):
+    original = config.get('product_protocol_options_by_arm') or {}
+    baseline = original.get('current', {}) if isinstance(original, dict) else None
+    if not isinstance(baseline, dict):
+        raise ValueError('The original current-arm protocol options must be explicit objects.')
+    return {arm: {**baseline, **(changes if arm == 'current' else {})} for arm in arms}
+
+
 def prepare(output, origin, task_id, *, plan_output_limit=500, candidate_only=False, candidate_revision=None,
             allow_eof_object_closure=False, format_retry_max_output_tokens=None, accounting_evidence=None,
-            frozen_only=False, recorded_profile_only=False):
+            frozen_only=False, recorded_profile_only=False, transport_revision=None,
+            simulator_length_retry_max_tokens=None):
     if output.exists():
         raise ValueError('Fresh diagnostic output required; no automatic retry.')
     protocol_options = explicit_protocol_options(candidate_revision, allow_eof_object_closure,
                                                  format_retry_max_output_tokens)
-    if (frozen_only or recorded_profile_only) and (candidate_revision or protocol_options or plan_output_limit != 500):
+    if (frozen_only or recorded_profile_only) and (candidate_revision or protocol_options or transport_revision or plan_output_limit != 500):
         raise ValueError('Frozen health checks cannot alter product code or protocol settings.')
+    if transport_revision and (candidate_revision or protocol_options or not candidate_only or plan_output_limit != 500):
+        raise ValueError('A transport-only check keeps the original product/options and admits one independent arm.')
+    if simulator_length_retry_max_tokens is not None and (
+            not transport_revision or type(simulator_length_retry_max_tokens) is not int
+            or not 500 < simulator_length_retry_max_tokens <= 8192):
+        raise ValueError('Simulator length recovery requires an explicit transport revision and bounded window.')
     if frozen_only and recorded_profile_only:
         raise ValueError('Choose one explicit frozen health-check profile.')
     candidate_only = candidate_only or frozen_only or recorded_profile_only
     old = attach_evidence(formal.read(origin / 'manifest.json'), accounting_evidence)
     config = formal.read(origin / 'bird/runtime.json')
     progress = formal.read(origin / 'bird/progress.json')
-    if (not origin_ready(origin, progress, recorded_profile_only)
+    if (not origin_ready(origin, progress, recorded_profile_only or bool(candidate_revision or transport_revision))
             or task_id not in config['task_ids'] or old['model'] != 'deepseek-v4-flash'):
         raise ValueError('Formal BIRD must be held and drained before this separate diagnostic.')
     auto.entry.verify_product(origin)
@@ -83,7 +151,7 @@ def prepare(output, origin, task_id, *, plan_output_limit=500, candidate_only=Fa
     shutil.copytree(origin / 'bird_source', source, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     current = source / 'sources/current'
     shutil.copytree(current, source / 'sources/control52')
-    if recorded_profile_only:
+    if recorded_profile_only or transport_revision:
         staged = current
     elif frozen_only:
         if candidate.normalized_digest(current / candidate.MODULE) != candidate.BASE_SHA:
@@ -101,11 +169,14 @@ def prepare(output, origin, task_id, *, plan_output_limit=500, candidate_only=Fa
         shutil.copy2(staged / candidate.MODULE, current / candidate.MODULE)
     source_plan = formal.read(source / 'plan.json')
     arms = ['current'] if candidate_only else ['control52', 'current']
+    control_commit = (old.get('explicit_product_profile') or {}).get('source_commit',
+        'e1448945df3e7cf77dc806ee43e7e16a5432475e')
+    control_label = 'recorded_frozen_profile_control' if control_commit != 'e1448945df3e7cf77dc806ee43e7e16a5432475e' else 'frozen_e144'
     source_plan.update(arms=arms, model=old['model'],
         version='selected one-task protocol diagnostic, not a formal repeat',
         tasks_per_arm=1, job_count=len(arms),
         jobs=[{'task_id': task_id, 'arm': arm} for arm in arms],
-        arm_labels={'control52': 'frozen_e144', 'current':
+        arm_labels={'control52': control_label, 'current':
             'frozen_e144' if frozen_only else
             'shared_protocol_revision' if candidate_revision else 'isolated_protocol_fallback_candidate'})
     formal.write(source / 'plan.json', source_plan)
@@ -113,21 +184,47 @@ def prepare(output, origin, task_id, *, plan_output_limit=500, candidate_only=Fa
                     for p in (source / 'sources' / arm).rglob('*.py')}
               for arm in ('control52', 'current')}
     changed = [name for name in hashes['current'] if hashes['current'][name] != hashes['control52'][name]]
+    normalized_changed = [name for name in changed
+        if (source / 'sources/current' / name).read_text(encoding='utf-8') !=
+           (source / 'sources/control52' / name).read_text(encoding='utf-8')]
     allowed_changes = {p.as_posix() for p in SHARED_PRODUCT_FILES} if candidate_revision else {candidate.MODULE.as_posix()}
     unchanged_health = frozen_only or recorded_profile_only
-    if ((unchanged_health and changed) or (not unchanged_health and not changed) or not set(changed) <= allowed_changes):
-        raise ValueError('Only the reviewed product files may differ between paired arms.')
+    require_declared_change(changed, allowed_changes, unchanged_health, protocol_options, bool(transport_revision))
+    options_only = bool(protocol_options) and not normalized_changed
+    if options_only:
+        source_plan['arm_labels']['current'] = 'same_source_protocol_options'
+        formal.write(source / 'plan.json', source_plan)
+    if transport_revision:
+        source_plan['arm_labels']['current'] = 'same_product_normalizer_amendment'
+        formal.write(source / 'plan.json', source_plan)
     formal.write(source / 'source_hashes.json', hashes)
     formal.write(source / 'freeze_hashes.json', {
         p.relative_to(source).as_posix(): formal.digest(p) for p in source.rglob('*')
         if p.is_file() and p.name != 'freeze_hashes.json'})
     bird = output / 'bird'
     shutil.copytree(origin / 'bird/runtime', bird / 'runtime', ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+    transport_amendment = (stage_completion_normalizer(bird / 'runtime/runtime_common.py', transport_revision)
+                           if transport_revision else None)
+    if simulator_length_retry_max_tokens is not None:
+        path = bird / 'runtime/native_simulator_host.py'
+        before = formal.digest(path)
+        body = subprocess.check_output(['git', 'show', transport_amendment['source_commit']
+            + ':experiments/bird_interact/native_simulator_host.py'], cwd=formal.ROOT)
+        if b'def visible_completion(' not in body:
+            raise ValueError('The reviewed simulator adapter does not support bounded visible-response recovery.')
+        path.write_bytes(body)
+        config['simulator_length_retry_max_tokens'] = simulator_length_retry_max_tokens
+        transport_amendment['simulator_adapter'] = {'file': path.name, 'before_file_sha256': before,
+            'after_file_sha256': formal.digest(path), 'maximum_length_retries': 1,
+            'retry_max_tokens': simulator_length_retry_max_tokens, 'official_prompts_unchanged': True,
+            'empty_length_response_and_known_usage_required': True, 'all_attempts_accounted': True}
     if protocol_options:
         shim = subprocess.check_output(['git', 'show', candidate_revision + ':experiments/bird_interact/agent_job.py'],
             cwd=formal.ROOT)
         (bird / 'runtime/agent_job.py').write_bytes(shim)
-        config['product_protocol_options_by_arm'] = {'current': protocol_options}
+    effective_protocol_options = inherited_arm_protocol_options(config, arms, protocol_options)
+    if any(effective_protocol_options.values()):
+        config['product_protocol_options_by_arm'] = effective_protocol_options
     ports = select_probe_ports()
     if ports is None:
         raise ValueError('No fresh service port; no diagnostic model dispatch.')
@@ -149,10 +246,20 @@ def prepare(output, origin, task_id, *, plan_output_limit=500, candidate_only=Fa
         **({'model_budget_evidence': old['model_budget_evidence']} if old.get('model_budget_evidence') else {}),
         'model_cycle_stop_usd': 350, 'probe_observed_shared_stop_usd': 3, 'reserve_usd': 20,
         'candidate_changes': changed,
+        'candidate_changes_after_line_ending_normalization': normalized_changed,
+        'control_product_commit': control_commit,
+        'arm_labels': source_plan['arm_labels'],
+        'arm_agent_normalized_sha256': {arm: candidate.normalized_digest(source / 'sources' / arm / candidate.MODULE)
+                                       for arm in arms},
+        'protocol_options_only': options_only,
+        'transport_normalizer_amendment': transport_amendment,
+        'effective_protocol_options_by_arm': effective_protocol_options,
         'candidate_normalized_sha256': candidate.normalized_digest(current / candidate.MODULE),
         'candidate_patch_revision': candidate_revision,
         'candidate_product_profile': ('recorded_frozen_profile_health' if recorded_profile_only else
                                      'frozen_e144_protocol_health' if frozen_only else
+                                     'same_product_normalizer_amendment' if transport_amendment else
+                                     'same_source_protocol_options' if options_only else
                                      'shared_protocol_revision' if candidate_revision else 'historical_isolated_patch'),
         'frozen_only': frozen_only,
         'recorded_profile_only': recorded_profile_only,
@@ -165,7 +272,7 @@ def prepare(output, origin, task_id, *, plan_output_limit=500, candidate_only=Fa
         'selection_reason': ('Independent check of one predeclared task using the recorded product; prior scores stay unchanged.'
                              if recorded_profile_only else
                              'Same predeclared pending task as the shared-protocol probe; frozen-profile health only.'
-                             if frozen_only else 'Selected because a prior frozen run ended with a truncated internal repair plan.'),
+                             if frozen_only else 'Selected because a prior frozen run returned incomplete structured output; diagnosis only.'),
         'scope': 'Mechanism validation only; not a population accuracy estimate or replacement formal result. '
                  'The shared observed USD3 stop also includes overlapping Spider work and is not a hard invoice cap.'})
     shutil.copy2(__file__, output / 'probe_controller.py')
@@ -253,15 +360,23 @@ def response_shape(receipt, snapshot):
         complete = False
     action = re.match(r'^\s*\{\s*"action"\s*:\s*"([a-z_]+)"', text)
     choices = snapshot.get('choices') or [{}]
+    wire_choices = [choice for frame in frames for choice in frame.get('choices') or []
+                    if choice.get('index', 0) == 0]
+    finish = next((choice['finish_reason'] for choice in reversed(wire_choices) if choice.get('finish_reason')),
+                  choices[0].get('finish_reason'))
+    wire_usage = next((frame['usage'] for frame in reversed(frames) if frame.get('usage')), None)
+    reported = next((frame['model'] for frame in reversed(frames) if frame.get('model')), receipt.get('reported_model'))
     return {'request_number': receipt['request_number'], 'time_utc': receipt['time_utc'],
         'api_request_id': receipt.get('request_id'),
         'completion_ids': list(dict.fromkeys(frame['id'] for frame in frames if frame.get('id'))),
-        'max_tokens': receipt.get('max_tokens'), 'reported_model': receipt.get('reported_model'),
-        'finish_reason': choices[0].get('finish_reason'), 'content_characters': len(text),
+        'max_tokens': receipt.get('max_tokens'), 'reported_model': reported,
+        'finish_reason': finish, 'content_characters': len(text),
         'full_body_json_complete': complete,
         'capture_complete': True,
         'submit_action_prefix_present': bool(action and action[1] == 'submit_sql'),
-        'completion_tokens': (receipt.get('usage') or {}).get('completion_tokens'),
+        'completion_tokens': (wire_usage or receipt.get('usage') or {}).get('completion_tokens'),
+        'usage_present_in_saved_wire': wire_usage is not None,
+        'recorded_usage_known': receipt.get('usage_known'),
         'upstream_error_codes': list(dict.fromkeys(str(frame['error']['code']) for frame in frames
             if isinstance(frame.get('error'), dict) and frame['error'].get('code'))),
         'response_sha256': receipt['response_snapshot_sha256']}
@@ -288,13 +403,13 @@ def summarize(output, destination=None):
     if malformed or set(starts) != set(receipts):
         raise ValueError('Every diagnostic attempt requires a unique paired receipt.')
     records = auto.auditor.events(output / 'bird/records.jsonl', malformed)
-    if malformed or len(records) != len(progress['arms']):
-        raise ValueError('One recorded attempt per admitted diagnostic arm is required.')
+    if malformed or len(records) != sum(arm['completed'] for arm in progress['arms'].values()):
+        raise ValueError('One recorded attempt per completed diagnostic arm is required.')
     arms = []
     for row in records:
         record = row['record']
         calls = record['metadata']['actual_model_calls']
-        expected = candidate.BASE_SHA if row['arm'] == 'control52' else plan['candidate_normalized_sha256']
+        expected = arm_source_identity(plan, row['arm'])
         source = output / 'source/sources' / row['arm'] / candidate.MODULE
         recorded_hashes = formal.read(output / 'source/source_hashes.json')[row['arm']]
         actual_hashes = {p.relative_to(output / 'source/sources' / row['arm']).as_posix(): formal.digest(p)
@@ -336,10 +451,15 @@ def summarize(output, destination=None):
             'record_sha256': formal.digest(Path(row['output']) / 'record.json')})
     public = {'kind': plan['kind'], 'model': plan['model'], 'task_ids': plan['task_ids'],
         'closed_state': progress['state'],
-        'base_product_commit': 'e1448945df3e7cf77dc806ee43e7e16a5432475e',
-        'arm_labels': {arm: 'frozen_e144' if arm == 'control52' else
+        'base_product_commit': plan.get('control_product_commit', 'e1448945df3e7cf77dc806ee43e7e16a5432475e'),
+        'arm_labels': {arm: (plan.get('arm_labels') or {}).get(arm) or ('frozen_e144' if arm == 'control52' else
                       plan.get('candidate_product_profile', 'isolated_protocol_candidate')
-                       for arm in progress['arms']},
+                       ) for arm in progress['arms']},
+        'protocol_options_only': plan.get('protocol_options_only', False),
+        'effective_protocol_options_by_arm': plan.get('effective_protocol_options_by_arm'),
+        'transport_normalizer_amendment': plan.get('transport_normalizer_amendment'),
+        'comparison_complete': len(records) == len(progress['arms']),
+        'unadmitted_arms': [arm for arm in progress['arms'] if not any(row['arm'] == arm for row in records)],
         'candidate_only': plan.get('candidate_only', False), 'formal_results_changed': False,
         'frozen_only': plan.get('frozen_only', False),
         'recorded_profile_only': plan.get('recorded_profile_only', False),
@@ -381,6 +501,9 @@ if __name__ == '__main__':
     parser.add_argument('--recorded-profile-only', action='store_true',
                         help='Independent health check of the exact closed campaign product; never changes prior scores.')
     parser.add_argument('--candidate-revision', help='Immutable shared product revision, not a model-specific patch.')
+    parser.add_argument('--transport-revision', help='Single-arm diagnostic: replace only the reviewed completion normalizer.')
+    parser.add_argument('--simulator-length-retry-max-tokens', type=int,
+                        help='Explicit simulator-policy amendment: one retry of an empty length response, all calls accounted.')
     parser.add_argument('--allow-eof-object-closure', action='store_true')
     parser.add_argument('--format-retry-max-output-tokens', type=int,
                         help='Explicit candidate-only allowance after a length-truncated format reply; not extra model steps.')
@@ -397,6 +520,7 @@ if __name__ == '__main__':
                 candidate_revision=args.candidate_revision, allow_eof_object_closure=args.allow_eof_object_closure,
                 format_retry_max_output_tokens=args.format_retry_max_output_tokens,
                 accounting_evidence=args.accounting_evidence, frozen_only=args.frozen_only,
-                recorded_profile_only=args.recorded_profile_only)
+                recorded_profile_only=args.recorded_profile_only, transport_revision=args.transport_revision,
+                simulator_length_retry_max_tokens=args.simulator_length_retry_max_tokens)
     else:
         run(args.output.resolve())

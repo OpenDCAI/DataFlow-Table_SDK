@@ -83,6 +83,14 @@ def export(root, output):
             'submitted': sum((row.get('score') or {}).get('submitted', 0) for row in part),
             'correct': correct, 'fixed_cohort_accuracy': correct / 67})
     snapshot = formal.read(root / 'shared_quota.json')
+    accounting_source = 'last_verified_broker_snapshot'
+    state = formal.read(root / 'progress.json')
+    closing_path = root / 'closing.json'
+    if state.get('state') == 'closed' and closing_path.is_file():
+        closing = formal.read(closing_path)
+        if closing.get('closing_quota') is not None:
+            snapshot = {'quota': closing['closing_quota'], 'checked_utc': closing['closed_utc']}
+            accounting_source = 'controller_closing_quota'
     result = {'kind': plan['kind'], 'created_utc': datetime.now(timezone.utc).isoformat(),
         'model': plan['model'], 'source_manifest_sha256': formal.digest(root / 'manifest.json'),
         'original_r1_restored': False, 'original_scores_changed': False, 'model_calls_by_exporter': 0,
@@ -95,6 +103,7 @@ def export(root, output):
                          'maximum_verified_cache_age_seconds': reconstruction.QUOTA_MAX_AGE_SECONDS,
                          'stale_admission_wait_seconds': 600, 'known_budget_or_auth_stop_is_immediate': True},
         'accounting': public_accounting(plan, snapshot['quota']), 'accounting_checked_utc': snapshot['checked_utc'],
+        'accounting_snapshot_source': accounting_source,
         'comparison_limits': plan['comparison_limits'], 'outcomes': public,
         'interpretation': 'Partial fixed-cohort rates are not final scores. Superseded tool-less harness attempts '
                           'and separate probes stay in cumulative cost, not in this quality cohort.'}

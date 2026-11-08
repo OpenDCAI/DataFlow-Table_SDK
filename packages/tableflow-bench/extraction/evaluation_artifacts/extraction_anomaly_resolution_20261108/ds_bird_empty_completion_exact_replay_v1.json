@@ -1,0 +1,58 @@
+{
+  "kind": "exact_saved_empty_completion_replay_not_task_score",
+  "model_calls": 0,
+  "original_receipt_sha256": "5f742a03d179cbf12942f2fa705e71fc7ff00cc1963d924234e1d36a33cf70af",
+  "response_snapshot_sha256": "70680a763063a24efa1e72223aa87681ab9b64e19186bfb1b61893c426fb0a31",
+  "recorded_runtime_sha256": "b6cd24b74365a2c7a6a8a6496f0189906c605c3a32dbf9b2ca57dd8a4170602e",
+  "before_function_sha256": "fd82b31bf7d14a54811de333c0ccabde1224abf043d9b828f4184e6c93b295dd",
+  "after_function_sha256": "25b2a6a05d7b13d576980fd1447305a8d87656e4781db045321acd43a3a05d4f",
+  "reviewed_revision": "9db2a2e63d2e5c3722999bed820e76596c7a0192",
+  "wire_capture_complete": true,
+  "before": {
+    "usage_known": false,
+    "choices": 0
+  },
+  "after": {
+    "usage_known": true,
+    "visible_characters": 0,
+    "finish_reason": "length",
+    "usage": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "cache_write_tokens": 0,
+      "cached_tokens": 0,
+      "completion_thinking_tokens": 500,
+      "completion_tokens": 500,
+      "completion_tokens_details": {
+        "accepted_prediction_tokens": 0,
+        "audio_tokens": 0,
+        "cached_tokens": 0,
+        "reasoning_tokens": 500,
+        "rejected_prediction_tokens": 0
+      },
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 28720,
+      "prompt_cache_write_tokens": 0,
+      "prompt_tokens": 28720,
+      "prompt_tokens_details": {
+        "accepted_prediction_tokens": 0,
+        "audio_tokens": 0,
+        "cached_tokens": 0,
+        "reasoning_tokens": 0,
+        "rejected_prediction_tokens": 0
+      },
+      "total_tokens": 29220
+    }
+  },
+  "synthetic_retry_validation": {
+    "limits": [
+      500,
+      4000
+    ],
+    "attempts": 2,
+    "second_reply_is_synthetic_not_a_real_answer": true,
+    "model_calls": 0
+  },
+  "historical_receipt_changed": false,
+  "interpretation": "The complete upstream SSE contains final usage and a length finish, but only reasoning text. The recorded normalizer loses the envelope when visible content is empty. The amendment retains accounting/finish without exposing reasoning as an answer, allowing the original bounded format retry. This is not an accuracy gain or a repaired live task."
+}

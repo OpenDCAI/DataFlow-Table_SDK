@@ -117,13 +117,19 @@ def aggregate(rows, benchmark):
     return result
 
 
-def build(root, require_complete=False):
+def build(root, require_complete=False, overrides=None):
+    overrides = overrides or {}
+    allowed = {f'{benchmark}::{model}::{run}' for benchmark in BENCHMARKS
+               for model in MODELS for run in (1, 2, 3)}
+    if not isinstance(overrides, dict) or not set(overrides) <= allowed:
+        raise ValueError('Overrides must identify existing benchmark/model/round units.')
     groups = []
     for benchmark in BENCHMARKS:
         for model in MODELS:
             rows, missing = [], []
             for run in (1, 2, 3):
-                path = source_path(root, benchmark, model, run)
+                key = f'{benchmark}::{model}::{run}'
+                path = Path(overrides[key]) if key in overrides else source_path(root, benchmark, model, run)
                 if path.exists():
                     rows.append(read_closed(path, benchmark, model, run))
                 else:
@@ -172,7 +178,8 @@ def markdown(report, baseline):
             'Cached input is a subset, not additional input.', '',
             'Historical CLI results are not concurrent reruns. Historical last-noninfra selection, '
             'harness/gateway settings and current first-valid selection differ; no causal upgrade '
-            'effect is inferred. GPT Spider CLI R1 scores are unavailable, not zero.', '']
+            'effect is inferred. GPT Spider CLI R1 scores are unavailable, not zero. '
+            'Any independent reconstruction below is not the recovered original R1.', '']
     for index, group in enumerate(report['groups'], 1):
         bench, model = group['benchmark'], group['model']
         text += [f'## {index}. {bench} x {model}', '',
@@ -194,6 +201,15 @@ def markdown(report, baseline):
                 text.append(f"| Historical {agent} | R{row['run']} | {quality(row, bench)} | "
                             f"{coverage} | "
                             f"{fmt(row.get('mean_latency_seconds'))} |")
+        reconstruction = report.get('independent_baseline_reconstruction')
+        if reconstruction and bench == 'spider2-dbt' and model == MODELS[1]:
+            for row in reconstruction['by_backend']:
+                outcomes = [item for item in reconstruction['outcomes']
+                            if item['backend'] == row['backend'] and item['quality_valid']]
+                latency = statistics.mean(item['elapsed_seconds'] for item in outcomes)
+                text.append(f"| Independent {row['backend']} | Reconstruction, not original R1 | "
+                    f"{row['correct']}/67 ({row['correct']/67*100:.1f}%); submitted {row['submitted']} | "
+                    f"{row['valid_outcomes']} / {row['unscored_closed']} | {latency:.1f} |")
         stats = group['statistics_over_closed_rounds']
         if stats:
             fields = ('p1_rate', 'p2_rate', 'avg_reward') if bench == 'bird-interact' else ('accuracy',)
@@ -251,6 +267,8 @@ def markdown(report, baseline):
              'account windows; do not treat unknown usage as free. Claude R1 separate mixed-benchmark '
              'cycle:67.480858; R2/R3 cycle:207.98754 (the November6 closed checkpoints). '
              'No per-benchmark or per-agent invoice is inferred.', '']
+    for note in report.get('resolution_notes', []):
+        text += [note, '']
     for source in report['accounting_sources']:
         data = source['data']
         if data['model'] == MODELS[1]:
