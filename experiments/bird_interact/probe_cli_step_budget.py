@@ -23,6 +23,7 @@ from runtime_common import AccountedTransport, audit, diagnostic_transport_optio
 
 formal = common.formal
 MODULES = ('adapters.py', 'runner.py', 'step_budget.py', 'claude_messages_bridge.py', 'codex_responses_bridge.py')
+CODEX_PLUGIN_FLAGS = ('--disable', 'plugins', '--disable', 'remote_plugin')
 
 
 def policies():
@@ -151,7 +152,7 @@ def worker(output, policy):
     factory = adapters.CodexAdapter if backend == 'codex' else adapters.ClaudeCodeAdapter
     agent = factory(model=config['model'], api_base=base, api_key=token)
     if backend == 'codex':
-        agent.command_args = (*agent.command_args, '--disable', 'plugins', '--disable', 'remote_plugins')
+        agent.command_args = (*agent.command_args, *CODEX_PLUGIN_FLAGS)
     raw = scoring_task(Path(config['scoring_data']), plan['task_ids'][0])
     client = BirdServiceClient(BirdServiceUrls(database=f'http://127.0.0.1:{config["service_ports"][0]}/db',
                          user_simulator=f'http://127.0.0.1:{config["simulator_service_ports"][0]}/user'))

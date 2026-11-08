@@ -33,6 +33,10 @@ def test_private_cli_home_exists_before_launch_and_preserves_static_cache(tmp_pa
     assert probe.cli_home(tmp_path) == home and marker.read_text() == 'keep'
 
 
+def test_pinned_codex_plugin_flags_use_the_registered_singular_feature_name():
+    assert probe.CODEX_PLUGIN_FLAGS == ('--disable', 'plugins', '--disable', 'remote_plugin')
+
+
 def context(monkeypatch):
     plan = {'opening_quota': {'total_used': 500000}, 'probe_observed_shared_stop_usd': 3}
     snapshot = {'verified': True, 'checked_utc': datetime.now(timezone.utc).isoformat(),
