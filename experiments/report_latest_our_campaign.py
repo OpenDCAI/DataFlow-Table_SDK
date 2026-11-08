@@ -13,6 +13,13 @@ CLAUDE_COMMIT = 'e1448945df3e7cf77dc806ee43e7e16a5432475e'
 DS_COMMIT = '3102a594ca8ce755b448aa5add74ed4dbe6c2956'
 
 
+def evidence_digest_matches(raw, expected):
+    # Git's Windows checkout can change line endings, never evidence content.
+    lf = raw.replace(b'\r\n', b'\n')
+    return expected in {hashlib.sha256(value).hexdigest() for value in
+                        (raw, lf, lf.replace(b'\n', b'\r\n'))}
+
+
 def source_path(root, benchmark, model, run):
     if model == MODELS[0] and run == 1:
         return root.parent / 'latest_our_claude_r1_20261101/summary.json'
@@ -59,7 +66,8 @@ def read_closed(path, benchmark, model, run):
     row = {'run': run, 'fixed_tasks': fixed, 'valid': valid,
            'unscored': fixed - valid, 'mean_latency_seconds': latency,
            'valid_record_tokens': tokens,
-           'source_file': path.name, 'source_sha256': hashlib.sha256(raw).hexdigest()}
+           'source_file': path.name, 'source_sha256': hashlib.sha256(raw).hexdigest(),
+           'source_lf_sha256': hashlib.sha256(raw.replace(b'\r\n', b'\n')).hexdigest()}
     if fixed == 300:
         reward = data['reward'] if first_claude else data['reward_sum']
         assert 0 <= data['p2'] <= data['p1'] <= valid
@@ -85,7 +93,7 @@ def verified_summary(path):
     def check_sources(value):
         if isinstance(value, dict):
             for ref in value.get('sources', []):
-                assert hashlib.sha256((path.parent / ref['file']).read_bytes()).hexdigest() == ref['sha256']
+                assert evidence_digest_matches((path.parent / ref['file']).read_bytes(), ref['sha256'])
             for child in value.values():
                 check_sources(child)
         elif isinstance(value, list):
@@ -93,7 +101,8 @@ def verified_summary(path):
                 check_sources(child)
 
     check_sources(data)
-    return {'file': path.name, 'sha256': hashlib.sha256(raw).hexdigest(), 'data': data}
+    return {'file': path.name, 'sha256': hashlib.sha256(raw).hexdigest(),
+            'lf_sha256': hashlib.sha256(raw.replace(b'\r\n', b'\n')).hexdigest(), 'data': data}
 
 
 def aggregate(rows, benchmark):
@@ -258,7 +267,9 @@ def markdown(report, baseline):
                      f"{ledger['unknown_usage']} usage-unknown receipts. Source: `{source['file']}`.", '']
     text += [
              'Every latest-Our row has its exact source filename and SHA256 in the companion JSON. '
-             'Historical evidence: `historical_cli_baselines_verified_20261107.json` (56 verified Git blobs).', '']
+             'LF-normalized source hashes also support Git/Linux verification; historical creation-byte '
+             'references permit only LF/CRLF conversion, not content changes. Historical evidence: '
+             '`historical_cli_baselines_verified_20261107.json` (56 verified Git blobs).', '']
     return '\n'.join(text)
 
 

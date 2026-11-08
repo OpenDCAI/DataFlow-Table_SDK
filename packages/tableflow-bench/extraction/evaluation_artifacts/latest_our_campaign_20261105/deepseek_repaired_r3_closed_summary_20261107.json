@@ -1,0 +1,105 @@
+{
+  "model": "deepseek-v4-flash",
+  "agent": "our",
+  "replicate": 3,
+  "status": "both_units_closed_with_disclosed_unscored_spider_tasks",
+  "frozen_product_commit": "3102a594ca8ce755b448aa5add74ed4dbe6c2956",
+  "old_discarded_campaign_answers_merged": false,
+  "actual_agent_request_limit": 20,
+  "bird": {
+    "valid_outcomes": 300,
+    "unscored_count": 0,
+    "p1": 66,
+    "p2": 49,
+    "reward_sum": 60.9,
+    "fixed_denominator_p1_rate": 0.22,
+    "fixed_denominator_p2_rate": 0.16333333333333333,
+    "fixed_denominator_avg_reward": 0.20299999999999999,
+    "valid_only_mean_latency_seconds": 81.94848538633407,
+    "valid_outcome_error_classes": {
+      "none": 227,
+      "agent_failure": 73
+    }
+  },
+  "spider": {
+    "valid_outcomes": 55,
+    "submitted": 37,
+    "correct": 17,
+    "fixed_denominator_accuracy": 0.2537313432835821,
+    "unscored": {
+      "reference_preflight": [
+        "chinook001",
+        "airbnb002",
+        "biketheft001",
+        "google_ads001"
+      ],
+      "transport": [
+        "xero_new002",
+        "zuora001",
+        "shopify_holistic_reporting001",
+        "sap001",
+        "intercom001",
+        "tpch002",
+        "quickbooks001"
+      ],
+      "memory_limit": [
+        "nba001"
+      ]
+    },
+    "correct_mechanisms": {
+      "modeled_sql": 9,
+      "provided_relations_only": 2,
+      "provided_input_only": 6
+    },
+    "latency_valid_only": {
+      "mean": 352.3808191272742,
+      "p50": 327.24911089998204,
+      "p90": 625.3102962799894
+    }
+  },
+  "all_attempt_accounting": {
+    "unique_segment_roots": 5,
+    "starts": 4932,
+    "receipts": 4932,
+    "unknown_usage": 19,
+    "unmatched": 0,
+    "duplicates": 0,
+    "malformed": 0,
+    "known_usage_tokens": {
+      "input": 58438504,
+      "output": 4843386,
+      "cached_input_subset": 47326623
+    },
+    "private_ledger_inventory_sha256": "b5e16c3eb3270996043fd79c5c196ecd6af48fd8b9eec2a3120fd53324cdfac3"
+  },
+  "accounting": {
+    "closing_cutoff_utc": "2026-11-08T02:19:45.620127+00:00",
+    "fresh_repeat_observed_numeric_debit": 31.907876,
+    "model_cycle_debit_including_superseded_work": 201.787768,
+    "available_at_cutoff": 331.534384,
+    "original_model_cycle_origin_reset": false,
+    "closing_account_observation_after_run": true,
+    "shared_numeric_debit_since_last_inrun_quota_observation": 0.597188,
+    "currency_note": "Numeric station balance units, not independently verified cash USD. All failed attempts retained; unknown usage not free. Both benchmarks, superseded work and diagnostics included as indicated, not separate invoices. Closing observation was later than controller closure; external shared-account activity is not disproved."
+  },
+  "bird_failure_breakdown": {
+    "invalid_json_action": 66,
+    "other_agent_exception": 7,
+    "no_agent_exception": 227
+  },
+  "sources": [
+    {
+      "file": "deepseek_repaired_bird_r3_closed_20261107.json",
+      "sha256": "21ae588d86be4cd683edd055fe9ae7ea3df8b17bfa6c4edeb7c623358d1e7784"
+    },
+    {
+      "file": "deepseek_repaired_spider_r3_closed_20261107.json",
+      "sha256": "b0970b8abed124d8049990ce339064ae2a4fc07ef7c9dcb38a3f62475af3f53d"
+    },
+    {
+      "file": "deepseek_repaired_r3_operational_reviews_20261108.json",
+      "sha256": "26d3b7aba17a6afe48d8c4cf3abf5aa750e0f5c5bad6964db0403c5a220939af"
+    }
+  ],
+  "interpretation": "One independent repeat, not a three-run mean. All valid wrong outcomes retained. Only unfinished/infrastructure-interrupted work continued. R3 recorded66 invalid-JSON task failures; no claim of protocol recovery or exclusive model capability is made. Operator-reviewed admission threshold3 to10 to0 for bounded final79 did not change per-task inference or350/20 financial protection. Supplied-input reuse is separated; earlier CLI baselines are historical."
+}

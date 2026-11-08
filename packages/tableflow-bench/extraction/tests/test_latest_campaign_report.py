@@ -119,3 +119,19 @@ def test_nested_summary_references_are_hash_checked(tmp_path):
     save(source, {'test': False})
     with pytest.raises(AssertionError):
         report.verified_summary(summary)
+
+
+def test_git_line_ending_conversion_is_not_an_evidence_change():
+    original = b'{\r\n  "valid": 300\r\n}\r\n'
+    expected = hashlib.sha256(original).hexdigest()
+    assert report.evidence_digest_matches(original.replace(b'\r\n', b'\n'), expected)
+    assert not report.evidence_digest_matches(b'{\n  "valid": 299\n}\n', expected)
+
+
+def test_closing_summary_verifies_linux_blob_against_creation_bytes(tmp_path):
+    original = b'{\r\n  "correct": 17\r\n}\r\n'
+    source = tmp_path / 'source.json'
+    source.write_bytes(original.replace(b'\r\n', b'\n'))
+    summary = save(tmp_path / 'summary.json', {'sources': [
+        {'file': source.name, 'sha256': hashlib.sha256(original).hexdigest()}]})
+    assert report.verified_summary(summary)['data']['sources'][0]['file'] == 'source.json'
