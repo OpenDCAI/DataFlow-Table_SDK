@@ -25,6 +25,14 @@ def test_scoring_input_uses_utf8_independently_of_windows_locale(tmp_path):
         probe.scoring_task(file, 'not-in-manifest')
 
 
+def test_private_cli_home_exists_before_launch_and_preserves_static_cache(tmp_path):
+    home = probe.cli_home(tmp_path)
+    assert home.is_dir() and home.parent == tmp_path
+    marker = home / 'static-cache-marker'
+    marker.write_text('keep')
+    assert probe.cli_home(tmp_path) == home and marker.read_text() == 'keep'
+
+
 def context(monkeypatch):
     plan = {'opening_quota': {'total_used': 500000}, 'probe_observed_shared_stop_usd': 3}
     snapshot = {'verified': True, 'checked_utc': datetime.now(timezone.utc).isoformat(),

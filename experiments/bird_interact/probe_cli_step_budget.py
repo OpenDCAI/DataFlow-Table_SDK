@@ -39,6 +39,14 @@ def scoring_task(path, task_id):
     raise ValueError('The task is absent from the frozen scoring input.')
 
 
+def cli_home(output):
+    home = output / 'cli-static-cache'
+    if not home.resolve().is_relative_to(output.resolve()):
+        raise ValueError('CLI runtime cache must stay inside this diagnostic.')
+    home.mkdir(parents=True, exist_ok=True)
+    return home
+
+
 def fingerprints():
     source = ROOT / 'packages/tableflow-bench/extraction/src/extraction/bird_interact'
     return {str(path.relative_to(ROOT)): formal.digest(path)
@@ -138,10 +146,12 @@ def worker(output, policy):
                       BIRD_CLAUDE_EXECUTABLE=plan['executable'], BIRD_CODEX_EXECUTABLE=plan['executable'],
                       BIRD_CLAUDE_API_BASE=base, BIRD_CODEX_API_BASE=base, BIRD_CODEX_DEEPSEEK_API_BASE=base,
                       NO_PROXY='127.0.0.1,localhost', no_proxy='127.0.0.1,localhost',
-                      CODEX_HOME=str(output / 'cli-static-cache'))
+                      CODEX_HOME=str(cli_home(output)))
     os.environ.pop('TABLEFLOW_USAGE_LEDGER', None)
     factory = adapters.CodexAdapter if backend == 'codex' else adapters.ClaudeCodeAdapter
     agent = factory(model=config['model'], api_base=base, api_key=token)
+    if backend == 'codex':
+        agent.command_args = (*agent.command_args, '--disable', 'plugins', '--disable', 'remote_plugins')
     raw = scoring_task(Path(config['scoring_data']), plan['task_ids'][0])
     client = BirdServiceClient(BirdServiceUrls(database=f'http://127.0.0.1:{config["service_ports"][0]}/db',
                          user_simulator=f'http://127.0.0.1:{config["simulator_service_ports"][0]}/user'))
