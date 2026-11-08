@@ -25,6 +25,7 @@ from sqlglot.optimizer.scope import traverse_scope
 from .runner import OurDbtGenerator, _safe_relative
 from .module_context import logical_dependency_context, module_question, module_documentation, load_public_yaml, model_intent_text
 from .public_docs import public_documentation_blocks
+from .engine_budget import bridge_connection_config
 
 
 def quote(value: str) -> str:
@@ -230,7 +231,7 @@ def export_sources(workspace: Path, cache: Path, *, unavailable_files=None,
         raise ValueError('Module bridge requires one unambiguous project DuckDB database.')
     cache.mkdir(parents=True, exist_ok=True)
     specs, bindings, evidence = [], {}, []
-    with duckdb.connect(str(databases[0]), read_only=True) as connection:
+    with duckdb.connect(str(databases[0]), read_only=True, config=bridge_connection_config(cache)) as connection:
         tables = connection.execute("SELECT table_schema, table_name FROM information_schema.tables "
             "WHERE table_catalog=current_database() AND table_schema NOT IN ('information_schema','pg_catalog') "
             'ORDER BY table_schema, table_name').fetchall()

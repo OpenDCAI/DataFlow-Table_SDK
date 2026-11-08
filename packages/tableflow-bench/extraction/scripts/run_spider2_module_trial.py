@@ -290,6 +290,7 @@ def main():
             continue
         with file.open('rb') as handle:
             public_hashes[file.relative_to(project).as_posix()] = hashlib.file_digest(handle, 'sha256').hexdigest()
+    from extraction.spider2_dbt.engine_budget import bridge_execution_policy
     config = {'profile': args.profile, 'task_id': args.task_id, 'model': args.model,
         'source_root': str(source), 'shared_model_request_limit': args.max_model_steps,
         'time_utc': datetime.now(timezone.utc).isoformat(), 'preflight_only': args.preflight,
@@ -306,6 +307,7 @@ def main():
                                      'enhanced_input_mode': args.module_input_mode,
                                      'module_generation_mode': args.module_generation_mode,
                                      'native_execution_budget': native_execution_policy(),
+                                     'bridge_execution_policy': bridge_execution_policy(),
                                      'project_strategy': args.module_project_strategy,
                                      'applied_at': 'common_transport_boundary_for_both_frozen_versions'},
         'scorer_timeout_seconds': args.scorer_timeout_seconds,
@@ -323,6 +325,7 @@ def main():
              ROOT / 'packages/tableflow-bench/extraction/src/extraction/spider2_dbt/writeback.py',
              ROOT / 'packages/tableflow-bench/extraction/src/extraction/spider2_dbt/public_inputs.py',
              ROOT / 'packages/tableflow-bench/extraction/src/extraction/spider2_dbt/score.py',
+             ROOT / 'packages/tableflow-bench/extraction/src/extraction/spider2_dbt/engine_budget.py',
              ROOT / 'packages/tableflow-bench/extraction/scripts/run_extraction_baseline.py',
              ROOT / 'src/tableflow/core/openai_anthropic_proxy.py',
              ROOT / 'packages/tableflow-bench/extraction/src/extraction/spider2_dbt/runner.py'] + (
@@ -336,6 +339,10 @@ def main():
     if args.preflight:
         import tempfile
         from unittest.mock import patch
+        def phase(name):
+            write(args.output / 'preflight_phase.json', {'phase': name, 'model_calls': 0,
+                'time_utc': datetime.now(timezone.utc).isoformat()})
+        phase('offline_constructor')
         journal = offline_constructor_preflight(args, source)
         from extraction.spider2_dbt.module_adapter import (export_sources, prepare_module_workspace, model_contract,
                                                           semantic_documentation, public_project_context)
@@ -349,6 +356,7 @@ def main():
         entry_file = str(Path(inspect.getfile(ExtractionEntry)).resolve())
         if Path(entry_file) != source / 'tableflow/extraction/extraction_entry.py':
             raise SystemExit('Wrong runtime imported in offline preflight.')
+        phase('official_gold_self_match')
         self_match = gold_self_match(root, gold_rows, args.task_id, timeout_seconds=args.gold_self_match_timeout_seconds)
         if not self_match['success']:
             write(args.output / 'preflight.json', {'ready_for_model': False, 'task_id': args.task_id,
@@ -356,6 +364,7 @@ def main():
             print(json.dumps({'task_id': args.task_id, 'gold_self_match': self_match, 'model_calls': 0}))
             return
         with tempfile.TemporaryDirectory(prefix='spider-module-preflight-') as directory:
+            phase('copy_public_workspace')
             workspace = materialize_public_workspace(tasks[args.task_id], spider2_dbt_root=root,
                                                      workspace=Path(directory) / 'project')
             completion_probe = {'status': 'disabled'}
@@ -389,10 +398,12 @@ def main():
                     print(json.dumps({'task_id': args.task_id, 'pipeline': report['pipeline'],
                                       'ready_for_trial': True, 'ready_for_model': False, 'model_calls': 0}))
                     return
+            phase('prepare_public_workspace')
             preparation = prepare_module_workspace(workspace)
             provided_probe = {'enabled': False}
             if args.profile == 'enhanced' and args.module_provided_relation_mode == 'initial_snapshot':
                 from extraction.spider2_dbt.provided_results import snapshot_provided_relations, prepare_snapshot_reuse
+                phase('provided_relation_snapshots')
                 provided = snapshot_provided_relations(workspace)
                 provided_probe = {'enabled': True, 'eligible_relations': len(provided['relations']),
                     'model_calls': 0, 'snapshot_bytes': provided['snapshot_bytes'], 'skips': provided['skips']}
@@ -413,7 +424,9 @@ def main():
             project_context = public_project_context(workspace, preparation,
                 objective=tasks[args.task_id].instruction, context_mode=context_mode)
             unavailable = []
+            phase('full_source_bridge_export_and_exact_verification')
             specs, bindings, evidence = export_sources(workspace, Path(directory) / 'cache', unavailable_files=unavailable)
+            phase('frozen_product_offline_entry')
             options = dict(model_name='offline', fast_model_name='offline', fast_api_base='http://offline.invalid/v1',
                            fast_api_key='offline', fast_context_mode='format_adaptive', pipeline_mode='hybrid',
                            repair_mode='evidence_v2')
@@ -542,6 +555,7 @@ def main():
                   'project_request_timeout_seconds': args.project_request_timeout_seconds,
                   'public_input_hashes': public_hashes}
         write(args.output / 'preflight.json', report)
+        phase('closed')
         print(json.dumps({key: value for key, value in report.items()
                           if key not in {'sources', 'harness_sources', 'dbt_parse_output', 'data_bridge', 'workspace_preparation', 'public_input_hashes'}}))
         return

@@ -103,4 +103,26 @@ The balance endpoint subsequently returned another HTTP429. The original 30-seco
 
 The amended broker polls every 120 seconds, pauses new task dispatch on transient read failures, and lets an active task use only a still-verified cache no older than 300 seconds. Once stale, it waits locally for at most 600 seconds without admitting a model request. Known cumulative-budget, reserve and authorization stops still take effect immediately. Admission failures are explicitly classified as infrastructure outcomes, and an unavailable final balance no longer prevents durable result closure. These are operational changes, not changes to task prompts, SQL policy, the fixed cohort or the 20-call cap. The cumulative limit remains 350 station units from the original origin, not 350 more units for this continuation.
 
+## Generic Spider Compatibility and Resource Readiness
+
+`gpt_projection_compatibility_replay_v3.json` stages a fresh copy of the frozen GPT product and changes only `core/output_contract.py` to its reviewed `3102a594` implementation. The change supports SQLGlot's older `union_scopes` interface as well as `set_operation_scopes`; it does not add task names, schema answers or a new prompt. Public-SQL replay covers 55 model definitions from Provider and the two QuickBooks projects: the old implementation raises three compatibility exceptions and the amended implementation raises none. The same real retrieval layer also stops crashing on these public definitions. This is not a restoration of the exact failed prompt or evidence of higher benchmark accuracy.
+
+The bounded original-log inventory identifies ten affected, unscored trials: nine GPT task/round records and Claude R3 Provider. Each has zero recorded request-journal events before the exception. Their old results remain unchanged; future recovery must explicitly disclose the compatibility amendment.
+
+Memory checks use an opt-in shared DuckDB execution policy, not source filtering: full relations are exported and symmetric `EXCEPT ALL` still checks every row, including duplicates and NULLs. Absent the explicit environment settings, the old execution defaults remain unchanged. The policy is recorded in each trial configuration and its helper is included in the harness fingerprints. No model-name branch is added.
+
+| Offline check | Engine / process-tree memory | Observed result |
+| --- | --- | --- |
+| NBA largest-relation probe | 512MiB / 2GiB | All 12,300,000 rows and 18 columns round-trip with zero mismatches; peak process-tree allocation 703,188,992 bytes. |
+| NBA complete offline preflight | 512MiB / 2GiB | Gold self-match, full bridge, real Entry execution probe and dbt parse pass; peak 1,634,340,864 bytes. |
+| Provider first preflight | 512MiB / 2GiB | Full-export engine allocation fails; the closed unsuccessful attempt is retained, not omitted. |
+| Provider complete offline preflight | 1024MiB / 3GiB | Passes; peak 2,001,457,152 bytes. |
+| QuickBooks 001 / 002 complete offline preflight | 1024MiB / 3GiB | Both pass; peaks 1,653,768,192 / 1,653,198,848 bytes. |
+
+These checks made **zero inference calls**. The process limits above are diagnostic protections, not a silent replacement of the approved 8GiB formal trial-tree policy. The first public offline-preflight witness is `spider_offline_recovery_preflights_v1.json`, backed by 89 passing regression tests. Offline readiness does not count as a scored task; no new correct answer is claimed.
+
+The subsequent `spider_offline_recovery_preflights_v2.json` verifies all six affected public projects (NBA, Provider, QuickBooks 001/002, ATP Tour and Airbnb) under the same 1024MiB bridge / 3GiB diagnostic process-tree policy. All six full offline preflights pass. ATP Tour peaks at 2,068,131,840 bytes and Airbnb at 1,650,835,456 bytes. The witness also retains the failed Provider 512MiB attempt, explicitly without a benchmark score or a fabricated missing console trace. Its test evidence contains **97 passed, zero failures/errors/skips**; the original JUnit file is published alongside the witness. These are still no-inference readiness checks, not six successful model solutions.
+
+`gpt_spider_cli_reconstruction_checkpoint04.json` records 92 closed CC/Codex reconstruction attempts at its immutable cutoff. CC has 43 valid outcomes, 32 submissions and eight correct; Codex has 41 valid outcomes, 26 submissions and five correct. Each has four reference-blocked cases. Forty-two cohort entries remain unclosed at that cutoff. The GPT-cycle debit is 334.822630 station units, including earlier benchmarks, diagnostics and failures; the original 350-unit limit has not been reset. These are partial rates, not final baseline scores.
+
 The goal remains open until GPT R1 is recovered or independently measured, justified protocol/deadline corrections are independently validated, feasible unscored items are resolved or evidenced as external gaps, and the amended six-group comparison and all-attempt costs are published. No selected successful retry will be inserted into a frozen formal run.

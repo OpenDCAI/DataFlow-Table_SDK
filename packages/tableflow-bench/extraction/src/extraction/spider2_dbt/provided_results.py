@@ -11,6 +11,7 @@ from pathlib import Path
 import threading
 
 import duckdb
+from .engine_budget import bridge_connection_config
 import sqlglot
 from sqlglot import exp
 import yaml
@@ -101,7 +102,8 @@ def snapshot_provided_relations(workspace, *, query_timeout_seconds=5.0, maximum
     contracts = _contracts(root)
     destination.mkdir()
     rows, skips, used = [], [], 0
-    with duckdb.connect(str(database), read_only=True, config={'threads': 1}) as db:
+    execution = {'threads': 1, **bridge_connection_config(destination)}
+    with duckdb.connect(str(database), read_only=True, config=execution) as db:
         db.execute('SET enable_external_access=false')
         catalog = db.execute('SELECT current_database()').fetchone()[0]
         tables = db.execute('SELECT table_schema, table_name, table_type FROM information_schema.tables '
@@ -132,7 +134,7 @@ def snapshot_provided_relations(workspace, *, query_timeout_seconds=5.0, maximum
             continue
         file = destination / (hashlib.sha256((schema + '\0' + name).encode()).hexdigest() + '.parquet')
         relation = _quote(schema) + '.' + _quote(name)
-        db = duckdb.connect(str(database), read_only=True, config={'threads': 1})
+        db = duckdb.connect(str(database), read_only=True, config=execution)
         timer = threading.Timer(query_timeout_seconds, db.interrupt)
         timer.start()
         try:
