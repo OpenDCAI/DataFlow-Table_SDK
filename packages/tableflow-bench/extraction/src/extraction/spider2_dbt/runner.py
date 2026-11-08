@@ -1210,12 +1210,22 @@ def claude_code_generator(
 def codex_generator(
     *, model: str, api_base: str, api_key: str, dbt_executable: str = "dbt",
     timeout_seconds: float = 1800.0, max_turns: int = 20,
+    workspace_catalog_path: str | Path | None = None,
 ) -> HeadlessDbtGenerator:
     # Some gateways implement chat completions but not Codex's Responses API.
     # A localhost bridge can translate that protocol without changing the task
     # or the upstream model. The direct gateway remains the default.
     codex_api_base = os.getenv("SPIDER2_DBT_CODEX_API_BASE") or api_base
-    return HeadlessDbtGenerator(
+    extra = ()
+    if workspace_catalog_path is not None:
+        catalog = Path(workspace_catalog_path).resolve(strict=True)
+        entries = json.loads(catalog.read_text(encoding='utf-8'))['models']
+        selected = [item for item in entries if item.get('slug') == model]
+        if (len(selected) != 1 or selected[0].get('shell_type') != 'shell_command'
+                or selected[0].get('tool_mode') != 'default_tools'):
+            raise ValueError('The explicit workspace model catalog must expose the selected model native shell.')
+        extra = ('-c', 'model_catalog_json=' + json.dumps(str(catalog)), '-c', 'web_search="disabled"')
+    generator = HeadlessDbtGenerator(
         backend_name="codex", executable=os.getenv("SPIDER2_DBT_CODEX_EXECUTABLE", "codex"),
         model=model, api_base=codex_api_base, api_key=api_key, dbt_executable=dbt_executable,
         timeout_seconds=timeout_seconds, max_turns=max_turns,
@@ -1234,8 +1244,27 @@ def codex_generator(
             # ``--approve-for-me`` is Codex's non-interactive workspace-write
             # policy. It cannot be combined with ``--sandbox`` in Codex 0.147.
             "--approve-for-me", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules",
-        ),
+        ) + extra,
     )
+    if workspace_catalog_path is not None:
+        generator.runtime_metadata['workspace_model_catalog_sha256'] = hashlib.sha256(catalog.read_bytes()).hexdigest()
+    return generator
+
+
+def write_codex_workspace_catalog(path: str | Path, *, model: str) -> Path:
+    """Explicit local metadata for custom providers that skip remote model discovery."""
+    from ..bird_interact.codex_responses_bridge import _codex_model_entry
+    path = Path(path).resolve()
+    body = json.dumps({'models': [_codex_model_entry(model, enable_workspace_tools=True)]},
+                      sort_keys=True, indent=2).encode('utf-8')
+    if path.exists():
+        if path.read_bytes() != body:
+            raise ValueError('Refusing to replace a different frozen model catalog.')
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('xb') as handle:
+        handle.write(body)
+    return path
 
 
 def _select_deliverable(workspace: Path, requested: str, changed: list[str]) -> str:

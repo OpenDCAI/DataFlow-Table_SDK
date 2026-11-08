@@ -17,7 +17,8 @@ import run_claude_our_formal as formal
 
 
 def live_evaluation_processes():
-    patterns = re.compile(r'(?:probe_cli_step_budget|run_bird_protocol_probe|resume_spider_formal|'
+    patterns = re.compile(r'(?:probe_cli_step_budget|probe_spider_native_tools|run_spider_cli_reconstruction|'
+                          r'run_bird_protocol_probe|resume_spider_formal|'
                           r'resume_bird_formal|run_our_model_formal|run_auto_model_repeats|'
                           r'run_spider2_module_paired|run_trial|agent_job|run_comparison)\.py', re.I)
     found = []
