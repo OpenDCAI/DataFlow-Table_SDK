@@ -9,7 +9,7 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from runtime_common import read, write
+from runtime_common import diagnostic_transport_options, read, write
 
 
 class Captured(BaseException):
@@ -51,6 +51,8 @@ def main(run, trial, output):
             body = json.loads(json.dumps(payload))
             if body.get("max_tokens") == 1200:
                 body["max_tokens"] = 4000
+            if diagnostic_transport_options(config).get('streaming'):
+                body.update(stream=True, stream_options={'include_usage': True})
             digest = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
             report["actual_payload_sha256"] = digest
             report["canonical_payload_exact_match"] = digest == starts[0]["payload_sha256"]

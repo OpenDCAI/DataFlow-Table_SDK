@@ -12,13 +12,15 @@ import requests
 
 import run_claude_our_formal as formal
 from eval_quota import spent_usd
+from eval_model_windows import observed_plan_spend
 
 
 ROOT = formal.ROOT
 MODELS = ('claude-sonnet-5', 'gpt-5.6-terra', 'deepseek-v4-flash')
 
 
-def run(output, model, request_snapshot=None, *, allow_eof_object_closure=False):
+def run(output, model, request_snapshot=None, *, allow_eof_object_closure=False,
+        cycle_plan_path=None, provider_json_mode=True, stages=None):
     if output.exists():
         raise ValueError('A fresh diagnostic directory is required; no automatic retry.')
     formal.common.credentials()
@@ -26,6 +28,17 @@ def run(output, model, request_snapshot=None, *, allow_eof_object_closure=False)
     opening = formal.query_quota()
     if opening['total_available'] <= 20 * 500000:
         raise ValueError('The original USD20 physical reserve prevents any dispatch.')
+    cycle_plan = formal.read(cycle_plan_path) if cycle_plan_path else None
+    if cycle_plan is not None:
+        if (cycle_plan['model'] != model or cycle_plan['observed_stop_usd'] > 350
+                or cycle_plan['reserve_usd'] < 20):
+            raise ValueError('Diagnostic must retain the original model-cycle financial policy.')
+        if observed_plan_spend(cycle_plan, opening) >= cycle_plan['observed_stop_usd']:
+            raise ValueError('Original cumulative model-cycle stop prevents diagnostic dispatch.')
+    selected_stages = tuple(stages or ('direct_sql', 'interactive_action', 'internal_repair_plan'))
+    if not selected_stages or not set(selected_stages) <= {
+            'direct_sql', 'interactive_action', 'internal_repair_plan', 'knowledge_lookup'}:
+        raise ValueError('Explicit supported synthetic stages are required.')
     output.mkdir(parents=True)
     snapshot = formal.read(request_snapshot) if request_snapshot else None
     if snapshot and (snapshot.get('model') != model or not isinstance(snapshot.get('messages'), list)):
@@ -35,6 +48,7 @@ def run(output, model, request_snapshot=None, *, allow_eof_object_closure=False)
     # Reuse the write-ahead journal, stream decoder and credential redaction.
     os.environ['EXTRACTION_DEV_STREAM_TRANSPORT'] = '1'
     os.environ['EXTRACTION_DEV_CAPTURE_COMPLETIONS'] = '1'
+    os.environ['EXTRACTION_DEV_CAPTURE_REQUESTS'] = '1'
     transport.initialize(model, str(output), source_root=str(ROOT / 'src'), stop_on_transport_error=True)
     from tableflow.extraction.agents.openai_sql_agent import OpenAISQLAgent
     from tableflow.extraction.agents.interactive_sql_agent import InteractiveSQLAgent, InteractiveExtractionTurn
@@ -48,12 +62,18 @@ def run(output, model, request_snapshot=None, *, allow_eof_object_closure=False)
         'source_tree_clean': subprocess.run(['git', 'diff', '--quiet', 'HEAD', '--', 'src/tableflow/extraction'],
             cwd=ROOT, check=False).returncode == 0,
         'source_sha256': {p: formal.digest(source / p) for p in source_paths},
-        'opening_quota': opening, 'maximum_actual_requests': 6, 'observed_stop_usd': 1,
+        'opening_quota': opening, 'maximum_actual_requests': 2 * len(selected_stages), 'observed_stop_usd': 1,
         'reserve_usd': 20, 'format_retry_max_output_tokens': 4000,
         'allow_eof_object_closure': allow_eof_object_closure,
         'automatic_task_retry': False, 'formal_holds_unchanged': True,
+        'provider_json_mode': provider_json_mode, 'synthetic_stages': selected_stages,
         'authorization': 'standing_small_diagnostic_authorization_and_autonomy_20261107',
         'scope': 'Three synthetic caller stages; no task/GT access, SQL execution, or formal score changes.'}
+    if cycle_plan is not None:
+        manifest.update(original_model_cycle_plan_sha256=formal.digest(cycle_plan_path),
+                        original_model_cycle_opening_quota=cycle_plan['opening_quota'],
+                        original_model_cycle_stop=cycle_plan['observed_stop_usd'],
+                        original_model_cycle_debit_at_open=observed_plan_spend(cycle_plan, opening))
     if snapshot:
         manifest.update(scope='Selected historical failed-request context; no tools/SQL are executed. '
             'Format validation only, not a benchmark rerun or accuracy estimate.',
@@ -66,10 +86,24 @@ def run(output, model, request_snapshot=None, *, allow_eof_object_closure=False)
         if str(url).rstrip('/').endswith('/chat/completions'):
             current = formal.query_quota()
             if (dispatched >= manifest['maximum_actual_requests'] or current['total_available'] <= 20 * 500000
-                    or spent_usd(opening, current) >= 1):
+                    or spent_usd(opening, current) >= 1
+                    or cycle_plan is not None and observed_plan_spend(cycle_plan, current) >= cycle_plan['observed_stop_usd']):
                 raise RuntimeError('Diagnostic call/spend/reserve protection prevents dispatch.')
+            if not provider_json_mode:
+                payload = dict(kwargs.get('json') or {})
+                payload.pop('response_format', None)
+                kwargs['json'] = payload
             dispatched += 1
-        return original_post(url, *args, **kwargs)
+        response = original_post(url, *args, **kwargs)
+        if str(url).rstrip('/').endswith('/chat/completions'):
+            body = response.json()
+            choices = body.get('choices') or []
+            formal.write(output / 'visible-replies' / (response._tableflow_attempt_id + '.json'), {
+                'attempt_id': response._tableflow_attempt_id, 'task': transport._task_key,
+                'content': (choices[0].get('message') or {}).get('content') if choices else None,
+                'finish_reason': choices[0].get('finish_reason') if choices else None,
+                'usage': body.get('usage'), 'reported_model': body.get('model')})
+        return response
     requests.post = guarded_post
     interactive = InteractiveSQLAgent(model=model, api_base=base, api_key=key,
         timeout_seconds=120, format_retry_max_output_tokens=4000,
@@ -84,7 +118,7 @@ def run(output, model, request_snapshot=None, *, allow_eof_object_closure=False)
     messages = [{'role': 'user', 'content': 'Return exactly one JSON object with action submit_sql and '
         'arguments containing sql SELECT 1 AS value. No prose or Markdown.'}]
     results, failed = [], False
-    stages = ('historical_action_context',) if snapshot else ('direct_sql', 'interactive_action', 'internal_repair_plan')
+    stages = ('historical_action_context',) if snapshot else selected_stages
     for stage in stages:
         transport._task_key = 'synthetic-protocol/' + stage
         started = time.monotonic()
@@ -116,6 +150,14 @@ def run(output, model, request_snapshot=None, *, allow_eof_object_closure=False)
             elif stage == 'interactive_action':
                 action, _ = interactive._request_decision(messages, turn)
                 valid = action['action'] == 'submit_sql' and bool(action['arguments'].get('sql'))
+            elif stage == 'knowledge_lookup':
+                lookup_turn = InteractiveExtractionTurn(task_id='synthetic-protocol', mode='interactive', phase=1,
+                    objective='Retrieve the definition named Example Quality Index (EQI).', feedback='',
+                    allowed_actions=('get_knowledge_definition',),
+                    action_descriptions={'get_knowledge_definition': 'arguments.knowledge_name must contain the complete requested name.'})
+                action, _ = interactive._request_decision([{'role': 'user', 'content':
+                    'Return get_knowledge_definition with arguments.knowledge_name equal to Example Quality Index (EQI).'}], lookup_turn)
+                valid = action['action'] == 'get_knowledge_definition' and action['arguments'].get('knowledge_name') == 'Example Quality Index (EQI)'
             else:
                 plan, _ = interactive._request_external_repair_plan([], turn, {'failure_class': 'execution_binding',
                     'execution_message': 'Unknown column account_id. Public schema has accounts(id INTEGER).',
@@ -149,6 +191,9 @@ def run(output, model, request_snapshot=None, *, allow_eof_object_closure=False)
         'output_tokens': sum(completion_usage({'usage': r.get('usage')})['output_tokens'] for r in receipts),
         'observed_account_debit_usd': spent_usd(opening, closing), 'closing_quota': closing,
         'accuracy_estimate': None, 'formal_holds_unchanged': True}
+    if cycle_plan is not None:
+        summary.update(original_model_cycle_debit_at_close=observed_plan_spend(cycle_plan, closing),
+                       original_financial_origin_reset=False)
     if (len(starts) != dispatched or len(receipts) != dispatched
             or summary['unmatched_requests'] or summary['unknown_usage'] or summary['http_errors']):
         summary['state'] = 'accounting_or_transport_review_required'
@@ -163,6 +208,12 @@ if __name__ == '__main__':
     parser.add_argument('--model', choices=MODELS, required=True)
     parser.add_argument('--request-snapshot', type=Path)
     parser.add_argument('--allow-eof-object-closure', action='store_true')
+    parser.add_argument('--model-cycle-plan', type=Path, required=True)
+    parser.add_argument('--without-provider-json-mode', action='store_true')
+    parser.add_argument('--stage', action='append', choices=(
+        'direct_sql', 'interactive_action', 'internal_repair_plan', 'knowledge_lookup'))
     args = parser.parse_args()
     run(args.output.resolve(), args.model, args.request_snapshot.resolve() if args.request_snapshot else None,
-        allow_eof_object_closure=args.allow_eof_object_closure)
+        allow_eof_object_closure=args.allow_eof_object_closure,
+        cycle_plan_path=args.model_cycle_plan.resolve(), provider_json_mode=not args.without_provider_json_mode,
+        stages=args.stage)

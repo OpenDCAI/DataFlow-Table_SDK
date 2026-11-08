@@ -63,6 +63,26 @@ def test_all_three_real_caller_stages_are_durably_accounted(tmp_path, local_tran
     assert summary['accuracy_estimate'] is None and summary['formal_holds_unchanged']
 
 
+def test_prompt_only_probe_omits_only_the_provider_format_contract(tmp_path, local_transport):
+    calls, _ = local_transport
+    summary = smoke.run(tmp_path / 'probe', 'deepseek-v4-flash', provider_json_mode=False,
+                        stages=('interactive_action',))
+    assert summary['state'] == 'protocol_check_passed_not_benchmark_accuracy'
+    assert len(calls) == 1 and 'response_format' not in calls[0]
+    assert len(list((tmp_path / 'probe/visible-replies').glob('*.json'))) == 1
+    assert len(list((tmp_path / 'probe/request-snapshots').glob('*.json'))) == 1
+
+
+def test_original_model_cycle_stop_cannot_be_reset_by_new_probe_directory(tmp_path, local_transport):
+    calls, _ = local_transport
+    path = tmp_path / 'original-plan.json'
+    path.write_text(json.dumps({'model': 'deepseek-v4-flash', 'observed_stop_usd': 350,
+                               'reserve_usd': 20, 'opening_quota': {'total_used': 0}}))
+    with pytest.raises(ValueError, match='cumulative model-cycle stop'):
+        smoke.run(tmp_path / 'probe', 'deepseek-v4-flash', cycle_plan_path=path)
+    assert not calls and not (tmp_path / 'probe').exists()
+
+
 def test_bad_protocol_stops_stages_instead_of_restarting_a_task(tmp_path, local_transport):
     calls, behavior = local_transport
     behavior['malformed'] = True

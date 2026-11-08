@@ -35,6 +35,14 @@ def test_complete_nonstreamed_reply_is_reported_without_contents():
     assert 'PRIVATE_SQL' not in str(shape)
 
 
+def test_truncated_capture_is_unknown_not_a_false_protocol_success_or_failure():
+    shape = probe.response_shape(receipt(), {'saved_text_truncated': True,
+                                            'redacted_wire_text': 'PRIVATE_PARTIAL_CAPTURE'})
+    assert shape['full_body_json_complete'] is None and not shape['capture_complete']
+    assert shape['upstream_error_codes'] is None
+    assert 'PRIVATE_PARTIAL_CAPTURE' not in str(shape)
+
+
 def test_http_200_error_frame_is_not_misreported_as_a_model_json_mistake():
     wire = 'data: ' + json.dumps({'error': {'code': 'get_channel_failed', 'message': 'PRIVATE_DETAIL'}}) + '\n'
     wire += 'data: ' + json.dumps({'choices': [], 'usage': {'prompt_tokens': 5, 'completion_tokens': 0}}) + '\n'
@@ -129,3 +137,34 @@ def test_frozen_health_profile_refuses_implicit_candidate_change(tmp_path):
         probe.prepare(tmp_path / 'fresh', tmp_path / 'formal', 'generic',
                       frozen_only=True, candidate_revision='some-commit')
     assert not (tmp_path / 'fresh').exists()
+
+
+def test_recorded_profile_health_check_refuses_implicit_candidate_change(tmp_path):
+    with pytest.raises(ValueError, match='cannot alter'):
+        probe.prepare(tmp_path / 'fresh', tmp_path / 'formal', 'generic',
+                      recorded_profile_only=True, candidate_revision='some-commit')
+    assert not (tmp_path / 'fresh').exists()
+
+
+def test_recorded_profile_requires_closed_controller_and_no_live_owner(tmp_path, monkeypatch):
+    import resume_bird_formal as recovery
+    values = {'progress.json': {'state': 'controllers_closed'},
+              'coordinator_pid.json': {'pid': 11, 'children': {'bird': 12}}}
+    monkeypatch.setattr(probe.formal, 'read', lambda path: values[path.name])
+    monkeypatch.setattr(recovery, 'process_alive', lambda pid: False)
+    state = {'state': 'completed', 'workers': [{'pid': None}]}
+    assert probe.origin_ready(tmp_path, state, True)
+    assert not probe.origin_ready(tmp_path, state, False)
+    monkeypatch.setattr(recovery, 'process_alive', lambda pid: pid == 12)
+    assert not probe.origin_ready(tmp_path, state, True)
+    assert not probe.origin_ready(tmp_path, {'state': 'running', 'workers': []}, True)
+
+
+def test_child_window_keeps_complete_quota_but_does_not_replace_parent_cycle():
+    quota = {'total_available': 100000000, 'total_used': 300000000, 'total_granted': 400000000}
+    budget = probe.diagnostic_window_budget(quota)
+    assert budget['observed_stop_usd'] == 3
+    assert all(budget['opening_quota'][key] == value for key, value in quota.items())
+    assert budget['opening_quota']['available_units'] == 100000000
+    assert budget['opening_quota']['available_usd'] == 200
+    assert 'campaign_opening_quota' not in budget and 'model_budget_evidence' not in budget
