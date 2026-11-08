@@ -36,7 +36,7 @@ def test_budget_admission_honors_original_cumulative_authorization(monkeypatch, 
     elif case == 'reserve':
         snapshot['quota']['total_available'] = 10000000
     elif case == 'stale':
-        snapshot['checked_utc'] = (datetime.now(timezone.utc) - timedelta(seconds=91)).isoformat()
+        snapshot['checked_utc'] = (datetime.now(timezone.utc) - timedelta(seconds=301)).isoformat()
     else:
         snapshot['verified'] = False
     with pytest.raises(RuntimeError, match='Original GPT cumulative budget'):
@@ -81,3 +81,41 @@ def test_bad_gold_self_match_is_not_sent_to_the_agent(tmp_path, monkeypatch):
     assert result['ready'] is False and result['reason'] == 'official_gold_self_match_failed'
     assert len(calls) == 1 and (private / 'reference-check/score.json').is_file()
     assert not (tmp_path / 'examples').exists()
+
+
+def test_stale_quota_waits_on_local_broker_without_new_provider_calls(tmp_path, monkeypatch):
+    import asyncio
+    plan = {'observed_stop_usd': 350, 'reserve_usd': 20}
+    snapshot = {'verified': False, 'checked_utc': datetime.now(timezone.utc).isoformat(),
+                'quota': {'total_used': 1000000, 'total_available': 100000000}}
+    monkeypatch.setattr(reconstruction, 'read', lambda path: snapshot)
+    monkeypatch.setattr(reconstruction, 'observed_plan_spend', lambda p, q: 316)
+    slept = []
+    async def refresh(seconds):
+        slept.append(seconds)
+        snapshot['verified'] = True
+    monkeypatch.setattr(reconstruction.asyncio, 'sleep', refresh)
+    asyncio.run(reconstruction.wait_for_admission(plan, tmp_path))
+    assert slept == [2]
+    assert reconstruction.QUOTA_POLL_SECONDS == 120
+
+
+def test_known_budget_stop_never_becomes_an_indefinite_quota_wait(tmp_path, monkeypatch):
+    import asyncio
+    import httpx
+    plan = {'observed_stop_usd': 350, 'reserve_usd': 20}
+    snapshot = {'verified': True, 'checked_utc': datetime.now(timezone.utc).isoformat(),
+                'quota': {'total_used': 1000000, 'total_available': 100000000}}
+    monkeypatch.setattr(reconstruction, 'read', lambda path: snapshot)
+    monkeypatch.setattr(reconstruction, 'observed_plan_spend', lambda p, q: 350)
+    with pytest.raises(httpx.HTTPError, match='cumulative budget'):
+        asyncio.run(reconstruction.wait_for_admission(plan, tmp_path))
+
+
+def test_local_guard_interruption_has_explicit_trace_evidence_not_an_incorrect_score(tmp_path):
+    assert not reconstruction.quota_guard_interrupted(tmp_path)
+    (tmp_path / 'worker.log').write_text('SQL produced a wrong result.', encoding='utf-8')
+    assert not reconstruction.quota_guard_interrupted(tmp_path)
+    (tmp_path / 'worker.log').write_text(
+        'RuntimeError: Original GPT cumulative budget, reserve or fresh quota verification blocks dispatch.', encoding='utf-8')
+    assert reconstruction.quota_guard_interrupted(tmp_path)

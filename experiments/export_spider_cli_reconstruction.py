@@ -11,6 +11,22 @@ from eval_model_windows import public_accounting
 formal = reconstruction.formal
 
 
+def history(root):
+    seen, superseded, manifests = set(), {}, []
+    while root:
+        root = root.resolve()
+        if root in seen or len(seen) >= 16 or not root.is_relative_to(formal.ROOT / 'runs'):
+            raise ValueError('Continuation history must be bounded, acyclic and inside the run workspace.')
+        seen.add(root)
+        path = root / 'manifest.json'
+        plan = formal.read(path)
+        manifests.append({'manifest_sha256': formal.digest(path), 'kind': plan['kind']})
+        for row in plan.get('superseded_harness_attempts', []):
+            superseded[(row['job_id'], row['original_summary_sha256'])] = row
+        root = Path(plan['continuation_from']) if plan.get('continuation_from') else None
+    return {'manifests': manifests, 'superseded_attempts': list(superseded.values())}
+
+
 def export(root, output):
     if output.exists():
         raise ValueError('Use an immutable new checkpoint path.')
@@ -73,7 +89,11 @@ def export(root, output):
         'controller_state_snapshot': formal.read(root / 'progress.json'), 'by_backend': by_backend,
         'cli': {key: {k: v for k, v in item.items() if k != 'path'} for key, item in plan['cli'].items()},
         'runtime_sha256': plan['runtime_sha256'], 'maximum_actual_model_calls_per_task': 20,
-        'automatic_paid_retry': False, 'superseded_harness_attempts': plan.get('superseded_harness_attempts'),
+        'automatic_paid_retry': False, 'attempt_history': history(root),
+        'quota_guard_recovery_counts': plan.get('quota_guard_recovery_counts', {}),
+        'quota_policy': {'poll_seconds': reconstruction.QUOTA_POLL_SECONDS,
+                         'maximum_verified_cache_age_seconds': reconstruction.QUOTA_MAX_AGE_SECONDS,
+                         'stale_admission_wait_seconds': 600, 'known_budget_or_auth_stop_is_immediate': True},
         'accounting': public_accounting(plan, snapshot['quota']), 'accounting_checked_utc': snapshot['checked_utc'],
         'comparison_limits': plan['comparison_limits'], 'outcomes': public,
         'interpretation': 'Partial fixed-cohort rates are not final scores. Superseded tool-less harness attempts '

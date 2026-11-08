@@ -14,6 +14,8 @@ import sys
 import threading
 import time
 
+import requests
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'src'), str(ROOT / 'experiments'),
                 str(ROOT / 'experiments/bird_interact'),
@@ -25,6 +27,8 @@ from runtime_common import AccountedTransport, audit, read, write
 from probe_cli_step_budget import bridge_response
 
 BACKENDS = ('claude-code', 'codex')
+QUOTA_POLL_SECONDS = 120
+QUOTA_MAX_AGE_SECONDS = 300
 
 
 def fingerprints():
@@ -49,10 +53,35 @@ def original_plan(evidence_path):
 
 def admitted(plan, snapshot):
     age = (datetime.now(timezone.utc) - datetime.fromisoformat(snapshot['checked_utc'])).total_seconds()
-    if (snapshot.get('verified') is not True or not 0 <= age <= 90
+    if (snapshot.get('verified') is not True or not 0 <= age <= QUOTA_MAX_AGE_SECONDS
             or observed_plan_spend(plan, snapshot['quota']) >= plan['observed_stop_usd']
             or snapshot['quota']['total_available'] <= plan['reserve_usd'] * 500000):
         raise RuntimeError('Original GPT cumulative budget, reserve or fresh quota verification blocks dispatch.')
+
+
+def quota_guard_interrupted(directory):
+    log = directory / 'worker.log'
+    return log.is_file() and 'Original GPT cumulative budget, reserve or fresh quota verification blocks dispatch.' in log.read_text(
+        encoding='utf-8', errors='replace')
+
+
+async def wait_for_admission(plan, output):
+    import httpx
+    until = time.monotonic() + 600
+    while True:
+        snapshot = read(output / 'shared_quota.json')
+        if (output / 'dispatch-stop.json').exists():
+            raise httpx.HTTPError('Known budget/auth/manual stop prevents model dispatch.')
+        try:
+            admitted(plan, snapshot)
+            return
+        except RuntimeError:
+            if (observed_plan_spend(plan, snapshot['quota']) >= plan['observed_stop_usd']
+                    or snapshot['quota']['total_available'] <= plan['reserve_usd'] * 500000):
+                raise httpx.HTTPError('Original cumulative budget or reserve reached.')
+            if time.monotonic() >= until:
+                raise httpx.HTTPError('Read-only quota verification remained stale; no inference admitted.')
+            await asyncio.sleep(2)
 
 
 def prepare(output, origin, evidence, claude, codex, previous=None, tool_proof=None, failed_projection=None):
@@ -82,38 +111,63 @@ def prepare(output, origin, evidence, claude, codex, previous=None, tool_proof=N
     retained, superseded, proof_reference = [], [], None
     if previous:
         import psutil
-        if read(previous / 'progress.json')['state'] != 'closed':
+        prior_progress = read(previous / 'progress.json')
+        if (prior_progress['state'] != 'closed' and
+                not (prior_progress['state'] == 'draining' and not prior_progress.get('active'))):
             raise ValueError('A previous controller must be terminal before a new continuation.')
         owner = read(previous / 'owner.json')['pid']
         if psutil.pid_exists(owner) and previous.name in ' '.join(psutil.Process(owner).cmdline()):
             raise ValueError('Previous controller is still alive.')
+        previous_plan = read(previous / 'manifest.json')
+        already_corrected = bool(previous_plan.get('native_tool_probe'))
+        if already_corrected:
+            reference = previous_plan['native_tool_probe']
+            tool_proof = Path(reference['path'])
+            if formal.digest(tool_proof) != reference['sha256']:
+                raise ValueError('Original native-tool proof changed.')
         proof = read(tool_proof)
         proof_manifest = read(tool_proof.parent / 'manifest.json')
-        failed = read(failed_projection)
+        failed = read(failed_projection) if failed_projection else {}
         if (proof.get('successful') is not True or proof.get('model_calls_by_settler') != 0
                 or formal.digest(tool_proof.parent / 'manifest.json') != proof['manifest_sha256']
                 or proof_manifest['cli']['sha256'] != binaries['codex']['sha256']
                 or proof_manifest.get('explicit_local_catalog') is not True or failed.get('tools')
-                or proof_manifest['source_manifest_sha256'] != formal.digest(previous / 'manifest.json')):
+                or (not already_corrected and proof_manifest['source_manifest_sha256'] != formal.digest(previous / 'manifest.json'))):
             raise ValueError('An unchanged CLI and witnessed missing-tool/corrected-tool diagnostic are required.')
         old_finished = read(previous / 'finished.json')
         for row in old_finished:
-            path = previous / 'jobs' / row['job_id'] / 'summary.json'
-            if row['summary_sha256'] != formal.digest(path):
+            path = Path(row['retained_from']) if row.get('retained_from') else previous / 'jobs' / row['job_id'] / 'summary.json'
+            expected = row.get('retained_source_sha256') or row['summary_sha256']
+            if expected != formal.digest(path):
                 raise ValueError('Previous result changed after closure.')
-            if row.get('backend') == 'claude-code' and row.get('quality_valid'):
+            interrupted = quota_guard_interrupted(path.parent)
+            if interrupted:
+                if previous_plan.get('quota_guard_recovery_counts', {}).get(row['job_id'], 0) >= 1:
+                    raise ValueError('A quota-guard interrupted task cannot be automatically retried twice.')
+                superseded.append({'job_id': row['job_id'], 'original_summary_sha256': formal.digest(path),
+                    'reason': 'Local quota-admission guard interrupted the CLI, not a normal agent outcome.',
+                    'worker_log_sha256': formal.digest(path.parent / 'worker.log')})
+            elif row.get('quality_valid') and (row.get('backend') == 'claude-code' or already_corrected):
                 retained.append({**row, 'retained_from': str(path), 'retained_source_sha256': formal.digest(path)})
-            elif row.get('backend') == 'codex':
+            elif row.get('backend') == 'codex' and not already_corrected:
                 superseded.append({'job_id': row['job_id'], 'original_summary_sha256': formal.digest(path),
                     'reason': 'Superseded harness configuration with missing workspace tools; not a normal wrong-answer retry.'})
             else:
                 raise ValueError('Unexpected previous failure; review before admitting any automatic retry.')
         proof_reference = {'path': str(tool_proof), 'sha256': formal.digest(tool_proof),
-                           'failed_projection_sha256': formal.digest(failed_projection)}
+                           'failed_projection_sha256': formal.digest(failed_projection) if failed_projection else
+                               previous_plan['native_tool_probe']['failed_projection_sha256']}
     dbt = (ROOT / '.venv-spider-dbt/Scripts/dbt.exe').resolve(strict=True)
     formal.common.credentials()
-    snapshot = {'verified': True, 'checked_utc': formal.now(), 'quota': formal.query_quota()}
-    admitted(plan, snapshot)
+    try:
+        snapshot = {'verified': True, 'checked_utc': formal.now(), 'quota': formal.query_quota()}
+        admitted(plan, snapshot)
+    except requests.RequestException as exc:
+        status = getattr(getattr(exc, 'response', None), 'status_code', None)
+        if not previous or (status is not None and status != 429 and status < 500):
+            raise
+        snapshot = {**read(previous / 'shared_quota.json'), 'verified': False,
+                    'preparation_wait_reason': type(exc).__name__}
     output.mkdir(parents=True)
     plan.update(kind='independent_missing_baseline_reconstruction_not_original_r1',
         created_utc=formal.now(), output=str(output), origin_manifest_sha256=formal.digest(origin / 'manifest.json'),
@@ -125,9 +179,11 @@ def prepare(output, origin, evidence, claude, codex, previous=None, tool_proof=N
                                     if not any(row['job_id'] == backend + '__' + cohort[0] for row in retained)],
         infrastructure_watchdog_seconds=1800, process_tree_memory_mib=8192,
         scorer_timeout_seconds=360, historical_scores_changed=False, automatic_paid_retry=False,
-        inference_started=False, preparation_quota=snapshot['quota'],
+        inference_started=False, preparation_quota=snapshot['quota'] if snapshot['verified'] else None,
         retained_valid_results=retained, superseded_harness_attempts=superseded,
         continuation_from=str(previous) if previous else None, native_tool_probe=proof_reference,
+        quota_guard_recovery_counts={**(previous_plan.get('quota_guard_recovery_counts', {}) if previous else {}),
+            **{row['job_id']: 1 for row in superseded if 'quota-admission guard' in row['reason']}},
         comparison_limits=[
             'Independent reconstruction after missing archives, not recovered original R1.',
             'Current corrected bridges; pinned Claude Code 2.1.226 and Codex 0.147.0.',
@@ -211,7 +267,12 @@ def worker(output, backend, task):
                 return httpx.Response(400, json={'error': {'type': 'invalid_request_error',
                     'code': 'model_request_budget_exhausted', 'message': 'Actual task model-call limit reached.'}},
                     request=httpx.Request('POST', str(url)))
-            admitted(plan, read(output / 'shared_quota.json'))
+            try:
+                await wait_for_admission(plan, output)
+            except httpx.HTTPError:
+                write(directory / 'local_admission_failed.json', {'reason': 'read_only_quota_admission_unavailable',
+                                                                'time_utc': formal.now()})
+                raise
             response = await asyncio.to_thread(transport.call, kwargs['json'], timeout=600)
             return bridge_response(response, url)
 
@@ -299,7 +360,8 @@ def worker(output, backend, task):
         thread.join(620)
         listener.close()
     accounting = audit(directory)
-    if thread.is_alive() or accounting['unclosed'] or accounting['unknown_usage'] or accounting['http_errors']:
+    if (thread.is_alive() or accounting['unclosed'] or accounting['unknown_usage'] or accounting['http_errors']
+            or (directory / 'local_admission_failed.json').exists()):
         record['error_class'] = 'infra_failure'
     write(directory / 'record.json', record)
     score = score_submission_isolated(spider2_dbt_root=plan['dataset_root'],
@@ -335,16 +397,23 @@ def run(output):
     jobs = [(backend, task) for task in plan['task_ids'] for backend in BACKENDS
             if backend + '__' + task not in done]
     active, stop = [], None
-    checked = 0
+    checked, quota_pending = 0, True
     while jobs or active:
-        if time.monotonic() - checked >= 30:
+        if time.monotonic() - checked >= QUOTA_POLL_SECONDS:
             try:
                 snapshot = {'verified': True, 'checked_utc': formal.now(), 'quota': formal.query_quota()}
                 admitted(plan, snapshot)
                 write(output / 'shared_quota.json', snapshot)
+                quota_pending = False
             except Exception as exc:
-                stop = 'quota_or_original_budget_' + type(exc).__name__
-                write(output / 'dispatch-stop.json', {'reason': stop, 'checked_utc': formal.now()})
+                status = getattr(getattr(exc, 'response', None), 'status_code', None)
+                if isinstance(exc, (RuntimeError, ValueError)) or status in (401, 402, 403):
+                    stop = 'quota_or_original_budget_' + type(exc).__name__
+                    write(output / 'dispatch-stop.json', {'reason': stop, 'checked_utc': formal.now()})
+                else:
+                    quota_pending = True
+                    write(output / 'quota-wait.json', {'reason': type(exc).__name__, 'http_status': status,
+                        'checked_utc': formal.now(), 'new_model_calls_for_wait': 0})
             checked = time.monotonic()
         if (output / 'dispatch-stop.json').exists():
             stop = stop or read(output / 'dispatch-stop.json').get('reason', 'dispatch_stop')
@@ -353,7 +422,7 @@ def run(output):
             stop = stop or 'first_real_delivery_gate_requires_review'
         ready = len(gate_finished) == len(plan['initial_gate_jobs']) and all(row['gate_ok'] for row in gate_finished)
         capacity = plan['workers'] if ready else 2
-        while not stop and jobs and len(active) < capacity:
+        while not stop and not quota_pending and jobs and len(active) < capacity:
             backend, task = jobs[0]
             identity = backend + '__' + task
             if not ready and identity not in plan['initial_gate_jobs']:
@@ -384,16 +453,21 @@ def run(output):
             finished.append({'job_id': item['job_id'], 'summary_sha256': formal.digest(path) if path.is_file() else None,
                              'gate_ok': bool(gate_ok(summary)), **summary})
             write(output / 'finished.json', finished)
-        write(output / 'progress.json', {'state': 'draining' if stop else 'running', 'stop_reason': stop,
+        write(output / 'progress.json', {'state': 'draining' if stop else 'quota_wait' if quota_pending else 'running', 'stop_reason': stop,
             'checked_utc': formal.now(), 'finished': len(finished), 'total': 134,
             'initial_gate_passed': ready, 'active': [{'job_id': i['job_id'], 'pid': i['process'].pid} for i in active],
             'remaining_unscheduled': len(jobs)})
         if stop and not active:
             break
         time.sleep(1)
-    closing = formal.query_quota()
+    try:
+        closing = formal.query_quota()
+        closing_error = None
+    except Exception as exc:
+        closing, closing_error = None, type(exc).__name__
     write(output / 'closing.json', {'closing_quota': closing, 'closed_utc': formal.now(),
-        'model_cycle_station_units': observed_plan_spend(plan, closing), 'remaining_unscheduled': len(jobs),
+        'model_cycle_station_units': observed_plan_spend(plan, closing) if closing else None,
+        'closing_error': closing_error, 'remaining_unscheduled': len(jobs),
         'stop_reason': stop, 'historical_scores_changed': False})
     write(output / 'progress.json', {'state': 'closed', 'finished': len(finished), 'total': 134,
         'stop_reason': stop, 'remaining_unscheduled': len(jobs), 'checked_utc': formal.now()})
