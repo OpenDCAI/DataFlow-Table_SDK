@@ -457,7 +457,8 @@ def chat_to_messages(payload: Mapping[str, Any], *, model: str) -> dict[str, Any
     }
 
 
-def create_app(*, upstream_base: str, api_key: str, allowed_models: Sequence[str]) -> FastAPI:
+def create_app(*, upstream_base: str, api_key: str, allowed_models: Sequence[str],
+               finalization_kind: str = 'workspace') -> FastAPI:
     """Create a localhost-only bridge application for an explicit model allowlist."""
 
     upstream = upstream_base.rstrip("/")
@@ -466,6 +467,8 @@ def create_app(*, upstream_base: str, api_key: str, allowed_models: Sequence[str
     models = tuple(dict.fromkeys(model for model in allowed_models if model))
     if not models:
         raise ValueError("Provide at least one allowed model.")
+    if finalization_kind not in {'workspace', 'response'}:
+        raise ValueError('Unknown finalization contract.')
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     budgets = StepBudgetRegistry()
 
@@ -500,7 +503,7 @@ def create_app(*, upstream_base: str, api_key: str, allowed_models: Sequence[str
             translated = messages_to_chat(source)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        apply_final_phase_guidance(translated, budget)
+        apply_final_phase_guidance(translated, budget, finalization_kind=finalization_kind)
         upstream_started = time.perf_counter()
         try:
             async with httpx.AsyncClient(timeout=180.0) as client:

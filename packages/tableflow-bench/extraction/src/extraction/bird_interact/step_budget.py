@@ -72,15 +72,28 @@ def bearer_token(authorization: str | None) -> str | None:
     return None
 
 
-def apply_final_phase_guidance(payload: dict[str, Any], status: dict[str, Any] | None) -> None:
+def apply_final_phase_guidance(
+    payload: dict[str, Any], status: dict[str, Any] | None, *, finalization_kind: str = 'workspace'
+) -> None:
     """Add the same content-free deadline reminder to every evaluated CLI."""
 
+    if finalization_kind not in {'workspace', 'response'}:
+        raise ValueError('Unknown finalization contract.')
     if not status or not status.get("final_phase"):
         return
     used = int(status["used"])
     limit = int(status["limit"])
     remaining = int(status["remaining"])
-    if remaining == 0:
+    if finalization_kind == 'response':
+        reminder = (
+            f"Evaluation model-request budget: request {used}/{limit}; {remaining} remain afterward. "
+            "Stop broad exploration and prioritize the original submission action when available. "
+            "Return your best grounded answer or action in the originally required format. "
+            "Do not invent new tools or claim actions or validation that were not executed."
+        )
+        if remaining == 0:
+            reminder += ' This is the final available model response.'
+    elif remaining == 0:
         reminder = (
             f"FINAL evaluation model request {used}/{limit}. No later model response is available. "
             "Do not inspect, explain, or defer work. Use the available editing tool now to create or repair the "

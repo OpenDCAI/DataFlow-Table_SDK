@@ -49,7 +49,20 @@ def check_binding(plan, bird_config, confirmation):
 
 
 def accepted_product(root):
-    campaign = formal.read(root.parent / 'campaign.json') if (root.parent / 'campaign.json').exists() else {}
+    location = root.parent / 'campaign.json'
+    if not location.exists() and (root / 'manifest.json').exists():
+        plan = formal.read(root / 'manifest.json')
+        if plan.get('campaign') and plan.get('explicit_product_profile'):
+            workspace = next((parent for parent in root.resolve().parents
+                              if (parent / 'src/tableflow').is_dir()), None)
+            location = (Path(plan['campaign']) / 'campaign.json').resolve()
+            if workspace is None or not location.is_relative_to(workspace / 'runs'):
+                raise ValueError('A relocated continuation must reference its own workspace campaign.')
+            campaign = formal.read(location)
+            if any(plan.get(key) != campaign.get(key)
+                   for key in ('model', 'opening_quota', 'explicit_product_profile')):
+                raise ValueError('Relocated continuation model, origin or product authorization changed.')
+    campaign = formal.read(location) if location.exists() else {}
     profile = campaign.get('explicit_product_profile')
     if not profile:
         return repeats.source_fingerprint(repeats.R1 / 'stable_profile_r1/source')
