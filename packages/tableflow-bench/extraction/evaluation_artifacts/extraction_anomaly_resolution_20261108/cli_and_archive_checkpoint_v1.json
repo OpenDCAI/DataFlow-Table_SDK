@@ -1,0 +1,478 @@
+{
+  "kind": "independent_cli_and_archive_checkpoint_not_formal_scores",
+  "created_utc": "2026-11-08T09:48:57.645041+00:00",
+  "model_calls_by_exporter": 0,
+  "original_scores_changed": false,
+  "pilots": [
+    {
+      "name": "ds_codex_deadline_pilot04",
+      "backend": "codex",
+      "model": "deepseek-v4-flash",
+      "task_ids": [
+        "alien_1"
+      ],
+      "cli_version": "codex-cli 0.147.0",
+      "cli_executable_sha256": "2b3dd1940b0bedfcb54528a42694a6a85fdac196ea877115419a25381ed1005f",
+      "runtime_sha256": {
+        "experiments\\bird_interact\\probe_cli_step_budget.py": "2972fc95910f34d3c74e34bdcfa4202991d734a138f4d0f0d8b7efcc835ccc95",
+        "packages\\tableflow-bench\\extraction\\src\\extraction\\bird_interact\\adapters.py": "392928ec8142e423cb7d6907a73c6c14d0ff272e0e1b1d21da6862015073d096",
+        "packages\\tableflow-bench\\extraction\\src\\extraction\\bird_interact\\runner.py": "c99cbf8371b271c6dc3d71ff11243044689ca2f69e3ee0db60dc1092ccf8f66d",
+        "packages\\tableflow-bench\\extraction\\src\\extraction\\bird_interact\\step_budget.py": "270ec5dc1fcf4e381a48ed3958ede26fa3ae52f7b61fb2a02208af1d44ebf6cb",
+        "packages\\tableflow-bench\\extraction\\src\\extraction\\bird_interact\\claude_messages_bridge.py": "2113b6f3c6b6b138622b5f88afb08ae0e9cbdc2c72316a57794edfe04380acdf",
+        "packages\\tableflow-bench\\extraction\\src\\extraction\\bird_interact\\codex_responses_bridge.py": "11ab9ff6522518aee55d583859f9d61ffd294f3dcb989df114208e78e34bc159",
+        "experiments\\bird_interact\\runtime_common.py": "6e93fa44c15968331333c90a114d880df885696d84ac729bf72a626ea390950c"
+      },
+      "policies": {
+        "legacy": {
+          "decision_seconds": 90,
+          "task_seconds": 180
+        },
+        "steps": {
+          "decision_seconds": 600,
+          "task_seconds": null
+        }
+      },
+      "model_step_limit": 20,
+      "arms": [
+        {
+          "policy": "legacy",
+          "record_sha256": "15619ca3a3a5a3a7a8a5205613b9bbde2fcff5feaa53fcbdcd91c7487ffb2696",
+          "phase1_passed": false,
+          "phase2_passed": false,
+          "elapsed_seconds": 61.542246400000295,
+          "error_class": null,
+          "solver_calls": 7,
+          "accounting": {
+            "starts": 7,
+            "receipts": 7,
+            "unclosed": 0,
+            "duplicate_ids": 0,
+            "unknown_usage": 0,
+            "completion_errors": 0,
+            "http_errors": 0,
+            "tokens": {
+              "input": 85973,
+              "output": 633,
+              "cached": 46080
+            }
+          }
+        },
+        {
+          "policy": "steps",
+          "record_sha256": "27c41c1dcaf883cb76dbd90942a8ea509980ebf89adfc8d006cc6b774768b102",
+          "phase1_passed": false,
+          "phase2_passed": false,
+          "elapsed_seconds": 45.964280899992445,
+          "error_class": null,
+          "solver_calls": 6,
+          "accounting": {
+            "starts": 6,
+            "receipts": 6,
+            "unclosed": 0,
+            "duplicate_ids": 0,
+            "unknown_usage": 0,
+            "completion_errors": 0,
+            "http_errors": 0,
+            "tokens": {
+              "input": 74227,
+              "output": 454,
+              "cached": 55296
+            }
+          }
+        }
+      ],
+      "finished_arms": 2,
+      "planned_arms": 2,
+      "observed_shared_window_station_units": 0.061294,
+      "original_model_cycle_station_units_at_close": 205.12895,
+      "manifest_sha256": "c0127833a4a829da56d4d7eef1bec9b16731692d86faa83da7cd79fb3013f642",
+      "summary_sha256": "c1ff4f8c10dac4139a776bf2b9de407c9200ba8b1ed831e61cd946d31a923bc8"
+    },
+    {
+      "name": "ds_cc_deadline_pilot01",
+      "backend": "claude-code",
+      "model": "deepseek-v4-flash",
+      "task_ids": [
+        "alien_1"
+      ],
+      "cli_version": "2.1.226 (Claude Code)",
+      "cli_executable_sha256": "cec4e772e8237357554a8a5a86f821db9081e9fb05499bc4e5fd14b73f48708c",
+      "runtime_sha256": {
+        "experiments\\bird_interact\\probe_cli_step_budget.py": "2972fc95910f34d3c74e34bdcfa4202991d734a138f4d0f0d8b7efcc835ccc95",
+        "packages\\tableflow-bench\\extraction\\src\\extraction\\bird_interact\\adapters.py": "392928ec8142e423cb7d6907a73c6c14d0ff272e0e1b1d21da6862015073d096",
+        "packages\\tableflow-bench\\extraction\\src\\extraction\\bird_interact\\runner.py": "c99cbf8371b271c6dc3d71ff11243044689ca2f69e3ee0db60dc1092ccf8f66d",
+        "packages\\tableflow-bench\\extraction\\src\\extraction\\bird_interact\\step_budget.py": "270ec5dc1fcf4e381a48ed3958ede26fa3ae52f7b61fb2a02208af1d44ebf6cb",
+        "packages\\tableflow-bench\\extraction\\src\\extraction\\bird_interact\\claude_messages_bridge.py": "2113b6f3c6b6b138622b5f88afb08ae0e9cbdc2c72316a57794edfe04380acdf",
+        "packages\\tableflow-bench\\extraction\\src\\extraction\\bird_interact\\codex_responses_bridge.py": "11ab9ff6522518aee55d583859f9d61ffd294f3dcb989df114208e78e34bc159",
+        "experiments\\bird_interact\\runtime_common.py": "6e93fa44c15968331333c90a114d880df885696d84ac729bf72a626ea390950c"
+      },
+      "policies": {
+        "legacy": {
+          "decision_seconds": 90,
+          "task_seconds": 180
+        },
+        "steps": {
+          "decision_seconds": 600,
+          "task_seconds": null
+        }
+      },
+      "model_step_limit": 20,
+      "arms": [
+        {
+          "policy": "legacy",
+          "record_sha256": "e2ecf420540cec65c06b114c07ce514796e7c4d86cb2874b1f3bb6c575f1baf6",
+          "phase1_passed": false,
+          "phase2_passed": false,
+          "elapsed_seconds": 144.4893153999874,
+          "error_class": "infra_failure",
+          "solver_calls": 20,
+          "accounting": {
+            "starts": 20,
+            "receipts": 20,
+            "unclosed": 0,
+            "duplicate_ids": 0,
+            "unknown_usage": 1,
+            "completion_errors": 0,
+            "http_errors": 0,
+            "tokens": {
+              "input": 87465,
+              "output": 6801,
+              "cached": 0
+            }
+          }
+        }
+      ],
+      "finished_arms": 1,
+      "planned_arms": 2,
+      "observed_shared_window_station_units": 0.200872,
+      "original_model_cycle_station_units_at_close": 205.268528,
+      "manifest_sha256": "0d68a366b862cd45ab0f5a6f4a7d671675fd1b725d6b9d1b863db7abc54bff4f",
+      "summary_sha256": "41006932e10c2eb1a1673b3aad72cc4d86698fdf746d0e0c3a88da4cb23bcf2e"
+    },
+    {
+      "name": "ds_cc_deadline_pilot02",
+      "backend": "claude-code",
+      "model": "deepseek-v4-flash",
+      "task_ids": [
+        "alien_1"
+      ],
+      "cli_version": "2.1.226 (Claude Code)",
+      "cli_executable_sha256": "cec4e772e8237357554a8a5a86f821db9081e9fb05499bc4e5fd14b73f48708c",
+      "runtime_sha256": {
+        "experiments\\bird_interact\\probe_cli_step_budget.py": "4013482e3ff7d7698e29674c5f0cd88e5c7cbdb8114206d53358a87370412422",
+        "packages\\tableflow-bench\\extraction\\src\\extraction\\bird_interact\\adapters.py": "392928ec8142e423cb7d6907a73c6c14d0ff272e0e1b1d21da6862015073d096",
+        "packages\\tableflow-bench\\extraction\\src\\extraction\\bird_interact\\runner.py": "c99cbf8371b271c6dc3d71ff11243044689ca2f69e3ee0db60dc1092ccf8f66d",
+        "packages\\tableflow-bench\\extraction\\src\\extraction\\bird_interact\\step_budget.py": "270ec5dc1fcf4e381a48ed3958ede26fa3ae52f7b61fb2a02208af1d44ebf6cb",
+        "packages\\tableflow-bench\\extraction\\src\\extraction\\bird_interact\\claude_messages_bridge.py": "2113b6f3c6b6b138622b5f88afb08ae0e9cbdc2c72316a57794edfe04380acdf",
+        "packages\\tableflow-bench\\extraction\\src\\extraction\\bird_interact\\codex_responses_bridge.py": "11ab9ff6522518aee55d583859f9d61ffd294f3dcb989df114208e78e34bc159",
+        "experiments\\bird_interact\\runtime_common.py": "888241ad0ea9ebb44462c6419b4db5d702a59ce312e33ab5c0b00142d8bc25af"
+      },
+      "policies": {
+        "legacy": {
+          "decision_seconds": 90,
+          "task_seconds": 180
+        },
+        "steps": {
+          "decision_seconds": 600,
+          "task_seconds": null
+        }
+      },
+      "model_step_limit": 20,
+      "arms": [
+        {
+          "policy": "legacy",
+          "record_sha256": "d89ad14ccfbc64928fdaba833c93aab593e98e97bfc62916abc17ec8aa3b9628",
+          "phase1_passed": false,
+          "phase2_passed": false,
+          "elapsed_seconds": 118.49818209998193,
+          "error_class": null,
+          "solver_calls": 20,
+          "accounting": {
+            "starts": 20,
+            "receipts": 20,
+            "unclosed": 0,
+            "duplicate_ids": 0,
+            "unknown_usage": 0,
+            "completion_errors": 0,
+            "http_errors": 0,
+            "tokens": {
+              "input": 104164,
+              "output": 8998,
+              "cached": 6272
+            }
+          }
+        },
+        {
+          "policy": "steps",
+          "record_sha256": "7eaf6e153c7d9af0308b2550c8e5baffdb4f2529d6e919acea33364419a67ef0",
+          "phase1_passed": false,
+          "phase2_passed": false,
+          "elapsed_seconds": 159.14966169997933,
+          "error_class": null,
+          "solver_calls": 18,
+          "accounting": {
+            "starts": 18,
+            "receipts": 18,
+            "unclosed": 0,
+            "duplicate_ids": 0,
+            "unknown_usage": 0,
+            "completion_errors": 0,
+            "http_errors": 0,
+            "tokens": {
+              "input": 52117,
+              "output": 14305,
+              "cached": 11904
+            }
+          }
+        }
+      ],
+      "finished_arms": 2,
+      "planned_arms": 2,
+      "observed_shared_window_station_units": 0.212626,
+      "original_model_cycle_station_units_at_close": 205.481154,
+      "manifest_sha256": "5373fd2265fa56d8c57645f142892e8cd38b3e9c256da9e5fab643c592ee40b4",
+      "summary_sha256": "d62c6aac377fb744649ddcbf1648850984f16c22ef7778414531f9efb10548f8"
+    }
+  ],
+  "archive_inventory": {
+    "kind": "bounded_remote_tip_archive_inventory",
+    "model_calls": 0,
+    "scope": "Known origin tips; results, evaluation_artifacts and docs only. Absence here does not prove no historical commit or private artifact exists.",
+    "refs": [
+      {
+        "ref": "origin/agent/repair-v2-evidence-tools",
+        "commit": "017f8c74811c494b173cd0a0c1781b8ca8b8aa85",
+        "state": "tree_verified",
+        "scoped_tree_sha256": "cd869e022e4ac2a2f8d8a8170490a6e9040b9e4f9bfc4b4df647f0b08ab08780",
+        "gpt_spider_paths": [],
+        "archive_paths": []
+      },
+      {
+        "ref": "origin/archive/claude-final-results-20261008",
+        "commit": "4188f1fa363fa3dfd8a6365337a1c4e8588a227a",
+        "state": "tree_verified",
+        "scoped_tree_sha256": "bf45bc531b1af5731fc19487afda2988e35de97b833e88da7073cd53bf1a628f",
+        "gpt_spider_paths": [
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/gpt-5.6-terra/replicate-01/claude-code.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/gpt-5.6-terra/replicate-01/codex.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/gpt-5.6-terra/replicate-01/our.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/parallel_queue_state.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/preflight.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/usage-ledger/claude-code-bridge.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/usage-ledger/codex-bridge.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/usage-ledger/our-forwarder.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/usage-ledger/supervisor-probes.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/gpt-5.6-terra/replicate-01/claude-code.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/gpt-5.6-terra/replicate-01/codex.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/gpt-5.6-terra/replicate-01/our.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/official_score_claude-code_r2_recomputed.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/official_score_codex_r2_recomputed.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/official_score_our_r2_recomputed.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/parallel_queue_state.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/preflight.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/usage-ledger/our-forwarder.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r3_harness20_fresh12_20260929/gpt-5.6-terra/replicate-01/claude-code.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r3_harness20_fresh12_20260929/gpt-5.6-terra/replicate-01/codex.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r3_harness20_fresh12_20260929/gpt-5.6-terra/replicate-01/our.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r3_harness20_fresh12_20260929/official_score_isolated_claude-code_r3_recomputed.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r3_harness20_fresh12_20260929/official_score_isolated_codex_r3_recomputed.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r3_harness20_fresh12_20260929/official_score_isolated_our_r3_recomputed.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r3_harness20_fresh12_20260929/parallel_queue_state.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r3_harness20_fresh12_20260929/preflight.json"
+        ],
+        "archive_paths": []
+      },
+      {
+        "ref": "origin/archive/deepseek-final-results-20260929",
+        "commit": "c86c125e905ae2301965f04479df45de1bc33400",
+        "state": "tree_verified",
+        "scoped_tree_sha256": "54a7842e8f9ce77b8f9aba78232170d0e02353d78007ca8027369d91d3926786",
+        "gpt_spider_paths": [],
+        "archive_paths": []
+      },
+      {
+        "ref": "origin/archive/gpt-formal-results-20261001",
+        "commit": "af532cd7469973c1a63af746efeb2c7f5abd2a90",
+        "state": "tree_verified",
+        "scoped_tree_sha256": "c106e0d3f63ab41d90a05063d87b850362bb2757b6ba978ee1a8abe15cbfc927",
+        "gpt_spider_paths": [
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/gpt-5.6-terra/replicate-01/claude-code.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/gpt-5.6-terra/replicate-01/codex.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/gpt-5.6-terra/replicate-01/our.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/parallel_queue_state.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/preflight.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/usage-ledger/claude-code-bridge.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/usage-ledger/codex-bridge.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/usage-ledger/our-forwarder.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/usage-ledger/supervisor-probes.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/gpt-5.6-terra/replicate-01/claude-code.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/gpt-5.6-terra/replicate-01/codex.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/gpt-5.6-terra/replicate-01/our.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/official_score_claude-code_r2_recomputed.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/official_score_codex_r2_recomputed.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/official_score_our_r2_recomputed.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/parallel_queue_state.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/preflight.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/usage-ledger/our-forwarder.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r3_harness20_fresh12_20260929/gpt-5.6-terra/replicate-01/claude-code.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r3_harness20_fresh12_20260929/gpt-5.6-terra/replicate-01/codex.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r3_harness20_fresh12_20260929/gpt-5.6-terra/replicate-01/our.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r3_harness20_fresh12_20260929/official_score_isolated_claude-code_r3_recomputed.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r3_harness20_fresh12_20260929/official_score_isolated_codex_r3_recomputed.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r3_harness20_fresh12_20260929/official_score_isolated_our_r3_recomputed.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r3_harness20_fresh12_20260929/parallel_queue_state.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r3_harness20_fresh12_20260929/preflight.json"
+        ],
+        "archive_paths": []
+      },
+      {
+        "ref": "origin/codex/processing-spreadsheetbench2-eval",
+        "commit": "f53e71a6b135a4563f7d594d307e7bfaecba91fd",
+        "state": "tree_verified",
+        "scoped_tree_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "gpt_spider_paths": [],
+        "archive_paths": []
+      },
+      {
+        "ref": "origin/dev/extraction52-review-20261021",
+        "commit": "1dcc2029305515aece2f5c1be233cb9df6f8bd82",
+        "state": "tree_verified",
+        "scoped_tree_sha256": "0c0ad3441fb0e4ec7fb63aeb3f7f0411e24cbafd0de332cb0ff3bcee562b1a67",
+        "gpt_spider_paths": [
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/gpt-5.6-terra/replicate-01/claude-code.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/gpt-5.6-terra/replicate-01/codex.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/gpt-5.6-terra/replicate-01/our.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/parallel_queue_state.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/preflight.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/usage-ledger/claude-code-bridge.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/usage-ledger/codex-bridge.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/usage-ledger/our-forwarder.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r1_harness20_20260923/usage-ledger/supervisor-probes.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/gpt-5.6-terra/replicate-01/claude-code.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/gpt-5.6-terra/replicate-01/codex.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/gpt-5.6-terra/replicate-01/our.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/official_score_claude-code_r2_recomputed.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/official_score_codex_r2_recomputed.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/official_score_our_r2_recomputed.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/parallel_queue_state.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/preflight.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r2_harness20_20260929/usage-ledger/our-forwarder.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r3_harness20_fresh12_20260929/gpt-5.6-terra/replicate-01/claude-code.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r3_harness20_fresh12_20260929/gpt-5.6-terra/replicate-01/codex.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r3_harness20_fresh12_20260929/gpt-5.6-terra/replicate-01/our.jsonl",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r3_harness20_fresh12_20260929/official_score_isolated_claude-code_r3_recomputed.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r3_harness20_fresh12_20260929/official_score_isolated_codex_r3_recomputed.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r3_harness20_fresh12_20260929/official_score_isolated_our_r3_recomputed.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r3_harness20_fresh12_20260929/parallel_queue_state.json",
+          "packages/tableflow-bench/extraction/results/spider2_dbt_gpt_terra_formal_r3_harness20_fresh12_20260929/preflight.json"
+        ],
+        "archive_paths": []
+      },
+      {
+        "ref": "origin/eval/processing-spreadsheetbench2",
+        "commit": "2744c603a2193d5caab4a462a0ddb2371a3161d3",
+        "state": "tree_verified",
+        "scoped_tree_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "gpt_spider_paths": [],
+        "archive_paths": []
+      },
+      {
+        "ref": "origin/eval/t2r-efficiency-20260927",
+        "commit": "a609dc2a5a6f13449a6b146c872f108e82d9234b",
+        "state": "tree_verified",
+        "scoped_tree_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "gpt_spider_paths": [],
+        "archive_paths": []
+      },
+      {
+        "ref": "origin/eval/table-bench-3x3-20260829",
+        "commit": "982eaa0287af7602c7515ecdfb8f5b1ab5ebdf2b",
+        "state": "tree_verified",
+        "scoped_tree_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "gpt_spider_paths": [],
+        "archive_paths": []
+      },
+      {
+        "ref": "origin/feat/extraction-bird-interact-eval",
+        "commit": "390f5d9aee1b2900db12ec28e790cf968ca83694",
+        "state": "tree_verified",
+        "scoped_tree_sha256": "c695f2faa39467942a077796cd92ddf16b3fb8c20ddab4d304df39879477fe30",
+        "gpt_spider_paths": [],
+        "archive_paths": []
+      },
+      {
+        "ref": "origin/feat/extraction-sdk-hdrbench",
+        "commit": "e32b1652fc1ba6377faa4d1ac8169e7b3a5b1c35",
+        "state": "tree_verified",
+        "scoped_tree_sha256": "d0aa6d15bd0f05a0164c1204db2bba5a3a2ed750811857fdb130e1f318ccf9c7",
+        "gpt_spider_paths": [],
+        "archive_paths": []
+      },
+      {
+        "ref": "origin/fix/chat-gateway-artifacts-fastpath",
+        "commit": "4142116f60d9d3e89454ec6354fe554d3a97a28f",
+        "state": "tree_verified",
+        "scoped_tree_sha256": "2ea54bab277a53be88d5abb05be60c9ff658e91fe259a1588df3ac1a0c43e49e",
+        "gpt_spider_paths": [],
+        "archive_paths": []
+      },
+      {
+        "ref": "origin/main",
+        "commit": "57e6758a11155a70e49f1aaa89605f4c8db9e9eb",
+        "state": "tree_verified",
+        "scoped_tree_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "gpt_spider_paths": [],
+        "archive_paths": []
+      },
+      {
+        "ref": "origin/merge",
+        "commit": "819f6425cac2358a88c496b7bc87d549f01de14f",
+        "state": "tree_verified",
+        "scoped_tree_sha256": "49311773494d98555aeb2c8856a4c267f98369cc8cdc053f2ff5f30155040891",
+        "gpt_spider_paths": [],
+        "archive_paths": []
+      },
+      {
+        "ref": "origin/qry_dev",
+        "commit": "ebe84fb4dde819cfcd43d8a134457e02f4e79ece",
+        "state": "tree_verified",
+        "scoped_tree_sha256": "38634470801917a48e0042b48b61ae036efcfabdb7af3c1ded83a25af7b84589",
+        "gpt_spider_paths": [],
+        "archive_paths": []
+      },
+      {
+        "ref": "origin/wsh/multi-agent-sdk-v1",
+        "commit": "a7ddddd6b497efb10131eae604e5e9eb66f89637",
+        "state": "tree_verified",
+        "scoped_tree_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "gpt_spider_paths": [],
+        "archive_paths": []
+      },
+      {
+        "ref": "origin/wsh/processing-v2-clean",
+        "commit": "a5fe9a3eacc1c4ed150d1096d9b94fe52593d9ef",
+        "state": "tree_verified",
+        "scoped_tree_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "gpt_spider_paths": [],
+        "archive_paths": []
+      },
+      {
+        "ref": "origin/wsh/pure-claude-sdk-v0",
+        "commit": "83a8f74d506b4e7b0c07b81076e420058a5938bf",
+        "state": "tree_verified",
+        "scoped_tree_sha256": "e7817ea906f084d25afdfa62a5a82b5c80d8e880f731d75447c6f9375035a5fc",
+        "gpt_spider_paths": [],
+        "archive_paths": []
+      }
+    ]
+  },
+  "archive_inventory_sha256": "5edacd9f86bd3f2c1cc2fd79b4b946ffa68c601a02e91df72210338e179d91bb",
+  "interpretation": [
+    "Selected single-task diagnostics do not estimate benchmark accuracy or recover original R3 conditions.",
+    "Shared account windows can overlap; their debits must not be added as independent invoices.",
+    "Unknown usage is not free and stops further pilot admissions.",
+    "A nonempty streamed response is not automatically a visible answer or a usable tool call.",
+    "The reviewed adapter discarded streamed tool calls and usage on text-free replies; offline regression fixtures prove the generic defect. The truncated historical last response does not prove whether its unseen tail contained tools or a usage frame.",
+    "Known remote tips were searched in results, evaluation_artifacts and docs; this is not a claim that all possible private artifacts or historical commits were searched."
+  ]
+}

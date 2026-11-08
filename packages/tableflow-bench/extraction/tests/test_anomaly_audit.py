@@ -7,7 +7,9 @@ import sys
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'experiments'))
-from audit_extraction_anomalies import canonical, completion_text, failure_kind
+from audit_extraction_anomalies import archive_inventory, canonical, completion_text, failure_kind
+import audit_extraction_anomalies as anomaly
+from types import SimpleNamespace
 
 
 def test_json_snapshot_does_not_become_a_false_empty_reply():
@@ -50,3 +52,28 @@ def test_no_workspace_edit_is_not_a_timeout_or_a_score():
            'error': 'Agent exited without changing any public project file; cannot submit.'}
     assert failure_kind(row) == 'no_workspace_edits'
     assert failure_kind({'error_class': None}) == 'no_agent_exception'
+
+
+def test_archive_inventory_is_scoped_and_does_not_claim_all_history(monkeypatch, tmp_path):
+    calls = []
+    def checked(command, **kwargs):
+        calls.append(command)
+        return 'origin/main\n' if 'for-each-ref' in command else 'a' * 40
+    def run(command, **kwargs):
+        calls.append(command)
+        assert command[:4] == ['git', 'ls-tree', '-r', '--name-only']
+        assert command[5:] == ['--', anomaly.BASE + 'results', anomaly.BASE + 'evaluation_artifacts', 'docs']
+        return SimpleNamespace(returncode=0, stdout=b'docs/overview.md\n')
+    monkeypatch.setattr(anomaly.subprocess, 'check_output', checked)
+    monkeypatch.setattr(anomaly.subprocess, 'run', run)
+    value = archive_inventory(tmp_path)
+    assert value['model_calls'] == 0 and value['refs'][0]['state'] == 'tree_verified'
+    assert 'does not prove' in value['scope']
+    assert not any('rev-list' in c or '--all' in c for c in calls)
+
+
+def test_archive_inventory_refuses_unreviewed_unbounded_remote_tip_search(monkeypatch, tmp_path):
+    monkeypatch.setattr(anomaly.subprocess, 'check_output',
+                        lambda *a, **k: '\n'.join('origin/' + str(i) for i in range(33)))
+    with pytest.raises(ValueError, match='explicit remote-tip scope'):
+        archive_inventory(tmp_path)

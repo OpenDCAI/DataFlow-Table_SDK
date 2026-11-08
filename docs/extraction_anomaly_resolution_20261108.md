@@ -10,6 +10,7 @@ Machine-readable witnesses are in `packages/tableflow-bench/extraction/evaluatio
 - `checkpoint_v1.json`: four bounded protocol checks and the isolated Reddit scoring amendment.
 - `ds_bird_solar_recorded_profile_health.json`: one independent whole-task health check, not merged into R3.
 - `official_gold_inventory.json` and `chinook_official_recovery.json`: range-verified official ZIP inventory and selected-member recovery, with no original input replaced.
+- `cli_and_archive_checkpoint_v2.json`: closed CLI mechanism checks, the bounded remote-tip search and the verified later DS financial window. V1 remains as an earlier cutoff.
 
 All previous official exports stay unchanged. Recovery amendments must identify the original run, candidate/source hashes and any changed runtime. A delivered candidate is not automatically correct. Unknown or truncated evidence is not treated as a successful protocol check or as zero cost.
 
@@ -20,6 +21,8 @@ The known GPT archive, final Claude archive and the two development archive refe
 The archived R1 records contain 46 CC candidate flags and eight Codex candidate flags, but these do not establish official correctness. In particular, 51/67 archived Codex records have no workspace edits. They cannot be silently substituted for the later corrected-tool run discussed in the original conversation.
 
 Recovery is therefore still open: search remaining explicit archive sources before admitting a separately named reconstruction/retest. Any new run must report its actual CLI and bridge versions and must not be presented as the recovered original R1.
+
+The scoped search now covers 18 known origin tips, including refreshed `main` at `57e6758a11155a70e49f1aaa89605f4c8db9e9eb`. Only three tips contain GPT Spider results; each contains the same 26 paths, including R1 logs but no R1 candidate databases, changed SQL or official scores. No packaged archive was found under the searched results, evaluation-artifact or documentation trees. This closes that bounded tip search, not every possible historical commit or private storage source. A separately named baseline reconstruction is still needed.
 
 ## DeepSeek BIRD Protocol
 
@@ -48,6 +51,16 @@ An independent `solar_M_4` whole-task check then used the exact recorded `3102a5
 
 Recorded per-decision timeouts changed from 150 seconds in R1 to 90 seconds in R2/R3. The adapter applies `min(decision_timeout, remaining_task_time)`; recorded R3 exceptions include only six or 34 seconds remaining. Thus the low scores cannot be interpreted solely as agent capability. This is not yet proof that a more permissive budget would solve the tasks. A separately identified, corrected deadline/tool-chain comparison remains necessary; old timeout outcomes are not erased.
 
+The independent `alien_1` checks have now closed:
+
+| Agent / diagnostic | Legacy 90s decision + 180s task | 20-request policy, no task deadline | Interpretation |
+| --- | --- | --- | --- |
+| Codex 0.147.0 / pilot04 | 7 requests, 61.54s, P1/P2 failed | 6 requests, 45.96s, P1/P2 failed | Both completed without transport/protocol errors; no improvement on this selected task. |
+| Claude Code 2.1.226 / pilot01 | 20 requests, one unknown-usage receipt | Not admitted | Incomplete comparison; retained as an infrastructure/diagnostic failure. |
+| Claude Code 2.1.226 / pilot02 | 20 requests, 118.50s, P1/P2 failed | 18 requests, 159.15s, P1/P2 failed | After the stream-normalization fix, all 38 requests have known usage and no HTTP/protocol errors. No accuracy gain on this task. |
+
+Pilot01's final saved wire response was not empty: it had 1,035,194 bytes of SSE data, while the saved diagnostic prefix is truncated. The shared local normalizer discarded tool-call fragments and discarded usage when there was no visible text; the diagnostic wrapper also attempted unconditional JSON decoding of the original wire response. The generic correction preserves indexed tool calls, finish reasons and accounting independently of visible content, and leaves non-JSON validation to the production bridge. Offline tests verify these properties, including no invented closing SQL/tool arguments. The truncated historical capture does not establish whether its unseen tail contained usable tools or a usage frame, so this correction is not claimed to explain every historical DS failure. The separate Our malformed-visible-JSON replay remains valid and is not reclassified as this CLI defect.
+
 ## Spider Scoring Coverage
 
 The fresh official `dbt_gold.zip` inventory lacks `airbnb002`, `biketheft001` and `google_ads001`. The same missing-gold mismatch was reported in [upstream issue 101](https://github.com/xlang-ai/Spider2/issues/101); the issue is closed but does not publish replacement gold files. This is an external scoring-input gap, not a model retry opportunity. The separate `gitcoin001` starting-input absence remains outside the historical fixed 67-task cohort.
@@ -69,5 +82,9 @@ The four format checks observed 0.003088 station balance units; the separate who
 At the recovery export cutoff, the cumulative DS cycle debit is **205.067656 station units**, with 328.254496 units physically available on the shared account. This includes diagnostics and failures, not just valid outcomes. The original per-model 350-unit admission stop and 20-unit physical reserve remain in force. Before switching paid work to GPT, its accounting must include a hash-verified, closed DS window; the original GPT financial origin must not be replaced with the current balance.
 
 The new CLI deadline diagnostic uses a response-format finalization reminder rather than Spider's workspace-edit reminder. It is an explicit, model-neutral harness option; existing workspace behavior is unchanged. Both new arms use the same option and bridge, so the intended comparison changes only the wall-clock policy: 90s/decision plus 180s/task versus 600s transport with no task deadline, both under 20 actual solver requests and an 1800s infrastructure guard. The pilot is independently named and does not reconstruct the original gateway state or overwrite historical CLI scores.
+
+At the later locally closed DS window (2026-11-08 09:48:54 UTC), the shared available balance is **327.821928 station units**. Its local inventory contains **16,168 DS requests, 16,168 receipts, zero conflicting journal identities and 32 unknown-usage receipts**. Unknown usage is included in account movement, not subtracted as free calls. The account counter was unchanged in two read-only checks five seconds apart, with no live local evaluation process found; this is not proof of external key exclusivity or absence of delayed provider charges.
+
+The new hash-verified foreign-window evidence preserves GPT's original financial origin and its **350-unit stop / 20-unit physical reserve**. GPT's cumulative debit remains **313.576914**, leaving **36.423086** under that existing stop line for the independently named reconstruction. The shared physical balance is not the same thing as permission to spend beyond that original model-cycle allowance. No GPT reconstruction inference has been admitted at this checkpoint.
 
 The goal remains open until GPT R1 is recovered or independently measured, justified protocol/deadline corrections are independently validated, feasible unscored items are resolved or evidenced as external gaps, and the amended six-group comparison and all-attempt costs are published. No selected successful retry will be inserted into a frozen formal run.

@@ -81,7 +81,7 @@ def completion_body(response):
         body = None
     if isinstance(body, dict):
         return body
-    content, usage, reported_model, finish_reason = [], None, None, None
+    choices, usage, reported_model, response_id = {}, None, None, None
     stream_error = None
     for line in response.content.decode('utf-8').splitlines():
         if not line.startswith('data:') or line[5:].strip() == '[DONE]':
@@ -94,11 +94,32 @@ def completion_body(response):
             stream_error = item
         usage = item.get('usage') or usage
         reported_model = item.get('model') or reported_model
+        response_id = item.get('id') or response_id
         for choice in item.get('choices') or []:
-            finish_reason = choice.get('finish_reason') or finish_reason
-            value = (choice.get('delta') or choice.get('message') or {}).get('content')
-            if isinstance(value, str):
-                content.append(value)
+            index = choice.get('index', 0)
+            state = choices.setdefault(index, {'index': index, 'message': {'role': 'assistant', 'content': None},
+                                               'finish_reason': None})
+            state['finish_reason'] = choice.get('finish_reason') or state['finish_reason']
+            delta = choice.get('delta') or choice.get('message') or {}
+            message = state['message']
+            for key in ('content', 'refusal'):
+                value = delta.get(key)
+                if isinstance(value, str):
+                    message[key] = (message.get(key) or '') + value
+            # Tool arguments are streamed JSON fragments, not visible prose.
+            # Preserve them verbatim for the production bridge to validate.
+            calls = state.setdefault('_tool_calls', {})
+            for call in delta.get('tool_calls') or []:
+                tool = calls.setdefault(call.get('index', 0), {'type': 'function',
+                    'function': {'name': '', 'arguments': ''}})
+                if call.get('id'):
+                    tool['id'] = call['id']
+                if call.get('type'):
+                    tool['type'] = call['type']
+                for key in ('name', 'arguments'):
+                    value = (call.get('function') or {}).get(key)
+                    if isinstance(value, str):
+                        tool['function'][key] += value
     if stream_error is not None:
         body = {**stream_error}
         if usage is not None:
@@ -108,9 +129,16 @@ def completion_body(response):
         response._content = json.dumps(body).encode('utf-8')
         response.headers['content-type'] = 'application/json'
         return body
-    if not content:
-        return {}
-    body = {'model': reported_model, 'choices': [{'message': {'content': ''.join(content)}, 'finish_reason': finish_reason}]}
+    result = []
+    for index in sorted(choices):
+        state = choices[index]
+        calls = state.pop('_tool_calls', {})
+        if calls:
+            state['message']['tool_calls'] = [calls[i] for i in sorted(calls)]
+        result.append(state)
+    body = {'model': reported_model, 'choices': result}
+    if response_id:
+        body['id'] = response_id
     if usage is not None:
         body['usage'] = usage
     # A shared wire-format normalization, applied equally before either source parses JSON.

@@ -87,6 +87,15 @@ def admitted(plan, snapshot):
         raise RuntimeError('Original cumulative budget, physical reserve or fresh quota verification prevents dispatch.')
 
 
+def bridge_response(response, url):
+    import httpx
+    # Forward a non-JSON error unchanged so the production bridge, not this
+    # accounting adapter, owns protocol validation and its explicit 502 response.
+    return httpx.Response(response.status_code, content=response.content,
+                          headers={'content-type': response.headers.get('content-type', 'application/json')},
+                          request=httpx.Request('POST', str(url)))
+
+
 def worker(output, policy):
     import httpx
     import uvicorn
@@ -114,7 +123,7 @@ def worker(output, policy):
                 raise ValueError('A diagnostic bridge may contact only its configured completion endpoint.')
             admitted(plan, read(output / 'shared_quota.json'))
             response = await asyncio.to_thread(transport.call, kwargs['json'], timeout=600)
-            return httpx.Response(response.status_code, json=response.json(), request=httpx.Request('POST', str(url)))
+            return bridge_response(response, url)
 
     # The bridge uses the same production conversion, with a write-ahead,
     # task-scoped transport injected only into this isolated diagnostic process.

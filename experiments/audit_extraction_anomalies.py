@@ -129,6 +129,34 @@ def historical_cli(root):
             'selection': 'Historical last-noninfra policy retained; candidate presence is not official correctness.'}
 
 
+def archive_inventory(root):
+    """Inspect known remote tips by scoped trees, never enumerate all Git objects."""
+    refs = subprocess.check_output(['git', 'for-each-ref', '--format=%(refname:short)', 'refs/remotes/origin'],
+                                   cwd=root, text=True).splitlines()
+    refs = [ref for ref in refs if ref.startswith('origin/')]
+    if len(refs) > 32:
+        raise ValueError('Review the explicit remote-tip scope before extending archive recovery.')
+    results = []
+    for ref in refs:
+        command = ['git', 'ls-tree', '-r', '--name-only', ref, '--', BASE + 'results',
+                   BASE + 'evaluation_artifacts', 'docs']
+        tree = subprocess.run(command, cwd=root, capture_output=True, timeout=60)
+        if tree.returncode:
+            results.append({'ref': ref, 'state': 'tree_unverified', 'exit_code': tree.returncode})
+            continue
+        paths = tree.stdout.decode('utf-8').splitlines()
+        matches = [path for path in paths if 'spider' in path.lower() and 'gpt' in path.lower()]
+        archives = [path for path in paths if path.lower().endswith(('.zip', '.tar.gz', '.tgz', '.tar.zst'))]
+        results.append({'ref': ref, 'commit': subprocess.check_output(['git', 'rev-parse', ref],
+                        cwd=root, text=True).strip(), 'state': 'tree_verified',
+                        'scoped_tree_sha256': digest(tree.stdout), 'gpt_spider_paths': matches,
+                        'archive_paths': archives})
+    return {'kind': 'bounded_remote_tip_archive_inventory', 'model_calls': 0,
+            'scope': 'Known origin tips; results, evaluation_artifacts and docs only. '
+                     'Absence here does not prove no historical commit or private artifact exists.',
+            'refs': results}
+
+
 def protocol_replay(root):
     sys.path.insert(0, str(root / 'experiments'))
     import resume_bird_formal as bird
@@ -307,10 +335,20 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--checkpoint-work', type=Path,
                         help='Export completed small diagnostic and offline-score witnesses instead of replaying all cases.')
+    parser.add_argument('--archive-inventory', action='store_true')
     args = parser.parse_args()
     if args.output.exists():
         raise FileExistsError('Preserve prior evidence cutoffs.')
     root = args.root.resolve()
+    if args.archive_inventory:
+        result = archive_inventory(root)
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        with args.output.open('x', encoding='utf-8') as handle:
+            json.dump(result, handle, indent=2)
+            handle.write('\n')
+        print(json.dumps({'refs': len(result['refs']), 'unverified': sum(
+            row['state'] != 'tree_verified' for row in result['refs']), 'model_calls': 0}))
+        return
     if args.checkpoint_work:
         export_checkpoint(root, args.checkpoint_work.resolve(), args.output)
         return
