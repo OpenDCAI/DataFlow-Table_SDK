@@ -1,5 +1,12 @@
 # BIRD-Interact Extraction Evaluation
 
+> Current review entry: [Extraction freeze and acceptance guide](../../../docs/extraction_freeze_review.md).
+> The sections below retain historical protocols. In particular Spider2-Lite
+> (547 tasks) is not Spider2-DBT (the measured 67-task source-available cohort).
+> Historical campaign launchers are not a clean-checkout quick start. Use
+> `python -m tableflow_bench.extraction doctor` for a no-network environment check.
+> BIRD service preflight may call the paid user simulator.
+
 This package evaluates only the DataFlow-Table Extraction module on the official
 BIRD-Interact Lite services. It compares `our`, `claude-code`, and `codex`
 through one mode-faithful action runner. Public benchmark data, controlled

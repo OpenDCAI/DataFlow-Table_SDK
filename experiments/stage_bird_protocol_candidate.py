@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -17,23 +18,28 @@ def normalized_digest(path):
     return hashlib.sha256(path.read_text(encoding='utf-8').encode()).hexdigest()
 
 
+def apply_reviewed_patch(destination, patch):
+    # Ignore any enclosing checkout: git apply otherwise silently skips hunks
+    # when the review bundle is unpacked beneath another repository.
+    env = dict(os.environ)
+    env.pop('GIT_DIR', None)
+    env.pop('GIT_WORK_TREE', None)
+    env['GIT_CEILING_DIRECTORIES'] = str(destination.resolve().parent)
+    subprocess.run(['git', 'apply', '--unidiff-zero', '--ignore-space-change', str(patch)],
+                   cwd=destination, env=env, capture_output=True, check=True)
+
+
 def stage(source, destination, *, plan_output_limit=500):
     if plan_output_limit not in (500, 4000):
         raise ValueError('Only the two declared diagnostic variants are supported.')
     if destination.exists() or normalized_digest(source / MODULE) != BASE_SHA:
         raise ValueError('An untouched frozen base and a fresh destination are required.')
     shutil.copytree(source, destination, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
-    subprocess.run(['git', 'apply', '--unidiff-zero', '--ignore-space-change', '--unsafe-paths',
-                    '--directory=' + destination.as_posix(),
-                    str(ROOT / 'experiments/bird_repair_protocol_candidate.patch')],
-                   cwd=ROOT, capture_output=True, check=True)
+    apply_reviewed_patch(destination, ROOT / 'experiments/bird_repair_protocol_candidate.patch')
     if normalized_digest(destination / MODULE) != CANDIDATE_SHA:
         raise ValueError('The staged candidate differs from the reviewed patch.')
     if plan_output_limit == 4000:
-        subprocess.run(['git', 'apply', '--unidiff-zero', '--ignore-space-change', '--unsafe-paths',
-                        '--directory=' + destination.as_posix(),
-                        str(ROOT / 'experiments/bird_repair_protocol_wide.patch')],
-                       cwd=ROOT, capture_output=True, check=True)
+        apply_reviewed_patch(destination, ROOT / 'experiments/bird_repair_protocol_wide.patch')
         if normalized_digest(destination / MODULE) != WIDE_SHA:
             raise ValueError('The staged wide-plan variant differs from its declared patch.')
     for original in source.rglob('*.py'):

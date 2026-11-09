@@ -1,0 +1,167 @@
+{
+  "kind": "selected_case_diagnostic_not_formal",
+  "model": "deepseek-v4-flash",
+  "task_ids": [
+    "polar_11"
+  ],
+  "closed_state": "completed",
+  "base_product_commit": "3102a594ca8ce755b448aa5add74ed4dbe6c2956",
+  "arm_labels": {
+    "current": "same_product_normalizer_amendment"
+  },
+  "protocol_options_only": false,
+  "effective_protocol_options_by_arm": {
+    "current": {
+      "format_retry_max_output_tokens": 4000
+    }
+  },
+  "transport_normalizer_amendment": {
+    "before_function_sha256": "fd82b31bf7d14a54811de333c0ccabde1224abf043d9b828f4184e6c93b295dd",
+    "after_function_sha256": "25b2a6a05d7b13d576980fd1447305a8d87656e4781db045321acd43a3a05d4f",
+    "source_commit": "65ef1c3189944ad00121ec0a806f54fe8809788c",
+    "file": "runtime_common.py",
+    "before_file_sha256": "b6cd24b74365a2c7a6a8a6496f0189906c605c3a32dbf9b2ca57dd8a4170602e",
+    "after_file_sha256": "888241ad0ea9ebb44462c6419b4db5d702a59ce312e33ab5c0b00142d8bc25af",
+    "scope": "Only completion_body changes after line-ending normalization; no prompt, product, retry count, model-call allowance or source data change.",
+    "simulator_adapter": {
+      "file": "native_simulator_host.py",
+      "before_file_sha256": "8a63a883124716dbe886558b22ebf588f5ee9e0c04c4d9072a0c599250b76f2e",
+      "after_file_sha256": "c498edb2623a95415ba9aaa7b78c380ffb04e737997f78f2efaf6f05d2680e16",
+      "maximum_length_retries": 1,
+      "retry_max_tokens": 4000,
+      "official_prompts_unchanged": true,
+      "empty_length_response_and_known_usage_required": true,
+      "all_attempts_accounted": true
+    }
+  },
+  "comparison_complete": true,
+  "unadmitted_arms": [],
+  "candidate_only": true,
+  "formal_results_changed": false,
+  "frozen_only": false,
+  "recorded_profile_only": false,
+  "original_product_profile": {
+    "authorization_source": "explicit_user_reply",
+    "question_id": "call_1588760caf024b3a85336ca5eb69ab40",
+    "new_measurement_campaign": true,
+    "source_commit": "3102a594ca8ce755b448aa5add74ed4dbe6c2956",
+    "base_product_commit": "e1448945df3e7cf77dc806ee43e7e16a5432475e",
+    "changed_product_files": [
+      "tableflow/extraction/config.py",
+      "tableflow/extraction/agents/interactive_sql_agent.py",
+      "tableflow/extraction/agents/openai_sql_agent.py",
+      "tableflow/extraction/core/model_output.py",
+      "tableflow/extraction/core/output_contract.py"
+    ],
+    "old_valid_results_used": false,
+    "superseded_old_valid_outcomes": 443,
+    "scorer_and_dataset_unchanged": true
+  },
+  "candidate_patch_revision": null,
+  "candidate_product_profile": "same_product_normalizer_amendment",
+  "allow_eof_object_closure": false,
+  "format_retry_max_output_tokens": null,
+  "model_calls_by_exporter": 0,
+  "candidate_plan_max_tokens": 500,
+  "action_max_tokens": 4000,
+  "model_step_limit": 20,
+  "arms": [
+    {
+      "arm": "current",
+      "task_id": "polar_11",
+      "solver_calls": 20,
+      "p1": false,
+      "p2": false,
+      "reward": 0,
+      "error_class": null,
+      "error_category": null,
+      "score_valid": true,
+      "elapsed_seconds": 170.9001328999875,
+      "actions": [
+        "get_schema",
+        "get_all_external_knowledge_names",
+        "get_knowledge_definition",
+        "get_knowledge_definition",
+        "get_knowledge_definition",
+        "get_all_column_meanings",
+        "get_knowledge_definition",
+        "get_knowledge_definition",
+        "get_knowledge_definition",
+        "get_knowledge_definition",
+        "get_knowledge_definition",
+        "get_knowledge_definition",
+        "get_knowledge_definition",
+        "get_knowledge_definition",
+        "get_all_knowledge_definitions",
+        "ask_user",
+        "submit_sql",
+        "submit_sql"
+      ],
+      "submissions": 2,
+      "protocol_recoveries": [
+        {
+          "reason": "unparseable_internal_repair_plan",
+          "answer_generated_by_fallback": false
+        }
+      ],
+      "serialization_recoveries": [],
+      "last_response_shapes": [
+        {
+          "request_number": 18,
+          "time_utc": "2026-11-08T15:00:50.719947+00:00",
+          "api_request_id": "chatcmpl-202611081500513744874428268d9d6fPR6B3is",
+          "completion_ids": [
+            "chatcmpl-202611081500513744874428268d9d6fPR6B3is"
+          ],
+          "max_tokens": 500,
+          "reported_model": "deepseek-v4.1-flash",
+          "finish_reason": "length",
+          "content_characters": 0,
+          "full_body_json_complete": false,
+          "capture_complete": true,
+          "submit_action_prefix_present": false,
+          "completion_tokens": 500,
+          "usage_present_in_saved_wire": true,
+          "recorded_usage_known": true,
+          "upstream_error_codes": [],
+          "response_sha256": "f99e47a62d011d59e08595690277e64cf2901c106af4da4f344bfcdd401c9a7f"
+        },
+        {
+          "request_number": 19,
+          "time_utc": "2026-11-08T15:00:59.851147+00:00",
+          "response_sha256": "ef95acb45dc6603ed4eeda07038ac3c9833ca7885d880f7e388a94e6aa954b9f",
+          "capture_complete": false,
+          "full_body_json_complete": null,
+          "upstream_error_codes": null,
+          "submit_action_prefix_present": null,
+          "limitation": "Saved capture is truncated; no full-response protocol claim."
+        },
+        {
+          "request_number": 20,
+          "time_utc": "2026-11-08T15:01:32.000093+00:00",
+          "response_sha256": "6015ea9c44253c185e3557f6696583c0c017973750a8ce93b4f87dcf91c78723",
+          "capture_complete": false,
+          "full_body_json_complete": null,
+          "upstream_error_codes": null,
+          "submit_action_prefix_present": null,
+          "limitation": "Saved capture is truncated; no full-response protocol claim."
+        }
+      ],
+      "record_sha256": "a32bda75661fd06db42a7a18cf981e647cc6d445351fcb8f79613361ad863806"
+    }
+  ],
+  "all_attempts": {
+    "starts": 23,
+    "receipts": 23,
+    "unknown_usage": 0,
+    "http_errors": 0,
+    "solver_requests": 20,
+    "simulator_requests": 3,
+    "input_tokens": 504482,
+    "cached_input_subset": 433408,
+    "output_tokens": 12766
+  },
+  "observed_shared_window_debit_usd": 0.101682,
+  "cost_scope": "Account movement may include concurrent checks; overlapping windows are not additive and are not a probe-only invoice. All failed and simulator requests are retained; unknown usage is not free.",
+  "interpretation": "Selected-case mechanism diagnosis, not a benchmark accuracy estimate. Independent trajectories do not isolate SQL-quality effects from sampling."
+}

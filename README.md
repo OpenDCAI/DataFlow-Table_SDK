@@ -1,5 +1,19 @@
 # DataFlow Table SDK
 
+## Extraction Review Snapshot
+
+For the frozen Extraction implementation, start with the
+[architecture and benchmark adapter guide](docs/extraction_freeze_review.md),
+[offline acceptance record](docs/extraction_freeze_acceptance_20261109.md), and
+[three-model/two-benchmark results](docs/extraction_latest_3models_2bench_3runs_20261108.md).
+The [explicit stable SDK profile](examples/extraction_stable_profile.py) is not
+the same as all SDK defaults or historical benchmark launcher defaults.
+
+After installing the SDK and `packages/tableflow-bench`, run
+`python -m tableflow_bench.extraction doctor` for an offline environment check.
+Benchmark data, credentials and external services are not bundled; historical
+campaign orchestration is not yet a universal one-command reproduction path.
+
 DataFlow Table SDK is a unified, Claude Agent SDK–based system for end-to-end
 table workflows. It combines four specialized routes behind one natural-language
 entry point:
