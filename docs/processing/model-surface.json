@@ -1,0 +1,708 @@
+{
+  "capabilities": {
+    "native_excel": true,
+    "shell": "powershell",
+    "precise_queries": false,
+    "label_locator": false,
+    "named_scripts": false
+  },
+  "system": "Complete the user's table task in the workspace. Keep input/ read-only and save changes in work/ or output/. Use the supplied files and user-authorized resources. Preserve values, blanks, formulas, formatting and workbook objects outside the requested changes. Resolve ambiguity from available evidence and report information that is still missing.\n\nChoose your own inspection, implementation and verification steps. Files persist between calls; each Python or shell call starts a fresh process.\n\nStart structural inspection with view_xlsx for workbook inputs. Its saved-cell matrix shows coordinates and blank positions. Use run_python for other table formats, computation, batch reads, formula editing and cell edits. Use table_native for Excel objects and operations requiring the native engine; batch related operations. When shell is available, use its advertised dialect. table_observe reads or searches saved output through handles and cursors. Use table_help for advanced native options or environment details.\n\nRead the ranges needed for the task, including full ranges when useful. Large tool output is saved; use its handle or cursor to search or continue reading. Distinguish saved formula caches from freshly calculated values. Verify requested ranges, labels, formulas and objects against the task; investigate unexpected errors while preserving legitimate blanks and intentional iterative calculations.\n\nDeliver the requested files. Keep temporary diagnostics, check rows and drafts in working copies. Submit finished files with submit after checking their contents. Tool calls execute in order; place submit last in a batch. Submission errors can be corrected in the same workspace.",
+  "instance_template": "Task:\n{{problem_statement}}\n\nEnvironment and inputs:\n{{workspace_information}}",
+  "next_step_template": "{{observation}}",
+  "no_output_template": "The tool returned an empty response.",
+  "format_error_template": "Tool-call parsing failed: {{exception_message}}. Use one or more available function calls with valid JSON arguments. Calls execute in the listed order. Submit existing outputs when ready.",
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "view_xlsx",
+        "description": "Inspect a saved workbook. Omit sheet/address to list sheets; content returns a coordinate-labeled matrix preserving blanks, 0 and False. mode=styles groups saved cell formatting by range, including blanks; conditional formatting is not evaluated. Each rectangle contains up to 50 rows x 20 columns; remaining_ranges lists further ranges. Formulas are shown by default; formulas=false reads saved caches, which may be stale or missing. Large text uses saved-output pagination. Reading uses the saved file and leaves it unchanged.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Existing input/, work/ or output/ OOXML workbook."
+            },
+            "sheet": {
+              "type": "string",
+              "description": "Sheet name; required for multi-sheet content."
+            },
+            "address": {
+              "type": "string",
+              "description": "A1 rectangle. Omit for the physical content extent on small sheets."
+            },
+            "mode": {
+              "type": "string",
+              "description": "list, content or styles; inferred as list/content when omitted.",
+              "enum": [
+                "list",
+                "content",
+                "styles"
+              ]
+            },
+            "formulas": {
+              "type": "boolean",
+              "description": "Default true: formula text. False: saved cached values. Use calculate for freshly calculated values."
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "mode"
+                ],
+                "properties": {
+                  "mode": {
+                    "const": "list"
+                  }
+                }
+              },
+              "then": {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "sheet"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "address"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "mode"
+                ],
+                "properties": {
+                  "mode": {
+                    "const": "styles"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "formulas": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "run_python",
+        "description": "Execute inline code or a saved script in a fresh Python process. Supply exactly one of code and script. Read multiple sheets/ranges in one call and print relevant results with coordinates/labels. With openpyxl, load each workbook once per script and close it; iter_rows supports efficient rectangular read_only access. Use data_only=True for cache reads and a separate formula-mode workbook for edits. An openpyxl save preserves formula expressions and may clear saved caches; use native calculate to refresh results. Long output is saved with a searchable head/tail preview and continuation cursor.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "description": "Inline Python source; choose code or script."
+            },
+            "script": {
+              "type": "string",
+              "description": "Existing work/*.py."
+            },
+            "timeout_seconds": {
+              "type": "integer",
+              "description": "1..600 seconds; bounded by any task deadline.",
+              "minimum": 1,
+              "maximum": 600
+            },
+            "readback": {
+              "type": "array",
+              "description": "Optional {path,sheet,address} rectangles read from saved output after execution. Formula caches may be stale or missing. Typed-empty caches are ambiguous.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "path",
+                  "sheet",
+                  "address"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "sheet": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "address": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "baseline": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Optional before-workbook: add formula/label/source evidence, at most 32 selected cells per call."
+                  }
+                }
+              },
+              "maxItems": 8
+            }
+          },
+          "required": [],
+          "additionalProperties": false,
+          "oneOf": [
+            {
+              "required": [
+                "code"
+              ]
+            },
+            {
+              "required": [
+                "script"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "shell",
+        "description": "Run a noninteractive command in the stated dialect, from the workspace. Shell submit uses the same validation as submit.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string",
+              "description": "Noninteractive command in the advertised shell dialect."
+            },
+            "timeout_seconds": {
+              "type": "integer",
+              "description": "1..600 seconds; bounded by any task deadline.",
+              "minimum": 1,
+              "maximum": 600
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "table_native",
+        "description": "Edit Excel objects and calculate workbook formulas. Supports PivotTables, conditional-format rules and AutoFilters. Supply ordered {method,arguments} operations. Read-only calls leave the saved file unchanged; calculate refreshes formula results. read(sheet,address,formulas?); write(sheet,address,matrix,formulas?); calculate(focus_cells?); chart(sheet,name,kind,series,...); format(sheet,address,conditional_formula?,fill?,number_format?,...); filter(sheet,address,field,criteria?,...); pivot(sheet,name,source_sheet?,source_range?,destination?,rows?,columns?,values?,...). Also: sheets(); add_sheet(name,position); copy_range(sheet,address,to_sheet,to_address,mode?); edit_axis(sheet,axis,action,index,count?); objects(sheet); chart_info(sheet,name); update_chart(sheet,name,...); format_info(sheet,address). Chart series use equal A1 vectors without headers. Pivot fields are source headers; create the destination sheet first. operation_index identifies the state at that operation. ? means optional. Full options/examples: table_help(topic=\"native\",name=method). All operations are validated before execution.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "source": {
+              "type": "string",
+              "description": "Existing input/, work/ or output/ workbook."
+            },
+            "operations": {
+              "type": "array",
+              "description": "Ordered {method, arguments} objects. sheets/calculate may omit arguments.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "read",
+                      "write",
+                      "edit_axis",
+                      "sheets",
+                      "add_sheet",
+                      "copy_range",
+                      "pivot",
+                      "chart",
+                      "update_chart",
+                      "chart_info",
+                      "format",
+                      "objects",
+                      "format_info",
+                      "filter",
+                      "calculate"
+                    ]
+                  },
+                  "arguments": {
+                    "type": "object",
+                    "properties": {
+                      "address": {
+                        "type": "string"
+                      },
+                      "columns": {},
+                      "criteria": {},
+                      "destination": {
+                        "type": "string"
+                      },
+                      "field": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "filters": {},
+                      "formulas": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ],
+                        "description": "Boolean: read true=formula text, false=values; write true=execute =strings, false=literal text. Explicit for =strings."
+                      },
+                      "kind": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "matrix": {
+                        "type": [
+                          "array",
+                          "string",
+                          "number",
+                          "boolean",
+                          "null"
+                        ],
+                        "description": "Values or =formula strings: a 2D array or single-cell scalar. Never put this matrix in formulas."
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "position": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "rows": {},
+                      "series": {
+                        "type": [
+                          "array",
+                          "object",
+                          "null"
+                        ],
+                        "description": "One or more {sheet,x,y,name?} objects; x/y are equally sized A1 vectors.",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "sheet": {
+                              "type": "string"
+                            },
+                            "x": {
+                              "type": "string"
+                            },
+                            "y": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      },
+                      "sheet": {
+                        "type": "string"
+                      },
+                      "source_range": {
+                        "type": "string"
+                      },
+                      "source_sheet": {
+                        "type": "string"
+                      },
+                      "values": {
+                        "description": "Pivot values: [{field,aggregate,show_as?,caption?}]; aggregate=sum/count/average/min/max. For write instead, values aliases matrix; use exactly one of them."
+                      },
+                      "focus_cells": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "Requested Sheet!A1 cells or Sheet!A1:B2 rectangles after calculation; large scopes return immutable pages without another calculation."
+                      },
+                      "raw": {
+                        "type": "boolean",
+                        "description": "For read only: keep this operation matrix; pagination still applies."
+                      }
+                    },
+                    "additionalProperties": true
+                  }
+                },
+                "required": [
+                  "method"
+                ],
+                "additionalProperties": false,
+                "oneOf": [
+                  {
+                    "properties": {
+                      "method": {
+                        "enum": [
+                          "read"
+                        ]
+                      },
+                      "arguments": {
+                        "required": [
+                          "address",
+                          "sheet"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "arguments"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "method": {
+                        "enum": [
+                          "write"
+                        ]
+                      },
+                      "arguments": {
+                        "required": [
+                          "address",
+                          "sheet"
+                        ],
+                        "oneOf": [
+                          {
+                            "required": [
+                              "matrix"
+                            ],
+                            "not": {
+                              "required": [
+                                "values"
+                              ]
+                            }
+                          },
+                          {
+                            "required": [
+                              "values"
+                            ],
+                            "not": {
+                              "required": [
+                                "matrix"
+                              ]
+                            }
+                          }
+                        ],
+                        "properties": {
+                          "values": {
+                            "type": [
+                              "array",
+                              "string",
+                              "number",
+                              "boolean",
+                              "null"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "required": [
+                      "arguments"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "method": {
+                        "enum": [
+                          "calculate"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "method": {
+                        "enum": [
+                          "edit_axis",
+                          "add_sheet",
+                          "copy_range",
+                          "pivot",
+                          "chart",
+                          "update_chart",
+                          "chart_info",
+                          "format",
+                          "objects",
+                          "format_info",
+                          "filter"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "arguments"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "method": {
+                        "enum": [
+                          "sheets"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              "minItems": 1,
+              "contains": {
+                "properties": {
+                  "method": {
+                    "const": "calculate"
+                  }
+                },
+                "required": [
+                  "method"
+                ]
+              },
+              "minContains": 0,
+              "maxContains": 1
+            },
+            "output": {
+              "type": "string",
+              "description": "Edits/calculation require work/ or output/ destination; may equal a writable source. Omit for read-only operations."
+            },
+            "raw": {
+              "type": "boolean",
+              "description": "Keep original read matrices; large results still use saved-output pagination."
+            },
+            "read_state": {
+              "type": "string",
+              "description": "For read-only operations: saved reads file caches (possibly stale); live reads Excel. Omit for automatic selection. Edits and calculate use their own resulting state.",
+              "enum": [
+                "saved",
+                "live"
+              ]
+            },
+            "readback": {
+              "type": "array",
+              "description": "Optional {path,sheet,address} rectangles read from saved output after execution. Formula caches may be stale or missing. Typed-empty caches are ambiguous.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "path",
+                  "sheet",
+                  "address"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "sheet": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "address": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "baseline": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Optional before-workbook: add formula/label/source evidence, at most 32 selected cells per call."
+                  }
+                }
+              },
+              "maxItems": 8
+            },
+            "timeout_seconds": {
+              "type": "integer",
+              "description": "1..600 seconds; bounded by any task deadline.",
+              "minimum": 1,
+              "maximum": 600
+            }
+          },
+          "required": [
+            "source",
+            "operations"
+          ],
+          "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "output"
+              ]
+            },
+            {
+              "properties": {
+                "operations": {
+                  "items": {
+                    "properties": {
+                      "method": {
+                        "enum": [
+                          "chart_info",
+                          "format_info",
+                          "objects",
+                          "read",
+                          "sheets"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ],
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "read_state"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "operations": {
+                    "items": {
+                      "properties": {
+                        "method": {
+                          "enum": [
+                            "chart_info",
+                            "format_info",
+                            "objects",
+                            "read",
+                            "sheets"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "read_state"
+                ],
+                "properties": {
+                  "read_state": {
+                    "const": "saved"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "operations": {
+                    "items": {
+                      "properties": {
+                        "method": {
+                          "enum": [
+                            "read",
+                            "sheets"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "table_observe",
+        "description": "Read saved output or calculated-cell pages using the returned cursor. Pages refer to the original saved snapshot. For text handles, find searches literal text and offset selects a character position.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "cursor": {
+              "type": "string",
+              "description": "Returned next_cursor or handle."
+            },
+            "find": {
+              "type": "string",
+              "description": "Literal case-sensitive text; returns matching offsets and context."
+            },
+            "offset": {
+              "type": "integer",
+              "description": "Zero-based character offset; default is the cursor offset.",
+              "minimum": 0
+            },
+            "limit": {
+              "type": "integer",
+              "description": "Maximum returned characters.",
+              "minimum": 1,
+              "maximum": 10000
+            }
+          },
+          "required": [
+            "cursor"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "table_help",
+        "description": "Get advanced native method options or environment details. Omit name for the native method directory.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "topic": {
+              "type": "string",
+              "description": "native or environment.",
+              "enum": [
+                "native",
+                "environment"
+              ]
+            },
+            "name": {
+              "type": "string",
+              "description": "Native method name."
+            }
+          },
+          "required": [
+            "topic"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "submit",
+        "description": "Deliver existing workspace files. Submission validates the required paths and file formats; check the contents against the task before submitting. A rejected submission returns issues for correction in the same workspace.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "paths": {
+              "type": "array",
+              "description": "Existing work/ or output/ files; default output/<required filename>.",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      }
+    }
+  ]
+}

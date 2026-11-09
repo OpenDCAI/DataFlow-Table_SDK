@@ -7,7 +7,6 @@ from mcp.types import CallToolRequestParams
 
 from tableflow.processing.tools.observation_transport import ObservationTransport
 from tableflow.processing.tools.processing_tools import build_processing_mcp_server
-from tableflow.processing.runtime.config import DEFAULT_ALLOWED_TOOLS
 
 
 def large_payload():
@@ -539,7 +538,7 @@ def test_real_mcp_text_delivers_each_requested_range_with_identity_and_continuat
         return {"ranges": [dict(source_by_sheet[item["sheet"]]) for item in requests]}
 
     monkeypatch.setattr(mod, "safe_workbook_ranges_preview", fake_ranges)
-    server = build_processing_mcp_server(tmp_path, tool_surface="unified")
+    server = build_processing_mcp_server(tmp_path)
     handler = server["instance"]._request_handlers["tools/call"].handler
 
     def invoke(name, arguments):
@@ -615,15 +614,14 @@ def test_real_mcp_search_and_continuation_preserve_every_fact_without_requery(tm
         assert sum(len(c.text) for c in result.content) < 50000
         return json.loads(result.content[0].text)
 
-    page = invoke("find_workbook_cells", {"path": "input.xlsx", "queries": ["Revenue"]})
+    page = invoke("inspect_table", {"requests": [{"kind":"search", "path": "input.xlsx", "queries": ["Revenue"]}]})
     all_records = list(page["records"])
     while not page["delivery_complete"]:
         page = invoke("read_observation", page["continuation"]["arguments"])
         all_records.extend(page["records"])
     assert calls == ["search", "inspect"]
-    actual = [r["value"] for r in all_records if r["pointer"].startswith("/cell_contexts/")]
+    actual = [r["value"] for r in all_records if "/cell_contexts/" in r["pointer"]]
     assert actual == source["cell_contexts"]
-    assert "mcp__table_processing__read_observation" in DEFAULT_ALLOWED_TOOLS
 
 
 def test_actual_mcp_text_keeps_partial_query_failure_and_no_artifact_distinct(tmp_path, monkeypatch):
@@ -661,7 +659,7 @@ def test_actual_mcp_text_keeps_partial_query_failure_and_no_artifact_distinct(tm
 
     def make_invoker(session=None):
         server = build_processing_mcp_server(
-            tmp_path, tool_surface="unified", candidate_probe_session=session
+            tmp_path,  candidate_probe_session=session
         )
         handler = server["instance"]._request_handlers["tools/call"].handler
 
@@ -687,11 +685,7 @@ def test_actual_mcp_text_keeps_partial_query_failure_and_no_artifact_distinct(tm
     assert partial_items[0]["results"][0]["ranges"][0]["cell_facts"][0]["value"] == "Revenue"
     assert partial_items[1]["status"] == "invalid_request"
 
-    execute = make_invoker(NoArtifactSession())
-    failed = execute("execute_candidate", {"script": "print('no output workbook')"})
-    assert failed["accepted"] is False
-    assert failed["reason"] == "no_usable_artifact"
-    assert failed["error"].startswith("script exited")
+
 
 
 @pytest.mark.parametrize(
@@ -769,7 +763,7 @@ def test_transport_boundary_matrix_through_record_page_and_mcp(case, tmp_path, m
         }
 
     monkeypatch.setattr(mod, "safe_workbook_ranges_preview", fake_ranges)
-    server = build_processing_mcp_server(tmp_path, tool_surface="unified")
+    server = build_processing_mcp_server(tmp_path)
     handler = server["instance"]._request_handlers["tools/call"].handler
 
     def invoke(name, arguments):

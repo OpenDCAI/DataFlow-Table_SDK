@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import logging
@@ -13,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import ProcessingClaudeSDKConfig
-from .runtime.results import StandaloneRunResult
+from .runtime.results import ProcessingRunResult
 from tableflow.core.logging_setup import setup_logging
 
 logger = logging.getLogger(__name__)
@@ -32,26 +31,29 @@ def _file_hash(path: Path) -> str:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def _deliver_submission(result: StandaloneRunResult, task: ProcessingTask) -> None:
-    """Publish only an explicit sealed submission, not the mutable workspace.
+def _deliver_submission(result: ProcessingRunResult, task: ProcessingTask) -> None:
+    """Publish a validated sealed submission, never the mutable workspace.
 
     The existing Web/downstream contract discovers files below output/. Keep
     private evidence in the controller run directory, outside this delivery tree.
     A whole directory is published at once, so readers never see partial copies.
     """
+    outcome = result.task_outcome
+    recovered = outcome.get('recovered_submission') is True
     if not result.success:
         return
-    outcome = result.task_outcome
-    if outcome.get('recovered_submission'):
-        # Preserve the caller's optional recovery API, but never advertise a
-        # recovered file as a model-confirmed public delivery.
-        result.artifact_delivery = {'status': 'not_published', 'reason': 'recovered_not_explicit'}
-        return
-    if not outcome.get('cleanup_complete') or outcome.get('failure') or outcome.get('recovered_submission'):
-        raise ValueError('Delivery requires a clean, explicit model submission')
+    if not outcome.get('cleanup_complete') or (outcome.get('failure') and not recovered):
+        raise ValueError('Delivery requires confirmed cleanup and a validated submission')
+    if recovered and ((outcome.get('recovery') or {}).get('status') != 'accepted'
+                      or outcome.get('explicit_submission') is not False):
+        raise ValueError('Recovery requires accepted, non-explicit recovery evidence')
     root = _unlinked_path(Path(result.run_dir))
     receipt = json.loads((root / 'private' / 'submission.json').read_text(encoding='utf8'))
-    if receipt.get('explicit') is not True or receipt.get('recovered_submission'):
+    if recovered:
+        if (receipt.get('explicit') is not False or receipt.get('recovered_submission') is not True
+                or receipt.get('source') != 'stop_recovery'):
+            raise ValueError('Delivery requires sealed stop-recovery evidence')
+    elif receipt.get('explicit') is not True or receipt.get('recovered_submission'):
         raise ValueError('Delivery requires explicit submission evidence')
     sources = [_unlinked_path(Path(raw)) for raw in receipt['paths']]
     if not sources or [str(p) for p in sources] != [str(Path(p).resolve()) for p in result.selected_artifacts]:
@@ -93,9 +95,60 @@ def _deliver_submission(result: StandaloneRunResult, task: ProcessingTask) -> No
             if staging.exists():
                 shutil.rmtree(staging)
     result.artifact_delivery = {'status': 'delivered', 'sealed_artifacts': [str(p) for p in sources],
+                                'recovered_submission': recovered, 'model_explicitly_submitted': not recovered,
                                 'sha256': {name: hashes[name] for name in names}}
     result.selected_artifacts = [str(destination / name) for name in names]
     result.selected_output_dir = str(destination)
+
+
+def verify_submission_delivery(payload: dict, output: Path) -> dict | None:
+    """Recheck a published seal for downstream consumers, including recovery.
+
+    A readable draft or a success flag alone is never admission evidence.
+    ``explicit`` remains false for recovery even when delivery is valid.
+    """
+    try:
+        task = payload['task_outcome']; delivery = payload['artifact_delivery']
+        recovered = task.get('recovered_submission') is True
+        if (payload.get('success') is not True or task.get('submitted') is not True
+                or task.get('cleanup_complete') is not True or delivery.get('status') != 'delivered'):
+            return None
+        root = _unlinked_path(Path(payload['run_dir']))
+        receipt = json.loads((root / 'private/submission.json').read_text(encoding='utf8'))
+        if recovered:
+            if ((task.get('recovery') or {}).get('status') != 'accepted'
+                    or task.get('explicit_submission') is not False
+                    or receipt.get('source') != 'stop_recovery'
+                    or receipt.get('explicit') is not False or receipt.get('recovered_submission') is not True):
+                return None
+        elif (task.get('failure') or task.get('explicit_submission') is not True
+                or receipt.get('explicit') is not True or receipt.get('source') != 'tool'
+                or receipt.get('recovered_submission')):
+            return None
+        hashes = receipt['sha256']
+        if not hashes or hashes != delivery.get('sha256'):
+            return None
+        sealed = [_unlinked_path(Path(p)) for p in receipt['paths']]
+        if {p.name for p in sealed} != set(hashes):
+            return None
+        for p in sealed:
+            if not p.is_relative_to(root / 'private/submissions') or _file_hash(p) != hashes[p.name]:
+                return None
+        selected = [_unlinked_path(Path(p)) for p in payload['selected_artifacts']]
+        if {p.name for p in selected} != set(hashes):
+            return None
+        if any(_file_hash(p) != hashes[p.name] for p in selected):
+            return None
+        output = _unlinked_path(Path(output))
+        digest = _file_hash(output)
+        if digest not in hashes.values():
+            return None
+        return {'kind': 'native_recovered_submission' if recovered else 'native_explicit_tool_submission',
+                'sha256': digest, 'sealed_paths': [str(p) for p in sealed],
+                'model_explicitly_submitted': not recovered,
+                'recovered_or_automatically_submitted': recovered}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
 
 
 class OutputArtifactKind(str, Enum):
@@ -134,13 +187,8 @@ class ProcessingTask:
     input_paths: list[Path]
     output_dir: Path
     task_id: str = "task"
-    score_rule: str = ""
     workbook_task_contract: dict[str, Any] = field(default_factory=dict)
     data_profiling: dict[str, Any] = field(default_factory=dict)
-    # Advisory filename when the public task does not request one. A Bench
-    # needing a fixed filename must declare it in OutputArtifactContract;
-    # product callers may supply a different suggestion without forcing format.
-    default_output_name: str = "gt.csv"
     output_artifact_contract: OutputArtifactContract = field(
         default_factory=OutputArtifactContract
     )
@@ -151,7 +199,7 @@ class ProcessingClaudeSDKEntry:
         setup_logging()
         self.config = config or ProcessingClaudeSDKConfig()
 
-    def run_task(self, task: ProcessingTask) -> StandaloneRunResult:
+    def run_task(self, task: ProcessingTask) -> ProcessingRunResult:
         logger.info(
             "processing start: task_id=%s, model=%s, inputs=%d, objective=%r",
             task.task_id,
@@ -159,36 +207,42 @@ class ProcessingClaudeSDKEntry:
             len(task.input_paths),
             (task.task_objective or "")[:120],
         )
-        if self.config.processing_controller == 'swe':
-            private_root = _unlinked_path(Path(self.config.output_root))
-            delivery_root = _unlinked_path(Path(task.output_dir))
-            if private_root.is_relative_to(delivery_root):
-                raise ValueError('Private run root must be outside the public delivery directory')
-            from .agents.swe_controller import run_swe_task
-            result = run_swe_task(task, self.config)
-            delivery_started = time.monotonic()
+        private_root = _unlinked_path(Path(self.config.output_root))
+        delivery_root = _unlinked_path(Path(task.output_dir))
+        if private_root.is_relative_to(delivery_root):
+            raise ValueError('Private run root must be outside the public delivery directory')
+        from .agents.swe_controller import run_swe_task
+        result = run_swe_task(task, self.config)
+        delivery_started = time.monotonic()
+        try:
             _deliver_submission(result, task)
-            delivery_seconds = time.monotonic() - delivery_started
-            result.latency_breakdown['artifact_delivery_seconds'] = delivery_seconds
-            for name in ('delivery_seconds', 'local_seconds'):
-                if name in result.latency_breakdown:
-                    result.latency_breakdown[name] += delivery_seconds
-            # Keep the caller result and persisted public result in agreement;
-            # sealed controller evidence is unchanged.
-            report = Path(result.run_dir) / 'result.json'
-            temporary = report.with_suffix('.tmp')
-            temporary.write_text(json.dumps(result.to_dict(), indent=2), encoding='utf8')
-            temporary.replace(report)
-        elif self.config.processing_controller == 'standalone':
-            from .runtime.standalone_runner import run_processing_task
-            result = asyncio.run(run_processing_task(task=task, config=self.config))
-        else:
-            raise ValueError('Unknown processing controller: ' + self.config.processing_controller)
+        except Exception as exc:
+            # Preserve usage and sealed evidence even if publishing fails. All
+            # entry callers (including Web and bench) receive the same failure.
+            message = str(exc)
+            if self.config.api_key:
+                message = message.replace(self.config.api_key, '[REDACTED]')
+            result.success = False
+            result.artifact_delivery = {'status': 'failed', 'type': type(exc).__name__,
+                                        'message': message}
+            result.task_outcome['failure'] = {**result.artifact_delivery, 'stage': 'artifact_delivery'}
+            result.selected_artifacts = []
+            result.selected_output_dir = ''
+        delivery_seconds = time.monotonic() - delivery_started
+        result.latency_breakdown['artifact_delivery_seconds'] = delivery_seconds
+        for name in ('delivery_seconds', 'local_seconds'):
+            if name in result.latency_breakdown:
+                result.latency_breakdown[name] += delivery_seconds
+        # Keep the caller result and persisted public result in agreement;
+        # sealed controller evidence is unchanged.
+        report = Path(result.run_dir) / 'result.json'
+        temporary = report.with_suffix('.tmp')
+        temporary.write_text(json.dumps(result.to_dict(), indent=2), encoding='utf8')
+        temporary.replace(report)
         logger.info(
-            "processing done: task_id=%s, success=%s, selected_attempt=%s, attempts=%d",
+            "processing done: task_id=%s, success=%s, artifacts=%d",
             task.task_id,
             result.success,
-            result.selected_attempt,
-            len(result.attempts),
+            len(result.selected_artifacts),
         )
         return result

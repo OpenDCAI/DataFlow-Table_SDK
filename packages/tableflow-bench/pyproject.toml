@@ -5,8 +5,10 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tableflow-bench"
 version = "0.1.0"
+readme = "README.md"
+license = {file = "LICENSE"}
 description = "Benchmark, experiment, and offline-scoring tooling for the tableflow SDK"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
   "dataflow-table-sdk",
   "pandas",
@@ -26,6 +28,7 @@ vision = [
 
 [project.scripts]
 tableflow-processing-bench = "tableflow_bench.processing.cli:main"
+tableflow-processing-assets = "tableflow_bench.processing.official_assets:main"
 tableflow-sheetcopilot-bench = "tableflow_bench.processing.sheetcopilot_cli:main"
 tableflow-citbench-bench = "tableflow_bench.processing.citbench_cli:main"
 tableflow-citbench-pilot = "tableflow_bench.processing.citbench_pilot_cli:main"
@@ -40,7 +43,7 @@ packages = [
 ]
 
 [tool.setuptools.package-data]
-"tableflow_bench.processing" = ["*.ps1"]
+"tableflow_bench.processing" = ["*.ps1", "upstream-lock.json"]
 
 [tool.setuptools.package-dir]
 "tableflow_bench.extraction" = "extraction/src/extraction"

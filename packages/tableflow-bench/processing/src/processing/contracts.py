@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import math
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -14,19 +16,7 @@ BACKENDS = ("our", "claude_code", "codex")
 PROMPT_CONTRACT_VERSION = "spreadsheetbench2.official-instance-template.v4"
 PROMPT_TRANSPORT = "utf-8-lf"
 DEFAULT_MODEL = "claude-sonnet-5"
-SDK_VARIANTS = ("original", "optimized-v1", "optimized-v2", "production", "snapshot")
-SDK_V1_FEATURE_FLAGS = (
-    "DF_PROCESSING_SDK_WORKBOOK_HYGIENE_V2",
-    "DF_PROCESSING_SDK_WORKBOOK_RUNTIME_V2",
-    "DF_PROCESSING_SDK_WORKBOOK_GUARD_V2",
-    "DF_PROCESSING_SDK_WORKBOOK_PROFILE_V2",
-)
-SDK_V2_FEATURE_FLAGS = (
-    "DF_PROCESSING_SDK_WORKBOOK_TARGET_HYPOTHESES_V1",
-    "DF_PROCESSING_SDK_WORKBOOK_SEMANTIC_ENGINE_V1",
-    "DF_PROCESSING_SDK_MAX_REPEATED_SEMANTIC_BLOCKERS",
-)
-SDK_FEATURE_FLAGS = SDK_V1_FEATURE_FLAGS + SDK_V2_FEATURE_FLAGS
+SDK_VARIANTS = ("original", "production", "snapshot")
 
 RunStatus = Literal["completed", "agent_failure", "infra_failure"]
 
@@ -177,33 +167,31 @@ def sdk_variant_contract(backend: str, variant: str) -> tuple[str, dict[str, str
         if variant != "original":
             raise ValueError("An optimized SDK variant applies only to backend=our")
         return "not_applicable", {}
-    if variant == "snapshot":
-        # A frozen snapshot owns its defaults. Injecting historical feature
-        # flags would silently turn it into a mixed, unregistered variant.
-        return variant, {}
-    runtime_env = {name: "0" for name in SDK_FEATURE_FLAGS}
-    if variant in {"optimized-v1", "optimized-v2", "production"}:
-        runtime_env.update({name: "1" for name in SDK_V1_FEATURE_FLAGS})
-    if variant in {"optimized-v2", "production"}:
-        runtime_env.update({name: "1" for name in SDK_V2_FEATURE_FLAGS})
-    if variant == "production":
-        # Production means the current evidence-first SDK defaults, not the
-        # historical optimized-v2 experiment. Keep the legacy heuristic
-        # semantic compiler and optional multi-route paths out of the measured
-        # hot path so the benchmark cannot silently evaluate a mixed variant.
-        runtime_env.update(
-            {
-                "DF_PROCESSING_SDK_WORKBOOK_SEMANTIC_ENGINE_V1": "0",
-                "DF_PROCESSING_SDK_MAX_REPEATED_SEMANTIC_BLOCKERS": "0",
-                "DF_PROCESSING_SDK_LEGACY_SHADOW_DIAGNOSTICS": "0",
-                "DF_PROCESSING_SDK_INCREMENTAL_EXECUTION": "off",
-                "DF_PROCESSING_SDK_EXPLICIT_SUBAGENT_PREPASS": "0",
-                "DF_PROCESSING_SDK_NODE_MODEL_ROUTING": "0",
-                "DF_PROCESSING_SDK_BEST_OF_N": "1",
-                "DF_PROCESSING_SDK_DUAL_CANDIDATE": "off",
-            }
-        )
-    return variant, runtime_env
+    # Source selection, not removed feature flags, determines the implementation.
+    return variant, {}
+
+
+def workspace_runtime_policy(*, allow_paid: bool, ledger: Path | None,
+                             cap: float | None, rates: list[float] | None,
+                             precise_queries: bool = False,
+                             protocol: str = 'anthropic_messages') -> dict[str, str]:
+    """Explicit operator policy, forwarded unchanged to the workspace SDK."""
+    if not allow_paid:
+        raise ValueError('Our generation requires --allow-paid; no provider request started')
+    if ledger is None or cap is None or not math.isfinite(cap) or cap <= 0:
+        raise ValueError('Our generation requires --budget-ledger and positive --max-total-credits')
+    if (rates is None or len(rates) != 4 or
+            any(type(v) not in (float, int) or not math.isfinite(v) or v < 0 for v in rates)
+            or max(rates) <= 0):
+        raise ValueError('Specify four nonnegative --credit-rates in credits per million tokens')
+    if protocol not in {'anthropic_messages', 'openai_chat', 'openai_responses'}:
+        raise ValueError('Unsupported Our protocol')
+    return {'DF_PROCESSING_ALLOW_PAID': '1',
+            'DF_PROCESSING_BUDGET_LEDGER': str(ledger.expanduser().resolve()),
+            'DF_PROCESSING_MAX_TOTAL_CREDITS': str(cap),
+            'DF_PROCESSING_CREDIT_RATES': json.dumps(rates),
+            'DF_PROCESSING_PRECISE_QUERIES': '1' if precise_queries else '0',
+            'DF_PROCESSING_SWE_PROVIDER_PROTOCOL': protocol}
 
 
 def render_public_prompt(case: BenchmarkCase) -> str:

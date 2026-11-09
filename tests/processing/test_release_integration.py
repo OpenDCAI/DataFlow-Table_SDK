@@ -142,11 +142,13 @@ def test_unchanged_web_router_and_downstream_receive_only_final_artifacts(tmp_pa
     assert not list(session.work_dir.rglob('.processing-delivery-*'))
 
 
-def test_unsubmitted_workspace_never_publishes(tmp_path):
+def test_recovery_opt_out_never_publishes_unsubmitted_workspace(tmp_path):
     from tableflow.processing import ProcessingClaudeSDKEntry, ProcessingTask
     source = tmp_path / 'source.csv'; source.write_text('x\n1\n')
     task = ProcessingTask('Edit.', [source], tmp_path / 'session')
-    result = ProcessingClaudeSDKEntry(_offline_config(tmp_path, submit=False)).run_task(task)
+    config = _offline_config(tmp_path, submit=False)
+    config.swe_recover_submission = False
+    result = ProcessingClaudeSDKEntry(config).run_task(task)
     assert not result.success and not result.selected_artifacts
     assert not task.output_dir.exists()
 
@@ -208,34 +210,134 @@ def test_multiple_submitted_files_and_parallel_tasks_do_not_overwrite(tmp_path):
         assert Path(result.selected_artifacts[0]).read_text() == 'x\n2\n'
 
 
-def test_unchanged_standalone_entry_bypasses_workspace_delivery(tmp_path, monkeypatch):
-    from tableflow.processing import ProcessingTask, ProcessingClaudeSDKEntry
-    from tableflow.processing.runtime import standalone_runner
-    from tableflow.processing.runtime.results import StandaloneRunResult
-    expected = StandaloneRunResult('task', str(tmp_path), [], False, None, {}, '')
-    async def original_runner(**kwargs):
-        return expected
-    monkeypatch.setattr(standalone_runner, 'run_processing_task', original_runner)
-    config = ProcessingClaudeSDKConfig(processing_controller='standalone')
-    actual = ProcessingClaudeSDKEntry(config).run_task(ProcessingTask('Edit.', [], tmp_path / 'output'))
-    assert actual is expected
-    assert not actual.artifact_delivery
+def test_removed_controller_cannot_be_selected(monkeypatch):
+    with pytest.raises(TypeError):
+        ProcessingClaudeSDKConfig(processing_controller='standalone')
+    monkeypatch.setenv('DF_PROCESSING_CONTROLLER', 'standalone')
+    with pytest.raises(ValueError, match='obsolete'):
+        ProcessingClaudeSDKConfig()
 
 
-def test_optional_recovery_is_preserved_but_not_publicly_delivered(tmp_path):
+def test_unverified_recovery_is_not_publicly_delivered(tmp_path):
     from tableflow.processing import ProcessingTask
     from tableflow.processing.entry import _deliver_submission
-    from tableflow.processing.runtime.results import StandaloneRunResult
+    from tableflow.processing.runtime.results import ProcessingRunResult
     recovered = tmp_path / 'private' / 'recovered.csv'
     recovered.parent.mkdir(); recovered.write_text('x\n1\n')
-    result = StandaloneRunResult('task', str(recovered.parent), [], True, None, {}, '',
+    result = ProcessingRunResult('task', str(recovered.parent), True, {}, '',
         selected_artifacts=[str(recovered)], selected_output_dir=str(recovered.parent),
         task_outcome={'recovered_submission': True, 'cleanup_complete': True})
     task = ProcessingTask('Edit.', [], tmp_path / 'session')
-    _deliver_submission(result, task)
-    assert result.success and result.selected_artifacts == [str(recovered)]
-    assert result.artifact_delivery['status'] == 'not_published'
+    with pytest.raises(ValueError, match='Recovery requires'):
+        _deliver_submission(result, task)
     assert not task.output_dir.exists()
+
+
+@pytest.mark.parametrize('reason', ['call_limit', None, 'agent_exit', 'agent_forfeit', 'format_exhausted'])
+def test_automatic_recovery_seals_last_saved_file_without_provider_calls(tmp_path, reason):
+    from tableflow.processing import ProcessingTask, OutputArtifactContract
+    from tableflow.processing.runtime.swe_workspace import WorkspaceOwner
+    from tableflow.processing.agents.swe_controller import recover_submission
+    from tableflow.processing.entry import _deliver_submission
+    from tableflow.processing.runtime.results import ProcessingRunResult
+    task = ProcessingTask('Edit.', [], tmp_path / 'public',
+                          output_artifact_contract=OutputArtifactContract(kind='csv'))
+    owner = WorkspaceOwner(task, tmp_path / 'private', native_enabled=False)
+    try:
+        (owner.root / 'output/result.csv').write_text('x\n2\n')
+        owner.events = [{'tool': 'run_python', 'result': {'execution': {'ok': False}}}]
+    finally:
+        owner.close()
+    recovery = recover_submission(owner, reason)
+    assert recovery['status'] == 'accepted' and recovery['provider_calls'] == 0
+    result = ProcessingRunResult('task', str(owner.run_dir), True, {}, '',
+        selected_artifacts=owner.submission['paths'], task_outcome={
+            'submitted': True, 'cleanup_complete': True, 'explicit_submission': False,
+            'recovered_submission': True, 'recovery': recovery,
+            'failure': {'code': reason or 'no_submit'}})
+    _deliver_submission(result, task)
+    assert result.success and Path(result.selected_artifacts[0]).read_text() == 'x\n2\n'
+    assert result.artifact_delivery['model_explicitly_submitted'] is False
+    assert result.artifact_delivery['recovered_submission'] is True
+    assert result.task_outcome['failure']  # Never erase the original stop.
+
+
+@pytest.mark.parametrize('case', ['missing', 'ambiguous', 'invalid', 'policy', 'unsafe', 'input_changed'])
+def test_recovery_refuses_unverifiable_outputs(tmp_path, case):
+    import os
+    from tableflow.processing import ProcessingTask, OutputArtifactContract
+    from tableflow.processing.runtime.swe_workspace import WorkspaceOwner
+    from tableflow.processing.agents.swe_controller import recover_submission
+    source = tmp_path / 'source.csv'; source.write_text('x\n1\n')
+    task = ProcessingTask('Edit.', [source], tmp_path / 'public',
+                          output_artifact_contract=OutputArtifactContract(kind='workbook'))
+    owner = WorkspaceOwner(task, tmp_path / 'private', native_enabled=False)
+    owner.events = [{'tool': 'run_python', 'result': {'execution': {'ok': True}}}]
+    try:
+        if case != 'missing':
+            path = owner.root / 'output/result.xlsx'; path.write_bytes(b'not a workbook')
+        if case == 'ambiguous':
+            other = owner.root / 'output/other.xlsx'; other.write_bytes(b'also invalid')
+            os.utime(path, ns=(1_000_000_000, 1_000_000_000))
+            os.utime(other, ns=(1_000_000_000, 1_000_000_000))
+        if case == 'policy':owner.events[0]['result']['error'] = {'code': 'workspace_policy_violation'}
+        if case == 'unsafe':owner.events[0]['result']['execution']['event'] = {'safe_to_retry': False}
+        if case == 'input_changed':source.write_text('changed')
+    finally:owner.close()
+    assert recover_submission(owner, 'call_limit')['status'] != 'accepted'
+    assert owner.submission is None
+
+
+def test_call_limit_default_recovers_and_opt_out_retains_failure(tmp_path):
+    from tableflow.processing import ProcessingTask, ProcessingClaudeSDKEntry, OutputArtifactContract
+    code = 'from pathlib import Path\nPath("output/result.csv").write_text("x\\n2\\n")'
+    for enabled in (True, False):
+        config = ProcessingClaudeSDKConfig(output_root=tmp_path / str(enabled) / 'private',
+            swe_native_excel=False, swe_max_calls=1, swe_recover_submission=enabled,
+            swe_offline_actions=[{'tool':'run_python','arguments':{'code':code}}])
+        task = ProcessingTask('Edit.', [], tmp_path / str(enabled) / 'public',
+            output_artifact_contract=OutputArtifactContract(kind='csv'))
+        result = ProcessingClaudeSDKEntry(config).run_task(task)
+        assert result.success is enabled
+        assert result.task_outcome['explicit_submission'] is False
+        assert result.task_outcome['stop_reason'] == 'call_limit'
+        assert result.sdk_usage['credits'] == 0
+
+
+def test_recovery_selection_prefers_declared_names_and_never_best_of_drafts(tmp_path):
+    import os
+    from tableflow.processing import ProcessingTask, OutputArtifactContract
+    from tableflow.processing.runtime.swe_workspace import WorkspaceOwner
+    from tableflow.processing.agents.swe_controller import recover_submission
+    for named in (True, False):
+        task=ProcessingTask('Edit.',[],tmp_path/'public',output_artifact_contract=OutputArtifactContract(
+            kind='workbook',required_names=('answer.xlsx',) if named else ()))
+        owner=WorkspaceOwner(task,tmp_path/str(named),native_enabled=False)
+        from openpyxl import Workbook
+        book=Workbook();book.save(owner.root/'output/answer.xlsx');book.close()
+        invalid=owner.root/'output/newer.xlsx';invalid.write_bytes(b'broken final draft')
+        os.utime(owner.root/'output/answer.xlsx',ns=(1_000_000_000,1_000_000_000))
+        os.utime(invalid,ns=(2_000_000_000,2_000_000_000))
+        owner.events=[{'tool':'run_python','result':{'execution':{'ok':True}}}]
+        owner.close()
+        result=recover_submission(owner,'call_limit',cleanup_confirmed=True)
+        assert (result['status']=='accepted') is named
+
+
+def test_recovery_work_fallback_and_read_only_cleanup_not_program_retry(tmp_path):
+    from tableflow.processing import ProcessingTask, OutputArtifactContract
+    from tableflow.processing.runtime.swe_workspace import WorkspaceOwner
+    from tableflow.processing.agents.swe_controller import recover_submission
+    task=ProcessingTask('Edit.',[],tmp_path/'public',output_artifact_contract=OutputArtifactContract(kind='csv'))
+    owner=WorkspaceOwner(task,tmp_path/'private',native_enabled=False)
+    (owner.root/'work/final.csv').write_text('x\n2\n')
+    owner.events=[{'tool':'table_native','result':{'execution':{
+        'ok':False,'event':{'safe_to_retry':False}}}}]
+    owner.close()
+    assert recover_submission(owner,'call_limit')['status']=='blocked'
+    recovered=recover_submission(owner,'call_limit',cleanup_confirmed=True)
+    assert recovered['status']=='accepted' and recovered['provider_calls']==0
+    assert owner.submission['workspace_paths']==['work/final.csv']
 
 
 def test_private_public_overlap_rejected_before_model_execution(tmp_path, monkeypatch):

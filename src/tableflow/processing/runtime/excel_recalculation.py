@@ -12,10 +12,13 @@ import argparse
 import contextlib
 import csv
 import ctypes
+import copy
 import json
+import math
 import os
 import ntpath
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -37,6 +40,270 @@ _SPREADSHEET_AUTOMATION_IMAGES = frozenset({"excel.exe", "et.exe"})
 
 class _PrivateExcelOwnershipError(RuntimeError):
     """The returned COM object is proven not to be a new Harness-owned Excel."""
+
+
+class _TaskExcelUnavailable(RuntimeError):
+    """A verified task process could not supply a COM connection before work."""
+
+
+class ExcelCalculationStalled(TimeoutError):
+    """Automatic scheduling remained pending without observed calculation progress."""
+
+
+def _exception_recovery_kind(exc, stage):
+    if isinstance(exc, ExcelCalculationStalled):
+        return 'automatic_calculation_never_started'
+    codes = []
+    for value in (getattr(exc, 'hresult', None), exc.args[0] if exc.args else None,
+                  (getattr(exc, 'excepinfo', None) or (None,) * 6)[-1]):
+        if isinstance(value, int):codes.append(value & 0xFFFFFFFF)
+    if any(code in {0x80010108, 0x800AC472, 0x800706BA, 0x800706BE,
+                    0x80010001, 0x8001010A} for code in codes):
+        return 'transient_excel_com'
+    if stage == 'iteration' and 0x800A03EC in codes:
+        return 'iteration_setter_refused'
+    return None
+
+
+class TaskExcelHost:
+    """One private Excel owner per task; leases contain no live business books.
+
+    Only application startup is reused. Each borrower retains its existing
+    workbook transaction, calculation, publication and cleanup protocol.
+    Never persist this object or its COM identity into a resume checkpoint.
+    """
+    def __init__(self, root: Path):
+        self.root = Path(root).resolve()
+        self.process = self.directory = self.log = None
+
+    def ensure(self, timeout: float) -> Path:
+        if self.process is not None:
+            if (self.process.poll() is None
+                    and not (self.directory / 'invalid').exists()
+                    and not (self.directory / 'stop').exists()):
+                return self.directory
+            self.close()
+        self.directory = self.root / uuid.uuid4().hex
+        self.directory.mkdir(parents=True)
+        parent = _capture_owned_pid(os.getpid())
+        _write_owned_pid_file(self.directory / 'parent.json', [parent])
+        executable = find_microsoft_excel()
+        if executable is None:
+            raise RuntimeError('Microsoft Excel is unavailable')
+        self.log = (self.directory / 'host.log').open('w', encoding='utf8')
+        startupinfo = None
+        if os.name == 'nt':
+            startupinfo = subprocess.STARTUPINFO()
+            startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            startupinfo.wShowWindow = subprocess.SW_HIDE
+        try:
+            self.process = subprocess.Popen([
+                sys.executable, str(Path(__file__).resolve()), '--task-host-owner',
+                str(self.directory), '--excel-exe', str(executable),
+                '--calculation-timeout-sec', str(max(1, int(timeout)))],
+                stdout=self.log, stderr=self.log, startupinfo=startupinfo, creationflags=0)
+        except BaseException:
+            self.log.close()
+            self.log = None
+            raise
+        deadline = time.monotonic() + max(1, float(timeout))
+        while time.monotonic() < deadline:
+            if (self.directory / 'ready.json').is_file():
+                return self.directory
+            if self.process.poll() is not None:
+                break
+            time.sleep(.02)
+        self.close()
+        raise RuntimeError('Task Excel owner failed to become ready; no operation started')
+
+    def close(self):
+        if self.process is None:
+            return
+        (self.directory / 'stop').touch()
+        try:
+            self.process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            _invalidate_task_excel(self.directory)
+            # Windows venv python.exe can be a launcher with a real Python
+            # child. Reuse the existing owned-tree termination, not just the
+            # launcher PID; otherwise a blocked COM owner could be orphaned.
+            from .workbook_service import _terminate_workbook_service_process
+            _terminate_workbook_service_process(self.process)
+            self.process.wait(timeout=5)
+        cleanup = _confirm_owned_cleanup(_read_owned_pid_file(self.directory / 'owned.json'))
+        if not cleanup['confirmed']:
+            # Retain the owner and its evidence until exit is confirmed. A
+            # later ensure()/task-finally close() must retry verification,
+            # not mistake a cleared process reference for successful cleanup.
+            raise RuntimeError('Task Excel owner cleanup unconfirmed')
+        self.log.close()
+        self.process = self.log = None
+
+
+def _invalidate_task_excel(directory):
+    directory = Path(directory)
+    (directory / 'invalid').touch()
+    cleanup = _confirm_owned_cleanup(_read_owned_pid_file(directory / 'owned.json'))
+    if not cleanup['confirmed']:
+        _quarantine_owned_excel(_read_owned_pid_file(directory / 'owned.json'))
+    return cleanup
+
+
+def _borrow_task_excel(win32_client, executable, directory, *, timeout_sec=5.):
+    """Caller MUST hold the host lock; bind by PID+creation+image+bootstrap."""
+    directory = Path(directory)
+    payload = json.loads((directory / 'ready.json').read_text(encoding='utf8'))
+    identities = _read_owned_pid_file(directory / 'owned.json')
+    if len(identities) != 1:
+        raise _PrivateExcelOwnershipError('Task Excel requires one recorded OS identity')
+    expected = identities[0]
+    if ntpath.normcase(expected.image) != ntpath.normcase(str(Path(executable).resolve())):
+        raise _PrivateExcelOwnershipError('Task Excel executable mismatch')
+    bootstrap = Path(payload['bootstrap'])
+    deadline = time.monotonic() + min(5., max(0., float(timeout_sec)))
+    attempts = 0
+    diagnostics = []
+
+    def verify_identity():
+        if (directory / 'invalid').exists() or (directory / 'stop').exists():
+            raise _PrivateExcelOwnershipError('Task Excel owner is not reusable')
+        try:
+            actual = _capture_owned_pid(int(expected))
+        except ProcessLookupError as exc:
+            raise _TaskExcelUnavailable('Recorded task Excel has exited') from exc
+        if not _same_identity(expected, actual):
+            raise _PrivateExcelOwnershipError('Task Excel OS identity changed')
+
+    try:
+        while True:
+            attempts += 1
+            verify_identity()
+            try:
+                app = _find_excel_application_by_window(win32_client, executable,
+                    eligible_pids={int(expected)}, diagnostics=diagnostics)
+                # COM proxies must not be tested for Python truthiness.
+                if app is None:
+                    app = _find_running_excel_application(win32_client, executable,
+                        eligible_pids={int(expected)}, bootstrap_path=bootstrap, diagnostics=diagnostics)
+                if app is not None:
+                    if _excel_process_id(app) != int(expected):
+                        raise _PrivateExcelOwnershipError('Task Excel COM PID mismatch')
+                    if not _application_has_bootstrap(app, bootstrap):
+                        raise _PrivateExcelOwnershipError('Task Excel private bootstrap missing')
+                    _verify_task_excel_idle(app, directory)
+                    verify_identity()  # Recheck creation time after COM discovery.
+                    # Safe idempotent configuration only; no business book opened.
+                    for name, value in payload['settings'].items():
+                        setattr(app, name, value)
+                    app.CutCopyMode = False
+                    app.Visible = False
+                    _record_task_excel_borrow(directory, 'ok', attempts, diagnostics)
+                    _record_runtime_timing({'event':'excel_task_host_reused', 'owner_pid':int(expected)})
+                    return app, 'verified_task_excel_reuse'
+            except _PrivateExcelOwnershipError:
+                raise
+            except Exception as exc:
+                _lookup_diagnostic(diagnostics, 'borrow_validation_or_configuration', exc)
+                if _exception_recovery_kind(exc, 'attach') != 'transient_excel_com':
+                    raise
+            if time.monotonic() >= deadline:
+                raise _TaskExcelUnavailable('Task Excel COM discovery timed out before opening a business workbook')
+            time.sleep(min(.1, max(0., deadline-time.monotonic())))
+    except BaseException as exc:
+        _record_task_excel_borrow(directory, 'failed', attempts, diagnostics, exc)
+        raise
+
+
+def _lookup_diagnostic(diagnostics, stage, exc):
+    event = {'stage':stage, 'error_type':type(exc).__name__, 'message':str(exc)[:700]}
+    code = getattr(exc, 'hresult', None)
+    if isinstance(code, int):event['hresult_hex']=f'0x{code & 0xffffffff:08X}'
+    if diagnostics is not None and len(diagnostics)<64:diagnostics.append(event)
+    _record_runtime_timing({'event':'excel_lookup_error', **event})
+
+
+def _record_task_excel_borrow(directory, outcome, attempts, diagnostics, exc=None):
+    event = {'event':'excel_task_host_borrow', 'outcome':outcome, 'attempts':attempts,
+             'discovery_errors':diagnostics, 'business_workbook_opened':False}
+    if exc is not None:event.update(error_type=type(exc).__name__, error=str(exc))
+    _record_runtime_timing(event)
+    try:
+        (Path(directory)/f'borrow-{uuid.uuid4().hex}.json').write_text(json.dumps(event),encoding='utf8')
+    except OSError as log_error:
+        # Observability must not replace the original COM error or a valid lease.
+        import warnings
+        warnings.warn(f'Cannot persist Excel borrow diagnostics: {log_error}', RuntimeWarning)
+
+
+def _acquire_excel_application(win32_client, executable, *, task_excel_host, owned_pid_file, timeout_sec):
+    """Recover discovery only, before any workbook mutation. Never replay work."""
+    if task_excel_host is not None:
+        try:
+            app, method = _borrow_task_excel(win32_client, executable, task_excel_host, timeout_sec=timeout_sec)
+            return app, method, task_excel_host
+        except _TaskExcelUnavailable as exc:
+            cleanup = _invalidate_task_excel(task_excel_host)
+            if not cleanup['confirmed'] or owned_pid_file is None:
+                raise RuntimeError('Task Excel discovery failed; safe replacement cleanup unavailable') from exc
+            _record_runtime_timing({'event':'excel_task_host_cold_recovery', 'reason':str(exc),
+                                   'cleanup_confirmed':True, 'business_workbook_opened':False})
+            # A disconnected old COM server must not be reacquired through a
+            # cached ProgID/DispatchEx registration while replacing its owner.
+            app, method = _open_excel_application(win32_client, executable,
+                owned_pid_file=owned_pid_file, startup_route='explicit')
+            return app, method, None
+    app, method = _open_excel_application(win32_client, executable, owned_pid_file=owned_pid_file)
+    return app, method, None
+
+
+def _verify_task_excel_idle(app, directory):
+    payload = json.loads((Path(directory) / 'ready.json').read_text(encoding='utf8'))
+    if int(app.Workbooks.Count) != 1 or not _application_has_bootstrap(app, Path(payload['bootstrap'])):
+        raise _PrivateExcelOwnershipError('Task Excel still has a transaction workbook open')
+
+
+def _task_host_owner(directory, executable, timeout):
+    """Reuse existing verified startup, process ownership and host admission."""
+    import pythoncom
+    import win32com.client
+    directory = Path(directory)
+    app = None
+    pythoncom.CoInitialize()
+    try:
+        os.environ['DF_PROCESSING_EXCEL_STARTUP_ROUTE'] = 'explicit'
+        with _excel_host_lock(timeout_sec=max(1, int(timeout))):
+            app, _ = _timed_excel_action('startup', lambda: _open_excel_application(
+                win32com.client, Path(executable).resolve(), owned_pid_file=directory / 'owned.json'))
+            # Force explicit startup so the task has one persistent ROT anchor.
+            binding = json.loads((directory / 'owned.json').read_text(encoding='utf8'))['binding']
+            if not binding or not binding.get('bootstrap'):
+                raise _PrivateExcelOwnershipError('Task owner requires a private bootstrap')
+            settings = {name:getattr(app,name) for name in (
+                'Calculation','Iteration','MaxIterations','MaxChange','CalculateBeforeSave',
+                'ReferenceStyle','UseSystemSeparators','DecimalSeparator','ThousandsSeparator',
+                'DisplayAlerts','EnableEvents','AskToUpdateLinks','AutomationSecurity')}
+            pending = directory / 'ready.tmp'
+            pending.write_text(json.dumps({'bootstrap':binding['bootstrap'], 'settings':settings}),encoding='utf8')
+            pending.replace(directory / 'ready.json')
+        parents = _read_owned_pid_file(directory / 'parent.json')
+        while not (directory / 'stop').exists() and not (directory / 'invalid').exists():
+            if not parents or not _owned_process_still_present(parents[0]):
+                break
+            pythoncom.PumpWaitingMessages()
+            time.sleep(.05)
+    finally:
+        # Normal shutdown follows borrowers stopping; parent death/poisoned
+        # COM permits only exact owned-identity termination, never global kill.
+        try:
+            if app is not None:
+                app.DisplayAlerts = False
+                app.Quit()
+        finally:
+            app = None
+            pythoncom.CoUninitialize()
+            cleanup = _confirm_owned_cleanup(_read_owned_pid_file(directory / 'owned.json'))
+            (directory / 'cleanup.json').write_text(json.dumps(cleanup),encoding='utf8')
+    return 0
 
 
 def find_microsoft_excel(executable: str | Path = "") -> Path | None:
@@ -72,11 +339,12 @@ def recalculate_workbook_copies(
     timeout_sec: int = 90,
     queue_timeout_sec: int | None = None,
     calculation_method: str = "automatic",
+    task_excel_host: Path | None = None,
 ) -> dict[str, Any]:
     """Recalculate workbook copies in one queued, private Excel process.
 
     Excel COM is process-global enough that starting one application per
-    concurrent benchmark worker is unreliable.  Each caller therefore makes
+    concurrent worker is unreliable.  Each caller therefore makes
     one cross-process queue reservation, starts one verified private Excel
     process, and recalculates its complete source/candidate batch there.  The
     queue wait is deliberately separate from the per-workbook calculation
@@ -114,12 +382,13 @@ def recalculate_workbook_copies(
         if queue_timeout_sec is not None
         else max(30, int(os.getenv("TABLEFLOW_EXCEL_QUEUE_TIMEOUT_SECONDS", "720")))
     )
-    batch = _run_recalculation_batch_worker(
+    batch = _run_copy_batch_with_recovery(
         resolved_paths,
         executable,
         per_workbook_timeout_sec=per_workbook_timeout,
         queue_timeout_sec=queue_timeout,
         calculation_method=method,
+        **({'task_excel_host':task_excel_host} if task_excel_host is not None else {}),
     )
     raw_items = [item for item in batch.get("items") or [] if isinstance(item, dict)]
     items_by_name = {str(item.get("file") or "").casefold(): item for item in raw_items}
@@ -131,7 +400,11 @@ def recalculate_workbook_copies(
     for path in resolved_paths:
         item = dict(items_by_name.get(path.name.casefold()) or {})
         item.setdefault("file", path.name)
-        if not item.get("ok") or batch.get("cleanup", {}).get("confirmed") is False:
+        if (not item.get("ok") or batch.get("cleanup", {}).get("confirmed") is False or batch_failure
+                or (task_excel_host is not None and not batch.get('ok'))):
+            # Killing an invalid shared application is cleanup proof, NOT
+            # successful release/calculation proof. A saved item cannot lend
+            # success to a borrower whose final transaction barrier failed.
             item["ok"] = False
             item.setdefault("error", str(batch.get("error") or batch_failure.get("error") or "Excel recalculation failed"))
             failures.append(
@@ -165,7 +438,106 @@ def recalculate_workbook_copies(
         "cleanup": batch.get("cleanup", {}),
         "last_stage": batch.get("last_stage"),
         "stage_timings": batch.get("stage_timings", []),
+        **({'copy_recovery_events':batch['copy_recovery_events']} if batch.get('copy_recovery_events') else {}),
+        **({'copy_recovery_attempts':batch['copy_recovery_attempts']} if batch.get('copy_recovery_attempts') else {}),
     }
+
+
+def _run_copy_batch_with_recovery(paths, executable, *, per_workbook_timeout_sec,
+                                 queue_timeout_sec, calculation_method, task_excel_host=None):
+    """At most one fresh-process retry of a proven, disposable-copy failure.
+
+    Never retry user code, native mutation requests, uncertain cleanup or a
+    generic Open/format error. Restore pre-attempt bytes before retrying: a
+    failed Save may already have changed caches. Iteration/precision/date
+    settings and the original calculation deadline remain authoritative.
+    """
+    with tempfile.TemporaryDirectory(prefix='tf-xl-recovery-') as directory:
+        backups = {}
+        for index, path in enumerate(paths):
+            backup = Path(directory) / (str(index) + path.suffix)
+            shutil.copy2(path, backup); backups[path.name.casefold()] = backup
+        started = time.monotonic()
+        batch = _run_recalculation_batch_worker(paths, executable,
+            per_workbook_timeout_sec=per_workbook_timeout_sec, queue_timeout_sec=queue_timeout_sec,
+            calculation_method=calculation_method, **({'task_excel_host':task_excel_host} if task_excel_host is not None else {}))
+        elapsed = max(0., time.monotonic() - started - float(batch.get('queue_wait_seconds') or 0))
+        if batch.get('cleanup', {}).get('confirmed') is not True:
+            return batch
+        initial_report = copy.deepcopy(batch)
+        items = {str(item.get('file', '')).casefold():dict(item) for item in batch.get('items', [])}
+        global_failures = [f for f in batch.get('failures', []) if not f.get('file')]
+        if global_failures:
+            # A COM release error is recoverable only after the identified old
+            # process actually exited, not merely after a borrower released a
+            # lease. Unknown lifecycle errors retain the strict failure path.
+            if (batch.get('owned_process_exit_confirmed') is not True or not all(
+                    f.get('stage') in {'quit', 'task_host_release'}
+                    and f.get('recovery_kind') == 'transient_excel_com'
+                    for f in global_failures)):
+                return batch
+            # Nothing from the failed release is promoted as successful. Even
+            # saved items need fresh validation from their pre-attempt copies.
+            for item in items.values():
+                if item.get('ok'):
+                    item.update(ok=False, recovery_kind='transient_excel_com',
+                        error='Batch COM release failed; saved copy requires fresh validation')
+        events = []
+        attempts = [{'attempt': 0, 'report': initial_report}]
+        for path in paths:
+            key = path.name.casefold(); item = items.get(key, {'file':path.name, 'ok':False})
+            kind = item.get('recovery_kind')
+            if item.get('ok') or kind not in {'automatic_calculation_never_started', 'transient_excel_com', 'iteration_setter_refused'}:
+                continue
+            used = float(item.get('elapsed_seconds', elapsed))
+            remaining = int(per_workbook_timeout_sec - used)
+            if remaining < 30:
+                continue  # Never manufacture a fresh full timeout allowance.
+            method = 'full_rebuild' if kind == 'automatic_calculation_never_started' else calculation_method
+            restored = False
+            try:
+                shutil.copy2(backups[key], path)
+                restored = True
+                retry = _run_recalculation_batch_worker([path], executable,
+                    per_workbook_timeout_sec=remaining, queue_timeout_sec=queue_timeout_sec,
+                    calculation_method=method)  # No poisoned task host is reused.
+            except Exception as exc:
+                # Preserve recovery/restore failures too; absence of a worker
+                # report is not proof that a newly launched process exited.
+                retry = {'ok':False, 'items':[], 'last_stage':'retry_worker' if restored else 'restore_copy',
+                    'error':f'{type(exc).__name__}: {exc}',
+                    'cleanup':{'confirmed':not restored}, 'exception_type':type(exc).__name__}
+            attempts.append({'attempt':1, 'file':path.name, 'report':copy.deepcopy(retry)})
+            replacement = next((dict(x) for x in retry.get('items', []) if x.get('file') == path.name),
+                {'file':path.name, 'ok':False, 'stage':retry.get('last_stage', 'unknown'),
+                 'error':retry.get('error', 'Fresh Excel recovery returned no item')})
+            if not retry.get('ok') or retry.get('cleanup', {}).get('confirmed') is not True:
+                replacement['ok'] = False
+                failure = next((f for f in retry.get('failures', []) if f.get('error')), {})
+                replacement.setdefault('error', failure.get('error') or retry.get('error') or 'Fresh Excel recovery/cleanup failed')
+                replacement.setdefault('stage', failure.get('stage') or retry.get('last_stage', 'unknown'))
+            event = {'file':path.name, 'reason':kind, 'original_failure':item,
+                'retry_method':method, 'remaining_calculation_timeout_seconds':remaining,
+                'restored_original_copy':restored, 'fresh_process_requested':restored,
+                'fresh_process':bool(retry.get('engine_identity') and retry.get('startup_method')),
+                'startup_method':retry.get('startup_method'), 'engine_identity':retry.get('engine_identity'),
+                'cleanup':retry.get('cleanup'), 'retry_ok':bool(replacement.get('ok'))}
+            events.append(event); items[key] = replacement
+            batch['queue_wait_seconds'] = float(batch.get('queue_wait_seconds') or 0) + float(retry.get('queue_wait_seconds') or 0)
+            batch['stage_timings'] = list(batch.get('stage_timings', [])) + list(retry.get('stage_timings', []))
+            batch['com_retry_count'] = int(batch.get('com_retry_count') or 0) + int(retry.get('com_retry_count') or 0)
+            batch['com_retry_events'] = list(batch.get('com_retry_events', [])) + list(retry.get('com_retry_events', []))
+            if retry.get('cleanup', {}).get('confirmed') is not True:
+                batch['cleanup'] = retry.get('cleanup', {'confirmed':False}); break
+        if events or global_failures:
+            result_items = [items.get(path.name.casefold(), {'file':path.name, 'ok':False,
+                'error':'No calculation result'}) for path in paths]
+            batch.update(items=result_items, processed=sum(bool(x.get('ok')) for x in result_items),
+                failures=([x for x in result_items if not x.get('ok')]
+                          + (global_failures if not all(x.get('ok') for x in result_items) else [])),
+                copy_recovery_events=events, copy_recovery_attempts=attempts,
+                ok=all(x.get('ok') for x in result_items) and batch.get('cleanup', {}).get('confirmed') is True)
+        return batch
 
 
 def _run_recalculation_worker(
@@ -193,6 +565,7 @@ def _run_recalculation_batch_worker(
     queue_timeout_sec: int,
     calculation_method: str,
     structure_plan: dict[str, list[dict[str, Any]]] | None = None,
+    task_excel_host: Path | None = None,
 ) -> dict[str, Any]:
     resolved_paths = [Path(path).resolve() for path in paths]
     # Cleanup failures must not replace calculation results. The directory has
@@ -214,6 +587,8 @@ def _run_recalculation_batch_worker(
             plan_path = Path(temporary.name) / "structure.json"
             plan_path.write_text(json.dumps(structure_plan), encoding="utf-8")
             command.extend(["--structure-plan", str(plan_path)])
+        if task_excel_host is not None:
+            command.extend(['--task-excel-host', str(task_excel_host)])
         queue_started = time.monotonic()
         try:
             with _excel_host_lock(timeout_sec=max(30, int(queue_timeout_sec))):
@@ -223,6 +598,7 @@ def _run_recalculation_batch_worker(
                     completed = subprocess.run(
                         command, text=True, encoding="utf-8", errors="replace",
                         capture_output=True,
+                        env={**os.environ, 'PYTHONUTF8':'1', 'PYTHONIOENCODING':'utf-8'},
                         timeout=max(30, int(per_workbook_timeout_sec)) * max(1, len(resolved_paths)) + 45,
                         creationflags=int(getattr(subprocess, "CREATE_NO_WINDOW", 0)),
                         check=False,
@@ -233,6 +609,8 @@ def _run_recalculation_batch_worker(
                 except BaseException:
                     # Any launch/interruption failure still owns its cleanup.
                     _confirm_owned_cleanup(_read_owned_pid_file(owned_pid_file))
+                    if task_excel_host is not None:
+                        _invalidate_task_excel(task_excel_host)
                     raise
                 payload: dict[str, Any] = {}
                 if completed is not None:
@@ -252,6 +630,8 @@ def _run_recalculation_batch_worker(
                 # Still inside the reservation: never release a live owned COM
                 # process and allow a second worker to collide with it.
                 cleanup = _confirm_owned_cleanup(_read_owned_pid_file(owned_pid_file))
+                if task_excel_host is not None and (timed_out or completed is None or completed.returncode != 0 or not payload.get('ok')):
+                    cleanup = _invalidate_task_excel(task_excel_host)
                 payload["cleanup"] = cleanup
                 if timed_out:
                     payload.update(ok=False, error="excel_recalculation_timeout")
@@ -398,7 +778,7 @@ def _json_value(value: Any) -> Any:
 
 @contextlib.contextmanager
 def _excel_host_lock(*, timeout_sec: int) -> Iterator[None]:
-    """Serialize Excel automation across benchmark worker processes on Windows."""
+    """Serialize Excel automation across runtime worker processes on Windows."""
 
     if os.name != "nt":
         yield
@@ -886,9 +1266,12 @@ def _apply_workbook_iteration_settings(application: Any, path: Path, retry_call=
     """
     settings = _workbook_calculation_settings(path)
     call = retry_call or _retry_excel_call
-    call(lambda: setattr(application, "Iteration", settings["iteration_enabled"]), stage="iteration")
-    call(lambda: setattr(application, "MaxIterations", settings.get("iteration_count", 100)), stage="iteration_count")
-    call(lambda: setattr(application, "MaxChange", settings.get("iteration_delta", 0.001)), stage="iteration_delta")
+    for name, value, stage in (
+        ('Iteration', settings['iteration_enabled'], 'iteration'),
+        ('MaxIterations', settings.get('iteration_count', 100), 'iteration_count'),
+        ('MaxChange', settings.get('iteration_delta', 0.001), 'iteration_delta')):
+        if call(lambda: getattr(application, name, None), stage=stage + '_read') != value:
+            call(lambda: setattr(application, name, value), stage=stage)
     return settings
 
 
@@ -918,6 +1301,7 @@ def _find_running_excel_application(
     *,
     eligible_pids: set[int],
     bootstrap_path: Path | None = None,
+    diagnostics: list | None = None,
 ) -> Any | None:
     """Find Microsoft Excel through the ROT without resolving a hijacked ProgID.
 
@@ -935,12 +1319,14 @@ def _find_running_excel_application(
         running = pythoncom.GetRunningObjectTable()
         bind_context = pythoncom.CreateBindCtx(0)
         enumeration = running.EnumRunning()
-    except Exception:
+    except Exception as exc:
+        _lookup_diagnostic(diagnostics, 'rot_initialization', exc)
         return None
     while True:
         try:
             monikers = enumeration.Next(1)
-        except Exception:
+        except Exception as exc:
+            _lookup_diagnostic(diagnostics, 'rot_enumeration', exc)
             return None
         if not monikers:
             return None
@@ -959,7 +1345,8 @@ def _find_running_excel_application(
             if Path(str(application.Path)).resolve() != executable.parent:
                 continue
             return application
-        except Exception:
+        except Exception as exc:
+            _lookup_diagnostic(diagnostics, 'rot_candidate', exc)
             continue
 
 
@@ -968,6 +1355,7 @@ def _find_excel_application_by_window(
     executable: Path,
     *,
     eligible_pids: set[int],
+    diagnostics: list | None = None,
 ) -> Any | None:
     """Bind Excel's native object model through an eligible process window."""
 
@@ -978,7 +1366,8 @@ def _find_excel_application_by_window(
         import win32con  # type: ignore[import-untyped]
         import win32gui  # type: ignore[import-untyped]
         import win32process  # type: ignore[import-untyped]
-    except ImportError:
+    except ImportError as exc:
+        _lookup_diagnostic(diagnostics, 'window_import', exc)
         return None
 
     top_windows: list[int] = []
@@ -988,10 +1377,15 @@ def _find_excel_application_by_window(
             _thread, pid = win32process.GetWindowThreadProcessId(hwnd)
             if int(pid) in eligible_pids:
                 top_windows.append(int(hwnd))
-        except Exception:
+        except Exception as exc:
+            _lookup_diagnostic(diagnostics, 'window_pid_lookup', exc)
             return
 
-    win32gui.EnumWindows(collect_top, None)
+    try:
+        win32gui.EnumWindows(collect_top, None)
+    except Exception as exc:
+        _lookup_diagnostic(diagnostics, 'window_enumeration', exc)
+        return None
     for top in top_windows:
         native_windows: list[int] = []
 
@@ -999,10 +1393,15 @@ def _find_excel_application_by_window(
             try:
                 if str(win32gui.GetClassName(hwnd)).casefold() == "excel7":
                     native_windows.append(int(hwnd))
-            except Exception:
+            except Exception as exc:
+                _lookup_diagnostic(diagnostics, 'child_window_class', exc)
                 return
 
-        win32gui.EnumChildWindows(top, collect_child, None)
+        try:
+            win32gui.EnumChildWindows(top, collect_child, None)
+        except Exception as exc:
+            _lookup_diagnostic(diagnostics, 'child_window_enumeration', exc)
+            continue
         for hwnd in native_windows:
             try:
                 response = win32gui.SendMessageTimeout(
@@ -1025,7 +1424,8 @@ def _find_excel_application_by_window(
                 if Path(str(application.Path)).resolve() != executable.parent:
                     continue
                 return application
-            except Exception:
+            except Exception as exc:
+                _lookup_diagnostic(diagnostics, 'window_native_object', exc)
                 continue
     return None
 
@@ -1035,18 +1435,19 @@ def _open_excel_application(
     executable: Path,
     *,
     owned_pid_file: Path | None = None,
+    startup_route: str | None = None,
 ) -> tuple[Any, str]:
     """Create and verify a private Excel instance without touching user Excel.
 
     ``GetActiveObject`` is intentionally absent.  Under concurrency it can bind
-    a worker to a user's workbook or to another benchmark worker.  A DispatchEx
+    a worker to a user's workbook or to another runtime worker.  A DispatchEx
     result is accepted only when its PID did not exist before this call; only
     that recorded PID may later be terminated.
     """
 
     existing_pids = _excel_process_ids()
     last_error: Exception | None = None
-    route = os.getenv("DF_PROCESSING_EXCEL_STARTUP_ROUTE", "auto").strip().casefold()
+    route = (startup_route if startup_route is not None else os.getenv("DF_PROCESSING_EXCEL_STARTUP_ROUTE", "auto")).strip().casefold()
     if route not in {"auto", "explicit"}:
         raise ValueError("DF_PROCESSING_EXCEL_STARTUP_ROUTE must be auto or explicit")
     registered_server = _registered_excel_server()
@@ -1282,6 +1683,9 @@ def calculate_open_workbook(
         raise ValueError(f"unsupported Excel calculation method: {calculation_method}")
     call = retry_call or _retry_excel_call
     pump = pump_messages or (lambda: None)
+    pending_stall_seconds = float(os.getenv('TABLEFLOW_EXCEL_PENDING_STALL_SECONDS', '30'))
+    if not math.isfinite(pending_stall_seconds) or pending_stall_seconds < 0:
+        raise ValueError('TABLEFLOW_EXCEL_PENDING_STALL_SECONDS must be finite and nonnegative')
     started = time.monotonic()
     timeout = max(0.1, float(timeout_sec))
 
@@ -1327,6 +1731,7 @@ def calculate_open_workbook(
     states: list[int] = []
     completion = "xl_done"
     background_absent = False
+    pending_since = None
     while True:
         last_state = int(call(
             lambda: application.CalculationState,
@@ -1336,6 +1741,15 @@ def calculate_open_workbook(
             states.append(last_state)
         if last_state == 0:  # Excel's xlDone
             break
+        if (pending_stall_seconds > 0 and last_state == 2 and not iteration
+                and not explicit_pass_returned and 1 not in states):
+            if pending_since is None:pending_since = time.monotonic()
+            if time.monotonic() - pending_since >= min(pending_stall_seconds, timeout):
+                # This is failure, NOT completion. Only the copy-owning caller
+                # may restore bytes and retry once in a clean, manual process.
+                raise ExcelCalculationStalled('Automatic Excel calculation stayed xlPending without observed calculation progress')
+        else:
+            pending_since = None
         if iteration and explicit_pass_returned and last_state == 2:
             # This is NOT "pending always means done". No asynchronous data
             # source may dirty cells after the returned explicit pass. Unknown
@@ -1587,6 +2001,7 @@ def _worker(
     owned_pid_file: Path | None = None,
     structure_plan: dict[str, list[dict[str, Any]]] | None = None,
     state_path: Path | None = None,
+    task_excel_host: Path | None = None,
 ) -> int:
     try:
         import pythoncom  # type: ignore[import-untyped]
@@ -1604,6 +2019,8 @@ def _worker(
     startup_method = ""
     engine_identity = None
     owned_pids: list[int] = []
+    session_owned_pids: list[int] = []
+    owned_process_exit_confirmed = False
     retry_events: list[dict[str, Any]] = []
     stage = "startup"
     stage_timings: list[dict[str, Any]] = []
@@ -1641,13 +2058,14 @@ def _worker(
     try:
         persist()
         started = time.monotonic()
-        excel, startup_method = _open_excel_application(
-            win32com.client,
-            Path(executable).resolve(),
-            owned_pid_file=owned_pid_file,
-        )
-        stage_timings.append({"stage": "startup", "seconds": time.monotonic() - started, "outcome": "ok"})
+        excel, startup_method, task_excel_host = _acquire_excel_application(
+            win32com.client, Path(executable).resolve(), task_excel_host=task_excel_host,
+            owned_pid_file=owned_pid_file, timeout_sec=min(5.,calculation_timeout_sec))
+        stage_timings.append({"stage": "task_host_attach" if task_excel_host is not None else "startup",
+                              "seconds": time.monotonic() - started, "outcome": "ok"})
         owned_pids = _read_owned_pid_file(owned_pid_file)
+        session_owned_pids = (_read_owned_pid_file(task_excel_host / 'owned.json')
+                              if task_excel_host is not None else owned_pids)
         engine_identity = {"path": str(excel.Path), "version": str(excel.Version),
             "owned_pid": _excel_process_id(excel), "executable": str(executable)}
         call("configure_visible", lambda: setattr(excel, "Visible", False))
@@ -1659,6 +2077,7 @@ def _worker(
             workbook = None
             saved_policy = None
             current_file = Path(raw_path).name
+            workbook_started = time.monotonic()
             try:
                 path = Path(raw_path).resolve()
                 saved_policy = _saved_calculation_policy(path)
@@ -1668,6 +2087,11 @@ def _worker(
                 # dependency-tree rebuild.
                 call("manual_mode", lambda: setattr(excel, "Calculation", -4135))
                 stage = "prepare_copy"
+                if __package__:
+                    from .ooxml_preflight import repair_unbound_legacy_drawings
+                else:
+                    from ooxml_preflight import repair_unbound_legacy_drawings
+                preflight = repair_unbound_legacy_drawings(path)
                 _clear_recalculation_scheduler_flags(path)
                 workbook = call("open", lambda: excel.Workbooks.Open(
                     _excel_open_path(path),
@@ -1685,13 +2109,16 @@ def _worker(
                     pump_messages=pythoncom.PumpWaitingMessages)
                 call("save", lambda: workbook.Save())
                 processed += 1
-                items.append({"file": path.name, "ok": True, "saved": True, "calculation": calculation})
+                items.append({"file": path.name, "ok": True, "saved": True, "calculation": calculation,
+                    **({'ooxml_preflight':preflight} if any(preflight.values()) else {})})
                 persist()
             except Exception as exc:
                 failure = {
                     "file": Path(raw_path).name,
                     "error": f"{type(exc).__name__}: {exc}",
                     "stage": stage,
+                    'recovery_kind':_exception_recovery_kind(exc, stage),
+                    'elapsed_seconds':time.monotonic()-workbook_started,
                 }
                 failures.append(failure)
                 items.append({**failure, "ok": False})
@@ -1703,30 +2130,51 @@ def _worker(
                             call("restore_calculation_policy", lambda: _restore_saved_calculation_policy(path, saved_policy))
                     except Exception as exc:
                         failure = {"file": Path(raw_path).name, "stage": stage,
-                                   "error": f"{type(exc).__name__}: {exc}"}
+                                   "error": f"{type(exc).__name__}: {exc}",
+                                   'recovery_kind':_exception_recovery_kind(exc, stage),
+                                   'elapsed_seconds':time.monotonic()-workbook_started}
                         failures.append(failure)
                         # Do not let a cleanup exception hide the next file's
                         # outcome or bypass the outer owned-process cleanup.
                         if items and items[-1].get("file") == Path(raw_path).name:
+                            if items[-1].get('ok'):
+                                items[-1].update(stage=stage,recovery_kind=failure['recovery_kind'],
+                                    elapsed_seconds=failure['elapsed_seconds'])
                             items[-1]["cleanup_error"] = failure
                             items[-1]["ok"] = False
                             items[-1]["error"] = failure["error"]
                         persist()
                     finally:
                         workbook = None
+                if items and items[-1].get('file') == Path(raw_path).name:
+                    # Include Open/Save/Close time when computing this copy's
+                    # remaining allowance; do not grant a new full timeout.
+                    items[-1]['elapsed_seconds'] = time.monotonic() - workbook_started
     except Exception as exc:
         failures.append({"file": "", "stage": stage, "error": f"{type(exc).__name__}: {exc}"})
     finally:
         if excel is not None:
             try:
-                call("quit", lambda: excel.Quit())
+                if task_excel_host is None:
+                    call("quit", lambda: excel.Quit())
+                else:
+                    call('task_host_release', lambda: _verify_task_excel_idle(excel, task_excel_host))
             except Exception as exc:
-                failures.append({"file": "", "stage": "quit", "error": str(exc)})
+                failures.append({"file": "", "stage": stage, "error": f'{type(exc).__name__}: {exc}',
+                    'recovery_kind':_exception_recovery_kind(exc, stage)})
         excel = None
         pythoncom.CoUninitialize()
+        if task_excel_host is not None and failures:
+            _invalidate_task_excel(task_excel_host)
         if not _wait_for_owned_excel_exit(owned_pids, timeout_sec=20):
             _terminate_owned_excel_processes(owned_pids)
             _wait_for_owned_excel_exit(owned_pids, timeout_sec=5)
+        # Empty/PID-only ownership records cannot prove which process exited.
+        # A healthy shared host deliberately stays alive, so lease release is
+        # not equivalent to this stronger proof required after a COM failure.
+        owned_process_exit_confirmed = bool(session_owned_pids) and all(
+            isinstance(pid, _OwnedPID) and not _owned_process_still_present(pid)
+            for pid in session_owned_pids)
         if owned_pid_file is not None and not any(
             _owned_process_still_present(pid)
             for pid in owned_pids
@@ -1743,6 +2191,8 @@ def _worker(
                 "engine_identity": engine_identity,
                 "calculation_method": calculation_method,
                 "owned_excel_pid": owned_pids[-1] if owned_pids else None,
+                "application_owner": "task_excel_host" if task_excel_host is not None else "recalculation_worker",
+                "owned_process_exit_confirmed": owned_process_exit_confirmed,
                 "com_retry_count": len(retry_events),
                 "com_retry_events": retry_events[:32],
                 "stage_timings": stage_timings,
@@ -1757,6 +2207,8 @@ def _worker(
 def _main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--worker", action="store_true")
+    parser.add_argument('--task-host-owner', type=Path)
+    parser.add_argument('--task-excel-host', type=Path)
     parser.add_argument("--excel-exe", default="")
     parser.add_argument("--calculation-timeout-sec", type=int, default=45)
     parser.add_argument(
@@ -1769,6 +2221,8 @@ def _main() -> int:
     parser.add_argument("--structure-plan", type=Path)
     parser.add_argument("paths", nargs="*")
     args = parser.parse_args()
+    if args.task_host_owner is not None:
+        return _task_host_owner(args.task_host_owner, args.excel_exe, args.calculation_timeout_sec)
     if not args.worker:
         parser.error("this module is an internal worker")
     return _worker(
@@ -1778,6 +2232,7 @@ def _main() -> int:
         calculation_method=args.calculation_method,
         owned_pid_file=args.owned_excel_pid_file,
         state_path=args.state_path,
+        task_excel_host=args.task_excel_host,
         structure_plan=(json.loads(args.structure_plan.read_text(encoding="utf-8"))
                         if args.structure_plan else None),
     )

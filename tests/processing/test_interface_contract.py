@@ -5,7 +5,6 @@ import pytest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from tableflow.processing.agents.orchestrator import _compact_repair_context_for_prompt
 from tableflow.processing.runtime.workbook_contract import (
     WorkbookProtocolError,
     normalize_enum,
@@ -511,25 +510,11 @@ def test_observe_request_rejects_non_string_kind_and_addresses():
     assert normalized[1]["status"] == "invalid_request"
 
 
-def test_mcp_inventory_exposes_apply_patch_and_optional_tabular_fields(monkeypatch, tmp_path):
-    captured = {}
+def test_private_registry_exposes_readers_not_an_alternate_agent(tmp_path):
+    definitions = processing_tools.build_processing_mcp_server(tmp_path, as_tool_definitions=True)
+    assert {tool.name for tool in definitions} == {'inspect_table', 'processing_help', 'read_observation'}
+    assert all(tool.input_schema.get('additionalProperties') is False for tool in definitions)
 
-    def capture_server(*, name, tools):
-        captured["name"] = name
-        captured["tools"] = list(tools)
-        return {"name": name, "tools": list(tools)}
-
-    monkeypatch.setattr(processing_tools, "create_sdk_mcp_server", capture_server)
-    processing_tools.build_processing_mcp_server(tmp_path)
-    by_name = {item.name: item for item in captured["tools"]}
-    assert "apply_cell_patch" in by_name
-    assert all(
-        item.input_schema.get("additionalProperties") is False
-        for item in captured["tools"]
-    )
-    assert by_name["describe_tabular_input"].input_schema["required"] == ["path"]
-    assert by_name["value_counts"].input_schema["required"] == ["path", "column"]
-    assert by_name["describe_tabular_input"].input_schema["additionalProperties"] is False
 
 
 def test_flat_vector_at_bare_anchor_is_rejected_without_orientation_guess():
@@ -678,32 +663,6 @@ def test_facade_rejects_stale_response_identity(tmp_path, monkeypatch):
     thread.join(timeout=1)
 
 
-def test_repair_prompt_projection_drops_legacy_hashes_but_keeps_contract_fact():
-    compact = _compact_repair_context_for_prompt(
-        {
-            "public_evidence": {
-                "objective_sha256": "secret-fingerprint",
-                "inputs": [{"name": "input.xlsx", "sha256": "another-fingerprint"}],
-                "workbook_task_contract_present": True,
-                "data_profile_schema_version": "profile.v1",
-            },
-            "previous_candidate": {
-                "attempt_index": 2,
-                "artifact_hashes": {"output.xlsx": "candidate-fingerprint"},
-            },
-            "failure_trace": {"artifact_sha256": "trace-fingerprint", "line": 7},
-            "formula_validation": {
-                "hard_issues": [{"code": "new_error", "artifact_hash": "issue-fingerprint"}],
-            },
-        }
-    )
-    rendered = str(compact)
-    assert "sha256" not in rendered
-    assert "fingerprint" not in rendered
-    assert compact["public_evidence"] == {
-        "workbook_task_contract_present": True,
-        "data_profile_schema_version": "profile.v1",
-    }
 
 
 def test_facade_rejects_unsupported_request_value_before_delivery(monkeypatch, tmp_path):

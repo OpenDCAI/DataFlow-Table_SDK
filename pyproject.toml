@@ -5,17 +5,18 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "dataflow-table-sdk"
 version = "0.2.0"
+readme = "README.md"
+license = {file = "LICENSE"}
 description = "DataFlow Table SDK: extraction, persistent-workspace processing, analysis, and visualization. Benchmark tooling is distributed separately."
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
   "claude-agent-sdk",
   "duckdb>=1.0",
   "numpy",
-  "openpyxl",
+  "openpyxl>=3.1",
   "pandas",
   "pydantic>=2.0",
   "pyyaml",
-  "duckdb",
   "sqlglot",
   "matplotlib",
   "seaborn",
@@ -30,7 +31,7 @@ processing = [
   "simple-parsing", "rich-argparse", "flask", "flask-cors",
   "flask-socketio", "python-dotenv", "pydantic-settings", "litellm",
   "GitPython", "ghapi", "tabulate", "textual>=1.0.0",
-  "packaging", "jinja2", "tqdm",
+  "packaging", "jinja2", "tqdm", "jsonschema",
 ]
 native = ["pywin32; sys_platform == 'win32'"]
 test = ["pytest", "jsonschema"]
@@ -57,5 +58,8 @@ include = ["tableflow*", "sweagent*"]
 "sweagent" = ["LICENSE", "NOTICE.md"]
 
 [tool.pytest.ini_options]
-markers = ["integration: requires a live native Excel session on a compatible Windows host"]
+markers = [
+  "integration: requires desktop Excel or an installed external agent CLI with its native model catalog",
+  "dataset: optional replay using an explicitly configured external dataset",
+]
 

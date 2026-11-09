@@ -16,6 +16,7 @@ import time
 import types
 import uuid
 from dataclasses import asdict, replace
+from concurrent.futures import Future, InvalidStateError, TimeoutError as FutureTimeoutError
 
 os.environ.setdefault('LITELLM_LOCAL_MODEL_COST_MAP', 'True')
 # SWE's import validates these configurable resource directories. Our named
@@ -24,56 +25,71 @@ _RESOURCES = Path(__file__).resolve().parents[1] / 'runtime' / 'swe_resources'
 for _key, _folder in (('CONFIG', 'config'), ('TOOLS', 'tools'), ('TRAJECTORY', 'trajectories')):
     os.environ.setdefault('SWE_AGENT_' + _key + '_DIR', str(_RESOURCES / _folder))
 
-from ..runtime.swe_workspace import WorkspaceOwner, error
-from ..runtime.results import StandaloneRunResult
+from ..runtime.swe_workspace import WorkspaceOwner, error, MAX_OBSERVATION_CHARS, STDOUT_WINDOW_CHARS
+from ..runtime.workbook_contract import native_surface_signatures
+from ..runtime.results import ProcessingRunResult
+from ..prompts.workspace import workspace_system_prompt
 
-SYSTEM = '''Solve table tasks in a persistent workspace. Input is read-only; write to work/ or output/. Modify only what the task requires; preserve other values, blanks, formulas, formats and objects. Keep diagnostic labels/check rows out of deliverables. Do not read host files, repositories, historical results, answers or evaluators.
+SYSTEM = workspace_system_prompt()
+INSTANCE_TEMPLATE = 'Task:\n{{problem_statement}}\n\nEnvironment and inputs:\n{{workspace_information}}'
+NEXT_STEP_TEMPLATE = '{{observation}}'
+NO_OUTPUT_TEMPLATE = 'The tool returned an empty response.'
+FORMAT_ERROR_TEMPLATE = ('Tool-call parsing failed: {{exception_message}}. '
+    'Use one or more available function calls with valid JSON arguments. '
+    'Calls execute in the listed order. Submit existing outputs when ready.')
 
-Recommended workflow (optional): Inspect → Plan → Implement → Execute → Verify → Submit; skip or reorder as needed. Files persist; Python/shell variables do not.
-
-run_python: read, compute or edit; print relevant results/coordinates/labels. Optional readback reads saved output values after success, without rerunning or calculating.
-openpyxl read_only=True: use iter_rows for a rectangle; repeated ws.cell() reparses XML and is very slow.
-shell: commands in the advertised dialect (host permissions; not a sandbox).
-table_native: prefer for requested Excel objects; batch edits. Edits publish on success; reads never publish. A native read does not force recalculation. For fresh values calculate a writable copy explicitly, then read it, or use focus_cells in that call. If calculation reports a circular reference, trace dependencies and correct only unintended cycles; preserve intentional iteration.
-table_observe: continue saved output cursors, not new queries.
-table_help: advanced native options/examples or environment details.
-submit: validate/seal existing files without rerunning; repair rejections here. Multiple tool calls run in order. Receive results before deciding to finalize.
-
-Print necessary evidence, not whole tables by default. Full-range reads remain allowed; save or continue large output. data_only=True reads saved formula caches, possibly stale or missing; never save that workbook. Even ordinary openpyxl load/save clears formula caches without calculating: if current formula values are needed, calculate the saved writable copy with table_native. Readback marks missing caches unavailable and typed-empty caches ambiguous (empty or uncached), not a known blank. A summary table is not a PivotTable; static fill is not conditional formatting; deleting rows is not AutoFilter. Python remains available for unsupported operations. Check requested periods/blocks against labels/formulas; investigate unexpected blanks/errors without replacing legitimate blanks or iterative models. Execution and submission success are not semantic correctness.'''
+_READBACK_DESCRIPTION = (
+    'Optional {path,sheet,address} rectangles read from saved output after execution. '
+    'Formula caches may be stale or missing. Typed-empty caches are ambiguous.'
+)
 
 # Generate upstream tool definitions from one table. Nested query/native schemas
 # remain in the existing registry/help rather than duplicated here.
 TOOL_SPEC = {
-    'run_python': ('Execute code or saved script, not both. Compute counts/sums/selections in code; print results or relevant coordinates/labels/formulas. Files persist; large complete output can be saved or continued by cursor.',
-        [('code','string',False,'Inline Python source; use code or script, not both.'),
+    'view_xlsx': ('Inspect a saved workbook. Omit sheet/address to list sheets; content returns a coordinate-labeled matrix preserving blanks, 0 and False. mode=styles groups saved cell formatting by range, including blanks; conditional formatting is not evaluated. Each rectangle contains up to 50 rows x 20 columns; remaining_ranges lists further ranges. Formulas are shown by default; formulas=false reads saved caches, which may be stale or missing. Large text uses saved-output pagination. Reading uses the saved file and leaves it unchanged.',
+        [('path','string',True,'Existing input/, work/ or output/ OOXML workbook.'),
+         ('sheet','string',False,'Sheet name; required for multi-sheet content.'),
+         ('address','string',False,'A1 rectangle. Omit for the physical content extent on small sheets.'),
+         ('mode','string',False,'list, content or styles; inferred as list/content when omitted.'),
+         ('formulas','boolean',False,'Default true: formula text. False: saved cached values. Use calculate for freshly calculated values.')]),
+    'run_python': ('Execute inline code or a saved script in a fresh Python process. Supply exactly one of code and script. Read multiple sheets/ranges in one call and print relevant results with coordinates/labels. With openpyxl, load each workbook once per script and close it; iter_rows supports efficient rectangular read_only access. Use data_only=True for cache reads and a separate formula-mode workbook for edits. An openpyxl save preserves formula expressions and may clear saved caches; use native calculate to refresh results. Long output is saved with a searchable head/tail preview and continuation cursor.',
+        [('code','string',False,'Inline Python source; choose code or script.'),
          ('script','string',False,'Existing work/*.py.'),
          ('timeout_seconds','integer',False,'Configured limit.'),
-         ('readback','array',False,'Optional {path,sheet,address} saved output values; no recalculation.')]),
+         ('readback','array',False,_READBACK_DESCRIPTION)]),
     'shell': ('Run a noninteractive command in the stated dialect, from the workspace. Shell submit uses the same validation as submit.',
         [('command','string',True,'Noninteractive command in the advertised shell dialect.'),
          ('timeout_seconds','integer',False,'Configured limit.')]),
-    'table_native': ('Excel objects/engine; existing source, output required for edits/calculation. Operations are {method,arguments}. read(sheet,address,formulas?); write(sheet,address,matrix,formulas?) uses address, not range; formulas is boolean. chart(sheet,name,kind,series=[{sheet,x,y,name?}]) uses equal A1 x/y vectors without headers; kind=column/bar/line/scatter/pie/area. format(sheet,address,fill?,conditional_formula?,...) supports conditional formatting; filter(sheet,address,field,criteria?) uses one-based field. pivot(sheet,name,source_sheet,source_range,destination,rows?,columns?,values=[{field,aggregate}]) uses source headers; add_sheet(name,position) first if destination sheet is absent. sheets, update_chart, chart_info, format_info, objects, copy_range, edit_axis remain available; advanced options: table_help(topic="native",name=method). Batch edits→calculate→read; at most one calculate, only reads after it. Optional calculate focus_cells=["Data!B2"]. Read does not force recalculation. Unchanged calculated read/sheets reuse saved values; read_state="saved" supports read/sheets without Excel (caches may be stale), "live" explicitly uses Excel including object state. raw=true keeps matrices; otherwise sparse encoding preserves shape/null/coordinates. Examples use existing sheet Data. Full call: {"source":"input/book.xlsx","output":"work/draft.xlsx","operations":[{"method":"chart","arguments":{"sheet":"Data","name":"Sales","kind":"scatter","series":[{"sheet":"Data","x":"A2:A10","y":"B2:B10"}]}}]}. Full call: {"source":"work/draft.xlsx","output":"output/result.xlsx","operations":[{"method":"calculate"}]}.',
+    'table_native': ('',  # Generated from the shared admission registry below.
         [('source','string',True,'Existing input/, work/ or output/ workbook.'),
          ('operations','array',True,'Ordered {method, arguments} objects. sheets/calculate may omit arguments.'),
          ('output','string',False,'Edits/calculation require work/ or output/ destination; may equal a writable source. Omit for read-only operations.'),
-         ('raw','boolean',False,'Keep original read matrices rather than lossless sparse encoding.'),
-         ('read_state','string',False,'Read-only calls: saved supports read/sheets without Excel (caches may be stale); live uses Excel. Omit: reuse unchanged calculated read/sheets, otherwise Excel.'),
-         ('readback','array',False,'Optional {path,sheet,address} saved values after success; no extra calculation.'),
+         ('raw','boolean',False,'Keep original read matrices; large results still use saved-output pagination.'),
+         ('read_state','string',False,'For read-only operations: saved reads file caches (possibly stale); live reads Excel. Omit for automatic selection. Edits and calculate use their own resulting state.'),
+         ('readback','array',False,_READBACK_DESCRIPTION),
          ('timeout_seconds','integer',False,'Configured limit.')]),
-    'table_observe': ('Continue saved output using its returned cursor; does not start workbook queries.',
-        [('cursor','string',True,'Exact next_cursor/output handle returned by a previous result.')]),
+    'table_observe': ('Read saved output or calculated-cell pages using the returned cursor. Pages refer to the original saved snapshot. For text handles, find searches literal text and offset selects a character position.',
+        [('cursor','string',True,'Returned next_cursor or handle.'),
+         ('find','string',False,'Literal case-sensitive text; returns matching offsets and context.'),
+         ('offset','integer',False,'Zero-based character offset; default is the cursor offset.'),
+         ('limit','integer',False,'Maximum returned characters.')]),
     'table_help': ('Get advanced native method options or environment details. Omit name for the native method directory.',
         [('topic','string',True,'native or environment.'), ('name','string',False,'Native method name.')]),
-    'submit': ('Finalize existing files directly. Validation failure returns an error for correction; no rerun, recalculation or semantic verdict.',
-        [('paths','array',False,'work/ or output/ files; default output/<required filename>.'),
-         ('review','boolean',False,'True reviews; omitted/false finalizes on acceptance.'),
-         ('candidate_id','string',False,'Returned candidate: finalize that snapshot, not later edits.'),
-         ('readback','array',False,'review=true only: {path,sheet,address} sealed values.')]),
+    'submit': ('Deliver existing workspace files. Submission validates the required paths and file formats; check the contents against the task before submitting. A rejected submission returns issues for correction in the same workspace.',
+        [('paths','array',False,'Existing work/ or output/ files; default output/<required filename>.')]),
 }
 TOOL_SPEC['table_native'] = (
-    'Prefer for requested Excel objects; Python can read, compute and edit ordinary cells. '
-    + TOOL_SPEC['table_native'][0]
-    + ' Read results carry source/sheet/address/view and original operation_index; origin is one-based Excel row/column. axes.rows/columns name actual Excel coordinates in matrix order; sparse entries use zero-based offsets into these axes, and axes.nonempty_cells gives their A1 cells in entry order. A read in a batch describes that step, not later edits.',
+    'Edit Excel objects and calculate workbook formulas. Supports PivotTables, conditional-format rules and AutoFilters. '
+    'Supply ordered {method,arguments} operations. Read-only calls leave the saved file unchanged; calculate refreshes formula results. '
+    + native_surface_signatures(['read','write','calculate','chart','format','filter','pivot'],
+        calculate_arguments={'focus_cells':{}})
+    + '. Also: sheets(); add_sheet(name,position); copy_range(sheet,address,to_sheet,to_address,mode?); '
+    'edit_axis(sheet,axis,action,index,count?); objects(sheet); chart_info(sheet,name); '
+    'update_chart(sheet,name,...); format_info(sheet,address). '
+    'Chart series use equal A1 vectors without headers. Pivot fields are source headers; create the destination sheet first. '
+    'operation_index identifies the state at that operation. ? means optional. '
+    'Full options/examples: table_help(topic="native",name=method). '
+    'All operations are validated before execution.',
     TOOL_SPEC['table_native'][1],
 )
 MARKER = '__TABLEFLOW_SWE_TOOL__'
@@ -89,34 +105,107 @@ _ARGUMENT_TYPES = {
 }
 
 
-def model_surface(precise_queries=False):
+class _ExitAsyncioProxy:
+    """Bound only LiteLLM's exit-time loop construction, not provider loops.
+
+    Windows implements socketpair with a local TCP handshake. A restricted or
+    intercepted loopback path can block even an otherwise empty exit cleanup.
+    A daemon constructor avoids an unbounded process-exit wait; failure is
+    logged and raised to the upstream cleanup hook, never called successful.
+    """
+    def __init__(self, backend, timeout=2.0):
+        self.backend = backend
+        self.timeout = timeout
+
+    def __getattr__(self, name):
+        return getattr(self.backend, name)
+
+    def new_event_loop(self):
+        result = Future()
+        def construct():
+            try:
+                loop = self.backend.new_event_loop()
+            except BaseException as exc:
+                try:
+                    result.set_exception(exc)
+                except InvalidStateError:
+                    pass  # Caller already diagnosed and cancelled the exit wait.
+            else:
+                try:
+                    result.set_result(loop)
+                except InvalidStateError:
+                    loop.close()  # Constructor completed after the timeout.
+        threading.Thread(target=construct, name='tableflow-exit-loop', daemon=True).start()
+        try:
+            return result.result(timeout=self.timeout)
+        except FutureTimeoutError as exc:
+            if not result.cancel():
+                return result.result()  # Completion raced the timeout.
+            # Logging/capture streams may already be closed during atexit.
+            # Use the diagnostic file descriptor, not a shutdown logger.
+            os.write(2, (
+                'LiteLLM exit cleanup could not create its local event loop within '
+                f'{self.timeout:.1f}s; check Windows loopback permissions/proxy. '
+                'Async cleanup was not completed.\n').encode('ascii'))
+            raise RuntimeError('LiteLLM exit event-loop construction timed out') from exc
+
+
+_EXIT_GUARD_LOCK = threading.Lock()
+
+
+def _install_litellm_exit_guard():
+    if os.name != 'nt':
+        return
+    # Patch this module's exit-hook dependency, not the global asyncio module,
+    # event-loop policy, atexit registry, vendored SWE code or installed packages.
+    # Existing and future LiteLLM cleanup closures resolve this same global.
+    import importlib
+    cleanup = importlib.import_module('litellm.llms.custom_httpx.async_client_cleanup')
+    with _EXIT_GUARD_LOCK:
+        if not isinstance(cleanup.asyncio, _ExitAsyncioProxy):
+            cleanup.asyncio = _ExitAsyncioProxy(cleanup.asyncio)
+
+
+def model_surface(precise_queries=False, *, label_locator=False, named_scripts=False):
     """Derive prompt and tools together, without mutating shared declarations."""
     if type(precise_queries) is not bool:
         raise ValueError('swe_precise_queries must be a boolean')
+    for name, value in (('label_locator', label_locator), ('named_scripts', named_scripts)):
+        if type(value) is not bool:
+            raise ValueError('swe_'+name+' must be a boolean')
     tools = copy.deepcopy(TOOL_SPEC)
-    system = SYSTEM
+    system = workspace_system_prompt(precise_queries=precise_queries)
     if precise_queries:
-        system = system.replace('table_observe: continue saved output cursors, not new queries.',
-            'table_observe: query exact workspace cells, ranges, formulas, search, dependencies or objects; use requests with explicit paths, or continue a returned cursor. Query contracts: table_help(topic="query", name=kind).')
-        system = system.replace('table_help: advanced native options/examples or environment details.',
-            'table_help: native options/examples, query contracts or environment details.')
         description, fields = tools['run_python']
         tools['run_python'] = (description, fields + [('observe', 'array', False,
-            'Optional precise queries on explicit saved output paths after execution; never reruns code.')])
+            'Optional precise queries on explicit saved output paths after execution.')])
         tools['table_observe'] = ('Query explicit workspace paths or continue a returned cursor; use exactly one selector.',
             [('requests', 'array', False, 'Exact queries with kind and workspace path; contract: table_help(topic="query").'),
-             ('cursor', 'string', False, 'Exact returned continuation cursor.')])
+             ('cursor', 'string', False, 'Exact returned continuation cursor or handle.'),
+             ('find', 'string', False, 'Literal search within saved output.'),
+             ('offset', 'integer', False, 'Character offset within saved output.'),
+             ('limit', 'integer', False, 'Maximum returned characters.')])
         tools['table_help'] = ('Get native method contracts, query contracts or environment details.',
             [('topic', 'string', True, 'native, query or environment.'),
              ('name', 'string', False, 'Native method or query kind.')])
+    if label_locator:
+        description, fields = tools['view_xlsx']
+        tools['view_xlsx'] = (description, fields + [('find', 'string', False,
+            'Find literal text in saved non-formula cells, case-insensitive. Optional sheet/address scope; at most 10 locations. complete=false marks a partial search.')])
+    if named_scripts:
+        description, fields = tools['run_python']
+        tools['run_python'] = (description, fields + [('save_as', 'string', False,
+            'With code: save a new work/*.py and execute once. For reusable code only; edit via shell, run via script. Rerunning repeats side effects.')])
     return system, tools
 
 
 def make_config(owner, config):
+    _install_litellm_exit_guard()
     import yaml
     from sweagent.agent.agents import DefaultAgentConfig
     from sweagent.agent.models import GenericAPIModelConfig
-    system, tool_spec = model_surface(config.swe_precise_queries)
+    system, tool_spec = model_surface(config.swe_precise_queries,
+        label_locator=config.swe_label_locator, named_scripts=config.swe_named_scripts)
     topics = ['native', 'environment'] + (['query'] if config.swe_precise_queries else [])
     unsupported = {kind for _, fields in tool_spec.values()
                    for _, kind, _, _ in fields} - _ARGUMENT_TYPES.keys()
@@ -160,15 +249,17 @@ def make_config(owner, config):
         api_base=config.base_url or 'http://127.0.0.1:1',
         api_key=config.api_key or 'offline-unused',
         per_instance_call_limit=config.swe_max_calls, per_instance_cost_limit=0,
-        total_cost_limit=0, max_input_tokens=200000, max_output_tokens=config.chat_max_output_tokens,
+        total_cost_limit=0, max_input_tokens=config.swe_max_input_tokens, max_output_tokens=config.chat_max_output_tokens,
         temperature=config.chat_temperature, top_p=None,
-        retry={'retries': 1, 'min_wait': 60, 'max_wait': 120},
+        # One outer attempt only. ProviderMeter owns bounded, metered retries;
+        # an outer retry would duplicate both requests and accounting.
+        retry={'retries': 1, 'min_wait': 0, 'max_wait': 0},
         completion_kwargs=completion)
     result = DefaultAgentConfig.model_validate({'model': model,
         'templates': {'system_template': system,
-            'instance_template': 'Task:\n{{problem_statement}}\n\nEnvironment and inputs:\n{{workspace_information}}',
-            'next_step_template': '{{observation}}', 'next_step_no_output_template': 'No output.',
-            'max_observation_length': 10000},
+            'instance_template': INSTANCE_TEMPLATE,
+            'next_step_template': NEXT_STEP_TEMPLATE, 'next_step_no_output_template': NO_OUTPUT_TEMPLATE,
+            'max_observation_length': MAX_OBSERVATION_CHARS},
         'tools': {'bundles': [{'path': str(bundle)}], 'enable_bash_tool': False,
                   'execution_timeout': config.execution_timeout_sec,
                   # Only the explicit task deadline limits total elapsed time.
@@ -194,28 +285,45 @@ def make_config(owner, config):
             schema['oneOf'] = [{'required': [key]} for key in choices]
             from ..runtime.swe_workspace import READBACK_SCHEMA
             schema['properties']['readback'].update(copy.deepcopy(READBACK_SCHEMA))
+            if config.swe_named_scripts:
+                schema['allOf'] = [{'if':{'required':['save_as']}, 'then':{'required':['code']}}]
+        if name == 'view_xlsx':
+            schema['properties']['mode']['enum'] = ['list', 'content', 'styles']
+            schema['allOf'] = [{'if': {'required': ['mode'], 'properties': {'mode': {'const': 'list'}}},
+                'then': {'not': {'anyOf': [{'required': ['sheet']}, {'required': ['address']}]}}}]
+            schema['allOf'].append({'if':{'required':['mode'],'properties':{'mode':{'const':'styles'}}},
+                                   'then':{'properties':{'formulas':{'const':True}}}})
+            if config.swe_label_locator:
+                schema['properties']['mode']['enum'].append('find')
+                schema['properties']['find'].update(minLength=1, maxLength=160)
+                schema['allOf'] += [
+                    {'if':{'required':['find']}, 'then':{'properties':{
+                        'mode':{'const':'find'}, 'formulas':{'const':True}}}},
+                    {'if':{'required':['mode'], 'properties':{'mode':{'const':'find'}}},
+                     'then':{'required':['find']}},
+                    {'if':{'required':['find','address']}, 'then':{'required':['sheet']}},
+                ]
         if config.swe_precise_queries and name in {'run_python', 'table_observe'}:
-            from ..tools.tool_surface import QUERY_REQUEST_SCHEMA
+            from ..tools.tool_surface import workspace_query_schema
             field = 'observe' if name == 'run_python' else 'requests'
-            query = copy.deepcopy(QUERY_REQUEST_SCHEMA['anyOf'][0])
-            for selector in ('candidate_id', 'artifact_name'):
-                query['properties'].pop(selector, None)
-            query['required'] = list(dict.fromkeys([*query.get('required', []), 'path']))
+            query = workspace_query_schema()
             schema['properties'][field]['items'] = query
             schema['properties'][field]['minItems'] = 1
             schema['properties'][field]['maxItems'] = 8
         if name == 'table_observe' and config.swe_precise_queries:
             schema['oneOf'] = [{'required': ['requests']}, {'required': ['cursor']}]
+            schema['allOf'] = [{'if': {'required': ['requests']}, 'then': {
+                'not': {'anyOf': [{'required': [key]} for key in ('find', 'offset')]},
+                'properties': {'limit': {'const': STDOUT_WINDOW_CHARS}},
+            }}]
+        if name == 'table_observe':
+            schema['properties']['offset'].update(minimum=0)
+            schema['properties']['limit'].update(minimum=1, maximum=STDOUT_WINDOW_CHARS)
         if name == 'table_native':
             from ..runtime.swe_workspace import READBACK_SCHEMA
             schema['properties']['readback'].update(copy.deepcopy(READBACK_SCHEMA))
         if name == 'submit':
-            # Runtime/parser compatibility remains, but review is not the default
-            # protocol. Do not make models pay for sealed-candidate bookkeeping.
-            for key in ('review', 'candidate_id', 'readback'):
-                schema['properties'].pop(key, None)
-        if name in {'run_python', 'table_native'}:
-            schema['properties']['readback']['items']['properties'].pop('baseline', None)
+            schema['properties']['paths'].update(minItems=1, items={'type': 'string', 'minLength': 1})
         if name == 'table_help':
             schema['properties']['topic']['enum'] = topics
         if name == 'table_native':
@@ -231,24 +339,21 @@ def make_config(owner, config):
             schema['properties']['operations']['items'] = workbook_operation_schema(
                 [n for n in WORKBOOK_PARAMETER_CONTRACTS if n not in owner.hidden_native_methods],
                 include_calculate=True,
-                bind_methods={'read','write','format','pivot','chart','add_sheet','sheets','calculate'},
-                calculate_arguments=CALCULATION_CHECK_SCHEMA['properties'])
+                bind_methods={'read','write','calculate'},
+                calculate_arguments=CALCULATION_CHECK_SCHEMA['properties'], model_surface=True)
             # These exact syntactic aliases are normalized before the unchanged
             # canonical executor validates types, ranges and formula mode.
             item = schema['properties']['operations']['items']
             arguments = item['properties']['arguments']
-            arguments['properties'].pop('baseline', None)
-            arguments['properties']['raw'] = {'type':'boolean','description':'For read only: keep this operation matrix.'}
+            arguments['properties']['raw'] = {'type':'boolean','description':'For read only: keep this operation matrix; pagination still applies.'}
+            arguments['properties']['values']['description'] += ' For write instead, values aliases matrix; use exactly one of them.'
             for branch in item['oneOf']:
-                method = branch['properties']['method'].get('const')
-                if method in {'read','write'}:
+                if branch['properties']['method'].get('enum') == ['write']:
                     contract = branch['properties']['arguments']
-                    contract['propertyNames']['enum'].append('raw' if method=='read' else 'values')
-                    if method == 'write':
-                        contract['required'].remove('matrix')
-                        contract['oneOf'] = [{'required':['matrix'],'not':{'required':['values']}},
-                                             {'required':['values'],'not':{'required':['matrix']}}]
-                        contract.setdefault('properties',{})['values'] = {'type':copy.deepcopy(arguments['properties']['matrix']['type'])}
+                    contract['required'].remove('matrix')
+                    contract['oneOf'] = [{'required':['matrix'],'not':{'required':['values']}},
+                                         {'required':['values'],'not':{'required':['matrix']}}]
+                    contract.setdefault('properties',{})['values'] = {'type':copy.deepcopy(arguments['properties']['matrix']['type'])}
             # method is required above. Only an all-read-only sequence can use
             # the no-output branch; adding a method never makes it read-only.
             schema['anyOf']=[{'required':['output']},{'properties':{'operations':{'items':{'properties':{'method':{'enum':sorted(NATIVE_READ_ONLY_METHODS)}}}}}}]
@@ -268,9 +373,7 @@ def make_agent(owner, config):
     from sweagent.environment.swe_env import SWEEnv
 
     class Parser(FunctionCallingParser):
-        error_message: str = ('Your tool calls could not be parsed: {{exception_message}}. '
-            'Use one or more available function calls with valid JSON arguments. '
-            'Calls execute in the listed order. Submit existing outputs when ready.')
+        error_message: str = FORMAT_ERROR_TEMPLATE
 
         def _parse_tool_call(self, call, commands):
             if (not isinstance(call, dict) or not isinstance(call.get('function'), dict)
@@ -425,7 +528,7 @@ def make_agent(owner, config):
         def attempt_autosubmission_after_error(self, step):
             step = step.model_copy(deep=True)
             step.done = True
-            step.observation = 'Execution interrupted; workspace retained. No automatic submission.'
+            step.observation = 'Execution interrupted; workspace retained. Cleanup and configured artifact recovery follow after the loop.'
             return step
         def add_step_to_history(self, step):
             # Only the provider history representation needs JSON strings when
@@ -795,13 +898,16 @@ def install_meter():
 def preflight(config):
     if type(config.swe_precise_queries) is not bool:
         raise ValueError('swe_precise_queries must be a boolean')
-    if type(config.swe_max_calls) is not int or not 0 < config.swe_max_calls <= 50:
-        raise ValueError('swe_max_calls must be between 1 and 50')
+    for name in ('swe_label_locator', 'swe_named_scripts', 'swe_formula_patterns'):
+        if type(getattr(config, name)) is not bool:
+            raise ValueError(name+' must be a boolean')
+    if type(config.swe_max_calls) is not int or config.swe_max_calls < 1:
+        raise ValueError('swe_max_calls must be a positive integer')
     if type(config.swe_network_attempts) is not int or not 1 <= config.swe_network_attempts <= 6:
         raise ValueError('swe_network_attempts must be between 1 and 6')
     if (not all(math.isfinite(v) for v in (config.swe_retry_min_seconds, config.swe_retry_max_seconds))
-            or not 60 <= config.swe_retry_min_seconds <= config.swe_retry_max_seconds <= 120):
-        raise ValueError('Network retry waits must be within 60..120 seconds')
+            or not 0 <= config.swe_retry_min_seconds <= config.swe_retry_max_seconds):
+        raise ValueError('Network retry waits must be finite, nonnegative and ordered')
     if type(config.swe_recover_submission) is not bool:
         raise ValueError('swe_recover_submission must be a boolean')
     if config.swe_offline_actions is not None:
@@ -814,7 +920,8 @@ def preflight(config):
         raise ValueError('Provider credentials and base URL are required')
     if not config.swe_budget_ledger or not math.isfinite(config.swe_max_total_credits) or config.swe_max_total_credits <= 0:
         raise ValueError('Paid execution requires a campaign ledger and positive total credit limit')
-    if len(config.swe_credit_rates) != 4 or not all(math.isfinite(v) and v >= 0 for v in config.swe_credit_rates):
+    if (len(config.swe_credit_rates) != 4 or not all(type(v) in (int, float) and math.isfinite(v) and v >= 0 for v in config.swe_credit_rates)
+            or max(config.swe_credit_rates) <= 0):
         raise ValueError('Credit rates must specify input, output, cache read and cache write')
     if type(config.swe_credit_limit_enabled) is not bool:
         raise ValueError('swe_credit_limit_enabled must be a boolean')
@@ -822,14 +929,56 @@ def preflight(config):
                           limit_enabled=config.swe_credit_limit_enabled)
     probe = ledger.admit(0)
     ledger.finish(probe, 0, 'preflight')
-    return {'paid': True, 'max_calls': config.swe_max_calls, 'ledger': str(ledger.path)}
+    return {'paid': True, 'max_calls': config.swe_max_calls, 'ledger': str(ledger.path),
+            'credit_rates_per_million': list(config.swe_credit_rates),
+            'precise_queries': config.swe_precise_queries}
 
 
-def recover_submission(owner, reason):
+def recovery_paths(owner):
+    """Select saved outputs without a model request or correctness oracle.
+
+    Caller names win. Otherwise output/ is the delivery area: recover its last
+    saved data artifact, never an older 'better' draft. If output/ is empty,
+    fall back to the last changed data file in work/, excluding input copies.
+    """
+    contract = owner.task.output_artifact_contract
+    if contract.required_names:
+        return ['output/' + name for name in contract.required_names]
+    extensions = {'workbook': {'.xlsx', '.xlsm', '.xltx', '.xltm'},
+                  'csv': {'.csv', '.tsv'}}
+    allowed = extensions.get(contract.kind.value, extensions['workbook'] | extensions['csv'])
+    area = 'output'
+    candidates = [p for p in (owner.root / area).iterdir()
+                  if p.is_file() and not p.name.startswith(('~$', '.')) and p.suffix.lower() in allowed]
+    if not candidates:
+        from ..runtime.swe_workspace import digest
+        area = 'work'
+        candidates = [p for p in (owner.root / area).iterdir()
+                      if p.is_file() and not p.name.startswith(('~$', '.')) and p.suffix.lower() in allowed]
+        candidates = [owner.path(area + '/' + p.name, area=(area,)) for p in candidates]
+        candidates = [p for p in candidates if digest(p) not in set(owner.input_hashes.values())]
+    # Passing through owner.path below rejects links/junctions. Never follow
+    # them just to obtain an mtime or choose a recovery candidate.
+    candidates = [owner.path(area + '/' + p.name, area=(area,)) for p in candidates]
+    if contract.minimum_count > 1:
+        if len(candidates) != contract.minimum_count:
+            raise ValueError('Multiple outputs need caller filenames or an unambiguous complete set')
+        return [area + '/' + p.name for p in sorted(candidates)]
+    if not candidates:
+        raise ValueError('No saved output artifact')
+    newest = max(p.stat().st_mtime_ns for p in candidates)
+    candidates = [p for p in candidates if p.stat().st_mtime_ns == newest]
+    if len(candidates) != 1:
+        raise ValueError('Last saved output is ambiguous; declare required_names')
+    return [area + '/' + candidates[0].name]
+
+
+def recover_submission(owner, reason, *, cleanup_confirmed=False):
     """Caller-authorized file recovery, not a model completion or a correctness vote."""
-    if reason not in {'call_limit', 'deadline', 'credit_limit', 'network_exhausted', 'context_limit', 'runtime_failure'}:
+    if reason not in {None, 'call_limit', 'deadline', 'credit_limit', 'network_exhausted',
+                      'context_limit', 'runtime_failure', 'agent_exit', 'agent_forfeit', 'format_exhausted'}:
         return {'status': 'not_attempted', 'reason': 'ineligible_stop', 'stop_reason': reason}
-    if reason == 'runtime_failure' and not owner.events:
+    if not owner.events:
         # Do not recover a task that failed before it performed any work.
         return {'status': 'not_attempted', 'reason': 'ineligible_stop', 'stop_reason': reason}
     dirty = False
@@ -837,26 +986,28 @@ def recover_submission(owner, reason):
         result = event['result']
         execution = result.get('execution') or {}
         evidence = execution.get('event') or {}
-        if evidence.get('safe_to_retry') is False or result.get('error', {}).get('code') == 'workspace_policy_violation':
+        # Retry safety describes replaying a program, not copying a closed,
+        # hash-checked saved artifact. Only a caller that confirmed final owner
+        # cleanup may recover after an earlier indeterminate COM failure.
+        if ((evidence.get('safe_to_retry') is False and not cleanup_confirmed)
+                or result.get('error', {}).get('code') == 'workspace_policy_violation'):
             return {'status': 'blocked', 'reason': 'unsafe_execution_or_policy', 'stop_reason': reason}
         if event['tool'] in {'run_python', 'shell', 'table_native'}:
             if execution:
                 dirty = not execution.get('ok', False)
             elif result.get('status') == 'blocked' and event['tool'] == 'table_native':
                 dirty = True
-    if dirty:
-        return {'status': 'blocked', 'reason': 'latest_mutation_failed', 'stop_reason': reason}
-    required = owner.task.output_artifact_contract.required_names
-    if not required:
-        return {'status': 'blocked', 'reason': 'output_selection_ambiguous', 'stop_reason': reason}
     try:
         owner.assert_inputs()
-        receipt = owner.submit_artifacts(paths=['output/' + name for name in required], source='stop_recovery')
+        paths = recovery_paths(owner)
+        receipt = owner.submit_artifacts(paths=paths, source='stop_recovery')
     except Exception as exc:
         receipt = {'status': 'blocked', 'error': {'origin': 'harness', 'message': str(exc)}}
     report = {'status': receipt['status'], 'stop_reason': reason, 'receipt': receipt,
               'model_explicitly_submitted': False, 'correctness_verified': False,
-              'rerun': False, 'provider_calls': 0}
+              'rerun': False, 'provider_calls': 0, 'latest_execution_failed': dirty,
+              'selection': 'caller_required_names_else_last_saved_output_then_changed_work',
+              'cleanup_confirmed': cleanup_confirmed}
     (owner.private / 'recovery_submission.json').write_text(json.dumps(report), encoding='utf-8')
     return report
 
@@ -868,9 +1019,13 @@ def continuation_binding(task, config):
         'reasoning': config.chat_reasoning_effort,
         'endpoint_sha256': hashlib.sha256(config.base_url.encode('utf8')).hexdigest(),
         'temperature': config.chat_temperature, 'max_output_tokens': config.chat_max_output_tokens,
+        **({'max_input_tokens': config.swe_max_input_tokens} if config.swe_max_input_tokens != 200_000 else {}),
         'execution_timeout': config.execution_timeout_sec, 'native_excel': config.swe_native_excel,
         'precise_queries': config.swe_precise_queries,
         'recover_submission': config.swe_recover_submission,
+        **({'label_locator':True} if config.swe_label_locator else {}),
+        **({'named_scripts':True} if config.swe_named_scripts else {}),
+        'formula_patterns': config.swe_formula_patterns,
         'ledger': str(Path(config.swe_budget_ledger).resolve()) if config.swe_budget_ledger else None,
         'rates': list(config.swe_credit_rates), 'offline': config.swe_offline_actions is not None,
         'task_timeout': config.task_total_timeout_sec,
@@ -884,7 +1039,9 @@ def run_swe_task(task, config):
     deadline = started + config.task_total_timeout_sec if config.task_total_timeout_sec > 0 else None
     root = Path(config.output_root) / ('swe-' + uuid.uuid4().hex[:12])
     owner = WorkspaceOwner(task, root, execution_timeout=config.execution_timeout_sec, deadline=deadline,
-                           native_enabled=config.swe_native_excel, precise_queries=config.swe_precise_queries)
+                           native_enabled=config.swe_native_excel, precise_queries=config.swe_precise_queries,
+                           label_locator=config.swe_label_locator, named_scripts=config.swe_named_scripts,
+                           formula_patterns=config.swe_formula_patterns)
     calls, failure, token, agent = [], None, None, None
     meter, stop_reason, recovery, cleanup_complete, ledger = None, None, None, False, None
     previous_calls, continuation = 0, None
@@ -917,12 +1074,15 @@ def run_swe_task(task, config):
         agent_config = make_config(owner, config)
         if continuation is not None:
             surface=json.loads((source/'private/MODEL_SURFACE.json').read_text(encoding='utf8'))
-            if surface['system']!=model_surface(config.swe_precise_queries)[0] or surface['tools']!=agent_config.tools.tools:
+            if surface['system']!=model_surface(config.swe_precise_queries,
+                    label_locator=config.swe_label_locator, named_scripts=config.swe_named_scripts)[0] or surface['tools']!=agent_config.tools.tools:
                 raise ValueError('Continuation model surface differs; explicit migration required')
         agent, env = make_agent(owner, agent_config)
         if continuation is not None:
             restored=json.loads((source/'private/task.traj').read_text(encoding='utf8'))['history']
-            if len(restored)>=2 and restored[-1].get('content')=='Execution interrupted; workspace retained. No automatic submission.':
+            if len(restored)>=2 and restored[-1].get('content') in {
+                    'Execution interrupted; workspace retained. No automatic submission.',
+                    'Execution interrupted; workspace retained. Cleanup and configured artifact recovery follow after the loop.'}:
                 restored=restored[:-2]
             original_setup=agent.setup
             def setup(*args,**kwargs):
@@ -941,7 +1101,8 @@ def run_swe_task(task, config):
         problem = TextProblemStatement(id='task', text=task.task_objective,
             extra_fields={'workspace_information': json.dumps(info, ensure_ascii=False)})
         (owner.private / 'MODEL_SURFACE.json').write_text(json.dumps({
-            'system': model_surface(config.swe_precise_queries)[0], 'tools': agent.tools.config.tools, 'instance': info,
+            'system': model_surface(config.swe_precise_queries,
+                label_locator=config.swe_label_locator, named_scripts=config.swe_named_scripts)[0], 'tools': agent.tools.config.tools, 'instance': info,
             'precise_queries': config.swe_precise_queries,
             'instruction': task.task_objective, 'protocol': config.swe_provider_protocol,
             'reasoning_effort': config.chat_reasoning_effort or ('medium' if config.swe_provider_protocol == 'openai_responses' else None)}, ensure_ascii=False, indent=2), encoding='utf-8')
@@ -981,7 +1142,7 @@ def run_swe_task(task, config):
             meter = ProviderMeter(config, ledger, calls, owner.private, deadline)
             if continuation is not None and meter.responses is not None:
                 saved=json.loads((source/'private/RESPONSES_CHECKPOINT.json').read_text(encoding='utf8'))
-                meter.responses.outputs={tuple(row['ids']):row['output'] for row in saved}
+                meter.responses.restore_checkpoint(saved)
                 for item in restored:
                     if item.get('tool_calls'):
                         ids=tuple(c['id'] for c in item['tool_calls'])
@@ -1019,9 +1180,9 @@ def run_swe_task(task, config):
         try:
             from ..runtime.swe_workspace import digest
             owner.save_recovery_state()
-            outputs=meter.responses.outputs if meter and meter.responses is not None else {}
+            response_state=meter.responses.checkpoint() if meter and meter.responses is not None else []
             response_file=owner.private/'RESPONSES_CHECKPOINT.json'
-            response_file.write_text(json.dumps([{'ids':list(k),'output':v} for k,v in outputs.items()],ensure_ascii=False),encoding='utf8')
+            response_file.write_text(json.dumps(response_state,ensure_ascii=False),encoding='utf8')
             state={'version':2,'consumed_calls':previous_calls+len(calls),'call_limit':total_call_limit,
                 'consumed_seconds':time.monotonic()-started+(continuation['consumed_seconds'] if continuation else 0),
                 'source':str(source) if continuation is not None else None,
@@ -1036,19 +1197,27 @@ def run_swe_task(task, config):
             checkpoint_error=f'{type(exc).__name__}: {exc}'
             checkpoint_status='failed'
     if config.swe_recover_submission and not owner.submission and cleanup_complete:
-        recovery = recover_submission(owner, stop_reason)
+        recovery = recover_submission(owner, stop_reason, cleanup_confirmed=cleanup_complete)
     if stop_reason and failure is None and (not owner.submission or recovery is not None):
         failure = {'type': 'AgentStopped', 'code': stop_reason,
                    'message': 'Agent stopped; any file recovery is recorded separately'}
     recovered = recovery is not None and recovery.get('status') == 'accepted'
-    success = owner.submission is not None and cleanup_complete and (failure is None or recovered)
+    explicit_success = (owner.submission is not None and owner.submission.get('explicit') is True
+                        and cleanup_complete and failure is None and not recovered)
+    # Delivery success is not model confirmation or spreadsheet correctness.
+    # The stop/failure stays in the outcome for audit, even after safe recovery.
+    success = explicit_success or (recovered and cleanup_complete)
+    if recovered and checkpoint_status == 'saved':
+        # Preserve the historical evidence, but do not advertise a delivered
+        # task as resumable (or buy another attempt to improve its answer).
+        checkpoint_status = 'retained_after_delivery'
     selected = owner.submission['paths'] if success else []
     total, provider = time.monotonic() - started, sum(c['seconds'] for c in calls)
     retry_wait = sum(c.get('retry_wait_seconds', 0) for c in calls)
     budget_wait = meter.budget_queue_seconds if meter else 0.0
     (owner.private / 'calls.json').write_text(json.dumps(calls, indent=2), encoding='utf-8')
-    result = StandaloneRunResult(task_id=task.task_id, run_dir=str(owner.run_dir),
-        attempts=[], success=success, selected_attempt=None,
+    result = ProcessingRunResult(task_id=task.task_id, run_dir=str(owner.run_dir),
+        success=success,
         sdk_usage={'provider_calls': len(calls), 'credits': sum(c.get('credits', 0) for c in calls),
                    'unknown_credit_reservations': sum(c.get('unknown_credit_reservation', 0) for c in calls),
                    'offline_scripted': config.swe_offline_actions is not None},
@@ -1061,6 +1230,8 @@ def run_swe_task(task, config):
         task_outcome={'submitted': owner.submission is not None, 'failure': failure,
                       'stop_reason': stop_reason, 'recovered_submission': recovered,
                       'recovery': recovery, 'cleanup_complete': cleanup_complete,
+                      'explicit_submission': explicit_success,
+                      'recovered_artifacts': owner.submission['paths'] if recovered else [],
                       'campaign_accounting': ledger.summary() if ledger else None,
                       'controller': 'swe', 'admission': admission,
                       'previous_calls':previous_calls,'checkpoint_error':checkpoint_error,

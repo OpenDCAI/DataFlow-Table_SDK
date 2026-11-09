@@ -87,12 +87,49 @@ WORKBOOK_PARAMETER_CONTRACTS = {
 }
 
 
-def workbook_operation_schema(methods, *, include_calculate=False, bind_methods=None, calculate_arguments=None):
+def native_method_contract(name, *, calculate_arguments=None):
+    """One short model contract derived from the admission registry.
+
+    Long-tail option names remain available in method help; this rendering
+    cannot broaden the executor's allow-list or change required parameters.
+    """
+    if name == 'calculate':
+        allowed, required = set(calculate_arguments or {}), set()
+    else:
+        allowed, required = WORKBOOK_PARAMETER_CONTRACTS[name]
+    common = {'sheet', 'address', 'matrix', 'formulas', 'name', 'position',
+              'source_sheet', 'source_range', 'destination', 'rows', 'columns',
+              'values', 'kind', 'series', 'field', 'criteria', 'to_sheet',
+              'to_address', 'mode', 'fill', 'conditional_formula', 'number_format',
+              'axis', 'action', 'index', 'count', 'focus_cells'}
+    # Identity/address first, then required values, then common optional fields.
+    priority = ['sheet', 'address', 'name', 'position', 'matrix', 'kind', 'series',
+                'source_sheet', 'source_range', 'destination', 'to_sheet', 'to_address',
+                'field', 'criteria', 'rows', 'columns', 'values', 'formulas']
+    ordered = sorted((required | (allowed & common)),
+                     key=lambda key: (priority.index(key) if key in priority else len(priority), key))
+    parts = [key if key in required else key + '?' for key in ordered]
+    if allowed - set(ordered):
+        parts.append('...')
+    return {'method': name, 'signature': name + '(' + ','.join(parts) + ')',
+            'accepted_parameters': sorted(allowed), 'required_parameters': sorted(required)}
+
+
+def native_surface_signatures(methods, *, calculate_arguments=None):
+    return '; '.join(native_method_contract(name, calculate_arguments=calculate_arguments)['signature']
+                     for name in methods)
+
+
+def workbook_operation_schema(methods, *, include_calculate=False, bind_methods=None, calculate_arguments=None,
+                              model_surface=False):
     """Bind JSON method selectors to the existing admission allow-lists.
 
     Types live once; branches bind allowed names and required parameters. This
     avoids repeating the full chart-option schema for every operation. Semantic
     and workbook-dependent checks remain in validate_native_arguments/Excel.
+    The model projection retains common argument types and the bound methods'
+    required fields. Other per-method constraints live in on-demand help
+    and unchanged runtime admission, rather than every provider request.
     No aliases, coercion or new execution methods are introduced here.
     """
     methods = list(methods)
@@ -109,9 +146,17 @@ def workbook_operation_schema(methods, *, include_calculate=False, bind_methods=
     # type on every request just to provide a small read/write tool.
     exposed_names = allowed_names if bind_methods is None else allowed_names & {
         'sheet','address','name','kind','matrix','formulas','position','series','values','markers','smooth'}
+    if model_surface:
+        # Keep common calls self-contained, including actual Excel objects.
+        # Advanced options still pass through to the full canonical validator.
+        exposed_names |= allowed_names & {'rows', 'columns', 'filters', 'criteria',
+            'field', 'source_sheet', 'source_range', 'destination'}
     properties = {name: {} for name in sorted(exposed_names)}
     if include_calculate and calculate_arguments:
         properties.update(calculate_arguments)
+    if model_surface:
+        for name in ('markers', 'smooth', 'baseline'):
+            properties.pop(name, None)  # Advanced optional types remain in method help/admission.
     # Broad complex types deliberately leave advanced options to the existing
     # executor rather than reject previously legal JSON shapes at this boundary.
     strings = {'sheet','address','name','source_sheet','source_range','destination',
@@ -146,6 +191,31 @@ def workbook_operation_schema(methods, *, include_calculate=False, bind_methods=
     for name in ('fill', 'font_color'):
         if name in properties:
             properties[name]['description'] = COLOR_INPUT_DESCRIPTION
+    if model_surface:
+        groups = {}
+        for name, (_, required) in contracts.items():
+            if name not in bound:
+                continue
+            groups.setdefault(tuple(sorted(required)), []).append(name)
+        branches = []
+        for required, names in groups.items():
+            branch = {'properties': {'method': {'enum': names}}}
+            if required:
+                branch['properties']['arguments'] = {'required': list(required)}
+                branch['required'] = ['arguments']
+            branches.append(branch)
+        for needs_arguments in (True, False):
+            names = [name for name, (_, required) in contracts.items()
+                     if name not in bound and bool(required) == needs_arguments]
+            if names:
+                branch = {'properties': {'method': {'enum': names}}}
+                if needs_arguments:
+                    branch['required'] = ['arguments']
+                branches.append(branch)
+        return {'type': 'object', 'properties': {
+            'method': {'type': 'string', 'enum': methods},
+            'arguments': {'type': 'object', 'properties': properties, 'additionalProperties': True}},
+            'required': ['method'], 'additionalProperties': False, 'oneOf': branches}
     branches = []
     for name, (allowed, required) in contracts.items():
         if name not in bound:

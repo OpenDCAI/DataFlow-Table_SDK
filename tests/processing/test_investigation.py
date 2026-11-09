@@ -58,7 +58,7 @@ print(snapshot['query_chunks'], len(snapshot['cells']), snapshot['version_status
     assert receipt["input_files"] == ["input.xlsx"]
     assert "input.xlsx" in receipt["stdout"]
     assert "2 48 stable" in receipt["stdout"]
-    assert receipt["source_version"] == "workbench"
+    assert receipt["source_version"] == "workspace"
     assert receipt["facts_service_stopped"] is True
 
 
@@ -489,20 +489,6 @@ def test_mcp_registration_matches_backend_capability(tmp_path, monkeypatch):
     list_handler = server["instance"]._request_handlers["tools/list"].handler
     listed = asyncio.run(list_handler(None, ListToolsRequest()))
     names = {tool.name for tool in listed.tools}
-    assert "investigate_python" in names
+    assert "investigate_python" not in names
     assert "run_bash" not in names
-    investigate_definition = next(tool for tool in listed.tools if tool.name == "investigate_python")
-    assert "from tableflow_task import inputs, scratch, outputs, facts" in investigate_definition.description
-    assert "outputs is a read-only" in investigate_definition.description
-
-    call_handler = server["instance"]._request_handlers["tools/call"].handler
-    response = asyncio.run(
-        call_handler(
-            None,
-            CallToolRequestParams(name="investigate_python", arguments={"code": "print('mcp-ok')"}),
-        )
-    )
-    assert response.is_error is False
-    payload = json.loads(response.content[0].text)
-    assert payload["status"] == "completed"
-    assert "mcp-ok" in payload["stdout"]
+    assert names == {'inspect_table', 'processing_help', 'read_observation'}

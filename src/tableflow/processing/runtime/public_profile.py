@@ -2,7 +2,7 @@
 
 The profile is deliberately descriptive rather than prescriptive.  It gives
 the planner enough evidence to reason about types, nulls, keys, joins, and
-resource cost without consulting evaluator or gold artifacts.
+resource cost from the supplied input files.
 """
 
 from __future__ import annotations
@@ -62,7 +62,7 @@ def lightweight_workspace_profile(inputs, hashes, supplied=None):
                     bound=cached.get('sheets',{}).get(ws.title,{})
                     if 'content_used_range' in bound:
                         sheet['content_used_range']=bound['content_used_range']
-                        sheet['content_range_source']='input_sha256_profile'
+                        sheet['content_range_source']='supplied_profile'
                     elif ws.title in extents:
                         sheet['content_used_range']=extents[ws.title]['content_used_range']
                         sheet['style_used_range']=extents[ws.title]['style_used_range']
@@ -80,7 +80,7 @@ def lightweight_workspace_profile(inputs, hashes, supplied=None):
                 item['columns'] = next(csv.reader(stream, delimiter='\t' if path.suffix.lower() == '.tsv' else ','), [])
         result.append(item)
     return {'inputs':result,'sheet_catalog_complete':True,'cell_facts_included':False,
-            'range_note':'content_used_range locates nonempty cells, not write permission. Declared dimensions may include styled blanks. Unknown is not an empty sheet; use Python for targeted reads.'}
+            'range_note':'content_used_range is the observed nonempty-cell extent. Choose edit ranges from the task. Stored dimensions can include styled blanks. A missing extent means unknown; inspect relevant ranges with view_xlsx or Python.'}
 
 
 _KEY_NAME_RE = re.compile(r"(?:^|_)(?:id|key|code|name|rownames?|number|no|uuid)(?:$|_)", re.IGNORECASE)

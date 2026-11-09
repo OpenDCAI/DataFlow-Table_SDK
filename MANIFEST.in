@@ -1,0 +1,17 @@
+include LICENSE README.md CONTRIBUTING.md pyproject.toml
+recursive-include docs *.md *.json
+recursive-include scripts *.py
+recursive-include tests/processing *.py
+recursive-include packages/tableflow-bench *.py *.toml *.md *.ps1 *.json *.txt
+prune build
+prune runs
+prune tableflow_runs
+prune third_party
+prune packages/tableflow-bench/build
+prune packages/tableflow-bench/processing/_workbench
+prune packages/tableflow-bench/processing/_versions
+prune packages/tableflow-bench/processing/_research
+prune packages/tableflow-bench/processing/_experiment
+prune packages/tableflow-bench/*/data
+global-exclude *.py[cod] *.log *.sqlite *.xlsx *.xls *.csv *.tsv *.parquet
+global-exclude __pycache__ .pytest_cache .ruff_cache

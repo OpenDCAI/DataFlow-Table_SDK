@@ -238,16 +238,17 @@ def test_whole_small_sheet_view_still_reaches_model_with_formulas_and_styled_bla
     book.close()
     server = build_processing_mcp_server(tmp_path)
     call = server['instance']._request_handlers['tools/call'].handler
-    result = asyncio.run(call(None, CallToolRequestParams(name='inspect_sheet',
-        arguments={'path': 'input.xlsx', 'sheet': 'Forecast '})))
+    result = asyncio.run(call(None, CallToolRequestParams(name='inspect_table',
+        arguments={'requests':[{'kind':'sheet','path': 'input.xlsx', 'sheet': 'Forecast ', 'fields':['value','formula','format','style']}]})))
     assert not result.is_error
-    view = json.loads(result.content[0].text)
+    view = json.loads(result.content[0].text)['observations'][0]['results'][0]
     assert view['returned_range'] == 'A1:F15'
     assert view['window']['truncated'] is False
     assert view['preview'][14][4] == '=SUM(B2:B14)'
     assert view['preview'][14][5] is None
-    assert any('F15' in str(run) for run in view['cell_runs'])
-    assert view['styles']
+    styled_blank = next(fact for fact in view['cell_facts'] if fact['cell'] == 'F15')
+    assert styled_blank['value'] is None and styled_blank['style_id'] != 0
+    assert view['style_catalog']
 
 
 def test_data_table_anchor_is_structured_fact_not_python_address_or_constant(tmp_path):
@@ -276,10 +277,10 @@ def test_data_table_anchor_is_structured_fact_not_python_address_or_constant(tmp
     book.close()
     server = build_processing_mcp_server(tmp_path)
     call = server['instance']._request_handlers['tools/call'].handler
-    result = asyncio.run(call(None, CallToolRequestParams(name='inspect_sheet',
-        arguments={'path': 'input.xlsx', 'sheet': 'Model'})))
+    result = asyncio.run(call(None, CallToolRequestParams(name='inspect_table',
+        arguments={'requests':[{'kind':'sheet','path': 'input.xlsx', 'sheet': 'Model'}]})))
     assert not result.is_error
-    view = json.loads(result.content[0].text)
+    view = json.loads(result.content[0].text)['observations'][0]['results'][0]
     assert view['preview'][1][1] == metadata
     assert 'object at 0x' not in result.content[0].text
 

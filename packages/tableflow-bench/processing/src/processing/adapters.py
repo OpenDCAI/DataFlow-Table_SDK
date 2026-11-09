@@ -99,6 +99,73 @@ SYNTHETIC_MODEL_MARKERS = frozenset({"<synthetic>", "synthetic"})
 
 CODEX_NATIVE_PROFILE_MODEL = "gpt-5.5"
 
+_API_PROFILE_ENV = "TABLEFLOW_BENCH_API_PROFILE"
+_CHAT_NO_REASONING_PROFILE = "chat_no_explicit_reasoning"
+
+
+def _api_profile(request: AdapterRequest) -> str | None:
+    """Return an explicit benchmark transport profile, never a model guess."""
+
+    value = request.runtime_env.get(
+        _API_PROFILE_ENV,
+        os.getenv(_API_PROFILE_ENV, ""),
+    ).strip().casefold()
+    if not value:
+        return None
+    if value != _CHAT_NO_REASONING_PROFILE:
+        raise ValueError(
+            f"{_API_PROFILE_ENV} must be {_CHAT_NO_REASONING_PROFILE} when set"
+        )
+    return value
+
+
+def _profiled_extra_body(
+    extra_body: dict[str, Any] | None,
+    profile: str | None,
+) -> dict[str, Any] | None:
+    """Omit explicit reasoning requests without changing other provider options."""
+
+    if profile != _CHAT_NO_REASONING_PROFILE:
+        return copy.deepcopy(extra_body) if extra_body else None
+    value = copy.deepcopy(extra_body or {})
+    for key in ("thinking", "reasoning", "reasoning_effort"):
+        value.pop(key, None)
+    include = value.get("include")
+    if isinstance(include, list):
+        kept = [
+            item
+            for item in include
+            if not str(item).casefold().startswith("reasoning.")
+        ]
+        if kept:
+            value["include"] = kept
+        else:
+            value.pop("include", None)
+    template = value.get("chat_template_kwargs")
+    if isinstance(template, dict):
+        for key in ("thinking", "reasoning", "reasoning_effort"):
+            template.pop(key, None)
+        if not template:
+            value.pop("chat_template_kwargs", None)
+    return value or None
+
+
+def _profiled_our_runtime_env(
+    runtime_env: dict[str, str],
+    profile: str | None,
+) -> dict[str, str]:
+    value = dict(runtime_env)
+    if profile == _CHAT_NO_REASONING_PROFILE:
+        # Keep the same SWE controller, tools, prompts, execution owner and
+        # validation contract.  Only the upstream wire representation changes.
+        value.update(
+            {
+                "DF_PROCESSING_SWE_PROVIDER_PROTOCOL": "openai_chat",
+                "DF_PROCESSING_SDK_CHAT_REASONING_EFFORT": "",
+            }
+        )
+    return value
+
 
 class AgentAdapter(Protocol):
     name: str
@@ -110,6 +177,21 @@ class OurAdapter:
     name = "our"
 
     def run(self, request: AdapterRequest) -> AdapterOutcome:
+        try:
+            api_profile = _api_profile(request)
+        except ValueError as exc:
+            return AdapterOutcome(
+                status="infra_failure",
+                duration_sec=0.0,
+                retryable=False,
+                error=str(exc),
+                metadata={"model_call_count": 0, "provider_request_attempt_count": 0},
+            )
+        runtime_env = _profiled_our_runtime_env(request.runtime_env, api_profile)
+        provider_extra_body = _profiled_extra_body(
+            request.provider_extra_body,
+            api_profile,
+        )
         request.log_dir.mkdir(parents=True, exist_ok=True)
         objective_path = request.log_dir / "module_objective.txt"
         result_path = request.log_dir / "sdk_result.json"
@@ -196,10 +278,10 @@ class OurAdapter:
         # richer caller actually supplies that optional field.
         if str(getattr(request.case, "category", "")).casefold() == "visualization":
             command.extend(("--required-chart-count", "1"))
-        resume_session_id = request.runtime_env.get(
+        resume_session_id = runtime_env.get(
             "TABLEFLOW_BENCH_RESUME_SESSION_ID", ""
         ).strip()
-        resume_private_runtime = request.runtime_env.get(
+        resume_private_runtime = runtime_env.get(
             "TABLEFLOW_BENCH_RESUME_PRIVATE_RUNTIME_ROOT", ""
         ).strip()
         if resume_session_id or resume_private_runtime:
@@ -211,16 +293,16 @@ class OurAdapter:
             )
         for input_path in request.workspace.generation_inputs:
             command.extend(("--input", str(input_path)))
-        effort = request.runtime_env.get(
-            "DF_PROCESSING_SDK_EFFORT", "medium"
+        effort = runtime_env.get(
+            "DF_PROCESSING_SDK_CHAT_REASONING_EFFORT", os.getenv("DF_PROCESSING_SDK_CHAT_REASONING_EFFORT", "medium")
         ).strip() or "medium"
-        cache_ttl = request.runtime_env.get(
+        cache_ttl = runtime_env.get(
             "TABLEFLOW_BENCH_PROMPT_CACHE_TTL", "5m"
         ).strip() or "5m"
-        sdk_protocol = request.runtime_env.get(
-            "DF_PROCESSING_SDK_PROVIDER_PROTOCOL", "claude_agent_sdk"
-        ).strip() or "claude_agent_sdk"
-        if sdk_protocol not in {"claude_agent_sdk", "openai_chat", "anthropic_messages_direct"}:
+        sdk_protocol = runtime_env.get(
+            "DF_PROCESSING_SWE_PROVIDER_PROTOCOL", os.getenv("DF_PROCESSING_SWE_PROVIDER_PROTOCOL", "anthropic_messages")
+        ).strip() or "anthropic_messages"
+        if sdk_protocol not in {"anthropic_messages", "openai_chat", "openai_responses"}:
             return AdapterOutcome(
                 status="infra_failure", duration_sec=0.0, retryable=False,
                 error="Unsupported explicit SDK provider protocol; no provider request started",
@@ -231,7 +313,7 @@ class OurAdapter:
         # the native /messages endpoint requirement. Native callers retain it.
         native_messages_policy = (
             native_messages_policy_for_model(request.model, effort=effort, cache_ttl=cache_ttl)
-            if sdk_protocol == "claude_agent_sdk" else None
+            if sdk_protocol == "anthropic_messages" else None
         )
         adapter_started_monotonic = time.perf_counter()
         budget_json = request.runtime_env.get('TABLEFLOW_BENCH_TOKEN_COST_BUDGET', '')
@@ -240,7 +322,7 @@ class OurAdapter:
             request.base_url,
             model_call_limit=request.model_call_limit,
             trace_path=request.log_dir / "provider_calls.jsonl",
-            upstream_extra_body=request.provider_extra_body,
+            upstream_extra_body=provider_extra_body,
             native_messages_policy=native_messages_policy,
             cost_budget=cost_budget,
         ) as proxy:
@@ -250,19 +332,12 @@ class OurAdapter:
                     "TABLEFLOW_BENCH_BASE_URL": proxy.base_url,
                     "TABLEFLOW_BENCH_API_KEY": request.api_key,
                     "DF_MODEL": request.model,
-                    "DF_PROCESSING_SDK_MODEL": request.model,
-                    "DF_PROCESSING_SDK_ANALYSIS_MODEL": request.model,
-                    "DF_PROCESSING_SDK_FAST_MODEL": request.model,
-                    "DF_PROCESSING_SDK_NODE_MODEL_ROUTING": "0",
-                    "DF_PROCESSING_SDK_SCRIPT_REPLAY": "0",
-                    "DF_PROCESSING_SDK_PUBLIC_FINALIZER_MODE": "contract_only",
-                    "DF_PROCESSING_SDK_THINKING": "1",
-                    "DF_PROCESSING_SDK_MAX_THINKING_TOKENS": "4096",
-                    "DF_PROCESSING_SDK_EFFORT": "medium",
-                    "DF_CLAUDE_SETTING_SOURCES": "none",
+                    "DF_PROCESSING_SDK_CHAT_REASONING_EFFORT": "medium",
                 }
             )
-            env.update(request.runtime_env)
+            env.update(runtime_env)
+            env["TABLEFLOW_BENCH_MODEL_CALL_LIMIT"] = str(request.model_call_limit)
+            env["TABLEFLOW_BENCH_CONTEXT_WINDOW"] = str(request.context_window)
             # The agent subprocess talks to the per-task ProviderCallProxy on
             # loopback.  The proxy itself may need an inherited corporate or
             # desktop proxy to reach the external gateway, but routing the
@@ -271,9 +346,9 @@ class OurAdapter:
             # the child environment; ProviderCallProxy keeps the parent's
             # upstream proxy configuration.
             _ensure_loopback_proxy_bypass(env)
-            if request.provider_extra_body:
+            if provider_extra_body:
                 env["CLAUDE_CODE_EXTRA_BODY"] = json.dumps(
-                    request.provider_extra_body,
+                    provider_extra_body,
                     ensure_ascii=False,
                     separators=(",", ":"),
                 )
@@ -322,6 +397,10 @@ class OurAdapter:
             provider_timing = accounting["timing"]
         outcome.metadata.update(
             {
+                "api_profile": api_profile or "default",
+                "explicit_reasoning_request": (
+                    False if api_profile == _CHAT_NO_REASONING_PROFILE else None
+                ),
                 "sdk_task_objective_contract": request.module_objective_contract,
                 "sdk_task_objective_source": (
                     "AdapterRequest.module_objective"
@@ -372,6 +451,7 @@ class OurAdapter:
                 if (
                     outcome.status == "completed"
                     and not delivery["explicit_submission"]
+                    and not delivery.get("recovered_submission")
                 ):
                     if fatal_reason or is_infrastructure_error(
                         str(outcome.error or "")
@@ -429,7 +509,7 @@ class OurAdapter:
         )
         outcome.metadata["response_models"] = observed_models
         outcome.metadata["provider_protocol"] = (
-            "anthropic_messages_direct" if sdk_protocol == "anthropic_messages_direct" else
+            "openai_responses_native" if sdk_protocol == "openai_responses" else
             "openai_chat_direct" if sdk_protocol == "openai_chat" else "anthropic_messages_native"
             if request_policy is not None
             else "provider_passthrough"
@@ -533,7 +613,8 @@ def _enforce_our_recovery_boundary(outcome: AdapterOutcome) -> None:
     answer after a dispatched request. This does not change SDK in-session
     recovery or the other backends' delivery contracts.
     """
-    if outcome.status == "completed" and outcome.metadata.get("explicit_submission") is not True:
+    if (outcome.status == "completed" and outcome.metadata.get("explicit_submission") is not True
+            and not (outcome.metadata.get('native_submission_evidence') or {}).get('recovered_or_automatically_submitted')):
         if outcome.output_path:
             outcome.metadata["artifact_before_runtime_failure"] = outcome.output_path
         outcome.status = "infra_failure"
@@ -558,10 +639,25 @@ class ClaudeCodeAdapter:
     def run(self, request: AdapterRequest) -> AdapterOutcome:
         prompt = _require_cli_prompt(request)
         try:
+            api_profile = _api_profile(request)
+        except ValueError as exc:
+            return AdapterOutcome(
+                status="infra_failure", duration_sec=0.0, retryable=False,
+                error=str(exc),
+                metadata={"model_call_count": 0, "provider_request_attempt_count": 0},
+            )
+        provider_extra_body = _profiled_extra_body(
+            request.provider_extra_body,
+            api_profile,
+        )
+        try:
             executable = self.executable or resolve_cli("claude")
         except FileNotFoundError as exc:
             return _unavailable(self.name, exc)
-        use_chat_bridge = _claude_code_requires_chat_bridge(request.model)
+        use_chat_bridge = (
+            api_profile == _CHAT_NO_REASONING_PROFILE
+            or _claude_code_requires_chat_bridge(request.model)
+        )
         observed_models: list[str]
         adapter_started_monotonic = time.perf_counter()
         with ProviderCallProxy(
@@ -569,7 +665,7 @@ class ClaudeCodeAdapter:
             model_call_limit=request.model_call_limit,
             trace_path=request.log_dir / "provider_calls.jsonl",
             upstream_extra_body=(
-                request.provider_extra_body if use_chat_bridge else None
+                provider_extra_body if use_chat_bridge else None
             ),
         ) as proxy:
             if use_chat_bridge:
@@ -598,7 +694,7 @@ class ClaudeCodeAdapter:
                     prompt=prompt,
                     provider_proxy=proxy,
                     base_url=proxy.base_url,
-                    extra_body=request.provider_extra_body,
+                    extra_body=provider_extra_body,
                 )
                 observed_models = _claude_response_models(
                     request.log_dir / "stdout.jsonl"
@@ -624,6 +720,10 @@ class ClaudeCodeAdapter:
             call_limit_reached = bool(accounting.get("call_limit_reached"))
             provider_timing = accounting["timing"]
         outcome.metadata["transport"] = transport
+        outcome.metadata["api_profile"] = api_profile or "default"
+        outcome.metadata["explicit_reasoning_request"] = (
+            False if api_profile == _CHAT_NO_REASONING_PROFILE else None
+        )
         outcome.metadata["accounting_barrier"] = {
             "drained": bool(accounting_drained),
             "pending": not bool(accounting_drained),
@@ -720,6 +820,18 @@ class CodexAdapter:
     def run(self, request: AdapterRequest) -> AdapterOutcome:
         prompt = _require_cli_prompt(request)
         try:
+            api_profile = _api_profile(request)
+        except ValueError as exc:
+            return AdapterOutcome(
+                status="infra_failure", duration_sec=0.0, retryable=False,
+                error=str(exc),
+                metadata={"model_call_count": 0, "provider_request_attempt_count": 0},
+            )
+        provider_extra_body = _profiled_extra_body(
+            request.provider_extra_body,
+            api_profile,
+        )
+        try:
             executable = self.executable or resolve_cli("codex")
             request.log_dir.mkdir(parents=True, exist_ok=True)
             catalog_path = request.log_dir / "codex_model_catalog.json"
@@ -740,7 +852,7 @@ class CodexAdapter:
             request.base_url,
             trace_path=request.log_dir / "codex_bridge_requests.jsonl",
             model_call_limit=request.model_call_limit,
-            upstream_extra_body=request.provider_extra_body,
+            upstream_extra_body=provider_extra_body,
         ) as bridge:
             execution_started_monotonic = time.perf_counter()
             outcome = _run_process(
@@ -790,6 +902,10 @@ class CodexAdapter:
             call_limit_reached = bool(accounting.get("call_limit_reached"))
             provider_timing = accounting["timing"]
         outcome.metadata["transport"] = "local_responses_to_chat_bridge"
+        outcome.metadata["api_profile"] = api_profile or "default"
+        outcome.metadata["explicit_reasoning_request"] = (
+            False if api_profile == _CHAT_NO_REASONING_PROFILE else None
+        )
         outcome.metadata["accounting_barrier"] = {
             "drained": bool(accounting_drained),
             "pending": not bool(accounting_drained),
@@ -870,7 +986,31 @@ def provider_model_names_match(
 def _require_cli_prompt(request: AdapterRequest) -> str:
     if request.prompt is None:
         raise ValueError("CLI adapters require the official instance prompt")
-    return request.prompt
+    if os.name != "nt" or request.tool_bin is None:
+        return request.prompt
+    return _WINDOWS_CLI_ENVIRONMENT + "\n\n" + request.prompt
+
+
+_WINDOWS_CLI_ENVIRONMENT = """<benchmark_runtime_environment version="windows-cli-v1">
+The task below is the released benchmark instruction; its shell examples use
+Bash syntax. Here you use your agent's normal shell tool. `view_xlsx`, `python3`
+and `submit` are installed shell commands on PATH, NOT separate API/MCP tools.
+Do not search for tool definitions or implementations. Execute these commands
+in the current task workspace, where input/ and output/ already exist.
+
+Match syntax to the actual shell: PowerShell cannot run Bash heredocs, and
+Bash cannot run PowerShell cmdlets. For multiline Python, create a .py file
+using your normal file-editing tool and run `python3 script.py` in either shell.
+If using a Bash heredoc, select Bash explicitly with non-login mode (login=false).
+Examples valid in both shells: `view_xlsx input/workbook.xlsx list` (substitute
+the input filename below), `python3 script.py`, then `submit` as a separate call.
+
+Solve from the supplied instruction and input workbook. Verification means
+checking your own output against that instruction, NOT looking for reference
+answers, benchmark datasets, evaluators, other runs, or other task workspaces.
+If an environment command fails, report its exact error; do not search outside
+this task for solutions. No task information is hidden outside the workspace.
+</benchmark_runtime_environment>"""
 
 
 def build_claude_command(executable: str, model: str) -> list[str]:
@@ -974,6 +1114,8 @@ def build_codex_command(
         f'model_catalog_json="{catalog_path.as_posix()}"',
         "-c",
         "project_doc_max_bytes=0",
+        "-c",
+        "allow_login_shell=false",
         "-c",
         'web_search="disabled"',
         "-",
@@ -1171,6 +1313,9 @@ def _run_process(
     abort_check: Callable[[], str | None] | None = None,
 ) -> AdapterOutcome:
     request.log_dir.mkdir(parents=True, exist_ok=True)
+    # Attempt-local telemetry must override inherited task paths. Both SDK
+    # native workers and CLI helper processes inherit this exact directory.
+    env = {**env, "DF_PROCESSING_RUNTIME_TIMING_DIR": str((request.log_dir / "runtime-timing").resolve())}
     stdout_path = request.log_dir / "stdout.jsonl"
     stderr_path = request.log_dir / "stderr.log"
     invocation_path = request.log_dir / "invocation.json"
@@ -1206,7 +1351,7 @@ def _run_process(
             stdin_path.write_text(stdin_text, encoding="utf-8", newline="\n")
         process_kwargs: dict[str, Any] = {}
         if os.name == "nt":
-            process_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+            process_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
         else:
             process_kwargs["start_new_session"] = True
         timed_out = False
@@ -1458,6 +1603,12 @@ def _attach_timing(
 def _read_runtime_timing(log_dir: Path) -> dict[str, Any]:
     """Read optional local runtime contention telemetry without affecting runs."""
     root = log_dir / "runtime-timing"
+    # Older launchers wrote the same schema under host-timing. Read one
+    # stream only, preferring canonical telemetry when both are present.
+    if not any(root.glob("*.jsonl")):
+        legacy = log_dir / "host-timing"
+        if any(legacy.glob("*.jsonl")):
+            root = legacy
     if not root.is_dir():
         return {"excel_queue_seconds": None, "file_count": 0, "parse_error_count": 0}
     queue_seconds = 0.0
@@ -1639,10 +1790,28 @@ def _base_env(tool_bin: Path | None = None) -> dict[str, str]:
         env.pop(inherited_runtime_key, None)
     env["PYTHONIOENCODING"] = "utf-8"
     path_parts = [str(Path(sys.executable).resolve().parent)]
+    if os.name == "nt":
+        git = shutil.which("git.exe")
+        if git:
+            bash_bin = Path(git).parent.parent / "bin"
+            if (bash_bin / "bash.exe").is_file():
+                path_parts.append(str(bash_bin))
     if tool_bin is not None:
         path_parts.insert(0, str(tool_bin.resolve()))
-    path_parts.append(env.get("PATH", ""))
-    env["PATH"] = os.pathsep.join(path_parts)
+        bootstrap = tool_bin / "bash_env.sh"
+        if bootstrap.is_file():
+            env["BASH_ENV"] = str(bootstrap.resolve())
+    path_parts.extend(env.get("PATH", "").split(os.pathsep))
+    seen, unique = set(), []
+    for item in path_parts:
+        item = item.strip().strip('"')
+        if not item:
+            continue
+        identity = os.path.normcase(os.path.normpath(item)).casefold() if os.name == "nt" else os.path.normpath(item)
+        if identity not in seen:
+            unique.append(item)
+            seen.add(identity)
+    env["PATH"] = os.pathsep.join(unique)
     return env
 
 
@@ -1695,11 +1864,19 @@ def _runtime_delivery_facts(
     publication = result.get("candidate_publication")
     publication = publication if isinstance(publication, dict) else {}
     runtime_success = result.get("success") is True
+    native = None
+    if isinstance(result.get('task_outcome'), dict):
+        try:
+            from tableflow.processing.entry import verify_submission_delivery
+            native = verify_submission_delivery(result, request.workspace.output_path)
+        except ImportError:
+            pass
+    recovered_submission = bool(native and native.get('recovered_or_automatically_submitted'))
     model_confirmed = result.get("model_confirmed_submission") is True
     action_kind = str(completion_action.get("kind") or "")
     action_origin = str(completion_action.get("selection_origin") or "")
-    explicit_submission = bool(
-        runtime_success
+    explicit_submission = bool(native and not recovered_submission) or bool(
+        'task_outcome' not in result and runtime_success
         and (
             model_confirmed
             or (
@@ -1712,7 +1889,7 @@ def _runtime_delivery_facts(
             )
         )
     )
-    publication_verified = publication.get("status") == "published"
+    publication_verified = bool(native) or publication.get("status") == "published"
     if not publication and (selected_evidence := _selected_attempt_record(result)) is not None:
         nested_publication = selected_evidence.get("candidate_publication")
         nested_action = selected_evidence.get("completion_action")
@@ -1729,7 +1906,7 @@ def _runtime_delivery_facts(
                 and nested_action.get("selection_origin") in {"model", "recovery"}
                 and selected_evidence.get("model_confirmed_submission") is True
             )
-    if runtime_success and explicit_submission and artifact_available:
+    if runtime_success and (explicit_submission or recovered_submission) and artifact_available:
         completion_status = "delivered"
     elif artifact_available:
         completion_status = "artifact_without_submission"
@@ -1740,6 +1917,8 @@ def _runtime_delivery_facts(
     return {
         "artifact_available": artifact_available,
         "explicit_submission": explicit_submission,
+        "recovered_submission": recovered_submission,
+        **({'native_submission_evidence': native} if native else {}),
         "publication_verified": publication_verified,
         "completion_status": completion_status,
     }

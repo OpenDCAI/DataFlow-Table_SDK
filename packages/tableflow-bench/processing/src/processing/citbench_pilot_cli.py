@@ -14,19 +14,14 @@ from .citbench_pilot_runner import (
     run_citbench_pilot_condition,
 )
 from .contracts import BACKENDS, SDK_VARIANTS
+from .cli import _project_root
+from .citbench_cli import default_data_root as default_source_root
 from .sheetcopilot_dataset import SHEETCOPILOT_MODELS
 
 
-def _project_root() -> Path:
-    return Path(__file__).resolve().parents[5]
-
-
-def default_source_root() -> Path:
-    return _project_root().parent / "CITBench-main"
-
-
 def default_dataset_root() -> Path:
-    return _project_root() / "runs" / "citbench" / "datasets" / "citbench-style-source50-v1"
+    return Path(os.getenv("TABLEFLOW_BENCH_CITBENCH_DATA_ROOT",
+                          str(_project_root() / "runs" / "citbench" / "dataset")))
 
 
 def default_output_root() -> Path:
@@ -155,7 +150,7 @@ def _selection_args(parser: argparse.ArgumentParser) -> None:
 def _condition_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--backend", action="append", choices=BACKENDS)
     parser.add_argument("--all-backends", action="store_true")
-    parser.add_argument("--model", action="append", choices=SHEETCOPILOT_MODELS)
+    parser.add_argument("--model", action="append", help="Provider model identifier; repeatable")
     parser.add_argument("--all-models", action="store_true")
 
 

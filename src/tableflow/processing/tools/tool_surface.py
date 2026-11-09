@@ -9,7 +9,7 @@ from copy import deepcopy
 from typing import Any
 
 from ..runtime.observation_contract import normalize_observe_requests, OBSERVATION_FIELD_ALIASES
-from ..runtime.context_lifecycle_r2.query_protocol import (
+from ..runtime.query_protocol import (
     QueryNormalizationError,
     normalize_query_request,
 )
@@ -141,8 +141,7 @@ QUERY_REGISTRY: dict[str, dict[str, Any]] = {
                                 'include_reference_facts', 'fields'},
         required=('cells',),
         description=(
-            'Read up to twenty exact cells with a shared field vocabulary; '
-            'the backend reads them in bounded chunks of sixteen.'
+            'Read up to twenty exact cells using the requested fields.'
         ),
         example={'kind': 'cells', 'sheet': 'Model', 'cells': ['A1', 'B2'],
                  'fields': ['value', 'formula']},
@@ -260,7 +259,7 @@ QUERY_REGISTRY: dict[str, dict[str, Any]] = {
     ),
     'table': _query_definition(
         reader='describe_tabular_input', allowed=TARGET_KEYS | {'sheet'}, required=('path',),
-        description='Describe a public tabular input; candidate tabular data uses investigate_python.',
+        description='Describe a public tabular input.',
         example={'kind': 'table', 'path': 'data.csv'},
         properties={'sheet': {'type': 'string'}},
     ),
@@ -298,6 +297,37 @@ QUERY_REGISTRY: dict[str, dict[str, Any]] = {
 # Keep the historical exported mapping for callers that imported it directly;
 # it is now derived from the registry rather than maintained separately.
 READERS = {kind: definition['reader'] for kind, definition in QUERY_REGISTRY.items()}
+
+# Workspace queries address workbook files, not the input-only pandas helpers.
+# Keep schema, help and admission on the same set of supported selectors.
+WORKSPACE_QUERY_KINDS = tuple(kind for kind in QUERY_REGISTRY
+                            if kind not in {'files', 'table', 'rows', 'stats', 'counts', 'join_keys'})
+
+
+def workspace_query_contract(kind: str) -> dict[str, Any]:
+    if kind not in WORKSPACE_QUERY_KINDS:
+        raise ValueError('Unsupported workbook query kind; use run_python for tabular analysis')
+    contract = query_contract(kind)
+    schema = contract['schema']
+    for selector in ('candidate_id', 'artifact_name'):
+        schema['properties'].pop(selector, None)
+    schema['properties']['path'] = {'type': 'string', 'minLength': 1,
+        'description': 'Explicit input/, work/ or output/ workbook path.'}
+    schema['required'] = list(dict.fromkeys([*schema['required'], 'path']))
+    example = {**contract['example'], 'path': 'output/result.xlsx'}
+    return {'kind': kind, 'description': contract['description'],
+            'schema': schema, 'example': {'requests': [example]},
+            'tool': 'table_observe'}
+
+
+def workspace_query_schema() -> dict[str, Any]:
+    query = deepcopy(QUERY_REQUEST_SCHEMA['anyOf'][0])
+    query['properties']['kind']['enum'] = list(WORKSPACE_QUERY_KINDS)
+    for selector in ('candidate_id', 'artifact_name'):
+        query['properties'].pop(selector, None)
+    query['properties']['path'] = {'type': 'string', 'minLength': 1}
+    query['required'] = ['kind', 'path']
+    return query
 
 # Add the discriminator after construction so every kind's schema remains
 # generated from the same definition while ``query_arguments`` continues to
@@ -591,9 +621,10 @@ def query_contract(kind: str, *, candidate_python_hint: str | None = None) -> di
         'allowed': sorted(definition['allowed']),
         'required': ['kind', *definition['required']],
         'description': (
-            ('Describe a public tabular input.' if kind == 'table' else definition['description'])
+            definition['description']
             + f' Input targets only; saved tabular data uses {candidate_python_hint}.'
-            if kind in {'table', 'rows', 'stats', 'counts', 'join_keys'} and candidate_python_hint else definition['description']
+            if kind in {'table', 'rows', 'stats', 'counts', 'join_keys'} and candidate_python_hint
+            else definition['description']
         ),
         'example': deepcopy(definition['example']),
         'schema': deepcopy(definition['schema']),
@@ -638,7 +669,7 @@ def query_arguments(
         # These legacy pandas helpers resolve input paths only. Never silently
         # fall back to the input when a caller explicitly requests a candidate.
         raise ValueError('For candidate tabular data use ' + (
-            candidate_python_hint or 'investigate_python(candidate_id=...)'))
+            candidate_python_hint or 'run_python(code=...) on the saved workbook path'))
     missing = [
         key for key in definition['required']
         if key not in args or args[key] in (None, '')
@@ -722,7 +753,8 @@ def unify_continuations(value):
         return [unify_continuations(item) for item in value]
     if not isinstance(value, dict):
         return value
-    result = {key: unify_continuations(item) for key, item in value.items()}
+    opaque = {'value', 'values', 'calculated_value', 'formula', 'preview', 'matrix', 'text', 'formula_metadata'}
+    result = {key: item if key in opaque else unify_continuations(item) for key, item in value.items()}
     reverse = {name: kind for kind, name in READERS.items()}
     name = result.get('tool')
     arguments = result.get('arguments')
@@ -734,6 +766,23 @@ def unify_continuations(value):
         request['kind'] = kind
         target = {k: v for k, v in arguments.items() if k in TARGET_KEYS and v not in (None, '')}
         result.update(tool='inspect_table', arguments={**target, 'requests':[request]})
+    return result
+
+
+def workspace_continuations(value):
+    """Project reader-generated links, leaving workbook values and formulas opaque."""
+    if isinstance(value, list):
+        return [workspace_continuations(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    opaque = {'value', 'values', 'calculated_value', 'formula', 'preview', 'matrix', 'text', 'formula_metadata'}
+    result = {key: item if key in opaque else workspace_continuations(item) for key, item in value.items()}
+    if result.get('tool') == 'inspect_table' and isinstance(result.get('arguments'), dict):
+        args = result['arguments']
+        if not args.get('candidate_id') and isinstance(args.get('requests'), list):
+            requests = [{**({'path':args['path']} if args.get('path') else {}), **request}
+                        for request in args['requests']]
+            result.update(tool='table_observe', arguments={'requests':requests})
     return result
 
 

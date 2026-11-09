@@ -10,20 +10,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from tableflow.processing.agents import orchestrator as orch
-from tableflow.processing.agents.orchestrator import _candidate_probe_root
 from tableflow.processing.config import ProcessingClaudeSDKConfig
 from tableflow.processing.entry import ProcessingTask
-from tableflow.processing.runtime import standalone_runner as outer
 from tableflow.processing.runtime import workbook_service as service
 from tableflow.processing.runtime.candidate_probe import CandidateProbeSession
-from tableflow.processing.runtime.config import SDKProcessingConfig
 from tableflow.processing.runtime.execution_events import (
     make_execution_event,
     dispatch_execution_event,
     merge_execution_events,
 )
-from tableflow.processing.runtime.models import SDKProcessingPayload
 from tableflow.processing.runtime.workbook_service import _service_error_details, WorkbookTransactionInvalid
 from tableflow.processing.sandbox.python_runner import (
     PythonExecutionResult,
@@ -73,13 +68,6 @@ def test_same_session_script_error_receipt_revision_and_explicit_selection(tmp_p
     assert len(session.physical_executions) == 2
 
 
-def test_candidate_probe_root_is_stable_for_one_workspace(tmp_path):
-    workspace = tmp_path / 'task' / 'w'
-    first = _candidate_probe_root(workspace)
-    second = _candidate_probe_root(workspace.resolve())
-    assert first == second
-    assert _candidate_probe_root(tmp_path / 'other' / 'w') != first
-    assert _candidate_probe_root(workspace, session_id='session-a') != first
 
 
 def test_outer_physical_event_uses_shared_durable_gate_without_candidate_budget(tmp_path):
@@ -160,45 +148,8 @@ def test_outer_physical_event_uses_shared_durable_gate_without_candidate_budget(
     assert reloaded.execution_gate == {}
 
 
-def test_candidate_allowance_defaults_to_five_at_public_and_runtime_config(monkeypatch):
-    monkeypatch.delenv('DF_PROCESSING_SDK_CANDIDATE_PROBE_MAX', raising=False)
-    public = ProcessingClaudeSDKConfig(
-        model_name='offline', api_key='offline', base_url='http://offline.invalid'
-    )
-    runtime = SDKProcessingConfig(model_name='offline')
-    assert public.candidate_probe_max_executions == 5
-    assert runtime.candidate_probe_max_executions == 5
 
 
-@pytest.mark.parametrize("origin", ["harness", "external_infrastructure", "unknown"])
-def test_outer_final_script_stops_non_model_fault_without_another_model_query(tmp_path, monkeypatch, origin):
-    source = tmp_path / "input.csv"
-    source.write_text("value\n1\n", encoding="utf-8")
-    task = ProcessingTask(task_objective="Copy input.csv to output.csv", input_paths=[source],
-                                output_dir=tmp_path / "run", task_id="offline", default_output_name="output.csv")
-    calls = []
-
-    async def model(**_kwargs):
-        calls.append(1)
-        return SDKProcessingPayload(final_script=SCRIPT.replace("BODY", "Path(a.output_path_dir, 'output.csv').write_text('value\\n1\\n')")), orch.SDKProcessingArtifacts(num_turns=1)
-
-    async def no_incremental(**_kwargs):
-        return None
-
-    event = make_execution_event(stage="publication", code="injected_runtime_fault", state="failed",
-                                 origin=origin, model_actionable=False)
-    monkeypatch.setattr(outer, "_run_processing_orchestrator_with_task_timeout", model)
-    monkeypatch.setattr(outer, "run_incremental_pipeline", no_incremental)
-    monkeypatch.setattr(outer, "run_solution_script", lambda **_kwargs: PythonExecutionResult(
-        1, "", "injected runtime fault", [], [], execution_event=event))
-    with pytest.raises(orch.ProcessingRuntimePause) as captured:
-        asyncio.run(outer.run_processing_task(task=task, config=ProcessingClaudeSDKConfig(
-            model_name="offline", api_key="offline", base_url="http://offline.invalid",
-            repair_rounds=2, candidate_probe_enabled=False, incremental_execution="off",
-        )))
-    assert calls == [1]
-    assert captured.value.control_event["execution_event"]["origin"] == origin
-    assert Path(captured.value.control_event["execution_result_path"]).is_file()
 
 
 @pytest.mark.parametrize("origin,actionable", [("model_program", True), ("harness", False), ("unknown", None)])
@@ -238,36 +189,10 @@ def test_final_script_python_errors_remain_actionable(tmp_path, script):
     assert dispatch_execution_event(result.execution_event) == "feedback_to_model"
 
 
-def test_publication_io_failure_preserves_candidate_and_never_invokes_script(tmp_path, monkeypatch):
-    source_root = tmp_path / "candidate"
-    source_root.mkdir()
-    source = source_root / "output.csv"
-    source.write_text("value\n1\n", encoding="utf-8")
-    digest = hashlib.sha256(source.read_bytes()).hexdigest()
-    submission = {"valid": True, "candidate_id": "candidate_1", "output_dir": str(source_root),
-                  "artifact_refs": [{"name": source.name, "path": str(source), "sha256": digest}]}
-    attempt = tmp_path / "attempt"
-    attempt.mkdir()
-    def deny_copy(*_args, **_kwargs):
-        raise PermissionError("destination temporarily locked")
-    monkeypatch.setattr(outer.shutil, "copy2", deny_copy)
-    result = outer._publish_selected_candidate(submission, attempt_dir=attempt,
-                                               output_dir=attempt / "output")
-    assert not result.ok
-    assert result.execution_event["recovery_action"] == "resume_publication"
-    assert dispatch_execution_event(result.execution_event) == "recover_locally"
-    assert hashlib.sha256(source.read_bytes()).hexdigest() == digest
 
 
-@pytest.mark.parametrize("response", ["API Error: 503 unavailable", "API Error: 429 rate limited"])
-def test_real_synthetic_provider_errors_remain_recognized(response):
-    assert orch._is_transient_provider_text(response)
-    assert orch._is_transient_provider_exception(RuntimeError(response))
 
 
-def test_code_exception_with_provider_words_remains_code_exception():
-    assert not orch._is_transient_provider_exception(ValueError("timeout converting 503"))
-    assert orch._is_transient_provider_exception(RuntimeError("connection reset by peer"))
 
 
 @pytest.mark.parametrize("field,value", [

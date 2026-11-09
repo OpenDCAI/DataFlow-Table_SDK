@@ -29,11 +29,12 @@ from .sheetcopilot_scoring import (
 
 
 def _project_root() -> Path:
-    return Path(__file__).resolve().parents[5]
+    return Path(os.getenv("TABLEFLOW_BENCH_PROJECT_ROOT", str(Path.cwd()))).expanduser().resolve()
 
 
 def default_data_root() -> Path:
-    return _project_root().parent / "SheetCopilot-main"
+    return Path(os.getenv("TABLEFLOW_BENCH_SHEETCOPILOT_ROOT",
+                          str(_project_root() / "third_party" / "sheetcopilot")))
 
 
 def default_output_root() -> Path:
@@ -263,7 +264,7 @@ def _selection_args(parser: argparse.ArgumentParser) -> None:
 def _condition_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--backend", action="append", choices=BACKENDS)
     parser.add_argument("--all-backends", action="store_true")
-    parser.add_argument("--model", action="append", choices=SHEETCOPILOT_MODELS)
+    parser.add_argument("--model", action="append", help="Provider model identifier; repeatable")
     parser.add_argument("--all-models", action="store_true")
 
 
@@ -285,7 +286,7 @@ def _pilot_args(parser: argparse.ArgumentParser) -> None:
         "--sdk-variant",
         choices=SDK_VARIANTS,
         default="original",
-        help="Explicit Our SDK feature-flag contract; ignored only for original baselines",
+        help="Source provenance label; snapshot requires an explicitly selected frozen SDK source",
     )
     parser.add_argument(
         "--sdk-source-root",

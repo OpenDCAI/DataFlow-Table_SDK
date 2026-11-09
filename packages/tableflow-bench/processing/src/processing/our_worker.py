@@ -12,7 +12,6 @@ import time
 import math
 import traceback
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 from openpyxl import load_workbook
@@ -78,19 +77,9 @@ def main() -> int:
         raise SystemExit("TABLEFLOW_BENCH_BASE_URL and TABLEFLOW_BENCH_API_KEY are required")
 
     os.environ["DF_MODEL"] = args.model
-    os.environ["DF_PROCESSING_SDK_MODEL"] = args.model
-    os.environ["DF_PROCESSING_SDK_ANALYSIS_MODEL"] = args.model
-    os.environ["DF_PROCESSING_SDK_FAST_MODEL"] = args.model
-    os.environ["DF_PROCESSING_SDK_NODE_MODEL_ROUTING"] = "0"
-    os.environ["DF_PROCESSING_SDK_SCRIPT_REPLAY"] = "0"
-    os.environ["DF_PROCESSING_SDK_PUBLIC_FINALIZER_MODE"] = "contract_only"
-    effort = os.getenv("DF_PROCESSING_SDK_EFFORT", "medium").strip().casefold()
-    if effort not in {"low", "medium", "high", "max"}:
-        raise SystemExit(f"Unsupported DF_PROCESSING_SDK_EFFORT: {effort!r}")
-    os.environ["DF_PROCESSING_SDK_THINKING"] = "1"
-    os.environ["DF_PROCESSING_SDK_MAX_THINKING_TOKENS"] = "4096"
-    os.environ["DF_PROCESSING_SDK_EFFORT"] = effort
-    os.environ["DF_CLAUDE_SETTING_SOURCES"] = "none"
+    effort = os.getenv("DF_PROCESSING_SDK_CHAT_REASONING_EFFORT", "medium").strip().casefold() or None
+    if effort not in {None, "low", "medium", "high", "max"}:
+        raise SystemExit('Unsupported reasoning effort')
     try:
         _validate_runtime_resume(args.resume_session_id, args.resume_private_runtime_root)
         budget = _configure_task_timeouts()
@@ -120,28 +109,18 @@ def main() -> int:
         runtime_root = _private_runtime_root(args, task_objective)
         config = ProcessingClaudeSDKConfig(
             model_name=args.model,
-            fallback_model=None,
-            analysis_model=args.model,
-            fast_model=args.model,
-            node_model_routing=False,
             api_key=api_key,
             base_url=base_url,
             output_root=runtime_root,
-            script_replay_enabled=False,
-            script_replay_library=None,
-            script_replay_accept_after_exec=False,
-            script_replay_only=False,
-            public_finalizer_mode="contract_only",
-            thinking_enabled=True,
-            max_thinking_tokens=4096,
-            effort=effort,
+            chat_reasoning_effort=effort,
+            swe_max_calls=int(os.getenv('TABLEFLOW_BENCH_MODEL_CALL_LIMIT', '50')),
+            swe_max_input_tokens=int(os.getenv('TABLEFLOW_BENCH_CONTEXT_WINDOW', '200000')),
         )
         task_kwargs: dict[str, Any] = {
             "task_id": args.task_key,
             "task_objective": task_objective,
             "input_paths": [path.resolve() for path in args.input],
-            "output_dir": runtime_root,
-            "default_output_name": args.output.name,
+            "output_dir": args.output.parent / 'delivery',
         }
         if args.required_chart_count > 0:
             task_kwargs["workbook_task_contract"] = {
@@ -349,135 +328,24 @@ def _validate_runtime_resume(session_id, private_runtime_root) -> None:
         )
 
 
-def _install_interrupted_session_resume(session_id: str | None) -> None:
-    # Keep the legacy entry recognizable, but do not monkeypatch a session ID
-    # into a newly initialized runtime and call that exact checkpoint recovery.
-    _validate_runtime_resume(session_id, None)
 
 
-def _interrupted_session_resume_prompt() -> str:
-    """Return a state-neutral continuation prompt for provider interruptions."""
-
-    return (
-        "Infrastructure recovery: the previous local runner stopped during the "
-        "same public workbook task. Continue from the existing conversation and "
-        "persistent workspace. Treat the latest visible tool result and durable "
-        "candidate state as facts; do not assume that any candidate is verified "
-        "or correct. If a verified, blocker-free candidate exists, you may submit "
-        "it unchanged. Otherwise continue the normal inspect, execute, revise, or "
-        "submit flow. Do not repeat completed inspection unless the remaining "
-        "decision requires it, and return output in the normal Processing format."
-    )
 
 
 def _install_requested_ablation() -> None:
     policy = os.getenv("TABLEFLOW_PROCESSING_ABLATION", "none").strip().casefold()
-    if policy in {"", "none"}:
-        return
-    if policy != "legacy_semantic_advisory":
-        raise ValueError(f"Unsupported Processing ablation policy: {policy}")
-
-    # Evaluation-only intervention for a frozen legacy SDK.  Uncertain
-    # linguistic/semantic checks are removed while syntax, sandbox execution,
-    # path safety and artifact checks remain in the original runner.
-    from tableflow.processing.runtime import standalone_runner as legacy_runner
-
-    def neutral_ir(**_kwargs: Any) -> dict[str, Any]:
-        return {
-            "schema_version": "tableflow.processing.ablation.no_semantic_ir.v1",
-            "modality": "unknown",
-            "nodes": [],
-            "inputs": [],
-            "outputs": [],
-            "hard_constraints": [],
-            "unresolved_ambiguities": [],
-            "policy": {"semantic_authority": "disabled_for_ablation"},
-        }
-
-    def neutral_optimizer(**_kwargs: Any) -> dict[str, Any]:
-        return {
-            "schema_version": "tableflow.processing.ablation.no_optimizer.v1",
-            "logical_plan": [],
-            "optimizer_passes": [],
-            "global_risk": {"requires_replan_before_execution": False},
-            "execution_route": {},
-            "join_order_plan": {},
-            "schema_plan": {},
-            "model_plan_requirements": {},
-            "pre_execution_gates": [],
-            "policy": {"semantic_authority": "disabled_for_ablation"},
-        }
-
-    legacy_runner.build_tabular_ir = neutral_ir
-    legacy_runner.build_tabular_optimizer_plan = neutral_optimizer
-    legacy_runner.review_pre_final_lesson_guard = lambda **_kwargs: {
-        "schema_version": "tableflow.processing.ablation.advisory.v1",
-        "valid": True,
-        "issues": [],
-    }
-    legacy_runner.review_plan_conformance = lambda **_kwargs: {
-        "schema_version": "tableflow.processing.ablation.advisory.v1",
-        "valid": True,
-        "issues": [],
-        "advisories": [],
-    }
-    legacy_runner.review_generated_script = lambda *_args, **_kwargs: SimpleNamespace(
-        to_dict=lambda: {
-            "schema_version": "tableflow.processing.ablation.advisory.v1",
-            "valid": True,
-            "patched": False,
-            "issues": [],
-        }
-    )
-    legacy_runner.review_semantic_risk = lambda **_kwargs: SimpleNamespace(
-        to_dict=lambda: {
-            "schema_version": "tableflow.processing.ablation.advisory.v1",
-            "valid": True,
-            "blocking_issues": [],
-            "advisory_public_failures": [],
-        }
-    )
-    legacy_runner.review_workbook_output_evidence = lambda **_kwargs: {
-        "schema_version": "tableflow.processing.ablation.advisory.v1",
-        "valid": True,
-        "blocking_issues": [],
-        "advisories": [],
-    }
+    if policy not in {"", "none"}:
+        raise ValueError("Legacy standalone ablations are not available in the workspace SDK")
 
 
 def _selected_output(payload: dict[str, Any], artifact_kind: str) -> Path | None:
+    """Only successful sealed delivery is eligible; adapter verifies provenance."""
+    if payload.get("success") is not True:
+        return None
     for raw in payload.get("selected_artifacts") or []:
         candidate = Path(str(raw))
         if _readable(candidate, artifact_kind):
             return candidate
-    attempts = payload.get("attempts") if isinstance(payload.get("attempts"), list) else []
-    selected = payload.get("selected_attempt")
-    ordered: list[dict[str, Any]] = []
-    if isinstance(selected, int):
-        ordered.extend(
-            item
-            for item in attempts
-            if isinstance(item, dict) and item.get("attempt_index") == selected
-        )
-    ordered.extend(
-        item for item in reversed(attempts) if isinstance(item, dict) and item not in ordered
-    )
-    for attempt in ordered:
-        execution = (
-            attempt.get("execution_result")
-            if isinstance(attempt.get("execution_result"), dict)
-            else {}
-        )
-        for value in execution.get("output_files") or []:
-            candidate = Path(str(value))
-            if _readable(candidate, artifact_kind):
-                return candidate
-        candidate_dir = attempt.get("candidate_output_dir")
-        if candidate_dir:
-            suffix = "*.xlsx" if artifact_kind == "workbook" else "*.csv"
-            for candidate in Path(str(candidate_dir)).glob(suffix):
-                if _readable(candidate, artifact_kind):
-                    return candidate
     return None
 
 

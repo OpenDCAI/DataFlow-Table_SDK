@@ -639,10 +639,7 @@ def _refresh_with_isolated_benchmark_excel(paths: list[Path]) -> dict[str, Any] 
     executable = runtime.find_microsoft_excel(os.getenv("TABLEFLOW_BENCH_EXCEL_EXE", ""))
     if executable is None:
         return {"ok": False, "processed": 0, "error": "Microsoft Excel executable is unavailable"}
-    script = Path(__file__).resolve().parents[2] / "scripts" / "refresh_excel_selection_isolated.py"
-    spec = importlib.util.spec_from_file_location("tableflow_scoring_cache_coverage", script)
-    coverage = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(coverage)
+    from . import refresh_excel_selection_isolated as coverage
     timeout = max(30, int(os.getenv("TABLEFLOW_BENCH_EXCEL_CALC_TIMEOUT_SEC", "600")))
     items, failures = [], []
     for path in paths:
@@ -698,11 +695,7 @@ def _refresh_with_interactive_task(
         "off",
     }:
         return None
-    helper = (
-        Path(__file__).resolve().parents[2]
-        / "scripts"
-        / "refresh_excel_via_interactive_task.ps1"
-    )
+    helper = Path(__file__).with_name("refresh_excel_via_interactive_task.ps1")
     if not helper.is_file():
         return {
             "ok": False,

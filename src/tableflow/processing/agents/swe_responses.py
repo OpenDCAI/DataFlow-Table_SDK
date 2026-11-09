@@ -10,7 +10,18 @@ import copy
 import json
 import sys
 import time
+import uuid
 from pathlib import Path
+
+
+def provider_request_hints(model_name, prompt_cache_key):
+    """Optional cache and verbosity hints for supported Responses providers."""
+    if 'deepseek' not in str(model_name).casefold():
+        return {}
+    return {
+        'prompt_cache_key': prompt_cache_key,
+        'text': {'verbosity': 'low'},
+    }
 
 
 class ResponseStreamFailure(RuntimeError):
@@ -101,6 +112,38 @@ class ResponsesCompletion:
         self.outputs = {}
         self.sequence = 0
         self.last_timing = {}
+        # Codex scopes this hint to one CLI session with a fresh UUID.  Keep it
+        # stable for this completion instance, but never share it across tasks.
+        self.prompt_cache_key = str(uuid.uuid4())
+
+    def checkpoint(self):
+        """Private session state, covered by the controller's checkpoint hash."""
+        return {'version': 1, 'prompt_cache_key': self.prompt_cache_key,
+                'outputs': [{'ids': list(k), 'output': copy.deepcopy(v)} for k,v in self.outputs.items()]}
+
+    def restore_checkpoint(self, saved):
+        # Old checkpoints retained the complete output chain but not cache
+        # identity. Keep them readable without pretending to recover that key.
+        rows = saved if isinstance(saved, list) else saved.get('outputs') if isinstance(saved, dict) else None
+        key = self.prompt_cache_key
+        if isinstance(saved, dict):
+            if saved.get('version') != 1:
+                raise ValueError('Unsupported Responses checkpoint version')
+            candidate = saved.get('prompt_cache_key')
+            if not isinstance(candidate, str) or str(uuid.UUID(candidate)) != candidate:
+                raise ValueError('Invalid Responses cache identity')
+            key = candidate
+        if not isinstance(rows, list):
+            raise ValueError('Responses checkpoint requires output records')
+        outputs = {}
+        for row in rows:
+            if (not isinstance(row, dict) or not isinstance(row.get('ids'), list) or not row['ids']
+                    or not all(isinstance(i,str) and i for i in row['ids'])
+                    or len(set(row['ids'])) != len(row['ids']) or not isinstance(row.get('output'), list)
+                    or tuple(row['ids']) in outputs):
+                raise ValueError('Invalid retained Responses output identity')
+            outputs[tuple(row['ids'])] = copy.deepcopy(row['output'])
+        self.outputs, self.prompt_cache_key = outputs, key
 
     def input_items(self, messages):
         items = []
@@ -140,6 +183,14 @@ class ResponsesCompletion:
                    'reasoning': {'effort': effort},
                    'max_output_tokens': kwargs.get('max_tokens', self.config.chat_max_output_tokens),
                    'store': False, 'include': ['reasoning.encrypted_content'], 'stream': True}
+        request.update(provider_request_hints(
+            self.config.model_name,
+            self.prompt_cache_key,
+        ))
+        self.last_timing.update({
+            'prompt_cache_key_enabled': 'prompt_cache_key' in request,
+            'text_verbosity': (request.get('text') or {}).get('verbosity'),
+        })
         payload_sizes = {
             'input_chars': len(json.dumps(request['input'], ensure_ascii=False)),
             'tool_schema_chars': len(json.dumps(request['tools'], ensure_ascii=False)),
@@ -179,8 +230,8 @@ class ResponsesCompletion:
                     if type(index) is not int or index<0 or not isinstance(item,dict):
                         stream_item_conflicts.append({'kind':'invalid_done','index':index})
                     elif index in done and done[index]!=item:
-                        # Wait for canonical completed output and usage, as r5
-                        # did, instead of aborting a gateway index collision.
+                        # Wait for canonical completed output and usage rather
+                        # than accepting a conflicting intermediate item.
                         stream_item_conflicts.append({'kind':'conflicting_done','index':index,
                             'first_type':done[index].get('type'),'second_type':item.get('type')})
                     else:
@@ -229,6 +280,8 @@ class ResponsesCompletion:
                                 'wire_api': 'responses', 'stream_item_conflicts':stream_item_conflicts,
                                 'max_output_tokens': request['max_output_tokens'],
                                 'stream_close_error': close_error,
+                                'prompt_cache_key_enabled': 'prompt_cache_key' in request,
+                                'text_verbosity': (request.get('text') or {}).get('verbosity'),
                                 **payload_sizes}
         if final is None:
             raise ResponseStreamFailure('response.failed',{'error':{

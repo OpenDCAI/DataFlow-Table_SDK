@@ -4,8 +4,8 @@ Each runner is async so it can be awaited from the router agent's async tools
 and run concurrently in run_batch. The underlying module Entries are synchronous
 (they call asyncio.run internally), so we run them via asyncio.to_thread — this
 gives each Entry its own event loop in a worker thread, avoiding the
-"event loop already running" clash with the router agent's loop, while reusing
-each module's full pipeline (sub-agents, hygiene, finalizers) unchanged.
+"event loop already running" clash with the router agent's loop, while leaving
+each module's own pipeline and public Entry contract unchanged.
 
 The two adapters (extraction→csv, processing→folder) are the canonical
 implementations used by the system router.
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -201,21 +202,14 @@ def extraction_result_to_csv(extraction_result: dict[str, Any], out_dir: Path) -
 
 
 def processing_output_folder(processing_result: dict[str, Any]) -> Path:
-    """Locate the output folder of the accepted processing attempt."""
+    """Locate the explicitly delivered workspace output folder."""
     selected_output_dir = processing_result.get("selected_output_dir")
     if selected_output_dir:
         folder = Path(str(selected_output_dir))
         if folder.is_dir():
             return folder
         raise ValueError(f"processing selected output folder not found: {folder}")
-    run_dir = processing_result.get("run_dir")
-    idx = processing_result.get("selected_attempt")
-    if not run_dir or idx is None:
-        raise ValueError("processing result missing run_dir / selected_attempt")
-    folder = Path(run_dir) / "attempts" / f"attempt_{idx}" / "output"
-    if not folder.exists():
-        raise ValueError(f"processing output folder not found: {folder}")
-    return folder
+    raise ValueError("processing result missing explicitly selected_output_dir")
 
 
 def _first_tabular(paths: list[str]) -> str | None:
@@ -369,17 +363,33 @@ async def run_processing_stage(
     inputs: dict[str, Any], context: dict[str, Any]
 ) -> dict[str, Any]:
     """Run the processing SDK. inputs: task_objective, input_paths? (else uses extracted_csv)."""
-    from tableflow.processing import ProcessingClaudeSDKEntry, ProcessingTask
+    from tableflow.processing import (
+        ProcessingClaudeSDKEntry, ProcessingTask, OutputArtifactContract,
+    )
 
     work_dir = Path(context.get("work_dir", "./dataflow_runs"))
     run_id = new_run_dir_name("processing")
 
-    input_paths = inputs.get("input_paths")
+    global_inputs = context.get("global_inputs", {})
+    input_paths = inputs.get("input_paths") or inputs.get("selected_input_paths")
     if not input_paths:
         extracted = context.get("extracted_csv")
-        if not extracted:
+        input_paths = [extracted] if extracted else (
+            global_inputs.get("selected_input_paths") or global_inputs.get("input_paths")
+        )
+        if not input_paths:
             raise ValueError("processing stage needs input_paths or an upstream extracted_csv")
-        input_paths = [extracted]
+
+    # Delivery and preservation requirements belong to the original caller,
+    # not to the router's generated tool arguments.
+    output_contract = global_inputs.get("output_artifact_contract", OutputArtifactContract())
+    if isinstance(output_contract, dict):
+        output_contract = OutputArtifactContract(**output_contract)
+    if not isinstance(output_contract, OutputArtifactContract):
+        raise ValueError("output_artifact_contract must be an OutputArtifactContract or object")
+    workbook_contract = global_inputs.get("workbook_task_contract") or {}
+    if not isinstance(workbook_contract, dict):
+        raise ValueError("workbook_task_contract must be an object")
 
     output_dir = work_dir / "processing" / run_id
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -400,11 +410,14 @@ async def run_processing_stage(
             task_objective=objective,
             input_paths=[Path(p) for p in input_paths],
             output_dir=output_dir,
-            # "gt.csv" is a benchmark-scoring convention; give product users a
-            # readable default when the task text doesn't name an output file.
-            default_output_name="result.csv",
+            output_artifact_contract=output_contract,
+            workbook_task_contract=dict(workbook_contract),
         )
-        return ProcessingClaudeSDKEntry().run_task(task).to_dict()
+        entry = ProcessingClaudeSDKEntry()
+        model = inputs.get("model_name") or context.get("model_name")
+        if model:
+            entry.config = replace(entry.config, model_name=str(model))
+        return entry.run_task(task).to_dict()
 
     result = await asyncio.to_thread(_call)
 
@@ -415,6 +428,8 @@ async def run_processing_stage(
             result["processed_folder"] = str(folder)
         except Exception as exc:  # pragma: no cover - defensive
             logger.warning("processing→folder adapter failed: %s", exc)
+            result["success"] = False
+            result["publication_error"] = str(exc)
     return result
 
 

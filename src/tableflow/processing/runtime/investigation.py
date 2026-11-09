@@ -253,7 +253,7 @@ class _ReadOnlyOutputs:
     """Import-compatible output handle that cannot create a candidate."""
     _message = (
         "tableflow_task.outputs is unavailable in inspect mode; write only to "
-        "tableflow_task.scratch, then use run_python(mode='edit') for a candidate"
+        "tableflow_task.scratch. Deliverables require the writable output paths supplied by the active execution environment."
     )
 
     def _deny(self, *args, **kwargs):
@@ -414,7 +414,7 @@ class InvestigationSession:
         private_root: str | Path | None = None,
         evidence_store: WorkbookEvidenceStore | None = None,
         candidate_resolver: Callable[[str, str], tuple[Path | None, str]] | None = None,
-        source_version: str = "workbench",
+        source_version: str = "workspace",
         sandbox_enabled: bool = True,
         max_calls: int = 32,
         deadline_provider: Callable[[], float | None] | None = None,

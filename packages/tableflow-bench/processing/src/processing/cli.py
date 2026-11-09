@@ -6,7 +6,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 
-from .contracts import BACKENDS, CATEGORIES, DEFAULT_MODEL
+from .contracts import BACKENDS, CATEGORIES, DEFAULT_MODEL, workspace_runtime_policy
 from .dataset import inspect_dataset, load_cases, select_cases
 from .preflight import run_preflight
 from .reporting import build_report
@@ -19,11 +19,12 @@ from .scoring import (
 
 
 def _project_root() -> Path:
-    return Path(__file__).resolve().parents[5]
+    return Path(os.getenv("TABLEFLOW_BENCH_PROJECT_ROOT", str(Path.cwd()))).expanduser().resolve()
 
 
 def default_data_root() -> Path:
-    return _project_root().parent / "SpreadsheetBench-2-main" / "data"
+    return Path(os.getenv("TABLEFLOW_BENCH_SB2_DATA_ROOT",
+                          str(_project_root() / "third_party" / "spreadsheetbench2" / "data")))
 
 
 def default_official_repo() -> Path:
@@ -55,6 +56,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if report["ready"] else 2
 
     if args.command == "run":
+        if args.cost_cap is not None and args.credit_rates is None:
+            raise SystemExit('--cost-cap requires explicit --credit-rates; refusing a guessed tariff')
         if not args.all_tasks and not args.task and args.limit is None:
             raise SystemExit(
                 "Refusing an implicit full run. Use --task, --limit, or --all-tasks explicitly."
@@ -68,6 +71,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         backends = BACKENDS if args.backend == "all" else (args.backend,)
         run_id = args.run_id or datetime.now().strftime("%Y%m%d-%H%M%S")
+        runtime_policy = workspace_runtime_policy(
+            allow_paid=args.allow_paid, ledger=args.budget_ledger, cap=args.max_total_credits,
+            rates=args.credit_rates, precise_queries=args.precise_queries,
+            protocol=args.our_protocol) if 'our' in backends else {}
         run_root = args.output_root.expanduser().resolve() / run_id
         base_url = _base_url(args)
         api_key = _api_key(args)
@@ -99,6 +106,8 @@ def main(argv: list[str] | None = None) -> int:
                 resume=not args.no_resume,
                 cost_cap=args.cost_cap,
                 cost_reserve=args.cost_reserve,
+                runtime_env=runtime_policy if backend == 'our' else {},
+                credit_rates=tuple(args.credit_rates) if args.credit_rates else None,
             )
             for backend in backends
         ]
@@ -184,10 +193,17 @@ def _parser() -> argparse.ArgumentParser:
         help="Skip separate paid provider probes; the first pending task is the health check",
     )
     run.add_argument("--no-resume", action="store_true")
+    run.add_argument('--allow-paid', action='store_true', help='Explicitly authorize Our SDK paid generation')
+    run.add_argument('--budget-ledger', type=Path, help='Our shared SQLite campaign ledger (not peer proxy budgets)')
+    run.add_argument('--max-total-credits', type=float, help='Our cumulative campaign limit, including prior ledger entries')
+    run.add_argument('--credit-rates', type=float, nargs=4, metavar=('INPUT', 'OUTPUT', 'CACHE_READ', 'CACHE_WRITE'),
+                     help='Explicit credits per million tokens; used by Our SDK and persisted-token reporting')
+    run.add_argument('--precise-queries', action='store_true', help='Expose optional precise workbook queries to Our (default off)')
+    run.add_argument('--our-protocol', choices=('anthropic_messages', 'openai_chat', 'openai_responses'), default='anthropic_messages')
     run.add_argument(
         "--cost-cap",
         type=float,
-        help="Stop after persisted CC-Kiro token cost reaches cap minus reserve",
+        help="Stop after persisted token cost reaches cap minus reserve",
     )
     run.add_argument(
         "--cost-reserve",

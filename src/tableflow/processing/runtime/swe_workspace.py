@@ -31,6 +31,9 @@ from .workbook_contract import WORKBOOK_PARAMETER_CONTRACTS, WorkbookProtocolErr
 
 STDOUT_WINDOW_CHARS = 10_000
 STDERR_WINDOW_CHARS = 3_500
+# JSON envelopes and escaped Unicode may exceed the plain-text window. Named
+# tools already own their bounds; controller history also preserves full JSON.
+MAX_OBSERVATION_CHARS = 6 * (STDOUT_WINDOW_CHARS + STDERR_WINDOW_CHARS) + 8_192
 # Only methods whose shared implementation does not mutate the workbook.
 # read_facts can calculate, observe delegates queries, and calculate saves caches;
 # those must not be inferred read-only from their names.
@@ -41,8 +44,8 @@ NATIVE_SAVED_READ_METHODS = frozenset({'read', 'sheets'})
 # The same declaration is projected into the provider and validates admission.
 CALCULATION_CHECK_SCHEMA = {'type': 'object', 'additionalProperties': False,
     'properties': {
-        'focus_cells': {'type': 'array', 'maxItems': 32, 'uniqueItems': True,
-                        'items': {'type': 'string'}, 'description': 'Sheet!A1 cells or Sheet!A1:B2 rectangles after calculation; at most 32 distinct cells.'},
+        'focus_cells': {'type': 'array',
+                        'items': {'type': 'string'}, 'description': 'Requested Sheet!A1 cells or Sheet!A1:B2 rectangles after calculation; large scopes return immutable pages without another calculation.'},
         'baseline': {'type': 'string', 'description': 'Existing workspace workbook for advisory new-cycle comparison.'}}}
 
 # A value snapshot is not a precise-query request. Only explicit saved output
@@ -77,7 +80,7 @@ def _reader_worker(root, private):
     session = CandidateProbeSession(workspace_root=Path(root),
         probe_root=Path(private) / 'observations', excel_recalculation_mode='off')
     tools = {tool.name: tool for tool in build_processing_mcp_server(
-        Path(root), candidate_probe_session=session, tool_surface='core', as_tool_definitions=True)}
+        Path(root), candidate_probe_session=session, as_tool_definitions=True)}
     loop = asyncio.new_event_loop()
     directory = Path(private) / 'reader-ipc'
     try:
@@ -118,6 +121,37 @@ def capture_window(path, *, tail=False):
             total += len(chunk)
             text = (text + chunk)[-limit:]
         return text, size, total > limit, total - len(text)
+
+
+def saved_text_summary(path, tail_chars=STDOUT_WINDOW_CHARS // 2):
+    """Bounded-memory Unicode length and tail of a persisted capture."""
+    total, tail = 0, ''
+    with path.open(encoding='utf8', errors='replace', newline='') as stream:
+        for chunk in iter(lambda: stream.read(8192), ''):
+            total += len(chunk)
+            tail = (tail + chunk)[-tail_chars:]
+    return total, tail
+
+
+def saved_literal_positions(path, literal, offset, maximum=33):
+    """Scan saved text, retaining only chunk overlap and bounded hit offsets."""
+    positions, overlap, total, next_allowed = [], '', 0, offset
+    with path.open(encoding='utf8', errors='replace', newline='') as stream:
+        for chunk in iter(lambda: stream.read(8192), ''):
+            buffer = overlap + chunk
+            base = total - len(overlap)
+            start = max(0, next_allowed - base)
+            while len(positions) < maximum:
+                index = buffer.find(literal, start)
+                if index < 0:
+                    break
+                absolute = base + index
+                positions.append(absolute)
+                next_allowed = absolute + len(literal)
+                start = next_allowed - base
+            total += len(chunk)
+            overlap = buffer[-(len(literal) - 1):] if len(literal) > 1 else ''
+    return positions, total
 
 
 def digest(path):
@@ -185,10 +219,18 @@ def compact_native_preflight_details(details):
 
 
 class WorkspaceOwner:
-    def __init__(self, task, run_dir, *, execution_timeout=600, deadline=None, native_enabled=False, precise_queries=False):
+    def __init__(self, task, run_dir, *, execution_timeout=600, deadline=None, native_enabled=False, precise_queries=False,
+                 label_locator=False, named_scripts=False, formula_patterns=True):
         if type(precise_queries) is not bool:
             raise ValueError('precise_queries must be a boolean')
         self.precise_queries = precise_queries
+        for name, value in (('label_locator', label_locator), ('named_scripts', named_scripts),
+                            ('formula_patterns', formula_patterns)):
+            if type(value) is not bool:
+                raise ValueError(name+' must be a boolean')
+        self.label_locator = label_locator
+        self.named_scripts = named_scripts
+        self.formula_patterns = formula_patterns
         self.hidden_native_methods = {'open', 'close'} | (set() if precise_queries else {'read_facts', 'observe'})
         self.task, self.run_dir = task, Path(run_dir).resolve()
         self.root, self.private = self.run_dir / 'workspace', self.run_dir / 'private'
@@ -204,10 +246,12 @@ class WorkspaceOwner:
         self._submission_lock = threading.RLock()
         self._reader_process, self._reader_queue, self._reader_log = None, None, None
         self._logs = {}
+        self._public_versions = {}
         self._calculations = {}
         self._calculation_reports = {}
         self._candidates = {}
         self._native_verification = 'not_started'
+        self._task_excel_host = None
         for index, source in enumerate(task.input_paths):
             source = Path(source).resolve()
             if not source.is_file():
@@ -238,6 +282,9 @@ class WorkspaceOwner:
         if permitted:
             from .excel_recalculation import find_microsoft_excel
             self.native_available = os.name == 'nt' and find_microsoft_excel() is not None
+        if self.native_available and os.getenv('TABLEFLOW_EXCEL_TASK_REUSE', '1').strip().casefold() not in {'0','false','off','no'}:
+            from .excel_recalculation import TaskExcelHost
+            self._task_excel_host = TaskExcelHost(self.private / 'excel-host')
         from .swe_shell import WorkspaceShell
         self.shell = WorkspaceShell(self)
         from .public_profile import lightweight_workspace_profile
@@ -336,12 +383,90 @@ class WorkspaceOwner:
             elif isinstance(payload,list):
                 for i,child in enumerate(payload):alerts.extend(diagnostic_alerts(child,path+'/'+str(i)))
             return alerts
+        def public_identity(node):
+            # Called only on protocol dictionaries, never on cell matrices,
+            # formula/value payloads or printed text. Hashes are for the host's
+            # integrity checks; the model needs stable version equality only.
+            fingerprint = node.get('workbook_sha256')
+            if isinstance(fingerprint, str) and re.fullmatch(r'[0-9a-f]{64}', fingerprint):
+                versions = getattr(self, '_public_versions', None)
+                if versions is None:
+                    self._public_versions = versions = {}
+                version = versions.setdefault(fingerprint, 'workbook_v' + str(len(versions) + 1))
+                if 'workbook_version' not in node or node['workbook_version'] == version:
+                    node = dict(node, workbook_version=version)
+                    node.pop('workbook_sha256')
+            if isinstance(node.get('handle'), str) and node['handle'].startswith('log_'):
+                node = dict(node)
+                for key in ('snapshot_sha256', 'sha256'):
+                    if isinstance(node.get(key), str) and re.fullmatch(r'[0-9a-f]{64}', node[key]):
+                        node.pop(key)
+            return node
+
+        def calculation_failure_view(report):
+            """Keep failure and workbook facts; retain host telemetry at a cursor."""
+            if (not isinstance(report, dict) or report.get('engine') != 'microsoft_excel'
+                or report.get('status') not in {'failed', 'unavailable', 'blocked', 'timeout'}
+                or any(key in report for key in ('details_cursor', 'diagnostic_cursor', 'diagnostic_alerts'))):
+                return report
+            telemetry = {'startup_method', 'engine_identity', 'isolation', 'queue_wait_seconds',
+                         'com_retry_events', 'stage_timings', 'last_stage',
+                         'copy_recovery_attempts', 'copy_recovery_events'}
+            reported_items = report.get('items')
+            primary_item_failure = isinstance(reported_items, list) and any(
+                isinstance(item, dict) and item.get('error') for item in reported_items)
+            if not (report.get('error') or report.get('failures') or report.get('lifecycle_failures')
+                    or primary_item_failure):
+                # Recovery history may be the only description of a failure.
+                telemetry -= {'copy_recovery_attempts', 'copy_recovery_events',
+                              'com_retry_events', 'stage_timings', 'last_stage'}
+            cleanup = report.get('cleanup')
+            if not telemetry.intersection(report) and not (
+                isinstance(cleanup, dict) and 'terminated_owned_excel_pids' in cleanup):
+                return report
+            cursor = save_diagnostic(report)
+            if cursor is None:
+                return report
+            result = dict(report)
+            alerts = []
+            for key in telemetry:
+                if key in result:
+                    alerts.extend(diagnostic_alerts(result.pop(key), '/' + key))
+            if isinstance(cleanup, dict):
+                result['cleanup'] = {k: v for k, v in cleanup.items()
+                                     if k != 'terminated_owned_excel_pids'}
+            for key in ('failures', 'lifecycle_failures', 'items'):
+                if not isinstance(result.get(key), list):
+                    continue
+                result[key] = [
+                    {k: v for k, v in item.items()
+                     if k not in {'worker_returncode', 'terminated_owned_excel_pids', 'elapsed_seconds'}
+                     and not (k == 'recovery_kind' and v is None)}
+                    if isinstance(item, dict) and item.get('error') and item.get('stage')
+                    else item for item in result[key]]
+            failures = result.get('failures')
+            if isinstance(failures, list) and failures:
+                if result.get('lifecycle_failures') == failures:
+                    result.pop('lifecycle_failures')
+                items = result.get('items')
+                if (isinstance(items, list) and items and
+                    all(isinstance(item, dict) and item.get('ok') is False for item in items)
+                    and [{k: v for k, v in item.items() if k != 'ok'} for item in items] == failures):
+                    result.pop('items')
+            if alerts:
+                # Alert paths refer to the full report kept at this cursor.
+                result['diagnostic_alerts'] = [*result.get('diagnostic_alerts', []), *alerts]
+            result['details_cursor'] = cursor
+            return result
+
         def project(node, *, raw_matrices=False):
             if isinstance(node, str):
                 for pattern, label in patterns:
                     node = pattern.sub(lambda _: label, node)
                 return node
             if isinstance(node, dict):
+                if node.get('encoding') in {'cell_styles_v1', 'style_regions_v1'}:
+                    return public_identity(copying.deepcopy(node))
                 node = dict(node)
                 successful = False
                 calculated_success = False
@@ -356,31 +481,36 @@ class WorkspaceOwner:
                         and ('returncode' not in execution or
                              type(execution['returncode']) is int and execution['returncode']==0)
                         and (not isinstance(event,dict) or event.get('state') not in {'failed','interrupted'}))
-                    if isinstance(event, dict) and event and not execution.get('diagnostic_cursor'):
+                    if successful and isinstance(event, dict) and event and not execution.get('diagnostic_cursor'):
                         cursor=save_diagnostic(event)
                         if cursor is None:
                             # Presentation must not turn an executed operation
                             # into a failure, or discard evidence not persisted.
                             execution['diagnostic_unavailable'] = 'Private diagnostic persistence failed; full event remains inline.'
                         else:
-                            execution['diagnostic_cursor'] = cursor
                             alerts=diagnostic_alerts(event)
-                            if alerts:execution['diagnostic_alerts']=alerts
-                            if successful:
-                                execution.pop('event')
-                            else:
-                                public_keys = {'stage','code','state','origin','model_actionable',
-                                    'termination_kind','recovery_action','safe_to_retry','side_effects',
-                                    'effects','elapsed_seconds','timeout_seconds','output_capture','recovery'}
-                                execution['event'] = {k:v for k,v in event.items() if k in public_keys}
+                            if alerts:
+                                execution['diagnostic_cursor'] = cursor
+                                execution['diagnostic_alerts']=alerts
+                            execution.pop('event')
                     if successful:
                         # Only proved-success protocol constants/empty output.
                         # Never trim warnings, continuation or side-effect facts.
                         execution.pop('returncode',None)
                         for key in ('stdout','stderr'):
                             if execution.get(key)=='' and type(execution[key]) is str:execution.pop(key)
-                        if node.get('submitted') is False:node.pop('submitted')
-                    node['execution'] = execution
+                        for key in ('stdout_truncated','stderr_truncated'):
+                            if execution.get(key) is False:execution.pop(key)
+                        if execution.get('event')=={}:execution.pop('event')
+                    # A native receipt already has an explicit top-level status,
+                    # commit state, path and ordered operation results.  In that
+                    # exact case ``execution: {ok:true}`` adds no fact.  Python
+                    # receipts have no equivalent top-level success state and
+                    # therefore retain the small execution marker.
+                    if successful and node.get('status')=='ok' and execution=={'ok':True}:
+                        node.pop('execution',None)
+                    else:
+                        node['execution'] = execution
                 # Calculation reports have a second operational envelope.
                 # Keep semantic items, warnings and all unknown fields; only
                 # move named startup/cleanup/timing diagnostics after confirmed
@@ -398,6 +528,11 @@ class WorkspaceOwner:
                     cursor=None if 'diagnostic_alerts' in calculation else save_diagnostic(calculation)
                     if cursor:
                         calculation=dict(calculation)
+                        if calculation.pop('copy_recovery_events', None):
+                            # Recovery succeeded: do not present old failures
+                            # as new work for the model. Full history is at cursor.
+                            calculation['infrastructure_recovered'] = True
+                        calculation.pop('copy_recovery_attempts', None)
                         alerts=[]
                         for key in ('startup_method','engine_identity','queue_wait_seconds','isolation',
                                     'com_retry_count','com_retry_events','cleanup','last_stage','stage_timings'):
@@ -415,12 +550,54 @@ class WorkspaceOwner:
                                             alerts.extend(diagnostic_alerts(item['calculation'][key],
                                                 f'/items/{index}/calculation/{key}'))
                                         item['calculation'].pop(key,None)
+                                    details=item['calculation']
+                                    # These values are already prerequisites for
+                                    # the parent ``available`` success state.  The
+                                    # immutable full report remains at cursor.
+                                    if (details.get('calculation_method')=='automatic'
+                                        and details.get('effective_calculation_method')=='automatic'):
+                                        details.pop('calculation_method',None)
+                                        details.pop('effective_calculation_method',None)
+                                    if (details.get('calculation_state')==0
+                                        and details.get('completion_basis')=='xl_done'):
+                                        details.pop('calculation_state',None)
+                                        details.pop('completion_basis',None)
+                                    if details.get('explicit_pass_returned') is False:
+                                        details.pop('explicit_pass_returned')
+                                    circular=details.get('circular_reference')
+                                    if isinstance(circular,dict) and circular.get('status')=='not_reported':
+                                        # Coverage counters are operational scan
+                                        # telemetry, not evidence of an observed
+                                        # cycle. Preserve the truthful status.
+                                        details['circular_reference']={'status':'not_reported'}
+                                    settings=details.get('calculation_settings')
+                                    if (details.get('iteration_enabled') is False
+                                        and details.get('iteration_convergence')=='not_applicable'):
+                                        details.pop('iteration_convergence')
+                                        if (isinstance(settings,dict)
+                                            and settings.get('status')=='explicit'
+                                            and settings.get('iteration_enabled') is False):
+                                            details.pop('calculation_settings')
+                                if isinstance(item,dict) and item.get('ok') is True and item.get('saved') is True:
+                                    item.pop('ok')
+                                    item.pop('saved')
+                        calculation.pop('engine',None)
+                        calculation.pop('processed',None)
+                        if calculation.get('calculation_method')=='automatic':
+                            calculation.pop('calculation_method')
                         if alerts:
                             # Pointers resolve against the original calculation
                             # diagnostic, not the projected report. Never scan
                             # cell values for protocol-looking warning keys.
                             calculation['diagnostic_alerts']=[*calculation.get('diagnostic_alerts',[]),*alerts]
-                        calculation['diagnostic_cursor']=cursor
+                        # Normal lifecycle detail is still retrievable without
+                        # keeping it in every later model request. Alerts use the
+                        # established field; quiet success exposes only a terse
+                        # optional details cursor.
+                        if alerts:calculation['diagnostic_cursor']=cursor
+                        else:calculation['details_cursor']=cursor
+                        for key in ('failures','lifecycle_failures'):
+                            if calculation.get(key)==[]:calculation.pop(key)
                         node['calculation']=calculation
                 # Native mutation receipts repeat executor metadata per operation.
                 # Do not visit workbook matrices, stdout, or arbitrary user data.
@@ -442,7 +619,7 @@ class WorkspaceOwner:
                             index=item.get('operation_index',position)
                             if item.get('method')=='write' and type(index) is int:
                                 complete_writes.add(index)
-                            for key in ('workbook_revision','source_state','read_status','read_errors'):
+                            for key in ('read_status','read_errors'):
                                 detail.pop(key,None)
                             if detail.get('range_partition_status')=='not_applicable':
                                 detail.pop('range_partition_status')
@@ -466,31 +643,11 @@ class WorkspaceOwner:
                         cursor=save_diagnostic({'operations':operations})
                         if cursor:
                             node['operations']=cleaned
-                            node['operation_diagnostic_cursor']=cursor
                             details_persisted=True
-                    # Presentation order is not execution order. Explicit stable
-                    # indices preserve correspondence with the submitted sequence.
-                    # Remap only protocol JSON pointers, never spreadsheet strings.
-                    queries={'read','sheets','objects','chart_info','format_info'}
-                    items=node['operations']
-                    if ((all(isinstance(op,dict) and 'operation_index' not in op for op in items)
-                         or all(isinstance(op,dict) and type(op.get('operation_index')) is int
-                                and op['operation_index']==i for i,op in enumerate(items)))
-                        and any(op.get('method') in queries for op in items)
-                        and any(op.get('method') not in queries for op in items)):
-                        order=sorted(range(len(items)),key=lambda i:items[i].get('method') not in queries)
-                        if order!=list(range(len(items))):
-                            remap={old:new for new,old in enumerate(order)}
-                            node['operations']=[dict(items[i],operation_index=i) for i in order]
-                            if isinstance(node.get('readback'),list):
-                                node['readback']=copying.deepcopy(node['readback'])
-                                for report in node['readback']:
-                                    for region in report.get('regions',[]) if isinstance(report,dict) else []:
-                                        pointer=region.get('values_from') if isinstance(region,dict) else None
-                                        if isinstance(pointer,str):
-                                            match=re.fullmatch(r'/operations/(\d+)/result',pointer)
-                                            if match and int(match[1]) in remap:
-                                                region['values_from']=f'/operations/{remap[int(match[1])]}/result'
+                    # Preserve execution chronology and existing JSON pointers.
+                    node['operations']=[dict(op,operation_index=i) if isinstance(op,dict)
+                        and 'operation_index' not in op else op for i,op in enumerate(node['operations'])]
+                    self._deduplicate_focus(node)
                     # Lossless defaults, NOT fewer logical operations. Keeping
                     # the array positions and every changed range means existing
                     # readback JSON pointers still address the very same result.
@@ -509,11 +666,13 @@ class WorkspaceOwner:
                             and len(set(indices))==len(indices)):
                             buckets={}
                             keys={'operation','sheet','changed_ranges','cells','rows','columns','formulas'}
+                            version_keys={'source_state','workbook_revision'}
                             for op in indexed:
                                 detail=op.get('result')
                                 if (op.get('method')!='write' or op['operation_index'] not in complete_writes
                                     or set(op)!={'method','result','operation_index'}
-                                    or not isinstance(detail,dict) or set(detail)!=keys):continue
+                                    or not isinstance(detail,dict) or not keys<=set(detail)
+                                    or set(detail)-keys-version_keys):continue
                                 if (not isinstance(detail['sheet'],str) or not detail['sheet']
                                     or type(detail['formulas']) is not bool
                                     or detail['operation']!=('write_formulas' if detail['formulas'] else 'write_values')
@@ -525,12 +684,14 @@ class WorkspaceOwner:
                                     or not re.fullmatch(r'\$?[A-Za-z]{1,3}\$?[1-9][0-9]*(?::\$?[A-Za-z]{1,3}\$?[1-9][0-9]*)?',r['range'])
                                     for r in ranges):continue
                                 common={k:detail[k] for k in ('operation','sheet','formulas','rows','columns')}
+                                if 'source_state' in detail:common['source_state']=detail['source_state']
                                 identity=json.dumps(common,sort_keys=True,ensure_ascii=False)
                                 buckets.setdefault(identity,[]).append(op)
                             defaults=[]
                             for members in buckets.values():
                                 if len(members)<2:continue
                                 common={k:members[0]['result'][k] for k in ('operation','sheet','formulas','rows','columns')}
+                                if 'source_state' in members[0]['result']:common['source_state']=members[0]['result']['source_state']
                                 defaults.append({'operation_indices':[op['operation_index'] for op in members],
                                     'result':common})
                                 for op in members:
@@ -547,19 +708,27 @@ class WorkspaceOwner:
                 if node.get('method') == 'read' and isinstance(node.get('result'), list):
                     matrix = node['result']
                     if not raw_matrices:
-                        node['result'] = self._compact_read_matrix(matrix)
-                    if include_axes and 'axes' not in node:
+                        node['result'] = self._compact_read_matrix(matrix, node.get('address'))
+                    direct_cells=isinstance(node['result'],dict) and node['result'].get('encoding')=='cell_matrix_v1'
+                    if direct_cells:
+                        node.pop('axes',None)  # Every cell is already directly bound.
+                    elif include_axes and 'axes' not in node:
                         axes=self._read_matrix_axes(matrix,node.get('address'),node['result'])
                         if axes is not None:node['axes']=axes
+                    if direct_cells or 'axes' in node:
+                        try:
+                            c1,r1,_,_=self._readback_bounds(node['address'])
+                            if node.get('origin')=={'row':r1,'column':c1}:node.pop('origin')
+                        except (KeyError,WorkspaceRequestError):pass
                     return {key:child if key=='result' else project(child,raw_matrices=raw_matrices)
-                            for key,child in node.items()}
+                            for key,child in public_identity(node).items()}
                 # A saved read can cross this presentation boundary twice. Its
                 # encoded cell values remain opaque facts, including strings
                 # that look like host paths or protocol fields.
                 if (node.get('method') == 'read' and isinstance(node.get('result'), dict)
-                    and node['result'].get('encoding') == 'sparse_matrix_v1' and 'axes' in node):
+                    and node['result'].get('encoding') in {'sparse_matrix_v1','cell_matrix_v1'}):
                     return {key:child if key=='result' else project(child,raw_matrices=raw_matrices)
-                            for key,child in node.items()}
+                            for key,child in public_identity(node).items()}
                 # Only the known snapshot envelope contains readback regions.
                 # Do not reinterpret arbitrary workbook dictionaries as reads.
                 if (include_axes and not raw_matrices and node.get('encoding') == 'value_snapshot_v1'
@@ -618,6 +787,23 @@ class WorkspaceOwner:
                                 cursor = save_diagnostic(err)
                                 if cursor:
                                     err['details'] = dict(compact, diagnostic_cursor=cursor)
+                    if err.get('origin') == 'harness' and 'model_actionable' in err:
+                        if 'diagnostic_id' in err and 'details_cursor' not in err:
+                            cursor = save_diagnostic(err)
+                            if cursor:
+                                err.pop('diagnostic_id')
+                                err['details_cursor'] = cursor
+                        err['origin'] = 'runtime'
+                        if err.get('code') == 'harness_failure':
+                            err['code'] = 'runtime_failure'
+                    if isinstance(err.get('calculation'), dict):
+                        err['calculation'] = calculation_failure_view(err['calculation'])
+                    if isinstance(node.get('schema_version'), str) and node['schema_version'] in {
+                        'tableflow.processing.error.v1', 'dataflow.processing.error.v1'}:
+                        node.pop('schema_version')
+                    node['error'] = err
+                if isinstance(node.get('calculation'), dict):
+                    node['calculation'] = calculation_failure_view(node['calculation'])
                 # Method help retains the canonical execution signature when
                 # it differs (notably **parameters options). JSON bridge examples
                 # replace duplicate facade examples; Python factory help stays.
@@ -629,11 +815,24 @@ class WorkspaceOwner:
                 if 'bridge_operations' in node and 'methods' in node:
                     node.pop('contract_source', None)
                     node.pop('not_a_com_handle', None)
+                submission = node.get('submission')
+                if (node.get('status') == 'accepted' and isinstance(submission, dict)
+                    and isinstance(submission.get('names'), list)
+                    and all(isinstance(name, str) for name in submission['names'])
+                    and submission.get('correctness_verified') is False):
+                    node['submission'] = {key: child for key, child in submission.items()
+                                          if key != 'correctness_verified'}
                 # Requested results precede success bookkeeping; errors precede
                 # results on failure. Dictionary order alone changes no facts.
+                if (node.get('schema_version') == 'tableflow.processing.execution-event.v2'
+                    and {'stage', 'code', 'state', 'origin', 'effects'} <= node.keys()):
+                    node.pop('schema_version')
+                    if node.get('origin') == 'harness':
+                        node['origin'] = 'runtime'
+                node = public_identity(node)
                 first=('error','readback','operations','regions','stdout','stderr','execution','status','committed','submitted','path')
                 order=[key for key in first if key in node]+[key for key in node if key not in first]
-                return {key:node[key] if key in facts or (key=='text' and node.get('encoding')=='value_snapshot_v1')
+                return {key:node[key] if key in facts or (key=='rows' and node.get('encoding')=='formula_runs_v1') or (key=='text' and node.get('encoding') in {'value_snapshot_v1','native_receipt_v1'})
                         else project(node[key],raw_matrices=raw_matrices) for key in order}
             if isinstance(node, list):
                 return [project(child,raw_matrices=raw_matrices) for child in node]
@@ -648,16 +847,81 @@ class WorkspaceOwner:
         return projected
 
     @staticmethod
-    def _compact_read_matrix(matrix):
+    def _compact_read_matrix(matrix, address=None):
         if not matrix or not isinstance(matrix[0],list) or not matrix[0]:return matrix
         columns=len(matrix[0])
         if any(not isinstance(row,list) or len(row)!=columns for row in matrix):return matrix
+        if address and len(matrix)*columns<=8:
+            axes=WorkspaceOwner._read_matrix_axes(matrix,address)
+            if axes:
+                return {'encoding':'cell_matrix_v1',
+                    'cells':[[f'{col}{row}',matrix[r][c]] for r,row in enumerate(axes['rows'])
+                             for c,col in enumerate(axes['columns'])]}
         if len(matrix)*columns<64:return matrix
         entries=[[r,c,value] for r,row in enumerate(matrix) for c,value in enumerate(row) if value is not None]
         compact={'encoding':'sparse_matrix_v1','shape':[len(matrix),columns],
                  'default':None,'indices':'zero-based row/column offsets in the requested rectangle','entries':entries}
         size=lambda x:len(json.dumps(x,ensure_ascii=False,separators=(',',':'),default=str).encode())
         return compact if size(compact)<.8*size(matrix) else matrix
+
+    def _receipt_version(self, receipt):
+        """Recover host identity after an internal presentation pass, if known."""
+        fingerprint = receipt.get('workbook_sha256')
+        if fingerprint:
+            return fingerprint
+        label = receipt.get('workbook_version')
+        return next((key for key,value in getattr(self,'_public_versions',{}).items() if value == label), None)
+
+    def _deduplicate_focus(self, receipt):
+        """Share exact value facts only within one proven calculated version.
+
+        Never match formula-text reads, saved-cache reads, prior candidates or
+        different operation states. Unversioned legacy receipts are retained.
+        """
+        checks=receipt.get('checks')
+        if not isinstance(checks,dict):return
+        focus=checks.get('focus')
+        if not isinstance(focus,dict) or focus.get('value_source')!='calculated_copy':return
+        version=self._receipt_version(focus)
+        if not version or version!=self._receipt_version(receipt):return
+        operations=receipt.get('operations',[])
+        calculate_indices=[op.get('operation_index',i) for i,op in enumerate(operations)
+                           if isinstance(op,dict) and op.get('method')=='calculate']
+        if len(calculate_indices)!=1:return
+        regions=copying.deepcopy(focus.get('regions',[]));removed=0
+        for region in regions:
+            if not isinstance(region,dict) or not isinstance(region.get('values'),list):continue
+            for i,op in enumerate(operations):
+                if (not isinstance(op,dict) or op.get('method')!='read' or op.get('view')!='values'
+                    or op.get('operation_index',i)<=calculate_indices[0]
+                    or op.get('source')!=receipt.get('path')
+                    or op.get('value_source')!='calculated_copy'
+                    or self._receipt_version(op)!=version or op.get('sheet')!=region.get('sheet')
+                    or not isinstance(op.get('result'),list)):continue
+                try:
+                    c1,r1,c2,r2=self._readback_bounds(op['address'])
+                    fc1,fr1,fc2,fr2=self._readback_bounds(region['address'])
+                except (WorkspaceRequestError,KeyError):continue
+                matrix=op['result']
+                if (not (c1<=fc1<=fc2<=c2 and r1<=fr1<=fr2<=r2)
+                    or len(matrix)!=r2-r1+1 or any(not isinstance(row,list) or len(row)!=c2-c1+1 for row in matrix)):continue
+                extracted=[row[fc1-c1:fc2-c1+1] for row in matrix[fr1-r1:fr2-r1+1]]
+                canonical=lambda value:json.dumps(value,ensure_ascii=False,sort_keys=True,allow_nan=False)
+                try:
+                    if canonical(extracted)!=canonical(region['values']):continue
+                except (ValueError,TypeError):continue
+                region.pop('values')
+                region['values_from']=f'/operations/{i}/result'
+                region['value_sources']=['calculate.focus_cells','read']
+                removed+=(fr2-fr1+1)*(fc2-fc1+1)
+                break
+        if removed:
+            try:
+                with (self.private/'projection_audit.jsonl').open('a',encoding='utf8') as stream:
+                    stream.write(json.dumps({'focus_values_deduplicated':removed,'workbook_sha256':version})+'\n')
+            except OSError:
+                return  # Retain both facts if the private audit cannot be saved.
+            receipt['checks']={**checks,'focus':{**focus,'regions':regions}}
 
     @staticmethod
     def _read_matrix_axes(matrix, address, encoded=None):
@@ -713,7 +977,7 @@ class WorkspaceOwner:
         started = time.monotonic()
         with self._lock:
             try:
-                if tool not in {'run_python', 'shell', 'table_native', 'table_observe', 'table_help', 'submit'}:
+                if tool not in {'run_python', 'shell', 'view_xlsx', 'table_native', 'table_observe', 'table_help', 'submit'}:
                     raise WorkspaceRequestError('Unknown tool')
                 self.assert_inputs()
                 if self.submission and tool not in {'submit', 'table_observe', 'table_help'}:
@@ -748,24 +1012,158 @@ class WorkspaceOwner:
                 result = error('harness_failure', f'{type(exc).__name__}: {exc}', origin='harness',
                                actionable=False, diagnostic_id=identifier)
             self.record(tool, result, started)
+            # Compose transactions using full results, then page at the public
+            # boundary. Never hide commit/failure status behind a data preview.
+            if tool == 'table_native' and not result.get('handle'):
+                return self._snapshot_delivery(result, native_receipt=True)
             return result
 
-    def run_python(self, code=None, script=None, observe=None, timeout_seconds=None, readback=None):
+    def view_xlsx(self, path, sheet=None, address=None, mode=None, formulas=True, find=None):
+        """Read a labeled saved rectangle without Excel, sparse compaction or writes."""
+        from openpyxl.utils.cell import get_column_letter
+        from .workbook_streaming import StreamingWorkbook
+        from .workbook_evidence_store import _resolve_sheet_name
+        source=self.path(path)
+        if source.suffix.lower() not in OOXML_SUFFIXES:
+            raise WorkspaceRequestError('view_xlsx requires an OOXML workbook; read other formats with Python')
+        if type(formulas) is not bool:
+            raise WorkspaceRequestError('formulas must be a boolean')
+        if find is not None or mode == 'find':
+            if not self.label_locator:
+                raise WorkspacePolicyError('Label locator is disabled')
+            if mode not in (None, 'find') or formulas is not True:
+                raise WorkspaceRequestError('find cannot be combined with list/content mode or saved-values mode')
+            if sheet is not None and not isinstance(sheet, str):
+                raise WorkspaceRequestError('sheet must be a string')
+            if address is not None and sheet is None:
+                raise WorkspaceRequestError('find with address requires sheet')
+            bounds = self._readback_bounds(address) if address is not None else None
+            from .workbook_locator import locate_labels
+            before = digest(source)
+            try:
+                result = locate_labels(source, find, sheet=sheet, bounds=bounds)
+            except ValueError as exc:
+                raise WorkspaceRequestError(str(exc)) from exc
+            if digest(source) != before:
+                return {'status':'unavailable', 'reason':'source_changed'}
+            result.update(source=output_path(self.root,source), workbook_sha256=before, read_only=True)
+            return self._snapshot_delivery(result)
+        mode=mode or ('content' if sheet is not None or address is not None else 'list')
+        if mode not in {'list','content','styles'}:
+            raise WorkspaceRequestError('mode must be list, content or styles')
+        if mode=='styles' and formulas is not True:
+            raise WorkspaceRequestError('formulas selects content views; omit it for styles')
+        if mode=='list' and (sheet is not None or address is not None):
+            raise WorkspaceRequestError('list mode does not accept sheet or address')
+        before=digest(source)
+        public_path=output_path(self.root,source)
+        cached=next((item for item in self.profile.get('inputs',[])
+            if item.get('path')==public_path and self.input_hashes.get(public_path)==before),{})
+        bounds_by_sheet={item['sheet']:item for item in cached.get('sheets',[])}
+        with StreamingWorkbook(source) as workbook:
+            if mode=='list':
+                result={'status':'available','source':output_path(self.root,source),'read_only':True,
+                    'sheets':[{'sheet':name,'stored_range':workbook.worksheet_dimension(name),
+                        'content_used_range':bounds_by_sheet.get(name,{}).get('content_used_range')}
+                        for name in workbook.sheet_names]}
+                if digest(source)!=before:return {'status':'unavailable','reason':'source_changed'}
+                return self._snapshot_delivery(result)
+            if sheet is None:
+                if len(workbook.sheet_names)!=1:
+                    raise WorkspaceRequestError('Choose a sheet from view_xlsx(path, mode="list")')
+                sheet=workbook.sheet_names[0]
+            if not isinstance(sheet,str):raise WorkspaceRequestError('sheet must be a string')
+            resolved,resolution=_resolve_sheet_name(workbook.sheet_names,sheet)
+            if resolved is None:
+                raise WorkspaceRequestError('Requested sheet is '+resolution+': '+sheet)
+            if address is None:
+                address=(bounds_by_sheet.get(resolved,{}).get('style_used_range') if mode=='styles' else None)
+                address=address or bounds_by_sheet.get(resolved,{}).get('content_used_range')
+                if address is None:
+                    # Never expand a declared million-row styled rectangle.
+                    if workbook.worksheet_xml_bytes>8*1024*1024:
+                        raise WorkspaceRequestError('Large workbook: specify an A1 address for a bounded matrix read')
+                    extent=workbook.actual_sheet_extent(resolved)
+                    address=(extent.get('style_used_range') if mode=='styles' else None) or extent['content_used_range']
+                if address is None:
+                    if digest(source)!=before:return {'status':'unavailable','reason':'source_changed'}
+                    return {'status':'available','source':output_path(self.root,source),
+                        'sheet':resolved,'empty':True,'values':[],'read_only':True}
+        c1,r1,c2,r2=self._readback_bounds(address)
+        end_c,end_r=min(c1+19,c2),min(r1+49,r2)
+        rectangle=lambda a,b,c,d:f'{get_column_letter(a)}{b}:{get_column_letter(c)}{d}'
+        returned=rectangle(c1,r1,end_c,end_r)
+        remaining=[]
+        if end_c<c2:remaining.append(rectangle(end_c+1,r1,c2,end_r))
+        if end_r<r2:remaining.append(rectangle(c1,end_r+1,c2,r2))
+        if mode=='styles':
+            from .style_observation import read_saved_styles, project
+            try:
+                result=read_saved_styles(source,resolved,returned)
+            except (ValueError, KeyError, IndexError) as exc:
+                return {'status':'unavailable','reason':'saved_style_unavailable','detail':str(exc),
+                        'hint':'Inspect the requested formatting with Python; ordinary content views remain available.'}
+            if digest(source)!=before:return {'status':'unavailable','reason':'source_changed'}
+            result.update(source=output_path(self.root,source),workbook_sha256=before,
+                          requested_address=address,complete=not remaining,remaining_ranges=remaining,
+                          read_only=True,submitted=False)
+            return self._snapshot_delivery(project(result))
+        formula_metadata = [] if formulas and self.formula_patterns else None
+        snapshot=self._value_snapshot(source,[{'sheet':resolved,'address':returned,'_formulas':formulas}],
+                                      deliver=False, formula_metadata=formula_metadata)
+        if snapshot.get('status')!='available':return snapshot
+        if snapshot.get('workbook_sha256')!=before:return {'status':'unavailable','reason':'source_changed'}
+        region=snapshot['regions'][0]
+        if region.get('status')=='unavailable':return region
+        # Top-level values are immutable cell facts in model_view: keep the
+        # rectangular blank slots even when sparse encoding would be smaller.
+        result={'status':'available','encoding':'worksheet_matrix_v1','source':output_path(self.root,source),
+            'sheet':resolved,'address':returned,'requested_address':address,
+            'view':'formulas' if formulas else 'saved_values','value_source':snapshot['value_source'],
+            'date_system':snapshot['date_system'],'workbook_sha256':before,
+            'axes':{'rows':list(range(r1,end_r+1)),
+                'columns':[get_column_letter(c) for c in range(c1,end_c+1)]},
+            'values':region['values'],'complete':not remaining,'remaining_ranges':remaining,
+            'read_only':True,'submitted':False}
+        if formula_metadata:
+            from .formula_observation import project
+            result = project(result, **formula_metadata[0]).payload
+        return self._snapshot_delivery(result)
+
+    def run_python(self, code=None, script=None, observe=None, timeout_seconds=None, readback=None, save_as=None):
         if (code is None) == (script is None):
             raise WorkspaceRequestError('Provide exactly one of code or script')
         if code is not None and (not isinstance(code, str) or not code.strip()):
             raise WorkspaceRequestError('code must be nonempty Python source')
+        named_path = None
+        if save_as is not None:
+            if not self.named_scripts:
+                raise WorkspacePolicyError('Named script creation is disabled')
+            if code is None:
+                raise WorkspaceRequestError('save_as requires code, not script')
+            named_path = self.path(save_as, exists=False, area='work')
+            if named_path.suffix.lower() != '.py':
+                raise WorkspaceRequestError('save_as requires a new work/*.py path')
+            if named_path.exists() or not named_path.parent.is_dir():
+                raise WorkspaceRequestError('save_as requires a new file in an existing work directory; edit existing scripts with shell')
         requests = observe if observe is not None else []
         self._validate_queries(requests, require_path=True, exists=False)
         snapshots = self._validate_readback(readback) if readback is not None else []
         call_id = uuid.uuid4().hex[:12]
-        path = self.path(script, area='work') if script else self.root / 'work' / ('_call_' + call_id + '.py')
+        path = named_path or (self.path(script, area='work') if script else self.root / 'work' / ('_call_' + call_id + '.py'))
         if code is not None:
             try:
                 ast.parse(code)
             except SyntaxError as exc:
                 raise WorkspacePythonSyntaxError(str(exc)) from exc
-            path.write_text(code, encoding='utf-8')
+            if named_path is not None:
+                try:
+                    with path.open('x', encoding='utf-8') as handle:
+                        handle.write(code)
+                except FileExistsError as exc:
+                    raise WorkspaceRequestError('save_as cannot overwrite an existing file') from exc
+            else:
+                path.write_text(code, encoding='utf-8')
         seconds = self.timeout(timeout_seconds)
         folder = self.private / 'execution' / call_id
         if self.shell.kind in {'docker', 'podman'}:
@@ -773,10 +1171,35 @@ class WorkspaceOwner:
         else:
             completed = run_workspace_python(script_path=path, workspace_root=self.root,
                 execution_dir=folder, timeout_sec=seconds, total_timeout_sec=seconds,
-                native_enabled=self.native_available)
+                native_enabled=self.native_available,
+                **({'task_excel_host':self._task_excel_host} if self._task_excel_host is not None else {}))
         receipt = self._capture_receipt(completed, self.private / 'execution' / call_id)
+        if named_path is not None:
+            receipt['execution']['script'] = output_path(self.root, path)
         if completed.returncode == 0 and requests:
-            receipt['requested_observation'] = self.observe(requests=requests)
+            # Execution has already happened. A failed optional read must not
+            # replace its receipt and invite the caller to execute it again.
+            try:
+                receipt['requested_observation'] = self.observe(requests=requests)
+            except WorkspacePolicyError as exc:
+                receipt['requested_observation'] = error('workspace_policy_violation', exc, origin='request')
+            except WorkspaceRequestError as exc:
+                receipt['requested_observation'] = error('invalid_request', exc)
+            except WorkbookProtocolError as exc:
+                declared = exc.to_dict()
+                receipt['requested_observation'] = error(declared['code'], exc,
+                    origin=declared['origin'], actionable=declared['model_actionable'], protocol=declared)
+            except TimeoutError as exc:
+                receipt['requested_observation'] = error('task_timeout', exc, origin='infrastructure', actionable=False)
+            except Exception as exc:
+                identifier = uuid.uuid4().hex
+                diagnostic = {'diagnostic_id': identifier}
+                try:
+                    (self.private / (identifier + '.traceback')).write_text(traceback.format_exc(), encoding='utf-8')
+                except OSError:
+                    diagnostic = {'diagnostic_unavailable': 'Observation traceback could not be persisted'}
+                receipt['requested_observation'] = error('harness_failure', f'{type(exc).__name__}: {exc}',
+                    origin='harness', actionable=False, **diagnostic)
         if completed.returncode == 0 and snapshots:
             receipt['readback'] = self._readback_outputs(snapshots)
         receipt['submitted'] = False
@@ -898,7 +1321,7 @@ class WorkspaceOwner:
             results.append(result)
         return results
 
-    def _value_snapshot(self, path, requests, *, calculated=False, deliver=True):
+    def _value_snapshot(self, path, requests, *, calculated=False, deliver=True, formula_metadata=None):
         """Read stored values/cache values, not style/dependency/cell-fact views.
 
         Every requested cell remains in the rectangle, including stored blanks.
@@ -910,14 +1333,19 @@ class WorkspaceOwner:
         before = digest(path)
         result = {'status':'available','encoding':'value_snapshot_v1','value_source':'calculated_copy' if calculated
                   or self._calculations.get(str(path)) == before else 'saved_values_cache_unverified',
+                  'workbook_sha256':before,
                   'regions':[]}
         with StreamingWorkbook(path) as workbook:
             result['date_system'] = workbook.date_system
-            grouped = {}
+            grouped, metadata_by_region = {}, {}
             for request in requests:
                 sheet, resolution = _resolve_sheet_name(workbook.sheet_names,request['sheet'])
                 region = {'sheet':sheet or request['sheet'],'address':request['address']}
                 result['regions'].append(region)
+                if formula_metadata is not None:
+                    info = {'formula_cells':set(), 'style_ids':{}}
+                    formula_metadata.append(info)
+                    metadata_by_region[id(region)] = info
                 if sheet is None:
                     names = list(workbook.sheet_names)
                     region.update(status='unavailable',reason='sheet_'+resolution,
@@ -948,6 +1376,11 @@ class WorkspaceOwner:
                             value = ({'unavailable':'formula_cache'} if unknown else _formula_cache_value(
                                 cell.value,cache_value_present=bool(cell.formula_cache_value_present),cache_data_type=cell.data_type))
                     for region,bounds in targets:
+                        info = metadata_by_region.get(id(region))
+                        if info is not None:
+                            info['style_ids'][cell.coordinate] = cell.style_id
+                            if cell.formula is not None and cell.formula_type in {'normal','shared'}:
+                                info['formula_cells'].add(cell.coordinate)
                         region['values'][cell.row-bounds[1]][cell.column-bounds[0]] = (
                             cell.formula if region.get('view')=='formulas' and cell.formula is not None else
                             cell.value if region.get('view')=='formulas' else value)
@@ -959,32 +1392,43 @@ class WorkspaceOwner:
             return {'status':'unavailable','reason':'source_changed','model_actionable':False}
         return self._snapshot_delivery(result) if deliver else result
 
-    def _snapshot_delivery(self, result):
-        # Persist the unmodified execution evidence BEFORE presentation. Previously
-        # paging raw JSON hid internal fields inside text from model_view, so only
-        # small receipts were compacted. All pages now share one projected snapshot.
-        raw = json.dumps(result,ensure_ascii=False,separators=(',',':'),allow_nan=False)
-        raw_path=self.private/('value-snapshot-raw-'+uuid.uuid4().hex+'.json')
+    def _snapshot_delivery(self, result, *, native_receipt=False):
+        # Persist evidence before presentation; every page uses the same
+        # projected snapshot. Native transaction status remains inline.
+        native_receipt = native_receipt or 'operations' in result or 'execution' in result or 'committed' in result
+        prefix = 'native-receipt' if native_receipt else 'value-snapshot'
+        raw_path=self.private/(prefix+'-raw-'+uuid.uuid4().hex+'.json')
         try:
+            raw = json.dumps(result,ensure_ascii=False,separators=(',',':'),allow_nan=False)
             raw_path.write_text(raw,encoding='utf8')
-        except OSError:
-            # An extra audit write must not invalidate completed workbook work.
-            # Keep full evidence inline when durable raw storage is unavailable.
-            return dict(result, diagnostic_unavailable='Raw snapshot persistence failed; full receipt remains inline.')
-        result=self.model_view(result)
-        text = json.dumps(result,ensure_ascii=False,separators=(',',':'),allow_nan=False)
-        if len(text.encode('utf8')) > _READBACK_MAX_BYTES:
-            return {'status':'unavailable','reason':'snapshot_size_limit',
-                    'model_actionable':True,'hint':'Select smaller regions or read/aggregate in Python'}
-        path = self.private / ('value-snapshot-'+uuid.uuid4().hex+'.json')
-        path.write_text(text,encoding='utf8')
+            projected=self.model_view(result)
+            text = json.dumps(projected,ensure_ascii=False,separators=(',',':'),allow_nan=False)
+            if not native_receipt and len(text.encode('utf8')) > _READBACK_MAX_BYTES:
+                return {'status':'unavailable','reason':'snapshot_size_limit',
+                        'model_actionable':True,'hint':'Select smaller regions or read/aggregate in Python'}
+            path = self.private / (prefix+'-'+uuid.uuid4().hex+'.json')
+            path.write_text(text,encoding='utf8')
+            snapshot_hash = digest(path)
+        except (OSError, TypeError, ValueError):
+            # Presentation/storage failure is not a failed workbook operation.
+            # Preserve completed work and all evidence in the caller's receipt.
+            return dict(result, diagnostic_unavailable='Snapshot delivery failed; full receipt remains inline.')
+        result=projected
         if len(text) <= STDOUT_WINDOW_CHARS:
             return result
         handle = 'log_'+uuid.uuid4().hex
         self._logs[handle] = path
-        return {'status':'available','encoding':'value_snapshot_v1','complete':False,'value_source':result['value_source'],
-            'text':text[:STDOUT_WINDOW_CHARS],'next_cursor':handle+':'+str(STDOUT_WINDOW_CHARS),
-            'characters':len(text),'snapshot_sha256':digest(path)}
+        half=STDOUT_WINDOW_CHARS//2
+        # Do not manufacture provenance: some native receipts have per-operation
+        # hashes only. Retain every top-level field other than paged payloads.
+        envelope = ({key:value for key,value in result.items()
+                     if key not in {'operations','readback','text'}} if native_receipt else
+                    {key:result[key] for key in ('status','value_source','workbook_version') if key in result})
+        return {**envelope,'encoding':'native_receipt_v1' if native_receipt else 'value_snapshot_v1','complete':False,
+            'text':text[:half]+'\n[... middle omitted; search saved output ...]\n'+text[-half:],
+            'handle':handle,'next_cursor':f'{handle}:{half}:{len(text)-half}','window':'head_tail',
+            'tail_offset':len(text)-half,
+            'characters':len(text),'snapshot_sha256':snapshot_hash}
 
     def _capture_receipt(self, completed, folder):
         capture = {}
@@ -992,18 +1436,24 @@ class WorkspaceOwner:
             file = folder / (label + '.log')
             text, size, truncated, start = capture_window(file, tail=label == 'stderr')
             capture[label] = text
+            capture[label + '_truncated'] = truncated
             if truncated:
                 handle = 'log_' + uuid.uuid4().hex[:12]
                 self._logs[handle] = file
-                end = start + len(text)
-                # stdout continues AFTER the inline prefix. stderr is a diagnostic
-                # tail; its handle still permits reading the complete log from zero.
-                cursor = handle + ':' + str(end) if label == 'stdout' else handle + ':0'
+                total,tail=saved_text_summary(file)
+                if label=='stdout':
+                    half=STDOUT_WINDOW_CHARS//2
+                    capture[label]=text[:half]+'\n[... middle omitted; search saved output ...]\n'+tail
+                    start,end=0,half
+                else:end=start+len(text)
+                cursor = f'{handle}:{end}:{total-half}' if label == 'stdout' else f'{handle}:0:{start}'
                 capture[label + '_continuation'] = {'handle': handle, 'bytes': size,
-                    'truncated': True, 'window': 'tail' if start else 'head',
+                    'characters':total,'sha256':digest(file),
+                    'truncated': True, 'window': 'head_tail' if label=='stdout' else 'tail',
                     'character_offset': start, 'character_end': end,
+                    **({'tail_offset':total-half} if label=='stdout' else {}),
                     'next_cursor': cursor,
-                    'read': 'table_observe(cursor=next_cursor); handle alone rereads from the beginning'}
+                    'read': f'table_observe(cursor="{cursor}") reads the unseen interval; find or explicit offset reads the saved full text'}
         return {'execution': {'ok': completed.returncode == 0, 'returncode': completed.returncode,
             **capture, 'event': getattr(completed, 'execution_event', {})},
             'workspace_state': 'working' if completed.returncode == 0 else 'may_contain_partial_files'}
@@ -1014,10 +1464,19 @@ class WorkspaceOwner:
         if requests and not self.precise_queries:
             raise WorkspaceRequestError('Precise queries are disabled for this task; use Python, native read or an existing cursor')
         for request in requests:
-            if not isinstance(request, dict) or request.get('candidate_id'):
+            if not isinstance(request, dict) or {'candidate_id', 'artifact_name'} & request.keys():
                 raise WorkspaceRequestError('Use workspace paths, not candidate selectors')
+            from ..tools.tool_surface import workspace_query_contract
+            from jsonschema import Draft202012Validator
+            try:
+                contract = workspace_query_contract(request.get('kind'))
+            except ValueError as exc:
+                raise WorkspaceRequestError(str(exc)) from exc
+            issue = next(Draft202012Validator(contract['schema']).iter_errors(request), None)
+            if issue:
+                raise WorkspaceRequestError('Invalid workbook query: ' + issue.message)
             if require_path and not request.get('path'):
-                raise WorkspaceRequestError('Execution observations require an explicit output path')
+                raise WorkspaceRequestError('Workbook queries require an explicit workspace path')
             if request.get('path'):
                 self.path(request['path'], exists=exists)
 
@@ -1051,6 +1510,9 @@ class WorkspaceOwner:
                 # continuation. Never traverse/rewrite workbook fact values.
                 public = json.loads(projected)
                 public['continuation']['tool'] = 'table_observe'
+        if name in {'inspect_table', 'read_observation'}:
+            from ..tools.tool_surface import workspace_continuations
+            public = workspace_continuations(public)
         return dict(public, isError=True) if status == 'error' else public
 
     def _reader_response(self, name, arguments, timeout):
@@ -1124,30 +1586,80 @@ class WorkspaceOwner:
             self._reader_log.close(); self._reader_log = None
         self._reader_queue = None
 
-    def observe(self, requests=None, cursor=None):
+    def observe(self, requests=None, cursor=None, find=None, offset=None, limit=STDOUT_WINDOW_CHARS):
         if (requests is None) == (cursor is None):
             raise WorkspaceRequestError('Provide requests or cursor')
+        if type(limit) is not int or not 1<=limit<=STDOUT_WINDOW_CHARS:
+            raise WorkspaceRequestError(f'limit must be 1..{STDOUT_WINDOW_CHARS} characters')
+        if offset is not None and (type(offset) is not int or offset<0):
+            raise WorkspaceRequestError('offset must be a nonnegative integer')
+        if find is not None and (not isinstance(find,str) or not find):
+            raise WorkspaceRequestError('find must be nonempty literal text')
+        if requests is not None and (find is not None or offset is not None or limit!=STDOUT_WINDOW_CHARS):
+            raise WorkspaceRequestError('find/offset/limit select saved output, not workbook requests')
         if cursor is not None:
             if not isinstance(cursor, str) or not cursor:
                 raise WorkspaceRequestError('cursor must be a nonempty returned cursor string')
             head, _, tail = cursor.partition(':')
             if head in self._logs:
+                if self._logs[head].name.startswith('focus-plan-'):
+                    if find is not None or offset is not None or limit != STDOUT_WINDOW_CHARS:
+                        raise WorkspaceRequestError('Use a focus page cursor as returned; find/offset/limit select saved text handles')
+                    try:
+                        position = int(tail or 0)
+                    except ValueError as exc:
+                        raise WorkspaceRequestError('Invalid focus page cursor') from exc
+                    return self._snapshot_delivery(self._focus_page(head, position))
                 try:
-                    offset = int(tail or 0)
+                    parts=(tail or '0').split(':')
+                    if len(parts)>2:raise ValueError('Too many cursor bounds')
+                    cursor_offset=int(parts[0])
+                    stop=int(parts[1]) if len(parts)==2 else None
+                    if stop is not None and (cursor_offset<0 or stop<cursor_offset):
+                        raise ValueError('Invalid cursor interval')
                 except ValueError as exc:
-                    raise WorkspaceRequestError('Log cursor offset must be an integer') from exc
+                    raise WorkspaceRequestError('Log cursor requires a nonnegative integer offset or start:end interval') from exc
+                if offset is not None or find is not None:stop=None
+                offset=cursor_offset if offset is None else offset
                 if offset < 0:
                     raise WorkspaceRequestError('Cursor offset must not be negative')
                 path = self._logs[head]
+                if find is not None:
+                    # Saved model-visible output only. Search never executes a
+                    # tool or reopens a workbook; offsets are Unicode characters.
+                    positions,total=saved_literal_positions(path,find,offset)
+                    hits=[];position=offset;remaining=limit
+                    for index in positions[:32]:
+                        if remaining<=0:break
+                        left=max(0,index-120) if len(find)+120<=remaining else index
+                        right=min(total,index+len(find)+120)
+                        with path.open(encoding='utf8',errors='replace',newline='') as stream:
+                            for _ in range(left//8192):stream.read(8192)
+                            stream.read(left%8192)
+                            excerpt=stream.read(min(right-left,remaining))
+                        hits.append({'offset':index,'context_offset':left,'text':excerpt,
+                                     'context_complete':len(excerpt)==right-left})
+                        remaining-=len(excerpt);position=index+len(find)
+                    more=len(positions)>len(hits)
+                    return {'handle':head,'find':find,'matches':hits,'characters':total,
+                        'sha256':digest(path),'complete':not more,
+                        'next_cursor':head+':'+str(position) if more else None}
                 # Character offsets preserve UTF-8 across page boundaries.
                 with path.open(encoding='utf-8', errors='replace', newline='') as stream:
-                    stream.read(offset)
-                    page = stream.read(STDOUT_WINDOW_CHARS)
-                    more = bool(stream.read(1))
+                    remaining=offset
+                    while remaining:
+                        skipped=stream.read(min(8192,remaining))
+                        if not skipped:break
+                        remaining-=len(skipped)
+                    page = stream.read(min(limit,max(0,stop-offset)) if stop is not None else limit)
+                    more = bool(stream.read(1)) and (stop is None or offset+len(page)<stop)
                 end = offset + len(page)
                 return {'handle': head, 'text': page, 'character_offset': offset,
                     **({'encoding':'value_snapshot_v1'} if path.name.startswith('value-snapshot-') else {}),
-                    'next_cursor': head + ':' + str(end) if more else None}
+                    **({'encoding':'native_receipt_v1'} if path.name.startswith('native-receipt-') else {}),
+                    'next_cursor': (f'{head}:{end}:{stop}' if stop is not None else head+':'+str(end)) if more else None}
+            if find is not None or offset is not None or limit!=STDOUT_WINDOW_CHARS:
+                raise WorkspaceRequestError('find/offset/limit require a saved output handle returned by this workspace')
             return self._sdk('read_observation', {'cursor': cursor})
         self._validate_queries(requests, require_path=True)
         # Materialize precise workspace selectors. No accidental fallback to input.
@@ -1205,6 +1717,25 @@ class WorkspaceOwner:
         return {'available_methods':methods, **({'did_you_mean':suggestions[0]} if suggestions else {})}
 
     def help(self, topic, name=None):
+        # A repeated method help is a reference to the previously delivered,
+        # persisted contract. The model may always reread it via table_observe.
+        key='log_help_'+hashlib.sha256(str((topic,name)).encode()).hexdigest()[:16]
+        if topic=='native' and name is not None and key in self._logs:
+            from .workbook_contract import native_method_contract
+            contract=(native_method_contract(name,calculate_arguments=CALCULATION_CHECK_SCHEMA['properties'])
+                      if name in WORKBOOK_PARAMETER_CONTRACTS or name=='calculate' else {'method':name})
+            return {**contract,'already_shown':True,'full_help_cursor':key+':0'}
+        result=self._help_uncached(topic,name)
+        if topic=='native' and name is not None and not result.get('error'):
+            path=self.private/(key+'.json')
+            try:
+                path.write_text(json.dumps(self.model_view(result),ensure_ascii=False,allow_nan=False),encoding='utf8')
+            except OSError:
+                return result
+            self._logs[key]=path
+        return result
+
+    def _help_uncached(self, topic, name=None):
         if not isinstance(topic, str) or topic not in {'environment', 'native', 'query'}:
             raise WorkspaceRequestError('topic must be native, query or environment')
         if name is not None and not isinstance(name, str):
@@ -1213,12 +1744,22 @@ class WorkspaceOwner:
             raise WorkspaceRequestError('Precise queries are disabled for this task')
         if topic == 'environment':
             return self.capabilities()
+        if topic == 'query':
+            from ..tools.tool_surface import WORKSPACE_QUERY_KINDS, workspace_query_contract
+            if name is None:
+                return {'kinds': list(WORKSPACE_QUERY_KINDS), 'tool': 'table_observe',
+                        'usage': 'table_observe(requests=[{"kind":"cells","path":"output/result.xlsx","sheet":"Sheet1","cells":["A1"]}])',
+                        'ordinary_analysis': 'Use run_python(code=...) for rows, counts, joins and computations.'}
+            try:
+                return workspace_query_contract(name)
+            except ValueError as exc:
+                raise WorkspaceRequestError(str(exc)) from exc
         if topic == 'native' and name=='diagnostics':
             return {'optional':True,'correctness_verified':False,
                 'calculate_arguments_schema':CALCULATION_CHECK_SCHEMA,
                 'readback_schema':READBACK_SCHEMA,
-                'submission':{'review':True,'paths':['output/result.xlsx'],
-                    'description':'Optional sealed snapshot review; later submit candidate_id or current paths. Not required for direct submission.'},
+                'submission':{'paths':['output/result.xlsx'],
+                    'description':'Submit existing files directly. Use readback on an execution tool before submission when values are needed.'},
                 'limits':'Baseline formula labels/precursors and cycle analysis are requested facts, not business verdicts or automatic submission blockers.'}
         if topic == 'native' and name is not None and name not in WORKBOOK_PARAMETER_CONTRACTS and name not in {'calculate','open_workbook'}:
             return error('unknown_method','Unknown native method; use the suggestion or Python fallback',
@@ -1231,6 +1772,7 @@ class WorkspaceOwner:
                 'timeout_seconds': 'At least 30 seconds, within the environment execution limit',
                 'arguments_schema': CALCULATION_CHECK_SCHEMA,
                 'constraints': ['At most one calculate; edits may precede it, only read operations may follow it; arguments may be omitted or empty',
+                    'read_state=saved reads file caches; live uses Excel. When omitted, sheets-only uses package metadata, unchanged calculated read/sheets reuse saved values, and other reads use Excel',
                     'Requires enabled Microsoft Excel backend',
                     'Optional focus_cells returns compact requested values, error locations and unavailable formula caches after this calculation',
                     'Optional baseline compares static A1 cycles; diagnostics never infer required targets or reject submission',
@@ -1242,6 +1784,14 @@ class WorkspaceOwner:
             args['name'] = name
         result = self._sdk('processing_help', args)
         if topic == 'native':
+            if name in WORKBOOK_PARAMETER_CONTRACTS:
+                from .workbook_contract import native_method_contract, workbook_operation_schema
+                contract=native_method_contract(name)
+                result.update({k:v for k,v in contract.items() if k!='signature'})
+                result['bridge_signature']=contract['signature']
+                schema=workbook_operation_schema([name])
+                result['arguments_schema']={**schema['properties']['arguments'],
+                    **schema['oneOf'][0]['properties']['arguments']}
             if name == 'open_workbook':
                 # The shared core help uses its injected inputs/outputs globals;
                 # ordinary workspace Python deliberately has no such globals.
@@ -1330,27 +1880,11 @@ class WorkspaceOwner:
                     issue = next(Draft202012Validator(CALCULATION_CHECK_SCHEMA).iter_errors(args), None)
                     if issue:
                         raise WorkspaceRequestError('calculate arguments: ' + issue.message)
-                    from .workbook_evidence_store import _normalize_cell_request
-                    from openpyxl.utils.cell import get_column_letter
-                    expanded=[];seen=set()
-                    for cell in args.get('focus_cells', []):
-                        if '!' not in cell:
-                            raise WorkspaceRequestError('focus_cells requires Sheet!A1 or Sheet!A1:B2: ' + cell)
-                        sheet,address=cell.rsplit('!',1)
-                        c1,r1,c2,r2=self._readback_bounds(address)
-                        if (c2-c1+1)*(r2-r1+1)>32:
-                            raise WorkspaceRequestError('focus_cells permits at most 32 distinct cells')
-                        for row in range(r1,r2+1):
-                            for column in range(c1,c2+1):
-                                coordinate=f'{sheet}!{get_column_letter(column)}{row}'
-                                normalized=_normalize_cell_request(coordinate)
-                                if normalized is None:
-                                    raise WorkspaceRequestError('Invalid focus cell: '+coordinate)
-                                key=normalized
-                                if key not in seen:expanded.append(coordinate);seen.add(key)
-                        if len(expanded)>32:
-                            raise WorkspaceRequestError('focus_cells permits at most 32 distinct cells')
-                    if 'focus_cells' in args:args={**args,'focus_cells':expanded}
+                    from .focus_observation import normalize_focus
+                    try:
+                        normalize_focus(args.get('focus_cells', []), self._readback_bounds)
+                    except ValueError as exc:
+                        raise WorkspaceRequestError(str(exc)) from exc
                     if 'baseline' in args:
                         baseline = self.path(args['baseline'])
                         if baseline.suffix.lower() not in OOXML_SUFFIXES:
@@ -1379,13 +1913,9 @@ class WorkspaceOwner:
                 guidance = dict(getattr(exc,'details',{}))
                 if isinstance(method, str):
                     if method == 'calculate' or (method in WORKBOOK_PARAMETER_CONTRACTS and method not in self.hidden_native_methods):
-                        example = self._native_example(method)
-                        if example:
-                            guidance.update(json_example=example,
-                                example_note='Synthetic call template only; select task-authorized sheets/ranges/values. No example was executed.')
-                        if method != 'calculate':
-                            allowed, required = WORKBOOK_PARAMETER_CONTRACTS[method]
-                            guidance.update(accepted_parameters=sorted(allowed),required_parameters=sorted(required))
+                        from .workbook_contract import native_method_contract
+                        guidance.update(native_method_contract(method,
+                            calculate_arguments=CALCULATION_CHECK_SCHEMA['properties']))
                     else:
                         guidance.update(self._native_method_hint(method))
                 errors.append({'operation_index':index, 'method':method,
@@ -1483,8 +2013,11 @@ class WorkspaceOwner:
                     'result':{'status':'ok','reused':result.get('reused',False)}}]
                 if report.get('status')=='available':
                     result['value_source']='calculated_copy'
+                    result['workbook_sha256']=report['workbook_sha256']
                     for i,(region,keep_raw) in enumerate(zip(report['regions'],read_modes[1:]),1):
                         result['operations'].append({'method':'read','result':region['values'],
+                            'workbook_sha256':report['workbook_sha256'],
+                            'value_source':report['value_source'],
                             **self._native_read_identity(target,operations[i],i,
                                 sheet=region['sheet'],address=region['address']),
                             **({'read_encoding':'raw'} if keep_raw else {})})
@@ -1555,6 +2088,7 @@ class WorkspaceOwner:
             results.append(item)
         payload={'execution':{'ok':True,'returncode':0},'committed':False,'submitted':False,
                  'read_only':True,'backend':'ooxml_saved_values','value_source':report['value_source'],
+                 'workbook_sha256':report['workbook_sha256'],
                  'operations':results}
         if snapshots:payload['readback']=self._readback_outputs(snapshots)
         return self._snapshot_delivery(payload)
@@ -1599,6 +2133,8 @@ class WorkspaceOwner:
                         'read_after_calculation':report}
                 for i,(region,keep_raw) in enumerate(zip(report['regions'],read_modes[index+1:]),index+1):
                     read_results.append({'method':'read','result':region['values'],
+                        'workbook_sha256':report['workbook_sha256'],
+                        'value_source':report['value_source'],
                         **self._native_read_identity(target,operations[i],i,
                             sheet=region['sheet'],address=region['address']),
                         **({'read_encoding':'raw'} if keep_raw else {})})
@@ -1615,6 +2151,7 @@ class WorkspaceOwner:
             result.pop('read_only',None)
             result.pop('source',None)
             result.update(committed=True,path=output_path(self.root,target),status='ok',
+                workbook_sha256=self._calculations[str(target)],
                 calculation=calculation['calculation'],value_source='calculated_copy',
                 execution_stages=['native_edit','isolated_calculation','saved_readback'],
                 operations=combined)
@@ -1655,7 +2192,8 @@ class WorkspaceOwner:
         seconds = self.timeout(timeout_seconds)
         completed = run_solution_script(script_path=wrapper, input_dir=inp, output_dir=out,
             timeout_sec=seconds, total_timeout_sec=seconds, sandbox_enabled=True,
-            workbook_recalculation_mode='off')
+            workbook_recalculation_mode='off',
+            **({'task_excel_host':self._task_excel_host} if self._task_excel_host is not None else {}))
         payload = {'execution': {'ok': completed.ok, 'returncode': completed.returncode,
             'stdout': completed.stdout, 'stderr': completed.stderr, 'event': completed.execution_event},
             'committed': False, 'submitted': False}
@@ -1732,11 +2270,15 @@ class WorkspaceOwner:
         """
         results=payload.get('operations',[])
         for snapshot in payload.get('readback',[]):
+            version=self._receipt_version(snapshot)
+            if not version:continue
             for region in snapshot.get('regions',[]):
                 if 'values' not in region:continue
                 for i,(op,item) in enumerate(zip(operations,results)):
                     if op['method']!='read' or op['arguments'].get('formulas'):continue
-                    if (item.get('source')!=snapshot.get('path')
+                    if (self._receipt_version(item)!=version
+                            or item.get('value_source')!=snapshot.get('value_source')
+                            or item.get('source')!=snapshot.get('path')
                             or item.get('sheet')!=region.get('sheet')
                             or item.get('address')!=region.get('address')
                             or json.dumps(item.get('result'),ensure_ascii=False,allow_nan=False)
@@ -1760,6 +2302,7 @@ class WorkspaceOwner:
                     if isinstance(item,dict) and isinstance(item.get('calculation'),dict):
                         item['calculation'].pop('calculation_seconds',None)
             return {'status': 'ok', 'reused': True, 'path': output_path(self.root, public_target or target),
+                    'workbook_sha256':before,
                     **({'calculation':previous} if previous is not None else {}),
                     **self._calculation_readback(target, checks)}
         folder = self.private / 'calculate' / uuid.uuid4().hex
@@ -1771,7 +2314,8 @@ class WorkspaceOwner:
             return error('calculation_budget_too_short', 'Existing Excel worker requires at least 30 seconds; no calculation started',
                          origin='infrastructure', actionable=False)
         result = recalculate_workbook_copies([copy], timeout_sec=seconds,
-                                           queue_timeout_sec=seconds)
+            queue_timeout_sec=seconds,
+            **({'task_excel_host':self._task_excel_host.ensure(seconds)} if self._task_excel_host is not None else {}))
         if result.get('status') == 'available' and result.get('processed') == 1 and digest(src) == before:
             self._native_verification = 'operation_succeeded'
             failure=self._native_package_failure(copy,public_target or target,'calculate')
@@ -1786,16 +2330,62 @@ class WorkspaceOwner:
             self._replace(copy, target)
             self._calculations[str(target)] = digest(target)
             self._calculation_reports[str(target)] = copying.deepcopy(result)
-            return {'status': 'ok', 'path': output_path(self.root, public_target or target), 'calculation': result, **diagnostics}
+            return {'status': 'ok', 'path': output_path(self.root, public_target or target),
+                    'workbook_sha256':self._calculations[str(target)], 'calculation': result, **diagnostics}
         return error('calculation_failed', 'Excel calculation did not produce an accepted result',
                      origin='infrastructure', actionable=False, calculation=result)
+
+    def _focus_snapshot(self, calculated, requests):
+        from .focus_observation import normalize_focus, page_regions
+        regions = normalize_focus(requests, self._readback_bounds)
+        selected, following, _ = page_regions(regions, 0, self._readback_bounds)
+        if following is None:
+            report = self._value_snapshot(calculated, selected, calculated=True, deliver=False)
+            report['complete'] = True
+            return self._snapshot_delivery(report)
+        # A later edit to output/ must never change an already returned page.
+        version = digest(calculated)
+        data_handle = 'focusdata_' + version
+        frozen = self._logs.get(data_handle)
+        if frozen is None:
+            frozen = self.private / ('focus-data-' + version + '.xlsx')
+            shutil.copyfile(calculated, frozen)
+            if digest(frozen) != version or digest(calculated) != version:
+                raise WorkspaceRequestError('Calculated focus source changed during snapshot')
+            self._logs[data_handle] = frozen
+        identity = 'focus_' + uuid.uuid4().hex
+        plan = self.private / ('focus-plan-' + uuid.uuid4().hex + '.json')
+        plan.write_text(json.dumps({'version':1,'regions':regions,'data_handle':data_handle,
+                                    'workbook_sha256':version}, ensure_ascii=False), encoding='utf8')
+        self._logs[identity] = plan
+        return self._snapshot_delivery(self._focus_page(identity, 0))
+
+    def _focus_page(self, identity, offset):
+        """Continue a bounded observation of immutable calculated bytes, never Excel."""
+        from .focus_observation import page_regions
+        plan = json.loads(self._logs[identity].read_text(encoding='utf8'))
+        if plan.get('version') != 1:
+            raise WorkspaceRequestError('Unsupported focus snapshot version')
+        data = self._logs.get(plan['data_handle'])
+        if data is None or digest(data) != plan['workbook_sha256']:
+            return {'status':'unavailable','reason':'focus_snapshot_changed','model_actionable':False}
+        try:
+            regions, following, count = page_regions(plan['regions'], offset, self._readback_bounds)
+        except ValueError as exc:
+            raise WorkspaceRequestError(str(exc)) from exc
+        report = self._value_snapshot(data, regions, calculated=True, deliver=False)
+        if report.get('status') != 'available':return report
+        report.update(complete=following is None, cell_offset=offset,
+                      returned_cell_occurrences=count)
+        if following is not None:report['next_cursor'] = identity + ':' + str(following)
+        return report
 
     def _calculation_readback(self, calculated, checks):
         """Opt-in facts from a successfully calculated version, not a verdict.
 
         Diagnostics are independent of publication. Failure is explicitly unknown,
         never evidence of model error or a reason to discard successful calculation.
-        Complete inspection data stays available through the existing log cursor.
+        Remaining inspection data stays available through immutable page/text cursors.
         """
         if not checks or not (checks.get('focus_cells') or checks.get('baseline')):
             return {}
@@ -1803,10 +2393,7 @@ class WorkspaceOwner:
         store, details, summary = WorkbookEvidenceStore(), {}, {'advisory': True}
         if checks.get('focus_cells'):
             try:
-                from .workbook_evidence_store import _normalize_cell_request
-                regions = [{'sheet':sheet,'address':coordinate} for sheet,coordinate in
-                           (_normalize_cell_request(cell) for cell in checks['focus_cells'])]
-                report = self._value_snapshot(calculated,regions,calculated=True)
+                report = self._focus_snapshot(calculated, checks['focus_cells'])
                 details['focus'] = report
                 summary['focus'] = report
             except Exception as exc:
@@ -1871,7 +2458,14 @@ class WorkspaceOwner:
         else:
             handle = 'log_' + uuid.uuid4().hex
             self._logs[handle] = path
-            summary['diagnostic_cursor'] = handle + ':0'
+            # Focus-only, complete values are already fully public. Retain a
+            # cursor for topology evidence, failures or incomplete snapshots.
+            focus=summary.get('focus',{})
+            if (checks.get('baseline') or focus.get('status')!='available'
+                or focus.get('complete') is False or any(
+                    r.get('status')=='unavailable' or r.get('error_cells')
+                    for r in focus.get('regions',[]) if isinstance(r,dict))):
+                summary['diagnostic_cursor'] = handle + ':0'
         return {'checks': summary}
 
     def _native_package_failure(self, draft, target, method):
@@ -2031,7 +2625,7 @@ class WorkspaceOwner:
             raise WorkspaceRequestError('Candidate readback paths must belong to the reviewed artifact set')
         result = {'status':'reviewed','candidate_id':identity,'names':[Path(p).name for p in proposal['paths']],
             'submitted':False,'correctness_verified':False,
-            'next':'Continue editing, review another version, or submit(candidate_id=...) to finalize this snapshot.'}
+            'next':'Continue editing or submit the intended workspace files with submit(paths=[...]).'}
         if requests:result['readback']=self._readback_outputs(requests,snapshots=mapping)
         return result
 
@@ -2044,8 +2638,14 @@ class WorkspaceOwner:
         return {'status': 'accepted', 'submission': {'names': [Path(p).name for p in proposal['paths']], 'correctness_verified': False}}
 
     def close(self):
-        self.shell.close()
-        self._stop_reader()
+        try:
+            self.shell.close()
+        finally:
+            try:
+                self._stop_reader()
+            finally:
+                if self._task_excel_host is not None:
+                    self._task_excel_host.close()
 
     def save_recovery_state(self):
         """Called after workers stop; no per-tool workbook hashing or model tax."""
@@ -2081,6 +2681,7 @@ class WorkspaceOwner:
                 'task':self.task.task_objective,'files':files,'logs':logs,
                 'calculations':calculations,'candidates':candidates,'events':self.events,
                 'reader_snapshots':reader_snapshots,
+                'public_versions':dict(self._public_versions),
                 'workspaces':[str(self.root),*getattr(self,'_restored_workspaces',[])]}
             target=self.private/'WORKSPACE_CHECKPOINT.json'
             temporary=target.with_suffix('.tmp')
@@ -2101,6 +2702,13 @@ class WorkspaceOwner:
             raise WorkspaceRequestError('Checkpoint task/input identity mismatch')
         if any(next((self.root/folder).iterdir(),None) is not None for folder in ('work','output')):
             raise WorkspaceRequestError('Continuation requires an empty writable workspace')
+        versions = state.get('public_versions', {})
+        if (not isinstance(versions, dict)
+                or any(not isinstance(k,str) or not re.fullmatch(r'[0-9a-f]{64}',k)
+                    or not isinstance(v,str) or not re.fullmatch(r'workbook_v[1-9][0-9]*',v)
+                    for k,v in versions.items())
+                or set(versions.values()) != {'workbook_v'+str(i) for i in range(1,len(versions)+1)}):
+            raise WorkspaceRequestError('Invalid public version identity mapping')
         checked={}
         def validate(item):
             relative=Path(item['path'])
@@ -2137,6 +2745,7 @@ class WorkspaceOwner:
                 shutil.copyfile(checked[key],target);copied[key]=target
             return copied[key]
         self._logs={key:private_copy(item) for key,item in state['logs'].items()}
+        self._public_versions=dict(versions)
         for name,item in state['reader_snapshots'].items():
             target=self.private/'observations/observations'/name
             target.parent.mkdir(parents=True,exist_ok=True)

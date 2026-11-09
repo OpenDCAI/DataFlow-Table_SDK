@@ -39,9 +39,11 @@ def _summarize(stage_name: str, result: dict[str, Any]) -> dict[str, Any]:
         summary["extracted_csv"] = result.get("extracted_csv")
         summary["error"] = result.get("error")
     elif stage_name == "processing":
-        summary["run_dir"] = result.get("run_dir")
         summary["processed_folder"] = result.get("processed_folder")
-        summary["selected_attempt"] = result.get("selected_attempt")
+        summary["artifacts"] = result.get("selected_artifacts") or []
+        if not result.get("success"):
+            summary["error"] = (result.get("publication_error") or
+                                (result.get("task_outcome") or {}).get("failure") or result.get("error"))
     elif stage_name == "analysis":
         summary["status"] = result.get("status", "completed")
         summary["response_type"] = result.get("response_type")

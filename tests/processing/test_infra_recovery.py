@@ -14,15 +14,7 @@ import pytest
 from openpyxl import Workbook
 
 from tableflow.processing.runtime.candidate_probe import CandidateProbeSession
-from tableflow.processing.agents.orchestrator import (
-    ProcessingRuntimeSubmission,
-    ProcessingRuntimePause,
-    SDKProcessingArtifacts,
-    _drain,
-    _response_idle_timeout_seconds,
-)
 from tableflow.processing.runtime.execution_events import dispatch_execution_event
-from tableflow.processing.runtime import standalone_runner
 from tableflow.processing.runtime.workbook_service import (
     WorkbookServiceStartupError,
     _read_service_state,
@@ -191,83 +183,12 @@ def test_missing_workbook_timing_uses_total_unknown_timeout(
     assert dispatch_execution_event(event) == "pause_diagnosis"
 
 
-def test_runtime_pause_stops_before_next_provider_message() -> None:
-    class FakeClient:
-        yielded = 0
-
-        async def receive_response(self):
-            self.yielded += 1
-            yield object()
-            self.yielded += 1
-            yield object()
-
-    client = FakeClient()
-    artifacts = SDKProcessingArtifacts()
-    artifacts._candidate_probe_session = SimpleNamespace(  # type: ignore[attr-defined]
-        pending_control_event={
-            "decision": "pause_diagnosis",
-            "execution_event": {"code": "python_total_timeout"},
-        }
-    )
-
-    with pytest.raises(ProcessingRuntimePause):
-        asyncio.run(_drain(client, artifacts))
-    assert client.yielded == 1
-    assert artifacts.runtime_control_event["decision"] == "pause_diagnosis"
 
 
-def test_validated_submission_stops_provider_before_next_message() -> None:
-    class FakeClient:
-        yielded = 0
-
-        async def receive_response(self):
-            self.yielded += 1
-            yield object()
-            self.yielded += 1
-            yield object()
-
-    client = FakeClient()
-    artifacts = SDKProcessingArtifacts()
-    artifacts._candidate_probe_session = SimpleNamespace(  # type: ignore[attr-defined]
-        pending_submission=lambda: {
-            "status": "ready",
-            "candidate_id": "candidate_1",
-        },
-        pending_control_event={},
-    )
-
-    with pytest.raises(ProcessingRuntimeSubmission) as raised:
-        asyncio.run(_drain(client, artifacts))
-    assert client.yielded == 1
-    assert raised.value.submission_event["candidate_id"] == "candidate_1"
-    assert artifacts.runtime_submission_event["status"] == "ready"
 
 
-def test_response_idle_timeout_is_independent_of_local_execution(monkeypatch) -> None:
-    monkeypatch.setenv("DF_PROCESSING_SDK_PROVIDER_TIMEOUT_SEC", "300")
-    monkeypatch.setenv("DF_PROCESSING_SDK_CANDIDATE_PROBE_TIMEOUT_SEC", "180")
-    monkeypatch.delenv("DF_PROCESSING_SDK_TOTAL_EXEC_TIMEOUT_SEC", raising=False)
-
-    assert _response_idle_timeout_seconds() == 300.0
 
 
-def test_task_wall_clock_limit_is_a_structured_pause(monkeypatch) -> None:
-    async def never_finishes(**_kwargs):
-        await asyncio.sleep(10)
-
-    monkeypatch.setenv("DF_PROCESSING_SDK_PROVIDER_TASK_TIMEOUT_SEC", "0.01")
-    monkeypatch.setattr(
-        standalone_runner, "run_processing_orchestrator", never_finishes
-    )
-
-    with pytest.raises(ProcessingRuntimePause) as captured:
-        asyncio.run(
-            standalone_runner._run_processing_orchestrator_with_task_timeout()
-        )
-    event = captured.value.control_event
-    assert event["code"] == "task_total_timeout"
-    assert event["termination_kind"] == "resource_limit"
-    assert event["decision"] == "pause_diagnosis"
 
 
 def test_idle_workbook_service_has_no_global_lifetime_deadline(tmp_path: Path) -> None:

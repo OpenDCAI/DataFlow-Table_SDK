@@ -38,7 +38,7 @@ def setup_session(tmp_path):
     derived=make_book(session.probe_root/"p1/r/calc.xlsx",cache=2)
     session.executions.append({"candidate_id":"candidate_1","probe_dir":str(raw.parent.parent),
                                "artifacts":[{"name":"output.xlsx","readable":True}]})
-    server=build_processing_mcp_server(workspace,candidate_probe_session=session,tool_surface="core")
+    server=build_processing_mcp_server(workspace,candidate_probe_session=session)
     # Registration happens after the server is built, as in actual execution.
     return session,server,raw,derived
 
@@ -91,24 +91,9 @@ def test_other_session_does_not_inherit_calculation(tmp_path):
     session.workbook_evidence_store.register_calculated_copy(raw,derived)
     other=CandidateProbeSession(workspace_root=session.workspace_root,probe_root=session.probe_root)
     other.executions=list(session.executions)
-    separate=build_processing_mcp_server(other.workspace_root,candidate_probe_session=other,tool_surface="core")
+    separate=build_processing_mcp_server(other.workspace_root,candidate_probe_session=other)
     assert list(facts(query(separate,"cells")))[0]["value_available"] is False
 
-
-def test_python_investigation_reads_the_same_calculated_candidate(tmp_path):
-    session,server,raw,derived=setup_session(tmp_path)
-    session.workbook_evidence_store.register_calculated_copy(raw,derived)
-    code=("import json\nfrom tableflow_task import facts\n"
-          "print(json.dumps(facts.range(file='output.xlsx', sheet='Data', a1='A1', fields=['value','formula'])))")
-    result=asyncio.run(server['instance']._request_handlers['tools/call'].handler(None,
-        CallToolRequestParams(name='run_python',arguments={'mode':'inspect','candidate_id':'candidate_1','code':code})))
-    payload=json.loads(result.content[0].text)
-    receipt=payload.get('receipt',payload)
-    assert receipt['status']=='completed',receipt
-    observed=json.loads(receipt['stdout'])
-    actual=list(facts(observed))
-    assert actual and actual[0]['value']==2,observed
-    assert receipt['candidate_created'] is False
 
 
 def test_another_candidate_never_inherits_first_candidates_values(tmp_path):

@@ -546,8 +546,21 @@ def _read_calculation_barrier(
 
 
 @contextmanager
-def workbook_service(input_root, output_root, timeout, *, excel_recalculation_mode="off", scratch_root=None):
+def workbook_service(input_root, output_root, timeout, *, excel_recalculation_mode="off", scratch_root=None, task_excel_host=None):
     from .excel_recalculation import _read_owned_pid_file, _confirm_owned_cleanup, _quarantine_owned_excel
+    # The handle is supplied only by the trusted task owner, never by an IPC
+    # request or a generated program. Old standalone calls stay isolated.
+    try:
+        host_directory = task_excel_host.ensure(timeout) if task_excel_host is not None else None
+    except Exception as exc:
+        raise WorkbookServiceStartupError({
+            'schema_version':'tableflow.processing.execution-event.v2',
+            'stage':'service_starting','code':'task_excel_host_startup_failed',
+            'state':'failed','origin':'external_infrastructure','model_actionable':False,
+            'termination_kind':'interruption', 'effects':{'request':'none','session':'none','script':'not_started'},
+            'cause_evidence':{'message':str(exc),'error_type':type(exc).__name__},
+            'recovery_action':'wait_operator','safe_to_retry':None,
+        }) from exc
     mailbox_parent = output_root.parent / '.t'
     mailbox_parent.mkdir(parents=True, exist_ok=True)
     mailbox = Path(tempfile.mkdtemp(prefix='wb-', dir=mailbox_parent))
@@ -569,6 +582,8 @@ def workbook_service(input_root, output_root, timeout, *, excel_recalculation_mo
                    str(input_root), str(output_root), str(private), str(timeout),
                    str(excel_recalculation_mode or "off"), str(state_path),
                    str(scratch_root or output_root.parent / '.t' / 'scratch')]
+        if host_directory is not None:
+            command.append(str(host_directory))
         log = (output_root.parent / 'workbook-service.log').open('w', encoding='utf-8')
         process_kwargs = {
             "stdout": log,
@@ -715,6 +730,11 @@ def workbook_service(input_root, output_root, timeout, *, excel_recalculation_mo
                     pass
             watchdog.join(timeout=1)
             owned_cleanup = _confirm_owned_cleanup(_read_owned_pid_file(private / 'owned.json'))
+            if host_directory is not None:
+                child_state = _read_service_state(state_path)
+                if watchdog_fired.is_set() or child_state.get('owner_cleanup', {}).get('complete') is not True:
+                    from .excel_recalculation import _invalidate_task_excel
+                    owned_cleanup = _invalidate_task_excel(host_directory)
             log.close()
             report = private / 'records.json'
             if report.exists(): records.update(json.loads(report.read_text(encoding='utf-8')))
@@ -820,7 +840,7 @@ def _terminate_workbook_service_process(process: subprocess.Popen) -> None:
             pass
 
 
-def serve(mailbox, inputs, outputs, private, timeout, excel_recalculation_mode="off", state_path=None, scratch_root=None):
+def serve(mailbox, inputs, outputs, private, timeout, excel_recalculation_mode="off", state_path=None, scratch_root=None, task_excel_host=None):
     import tableflow
     tableflow.__path__.insert(0, str(Path(__file__).resolve().parents[2]))
     from tableflow.processing.runtime.workbook_contract import (
@@ -837,6 +857,8 @@ def serve(mailbox, inputs, outputs, private, timeout, excel_recalculation_mode="
         _saved_calculation_policy, _restore_saved_calculation_policy,
         _apply_workbook_iteration_settings,
         calculate_open_workbook, inspect_recalculated_formula_values)
+    from tableflow.processing.runtime.excel_recalculation import (
+        _acquire_excel_application, _verify_task_excel_idle, _invalidate_task_excel)
     import pythoncom
     import win32com.client
     pythoncom.CoInitialize()
@@ -1042,8 +1064,16 @@ def serve(mailbox, inputs, outputs, private, timeout, excel_recalculation_mode="
                                 side_effects="none",
                             )
                             startup_started = time.monotonic()
-                            app, _ = _timed_excel_action("startup", lambda: _open_excel_application(
-                                win32com.client, find_microsoft_excel(), owned_pid_file=private / 'owned.json'))
+                            previous_host = task_excel_host
+                            try:
+                                app, _, task_excel_host = _timed_excel_action(
+                                    'task_host_attach' if previous_host is not None else 'startup',
+                                    lambda: _acquire_excel_application(win32com.client, find_microsoft_excel(),
+                                        task_excel_host=previous_host, owned_pid_file=private/'owned.json',
+                                        timeout_sec=min(5.,timeout)))
+                            except BaseException:
+                                if previous_host is not None:_invalidate_task_excel(previous_host)
+                                raise
                             print(f'excel startup_seconds={time.monotonic()-startup_started:.3f}', flush=True)
                             app.Visible=False; app.DisplayAlerts=False; app.EnableEvents=False
                             app.AutomationSecurity=3; app.AskToUpdateLinks=False
@@ -1053,7 +1083,9 @@ def serve(mailbox, inputs, outputs, private, timeout, excel_recalculation_mode="
                             state_path, stage="input_open", active_request_id=request_id,
                             active_method=method, side_effects="unknown",
                         )
-                        shutil.copy2(source, staged)
+                        from tableflow.processing.runtime.ooxml_preflight import stage_public_input
+                        input_preflight = stage_public_input(source, staged)
+                        print(json.dumps({'event':'input_preflight','facts':input_preflight}), flush=True)
                         read_calculation_state = {"last_revision": -1}
                         read_calculation_barriers = []
                         if recalc_mode != "off":
@@ -1467,6 +1499,9 @@ def serve(mailbox, inputs, outputs, private, timeout, excel_recalculation_mode="
             "host_lock_release": "not_needed",
             "com_uninitialize": "unknown",
         }
+        if task_excel_host is not None:
+            cleanup['lifecycle_scope'] = 'workbook_transaction'
+            cleanup['application_owner'] = 'task_excel_host'
         cleanup_errors: list[dict[str, str]] = []
         if book is not None:
             try:
@@ -1481,8 +1516,13 @@ def serve(mailbox, inputs, outputs, private, timeout, excel_recalculation_mode="
         if app is not None:
             api = book = None
             try:
-                app.Quit()
-                cleanup["excel_quit"] = "ok"
+                if task_excel_host is None:
+                    app.Quit()
+                    cleanup["excel_quit"] = "ok"
+                else:
+                    _verify_task_excel_idle(app, task_excel_host)
+                    cleanup['excel_quit'] = 'deferred_to_task_owner'
+                    cleanup['task_host_release'] = 'ok'
             except Exception as exc:
                 cleanup["excel_quit"] = "failed"
                 cleanup_errors.append({
@@ -1500,6 +1540,8 @@ def serve(mailbox, inputs, outputs, private, timeout, excel_recalculation_mode="
                 "error_type": type(exc).__name__,
             })
         owned_cleanup = _confirm_owned_cleanup(_read_owned_pid_file(Path(private) / "owned.json"))
+        if task_excel_host is not None and cleanup_errors:
+            owned_cleanup = _invalidate_task_excel(task_excel_host)
         cleanup["owned_excel_cleanup"] = owned_cleanup
         if not owned_cleanup["confirmed"]:
             cleanup_errors.append({"step": "owned_excel_exit", "error_type": "CleanupUnconfirmed"})
@@ -1732,7 +1774,8 @@ def _calculate_and_capture(
     baseline_sha256 = ""
     source_report: dict[str, Any] = {}
     try:
-        shutil.copy2(source, baseline)
+        from tableflow.processing.runtime.ooxml_preflight import stage_public_input
+        stage_public_input(source, baseline)
         # Use the same private-copy scheduler preparation as the candidate.
         # ForceFullCalculation can leave application state permanently pending;
         # clearing it is safe only together with an explicit full calculation
@@ -1859,7 +1902,8 @@ if __name__ == '__main__':
         mode = sys.argv[6] if len(sys.argv) > 6 else "off"
         state_path = Path(sys.argv[7]) if len(sys.argv) > 7 else None
         scratch_root = Path(sys.argv[8]) if len(sys.argv) > 8 else None
-        serve(*(Path(v) for v in sys.argv[1:5]), int(sys.argv[5]), mode, state_path, scratch_root)
+        task_excel_host = Path(sys.argv[9]) if len(sys.argv) > 9 else None
+        serve(*(Path(v) for v in sys.argv[1:5]), int(sys.argv[5]), mode, state_path, scratch_root, task_excel_host)
     except Exception as exc:
         (Path(sys.argv[1]) / 'fatal').write_text(f'Workbook service failed: {type(exc).__name__}: {exc}', encoding='utf-8')
         raise

@@ -8,6 +8,7 @@ __pycache__/
 *.pyo
 *.pyd
 .pytest_cache/
+.ruff_cache/
 .venv/
 venv/
 build/
@@ -32,6 +33,7 @@ _charts/
 .tableflow_backend.*.log
 
 # External benchmark datasets live under packages/tableflow-bench/<module>/data/,
+/third_party/
 # one per module. Keep each module's placeholder README tracked.
 /packages/tableflow-bench/*/data/*
 !/packages/tableflow-bench/*/data/README.md

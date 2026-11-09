@@ -253,7 +253,7 @@ class _UnavailableFacts:
     def range(self, *args, **kwargs):
         raise RuntimeError(
             "tableflow_task.facts is available in inspect mode only; "
-            "use inspect_table or run_python(mode='inspect') before editing"
+            "use run_python(code=...) to inspect input files before editing"
         )
 
 

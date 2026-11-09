@@ -438,6 +438,7 @@ def run_solution_script(
     total_timeout_sec: int | None = None,
     sandbox_enabled: bool = True,
     workbook_recalculation_mode: str = "off",
+    task_excel_host=None,
 ) -> PythonExecutionResult:
     from ..runtime.workbook_structure import StructurePlanError, structure_plan_from_script, prepared_structure_inputs
 
@@ -482,6 +483,7 @@ def run_solution_script(
             timeout_sec=timeout_sec, sandbox_enabled=sandbox_enabled,
             total_timeout_sec=total_timeout_sec,
             workbook_recalculation_mode=workbook_recalculation_mode,
+            **({'task_excel_host':task_excel_host} if task_excel_host is not None else {}),
         )
     try:
         with prepared_structure_inputs(Path(input_dir).resolve(), plan, timeout_sec=timeout_sec) as prepared:
@@ -490,6 +492,7 @@ def run_solution_script(
                 timeout_sec=timeout_sec, sandbox_enabled=sandbox_enabled, structure_prepared=True,
                 total_timeout_sec=total_timeout_sec,
                 workbook_recalculation_mode=workbook_recalculation_mode,
+                **({'task_excel_host':task_excel_host} if task_excel_host is not None else {}),
             )
             result.stdout = ("[native_structure] Applied declared row/column edits to an input copy; "
                              "script coordinates refer to that edited copy.\n" + result.stdout)
@@ -533,6 +536,7 @@ def _run_prepared_solution_script(
     timeout_sec: int, sandbox_enabled: bool = True, structure_prepared: bool = False,
     total_timeout_sec: int | None = None,
     workbook_recalculation_mode: str = "off",
+    task_excel_host=None,
 ) -> PythonExecutionResult:
     # Opt-in by an explicit SDK import, never by interpreting the task.
     import ast
@@ -569,6 +573,8 @@ def _run_prepared_solution_script(
     # The executor knows the exact prepared script and its sandbox write root.
     # Bind only its tableflow_task scratch; never infer a sibling task/adapter.
     service_kwargs = {"scratch_root": Path(script_path).resolve().parent / '.t' / 'scratch'}
+    if task_excel_host is not None:
+        service_kwargs['task_excel_host'] = task_excel_host
     if str(workbook_recalculation_mode or "off").strip().casefold() != "off":
         service_kwargs["excel_recalculation_mode"] = workbook_recalculation_mode
     try:
@@ -1007,7 +1013,7 @@ def _execution_environment(
         return env
 
     # Windows limits directory creation below the nominal 260-character file
-    # boundary. Benchmark/service run roots can already be deep, so keep this
+    # boundary. Caller run roots can already be deep, so keep this
     # private component short instead of turning a completed generation into a
     # post-generation WinError 206.
     temporary_root = script.parent / ".t"
@@ -1067,6 +1073,7 @@ def run_workspace_python(
     *, script_path: Path, workspace_root: Path, execution_dir: Path,
     timeout_sec: int, total_timeout_sec: float | None = None,
     native_enabled: bool = False, service_env: dict | None = None,
+    task_excel_host=None,
 ) -> subprocess.CompletedProcess[str]:
     """Run ordinary Python using the same capture, timeout and policy primitives.
 
@@ -1095,7 +1102,8 @@ def run_workspace_python(
         records = {}
         try:
             with workbook_service(root / 'input', root / 'output', timeout_sec,
-                    scratch_root=root / 'work', excel_recalculation_mode='off') as (native_env, records):
+                    scratch_root=root / 'work', excel_recalculation_mode='off',
+                    **({'task_excel_host':task_excel_host} if task_excel_host is not None else {})) as (native_env, records):
                 completed = run_workspace_python(script_path=script,workspace_root=root,
                     execution_dir=execution_dir,timeout_sec=timeout_sec,
                     total_timeout_sec=total_timeout_sec,service_env=native_env)
@@ -1200,7 +1208,7 @@ def _run_command(
     if stdout_handle is None:
         process_kwargs.update({"encoding": "utf-8", "errors": "replace"})
     if os.name == "nt":
-        process_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        process_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
     else:
         process_kwargs["start_new_session"] = True
 

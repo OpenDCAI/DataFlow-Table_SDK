@@ -130,7 +130,7 @@ class CITBenchDatasetTests(unittest.TestCase):
             self.assertEqual(summary["terminal_task_count"], 1)
             self.assertEqual(summary["sdk_variant"], "original")
             self.assertEqual(len(adapter.requests), 1)
-            self.assertEqual(set(adapter.requests[0].runtime_env.values()), {"0"})
+            self.assertEqual(adapter.requests[0].runtime_env, {})
             self.assertEqual(adapter.requests[0].artifact_kind, "csv")
             self.assertEqual(
                 {

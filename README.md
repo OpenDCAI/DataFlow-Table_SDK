@@ -62,14 +62,14 @@ This repository holds two independently installable distributions. The root
 package (`dataflow-table-sdk`, importable as `tableflow`) is the product SDK —
 the four routes, the router, and the web app depend only on it. It carries no
 benchmark datasets, offline scorers, or ablation tooling. `packages/tableflow-bench`
-depends on the product package and adds everything needed to score a route
-against a benchmark dataset (RITBench, SpreadsheetBench, HDRBench,
-DataCrossBench) or replay a full extraction → processing → analysis pipeline
-for regression testing — code a product deployment never needs to install.
+depends on the product package. Its Processing suite provides dataset loaders,
+CLI baselines, official scoring and reports for SpreadsheetBench 2, SheetCopilot
+and a CITBench diagnostic pilot. The other benchmark namespaces are placeholders; the four product
+routes remain independently usable.
 
 ## Install
 
-Create a Python 3.10+ environment (conda or venv), then install in editable mode.
+Create a Python 3.11+ environment (conda or venv), then install in editable mode.
 Core and optional dependencies are declared in `pyproject.toml`.
 
 ```bash
@@ -242,10 +242,10 @@ and configuration knobs:
 
 ## Benchmark & Experiment Tooling
 
-Per-route benchmark runners, offline scorers, and a full-pipeline end-to-end
-benchmark live in the separate `tableflow-bench` distribution, one directory
-per route (`extraction/`, `processing/`, `analysis/`, `visualization/`,
-`pipeline/`), each importable as `tableflow_bench.<route>`:
+Processing dataset runners, baseline adapters, offline scorers and reports
+live in the separate `tableflow-bench` distribution. It is importable as
+`tableflow_bench.processing`; other route namespaces are reserved for future
+benchmark suites:
 
 ```bash
 pip install -e .                          # product SDK first
@@ -253,9 +253,16 @@ pip install -e packages/tableflow-bench    # then the bench tooling
 ```
 
 See [packages/tableflow-bench](packages/tableflow-bench) for the layout and
-current status.
+usage.
 
 ## Contributing
+
+Processing model-visible instructions and tool schemas are published in
+[Processing guide](src/tableflow/processing/README.md#contracts-and-tests). The complete
+[Processing evaluation guide](packages/tableflow-bench/processing/README.md)
+covers installation, fixed official code assets, independent runs, scoring,
+reporting, and offline verification. Benchmark datasets and generated results
+are external to the code release.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for dev setup, project layout, and how
 to register a new stage.

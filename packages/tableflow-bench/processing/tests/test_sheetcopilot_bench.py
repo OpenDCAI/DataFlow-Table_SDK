@@ -275,30 +275,12 @@ class SheetCopilotDatasetTests(unittest.TestCase):
         self.assertNotIn("SECRET_ACTION", guided)
         self.assertGreater(len(SHEETCOPILOT_OBJECT_GUIDANCE), 0)
 
-    def test_production_uses_evidence_first_defaults_not_optimized_v2(self) -> None:
-        _, original = sdk_variant_contract("our", "original")
-        _, v1 = sdk_variant_contract("our", "optimized-v1")
-        _, v2 = sdk_variant_contract("our", "optimized-v2")
-        _, production = sdk_variant_contract("our", "production")
-        _, snapshot = sdk_variant_contract("our", "snapshot")
-
-        self.assertEqual(set(original.values()), {"0"})
-        self.assertEqual(v1["DF_PROCESSING_SDK_WORKBOOK_GUARD_V2"], "1")
-        self.assertEqual(v1["DF_PROCESSING_SDK_WORKBOOK_SEMANTIC_ENGINE_V1"], "0")
-        self.assertEqual(v2["DF_PROCESSING_SDK_WORKBOOK_SEMANTIC_ENGINE_V1"], "1")
-        self.assertEqual(v2["DF_PROCESSING_SDK_MAX_REPEATED_SEMANTIC_BLOCKERS"], "1")
-        self.assertEqual(production["DF_PROCESSING_SDK_WORKBOOK_SEMANTIC_ENGINE_V1"], "0")
-        self.assertEqual(
-            production["DF_PROCESSING_SDK_MAX_REPEATED_SEMANTIC_BLOCKERS"],
-            "0",
-        )
-        self.assertEqual(
-            production["DF_PROCESSING_SDK_LEGACY_SHADOW_DIAGNOSTICS"],
-            "0",
-        )
-        self.assertEqual(production["DF_PROCESSING_SDK_INCREMENTAL_EXECUTION"], "off")
-        self.assertEqual(production["DF_PROCESSING_SDK_BEST_OF_N"], "1")
-        self.assertEqual(snapshot, {})
+    def test_variants_select_sources_not_removed_feature_flags(self):
+        for variant in ('original', 'production', 'snapshot'):
+            self.assertEqual(sdk_variant_contract('our', variant), (variant, {}))
+        for variant in ('optimized-v1', 'optimized-v2'):
+            with self.assertRaises(ValueError):
+                sdk_variant_contract('our', variant)
 
     def test_snapshot_source_is_validated_and_recorded(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -741,7 +723,7 @@ class SheetCopilotRunnerScoringTests(unittest.TestCase):
             )
             self.assertTrue(
                 all({v for k, v in request.runtime_env.items()
-                     if k != "DF_PROCESSING_RUNTIME_TIMING_DIR"} == {"0"}
+                     if k != "DF_PROCESSING_RUNTIME_TIMING_DIR"} == set()
                     for request in adapter.calls)
             )
 
