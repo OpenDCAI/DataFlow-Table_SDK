@@ -1,5 +1,10 @@
 # Extraction research and evaluation helpers
 
+Current local freeze/review navigation: `../docs/extraction_freeze_review.md`.
+These research scripts include historical paths and account-specific operations;
+they are not all public turnkey launchers. The data-free local freeze tool is
+`../scripts/freeze_extraction.py`; it never dispatches evaluation or pushes Git.
+
 These are opt-in development tools, not production defaults. The stable release
 entry is `../docs/extraction_release_20261101.md`; historical hypothesis tests
 and negative results are preserved for audit, not all recommended for use.

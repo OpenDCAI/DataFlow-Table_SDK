@@ -60,7 +60,7 @@ def require_spider_closed(previous, *, allow_live_bird=False):
         if (not allow_live_bird or branch.get('running') is not False
                 or branch.get('exit_code') != 0 or not branch.get('pid')
                 or resume_bird_formal.process_alive(branch['pid'])):
-            raise ValueError('Previous Spider controller must be confirmed closed.')
+            raise ValueError('Previous Spider controller must be closed and its closure confirmed.')
     jobs = formal.read(previous / 'spider/progress.json').get('jobs', [])
     if any(job.get('state') == 'running' for job in jobs):
         raise ValueError('Previous Spider trial is still marked running.')
