@@ -34,7 +34,7 @@ def _project_root() -> Path:
 
 def default_data_root() -> Path:
     return Path(os.getenv("TABLEFLOW_BENCH_SHEETCOPILOT_ROOT",
-                          str(_project_root() / "third_party" / "sheetcopilot")))
+                          str(_project_root() / "packages" / "tableflow-bench" / "processing" / "data" / "third_party" / "sheetcopilot")))
 
 
 def default_output_root() -> Path:

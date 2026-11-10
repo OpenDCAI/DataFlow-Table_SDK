@@ -58,12 +58,12 @@ def test_installed_cli_defaults_follow_working_directory(tmp_path, monkeypatch):
     for key in ["TABLEFLOW_BENCH_PROJECT_ROOT", "TABLEFLOW_BENCH_SB2_DATA_ROOT", "TABLEFLOW_BENCH_SHEETCOPILOT_ROOT",
                 "TABLEFLOW_BENCH_CITBENCH_ROOT", "TABLEFLOW_BENCH_CITBENCH_DATA_ROOT"]:
         monkeypatch.delenv(key, raising=False)
-    assert cli.default_data_root() == tmp_path / "third_party/spreadsheetbench2/data"
-    assert cli.default_official_repo() == tmp_path / "third_party/spreadsheetbench2"
-    assert sheetcopilot_cli.default_data_root() == tmp_path / "third_party/sheetcopilot"
+    assert cli.default_data_root() == tmp_path / "packages/tableflow-bench/processing/data/third_party/spreadsheetbench2/data"
+    assert cli.default_official_repo() == tmp_path / "packages/tableflow-bench/processing/data/third_party/spreadsheetbench2"
+    assert sheetcopilot_cli.default_data_root() == tmp_path / "packages/tableflow-bench/processing/data/third_party/sheetcopilot"
     assert cli.default_output_root().is_relative_to(tmp_path)
-    assert citbench_cli.default_data_root() == tmp_path / "third_party/citbench"
-    assert citbench_pilot_cli.default_source_root() == tmp_path / "third_party/citbench"
+    assert citbench_cli.default_data_root() == tmp_path / "packages/tableflow-bench/processing/data/third_party/citbench"
+    assert citbench_pilot_cli.default_source_root() == tmp_path / "packages/tableflow-bench/processing/data/third_party/citbench"
     assert citbench_pilot_cli.default_dataset_root() == tmp_path / "runs/citbench/dataset"
     assert citbench_pilot_cli.default_output_root().is_relative_to(tmp_path)
 

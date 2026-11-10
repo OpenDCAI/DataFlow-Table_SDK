@@ -1,0 +1,8 @@
+# Local Processing data, experiments and generated reports.
+data/*
+_experiment/
+_research/
+_versions/
+_workbench/
+third_party/
+runs/

@@ -66,7 +66,7 @@ def acquire(root: Path, sources: dict) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, default=Path("third_party"))
+    parser.add_argument("--root", type=Path, default=Path("packages/tableflow-bench/processing/data/third_party"))
     parser.add_argument("--source", choices=("all", "spreadsheetbench2", "sheetcopilot"), default="all")
     parser.add_argument("--verify", action="store_true", help="Check local files only; no network requests")
     args = parser.parse_args(argv)

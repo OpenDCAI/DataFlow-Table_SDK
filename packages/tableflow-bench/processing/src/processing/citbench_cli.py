@@ -11,7 +11,7 @@ from .cli import _project_root
 
 def default_data_root() -> Path:
     return Path(os.getenv("TABLEFLOW_BENCH_CITBENCH_ROOT",
-                          str(_project_root() / "third_party" / "citbench")))
+                          str(_project_root() / "packages" / "tableflow-bench" / "processing" / "data" / "third_party" / "citbench")))
 
 
 def main(argv: list[str] | None = None) -> int:
