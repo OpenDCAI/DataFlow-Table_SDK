@@ -24,12 +24,8 @@ dependencies = [
 
 [project.optional-dependencies]
 processing = [
-  "swe-rex==1.4.0", "openai>=2.0", "openpyxl>=3.1",
-  "datasets", "rich", "ruamel.yaml", "tenacity", "unidiff",
-  "simple-parsing", "rich-argparse", "flask", "flask-cors",
-  "flask-socketio", "python-dotenv", "pydantic-settings", "litellm",
-  "GitPython", "ghapi", "tabulate", "textual>=1.0.0",
-  "packaging", "jinja2", "tqdm", "jsonschema",
+  "openai>=2.0", "openpyxl>=3.1", "pydantic>=2", "rich", "tenacity",
+  "litellm", "jinja2", "jsonschema",
 ]
 native = ["pywin32; sys_platform == 'win32'"]
 test = ["pytest", "jsonschema"]
@@ -49,14 +45,13 @@ postgres = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["tableflow*", "sweagent*"]
+include = ["tableflow*"]
 
 [tool.setuptools.package-dir]
 "" = "src"
 
 [tool.setuptools.package-data]
-"tableflow.processing" = ["runtime/swe_resources/**/*"]
-"sweagent" = ["LICENSE", "NOTICE.md"]
+"tableflow.processing" = ["LICENSE.swe-agent"]
 
 [tool.pytest.ini_options]
 markers = [

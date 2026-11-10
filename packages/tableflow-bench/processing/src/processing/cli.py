@@ -24,7 +24,7 @@ def _project_root() -> Path:
 
 def default_data_root() -> Path:
     return Path(os.getenv("TABLEFLOW_BENCH_SB2_DATA_ROOT",
-                          str(_project_root() / "third_party" / "spreadsheetbench2" / "data")))
+                          str(_project_root() / "packages" / "tableflow-bench" / "processing" / "data" / "third_party" / "spreadsheetbench2" / "data")))
 
 
 def default_official_repo() -> Path:
