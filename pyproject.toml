@@ -5,18 +5,17 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "dataflow-table-sdk"
 version = "0.2.0"
-readme = "README.md"
-license = {file = "LICENSE"}
-description = "DataFlow Table SDK: extraction, persistent-workspace processing, analysis, and visualization. Benchmark tooling is distributed separately."
-requires-python = ">=3.11"
+description = "DataFlow Table SDK: extraction, processing, analysis, and visualization routes based on Claude Agent SDK. Benchmark/experiment tooling lives in the separate tableflow-bench distribution (packages/tableflow-bench)."
+requires-python = ">=3.10"
 dependencies = [
   "claude-agent-sdk",
   "duckdb>=1.0",
   "numpy",
-  "openpyxl>=3.1",
+  "openpyxl",
   "pandas",
   "pydantic>=2.0",
   "pyyaml",
+  "duckdb",
   "sqlglot",
   "matplotlib",
   "seaborn",
@@ -25,8 +24,7 @@ dependencies = [
 
 [project.optional-dependencies]
 processing = [
-  "swe-rex==1.4.0",
-  "openai>=2.0",
+  "swe-rex==1.4.0", "openai>=2.0", "openpyxl>=3.1",
   "datasets", "rich", "ruamel.yaml", "tenacity", "unidiff",
   "simple-parsing", "rich-argparse", "flask", "flask-cors",
   "flask-socketio", "python-dotenv", "pydantic-settings", "litellm",
@@ -62,4 +60,3 @@ markers = [
   "integration: requires desktop Excel or an installed external agent CLI with its native model catalog",
   "dataset: optional replay using an explicitly configured external dataset",
 ]
-

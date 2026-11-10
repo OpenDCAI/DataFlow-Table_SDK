@@ -8,7 +8,6 @@ __pycache__/
 *.pyo
 *.pyd
 .pytest_cache/
-.ruff_cache/
 .venv/
 venv/
 build/
@@ -33,17 +32,9 @@ _charts/
 .tableflow_backend.*.log
 
 # External benchmark datasets live under packages/tableflow-bench/<module>/data/,
-/third_party/
 # one per module. Keep each module's placeholder README tracked.
 /packages/tableflow-bench/*/data/*
 !/packages/tableflow-bench/*/data/README.md
-
-# Local Processing research snapshots and paid-evaluation workspaces are not
-# part of the publishable benchmark package.
-/packages/tableflow-bench/processing/_experiment/
-/packages/tableflow-bench/processing/_research/
-/packages/tableflow-bench/processing/_versions/
-/packages/tableflow-bench/processing/_workbench/
 
 # Tool-specific local state
 .claude/
@@ -53,3 +44,11 @@ webapp/frontend/node_modules/
 webapp/frontend/.vite/
 # Include dist/ for production deployment (pre-built SPA served by FastAPI)
 # webapp/frontend/dist/
+
+# Processing external evaluator sources and local experiments
+/third_party/spreadsheetbench2/
+/third_party/sheetcopilot/
+/packages/tableflow-bench/processing/_experiment/
+/packages/tableflow-bench/processing/_research/
+/packages/tableflow-bench/processing/_versions/
+/packages/tableflow-bench/processing/_workbench/

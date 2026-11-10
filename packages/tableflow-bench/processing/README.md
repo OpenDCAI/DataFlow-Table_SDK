@@ -17,10 +17,10 @@ Run from the repository root with Python 3.12 on Windows and desktop Excel:
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 python -m pip install -e ".[processing,native,test]"
-python -m pip install -e packages/tableflow-bench
+python -m pip install -e "packages/tableflow-bench[processing]"
 ```
 
-The SDK supports Python 3.11+. The verified dependency constraints are in
+Processing requires Python 3.11+. The verified dependency constraints are in
 `packages/tableflow-bench/processing/constraints-windows-py312.txt`; append `-c`
 and that path to both install commands to reproduce the checked environment.
 Do not apply Windows constraints as a cross-platform lock. Excel execution,
@@ -178,7 +178,7 @@ and mixed provider/source results retain those labels.
 ```powershell
 python -m pytest tests/processing packages/tableflow-bench/processing/tests `
   -m 'not integration and not dataset' -q
-python scripts/export_processing_prompts.py --output docs/processing/model-surface.json --check
+python packages/tableflow-bench/processing/export_prompts.py --output docs/processing/model-surface.json --check
 ```
 
 Offline tests use local fixtures and mocked providers. Integration-marked tests

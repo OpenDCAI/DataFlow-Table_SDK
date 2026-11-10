@@ -1,9 +1,0 @@
-include pyproject.toml README.md LICENSE
-recursive-include processing *.py *.md *.json *.ps1 *.txt
-prune build
-prune processing/data
-prune processing/_workbench
-prune processing/_versions
-prune processing/_research
-prune processing/_experiment
-global-exclude *.py[cod] *.log *.sqlite *.xlsx *.xls *.csv *.tsv *.parquet

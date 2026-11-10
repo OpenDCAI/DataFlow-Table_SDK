@@ -150,7 +150,7 @@ From the repository root, offline tests send no paid model requests:
 ```bash
 pip install -e ".[processing,test]"
 python -m pytest tests/processing -m "not integration and not dataset" -q
-python scripts/export_processing_prompts.py --output docs/processing/model-surface.json --check
+python packages/tableflow-bench/processing/export_prompts.py --output docs/processing/model-surface.json --check
 ```
 
 [Evaluation source and reproduction commands](../../../packages/tableflow-bench/processing/README.md)
