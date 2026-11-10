@@ -108,15 +108,22 @@ def _completed_task_ids(path: Path) -> set[str]:
     if not path.exists():
         return set()
     completed: set[str] = set()
-    with path.open(encoding="utf-8") as handle:
+    # utf-8-sig also accepts ordinary UTF-8 and recovers files created by
+    # Windows PowerShell 5.1, which prefixes UTF-8 with a BOM.
+    with path.open(encoding="utf-8-sig") as handle:
         for line in handle:
             if not line.strip():
                 continue
             payload = json.loads(line)
-            # A transport/service failure never exercised the evaluated
-            # backend.  It must be retried on --resume rather than silently
-            # counted as a completed benchmark task.
-            if payload.get("error_class") not in {"cleanup_failure", "infra_failure"}:
+            # These outcomes do not represent a completed benchmark attempt.
+            # Keep this set aligned with the resumable PowerShell runner so a
+            # recovered provider/usage path actually executes the task again.
+            if payload.get("error_class") not in {
+                "cleanup_failure",
+                "infra_failure",
+                "quota_exhausted",
+                "usage_unavailable",
+            }:
                 completed.add(str(payload.get("task_id") or ""))
     return completed
 

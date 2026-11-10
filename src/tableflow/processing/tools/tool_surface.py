@@ -9,7 +9,7 @@ from copy import deepcopy
 from typing import Any
 
 from ..runtime.observation_contract import normalize_observe_requests, OBSERVATION_FIELD_ALIASES
-from ..runtime.context_lifecycle_r2.query_protocol import (
+from ..runtime.query_protocol import (
     QueryNormalizationError,
     normalize_query_request,
 )
@@ -32,7 +32,7 @@ def _field_schema(*, object_fields: bool = False) -> dict[str, Any]:
             'enum': ['value', 'formula', 'calculation', 'format', 'style',
                      'context', 'dependencies', 'reference_facts', *OBSERVATION_FIELD_ALIASES],
         },
-        'description': 'number_format is an alias for the format group, not a narrower projection.',
+        'description': 'Default cells/ranges/sheet: value and formula with necessary status. Add format/style/calculation explicitly. number_format aliases the format group.',
     }
 
 
@@ -141,8 +141,7 @@ QUERY_REGISTRY: dict[str, dict[str, Any]] = {
                                 'include_reference_facts', 'fields'},
         required=('cells',),
         description=(
-            'Read up to twenty exact cells with a shared field vocabulary; '
-            'the backend reads them in bounded chunks of sixteen.'
+            'Read up to twenty exact cells using the requested fields.'
         ),
         example={'kind': 'cells', 'sheet': 'Model', 'cells': ['A1', 'B2'],
                  'fields': ['value', 'formula']},
@@ -260,7 +259,7 @@ QUERY_REGISTRY: dict[str, dict[str, Any]] = {
     ),
     'table': _query_definition(
         reader='describe_tabular_input', allowed=TARGET_KEYS | {'sheet'}, required=('path',),
-        description='Describe a public tabular input; candidate tabular data uses investigate_python.',
+        description='Describe a public tabular input.',
         example={'kind': 'table', 'path': 'data.csv'},
         properties={'sheet': {'type': 'string'}},
     ),
@@ -298,6 +297,37 @@ QUERY_REGISTRY: dict[str, dict[str, Any]] = {
 # Keep the historical exported mapping for callers that imported it directly;
 # it is now derived from the registry rather than maintained separately.
 READERS = {kind: definition['reader'] for kind, definition in QUERY_REGISTRY.items()}
+
+# Workspace queries address workbook files, not the input-only pandas helpers.
+# Keep schema, help and admission on the same set of supported selectors.
+WORKSPACE_QUERY_KINDS = tuple(kind for kind in QUERY_REGISTRY
+                            if kind not in {'files', 'table', 'rows', 'stats', 'counts', 'join_keys'})
+
+
+def workspace_query_contract(kind: str) -> dict[str, Any]:
+    if kind not in WORKSPACE_QUERY_KINDS:
+        raise ValueError('Unsupported workbook query kind; use run_python for tabular analysis')
+    contract = query_contract(kind)
+    schema = contract['schema']
+    for selector in ('candidate_id', 'artifact_name'):
+        schema['properties'].pop(selector, None)
+    schema['properties']['path'] = {'type': 'string', 'minLength': 1,
+        'description': 'Explicit input/, work/ or output/ workbook path.'}
+    schema['required'] = list(dict.fromkeys([*schema['required'], 'path']))
+    example = {**contract['example'], 'path': 'output/result.xlsx'}
+    return {'kind': kind, 'description': contract['description'],
+            'schema': schema, 'example': {'requests': [example]},
+            'tool': 'table_observe'}
+
+
+def workspace_query_schema() -> dict[str, Any]:
+    query = deepcopy(QUERY_REQUEST_SCHEMA['anyOf'][0])
+    query['properties']['kind']['enum'] = list(WORKSPACE_QUERY_KINDS)
+    for selector in ('candidate_id', 'artifact_name'):
+        query['properties'].pop(selector, None)
+    query['properties']['path'] = {'type': 'string', 'minLength': 1}
+    query['required'] = ['kind', 'path']
+    return query
 
 # Add the discriminator after construction so every kind's schema remains
 # generated from the same definition while ``query_arguments`` continues to
@@ -544,9 +574,14 @@ def _core_query_schema() -> dict[str, Any]:
     """
     full = _compact_query_schema(list(QUERY_REGISTRY), include_target=True)
     common = {'kind', 'artifact_name', 'sheet', 'cells', 'ranges', 'fields',
-              'object_kind', 'object_id', 'object_name', 'path', 'candidate_id',
-              'queries', 'sheets', 'rows', 'cols', 'start_row', 'start_col'}
+              'object_kind', 'object_id', 'object_name', 'path', 'candidate_id'}
     properties = {key: value for key, value in full['properties'].items() if key in common}
+    # Ordinary file/row/search/computation work already has Python. Do not
+    # advertise a second tabular programming vocabulary in every request.
+    # All registered kinds/arguments remain callable and documented on demand;
+    # this is not a second validator or a silent runtime projection.
+    properties['kind'] = {'type': 'string', 'description':
+                         'Exact facts: cells, ranges, objects, dependencies. Other query contracts: processing_help.'}
     # Exact nesting/limits are still in query_contract. Keep common address
     # forms discoverable without repeating nested schema dictionaries twice.
     properties['cells'] = {'type': 'array', 'items': {},
@@ -554,7 +589,7 @@ def _core_query_schema() -> dict[str, Any]:
     properties['ranges'] = {'type': 'array', 'items': {},
                             'description': 'A1:B3 strings require sheet; for multiple sheets use {sheet,range,fields?} objects.'}
     properties['fields']['description'] = (
-        'Cell/range groups: value, formula, calculation, format (alias number_format), style; '
+        'Default cells/ranges/sheet: value, formula and necessary status. Optional calculation, format (alias number_format), style; '
         'cells also context, dependencies, reference_facts. Objects: property names. Not a search parameter.'
     )
     return {'anyOf': [
@@ -586,9 +621,10 @@ def query_contract(kind: str, *, candidate_python_hint: str | None = None) -> di
         'allowed': sorted(definition['allowed']),
         'required': ['kind', *definition['required']],
         'description': (
-            ('Describe a public tabular input.' if kind == 'table' else definition['description'])
+            definition['description']
             + f' Input targets only; saved tabular data uses {candidate_python_hint}.'
-            if kind in {'table', 'rows', 'stats', 'counts', 'join_keys'} and candidate_python_hint else definition['description']
+            if kind in {'table', 'rows', 'stats', 'counts', 'join_keys'} and candidate_python_hint
+            else definition['description']
         ),
         'example': deepcopy(definition['example']),
         'schema': deepcopy(definition['schema']),
@@ -633,7 +669,7 @@ def query_arguments(
         # These legacy pandas helpers resolve input paths only. Never silently
         # fall back to the input when a caller explicitly requests a candidate.
         raise ValueError('For candidate tabular data use ' + (
-            candidate_python_hint or 'investigate_python(candidate_id=...)'))
+            candidate_python_hint or 'run_python(code=...) on the saved workbook path'))
     missing = [
         key for key in definition['required']
         if key not in args or args[key] in (None, '')
@@ -643,13 +679,26 @@ def query_arguments(
             f"{kind} request missing required field(s): {', '.join(missing)}"
         )
     if args.get('path') and args.get('candidate_id'):
-        raise ValueError('Choose input path OR candidate_id, not both')
+        if raw.get('path') and not target.get('path'):
+            # A request-local input selector must not change meaning because
+            # an outer scope selected a candidate.
+            raise ValueError('Choose input path OR candidate_id, not both')
+        # With an explicit candidate, a plain filename denotes that candidate's
+        # artifact, never an input or a filesystem path. The existing candidate
+        # resolver remains responsible for membership and authorization.
+        path = args['path']
+        if (not isinstance(path, str) or path in {'.', '..'}
+                or any(char in path for char in ('/', '\\', ':'))):
+            raise ValueError('With candidate_id use artifact_name or a plain artifact filename, not a path')
+        if args.get('artifact_name') and args['artifact_name'] != path:
+            raise ValueError('path conflicts with candidate artifact_name')
+        args['artifact_name'] = args.pop('path')
     identity = {k: v for k, v in args.items() if k in TARGET_KEYS}
     if kind in {'cells', 'ranges', 'objects'}:
         paging = {k: args[k] for k in ('offset', 'limit', 'property_offset', 'property_limit') if k in args} if kind == 'objects' else {}
         normalized, error = normalize_observe_requests({
             'kind': kind, **{k: v for k, v in args.items() if k not in TARGET_KEYS and k not in paging}
-        })
+        }, default_fields=('value', 'formula'))
         if error:
             raise ValueError(error)
         calls = []
@@ -693,6 +742,8 @@ def query_arguments(
         return definition['reader'], calls
     if kind == 'files' and identity:
         raise ValueError('files lists public inputs only; use workbook to inspect a candidate')
+    if kind == 'sheet' and args.get('fields') is None and args.get('include_cell_facts') is not False:
+        args['fields'] = ['value', 'formula']
     return definition['reader'], [args]
 
 
@@ -702,7 +753,8 @@ def unify_continuations(value):
         return [unify_continuations(item) for item in value]
     if not isinstance(value, dict):
         return value
-    result = {key: unify_continuations(item) for key, item in value.items()}
+    opaque = {'value', 'values', 'calculated_value', 'formula', 'preview', 'matrix', 'text', 'formula_metadata'}
+    result = {key: item if key in opaque else unify_continuations(item) for key, item in value.items()}
     reverse = {name: kind for kind, name in READERS.items()}
     name = result.get('tool')
     arguments = result.get('arguments')
@@ -717,7 +769,25 @@ def unify_continuations(value):
     return result
 
 
-INSPECTION_DESCRIPTION = """Read without code/Excel. Target exact input path OR candidate_id, never both.
+def workspace_continuations(value):
+    """Project reader-generated links, leaving workbook values and formulas opaque."""
+    if isinstance(value, list):
+        return [workspace_continuations(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    opaque = {'value', 'values', 'calculated_value', 'formula', 'preview', 'matrix', 'text', 'formula_metadata'}
+    result = {key: item if key in opaque else workspace_continuations(item) for key, item in value.items()}
+    if result.get('tool') == 'inspect_table' and isinstance(result.get('arguments'), dict):
+        args = result['arguments']
+        if not args.get('candidate_id') and isinstance(args.get('requests'), list):
+            requests = [{**({'path':args['path']} if args.get('path') else {}), **request}
+                        for request in args['requests']]
+            result.update(tool='table_observe', arguments={'requests':requests})
+    return result
+
+
+INSPECTION_DESCRIPTION = """Read without code/Excel. path selects input; candidate_id selects saved output.
+With candidate_id, a plain path filename aliases artifact_name in that candidate only.
 Batch up to 8 requests; the execution tool's optional observe argument uses the same grammar. Example:
 {"kind":"ranges","sheet":"Model","ranges":["A1:D8"],"fields":["value"]}.
 Use fields=[value] for values; add formula/calculation/format/style as needed.

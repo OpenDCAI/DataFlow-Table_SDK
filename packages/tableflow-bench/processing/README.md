@@ -1,187 +1,200 @@
-# Processing benchmark evaluation
+# Processing evaluation
 
-This directory contains benchmark adapters for SpreadsheetBench 2,
-SheetCopilot, and CITBench. The SpreadsheetBench 2 comparison covers:
+This PR includes the evaluation source, CLI adapters, tests and reproduction
+commands in this directory. The runner calls the public Processing SDK; it does
+not carry a second implementation. Dataset files, credentials, generated answers
+and experiment results remain external.
 
-- Our Processing SDK
-- Claude Code headless mode
-- Codex CLI headless mode
+SB2 and SheetCopilot generation, official scoring and reports are implemented.
+CITBench includes release inspection and a four-task diagnostic pilot, explicitly
+distinct from its paper's frozen full evaluation.
 
-At runtime the runner reads the released `instance_template` directly from
-`SWE-agent/config/spreadsheet.yaml` or `visualisation.yaml` and only substitutes `instruction`, `spreadsheet_path`, and `output_path`. Claude Code and Codex receive that released CLI-agent prompt and its `view_xlsx` / `submit` tools.
-Our backend is evaluated at the public Processing module boundary instead: the adapter passes the exact released business `instruction` as `ProcessingTask.task_objective` and lets the SDK use its native tools. The full CLI prompt is neither written into the Our workspace nor transported to the SDK process. All backends share the same model id, business instruction, input workbook, output contract, timeout, and task selection. Gold workbooks, answer ranges, and evaluators are used only after generation; native system prompts and tools remain part of the systems being compared.
+## Setup
 
-The runner also reads the released `agent.model.per_instance_call_limit` and
-enforces it at the provider transport boundary. In the released configs this is 50 model requests per task. Claude Code and Our use a loopback-only pass-through counter; Codex applies the same limit in its Responses-to-Chat bridge. A 51st request is rejected locally and never reaches the paid gateway. The actual call count, limit status, and transport-level usage are retained in each attempt.
-
-For Our, SDK traces and intermediate candidates stay in a private task-local
-runtime directory. The adapter publishes only the SDK's accepted
-`selected_artifacts` from a successful, explicitly selected run, validates the
-artifact, and copies it to the official `<source_id>_output.xlsx` path. This keeps candidate
-filenames and deep Windows paths from changing what the official scorer sees.
-
-## Environment
-
-Fill the repository-root `config.local.py` file:
-
-```python
-import os
-
-os.environ["TABLEFLOW_BENCH_BASE_URL"] = "https://your-gateway.example"
-os.environ["TABLEFLOW_BENCH_API_KEY"] = "..."
-```
-
-The project-standard loader executes this private file before parsing the CLI
-command. Secrets are never written to manifests or invocation logs.
-
-The official Visualization score requires its own GLM-4.6V judge credential.
-Add the following only when scoring the 24 visualization tasks:
-
-```python
-import os
-
-os.environ["TABLEFLOW_BENCH_VLM_API_KEY"] = "..."
-os.environ["TABLEFLOW_BENCH_VLM_BASE_URL"] = "https://open.bigmodel.cn/api/paas/v4"
-os.environ["TABLEFLOW_BENCH_VLM_MODEL"] = "glm-4.6v"
-```
-
-## Validate and preflight
+Run from the repository root with Python 3.12 on Windows and desktop Excel:
 
 ```powershell
-tableflow-processing-bench inspect `
-  --data-root C:\path\to\SpreadsheetBench-2
-
-tableflow-processing-bench preflight `
-  --backend all `
-  --model claude-sonnet-5 `
-  --output runs\spreadsheetbench2\preflight.json
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install -e ".[processing,native,test]"
+python -m pip install -e "packages/tableflow-bench[processing]"
 ```
 
-`--data-root` accepts either the SpreadsheetBench 2 repository root or its
-`data` directory.
+Processing requires Python 3.11+. The verified dependency constraints are in
+`packages/tableflow-bench/processing/constraints-windows-py312.txt`; append `-c`
+and that path to both install commands to reproduce the checked environment.
+Do not apply Windows constraints as a cross-platform lock. Excel execution,
+formula refresh and chart export require an interactive Windows user session.
 
-Preflight requires an exact model-list match, Anthropic Messages support for Our
-and Claude Code, Chat Completions streaming support for Codex, and a real Claude
-Code request. Provider model fields are checked when present; Claude Code's
-`<synthetic>` stream marker (and a response that exposes no provider model field)
-is recorded as unverifiable metadata rather than treated as a mismatch. Genuine
-observed model mismatches still fail preflight. Claude Code must be >= 2.1.220,
-and Codex CLI >= 0.147.0.
+Install Claude Code >=2.1.220 and Codex >=0.147.0 separately. Record the actual
+CLI versions; historical reproduction requires the versions from that run's
+manifest. Codex needs its native model catalog: initialize it once or provide
+`TABLEFLOW_BENCH_CODEX_MODEL_CATALOG`. Native instruction hashes are recorded.
 
-Codex 0.149 requires the Responses wire protocol. When the configured gateway
-offers Chat Completions but not Responses, the adapter starts a loopback-only
-protocol bridge for that Codex process; model, prompt, tools, and usage remain
-on the configured gateway.
-
-Codex runs non-interactively with approvals and its OS sandbox disabled. The
-runner supplies a fresh per-task workspace and a workspace-only public prompt;
-use this mode only on a trusted benchmark host and trusted input workbooks.
-
-## One-task smoke test
+Acquire the hash-pinned official code, then obtain datasets separately:
 
 ```powershell
-tableflow-processing-bench run `
-  --backend all `
-  --model claude-sonnet-5 `
-  --task Template/06_05 `
-  --run-id smoke-template-06_05
+tableflow-processing-assets --root third_party
+tableflow-processing-assets --root third_party --verify
 ```
 
-No implicit full run is allowed. A caller must pass `--task`, `--limit`, or
-`--all-tasks` so an accidental command cannot spend 321 tasks of API budget.
+- [SpreadsheetBench 2](https://huggingface.co/datasets/KAKA22/SpreadsheetBench-v2):
+  place its four category folders in `third_party/spreadsheetbench2/data/`.
+- [SheetCopilot](https://github.com/BraveGroup/SheetCopilot): place `dataset.xlsx`,
+  `task_sheets/` and the chosen `task_sheet_answers*/` under
+  `third_party/sheetcopilot/dataset/`.
 
-## Run status versus paper failure
+The asset command downloads code only, checks revision/SHA-256 and rejects
+modified existing files. `--verify` is offline. Only selected inputs enter model
+workspaces; gold answers, answer ranges and evaluator files remain outside.
 
-Runner status is deliberately separate from benchmark correctness:
-
-- `completed` means a readable workbook was produced; only the official
-  evaluator can decide whether it is correct.
-- `agent_failure` means a valid episode ended without a scorable workbook. It
-  remains in the benchmark denominator and receives paper score 0.
-- `infra_failure` means the episode was invalidated by provider or host
-  interruption. It must be rerun and is never silently converted to score 0.
-
-The paper's trajectory taxonomy is retained separately: Task Misunderstanding,
-Insufficient Inspection, Wrong Target Selection, Turn Limit Exceeded,
-Format/Output Error, and Other. Runtime evidence deterministically assigns the
-turn-limit and invalid-output cases; content failures are classified only after
-official scoring and trajectory review. Provider quota/authentication failures
-are not members of the paper taxonomy. The score command refuses to run while
-selected tasks are unattempted, infrastructure-interrupted, or missing a
-previously completed artifact.
-
-## Score and report
+## Provider and accounting
 
 ```powershell
-tableflow-processing-bench score `
-  --backend all `
-  --run-root runs\spreadsheetbench2\smoke-template-06_05
-
-tableflow-processing-bench report `
-  --run-root runs\spreadsheetbench2\smoke-template-06_05 `
-  --output runs\spreadsheetbench2\smoke-template-06_05\PROCESSING_EVALUATION_REPORT.md
+$env:TABLEFLOW_BENCH_BASE_URL = 'https://your-provider.example/v1'
+$env:TABLEFLOW_BENCH_API_KEY = '<provider key>'
+$env:TABLEFLOW_BENCH_AUTO_PROXY = '0'
+$env:TABLEFLOW_BENCH_VLM_API_KEY = '<judge key>'
+$env:TABLEFLOW_BENCH_VLM_MODEL = 'glm-4.6v'
 ```
 
-Formula caches are refreshed with desktop Excel before the official value-based
-score. Only non-visual outputs are opened during this step. Refresh failures stop
-scoring instead of silently producing invalid zero scores. Complete categories
-run the released evaluator file unchanged; subsets call its per-task function.
-Visualization tasks run the released VLM checklist script with the paper's
-GLM-4.6V judge and retain its raw JSON report.
+Our supports `--our-protocol anthropic_messages`, `openai_chat` and
+`openai_responses`. CC uses Messages, optionally bridged to Chat; Codex uses
+Responses, optionally bridged to Chat. Preserve and report the physical protocol,
+reasoning settings, output capacity, model and source hashes. The opt-in
+`TABLEFLOW_BENCH_API_PROFILE=chat_no_explicit_reasoning` is a different experimental
+setting from thinking-enabled runs. Preflight sends paid probes and checks
+Messages for Our/CC and Chat for Codex; scoped Chat-only runs can use
+`--skip-preflight`. Configure an explicit process proxy when needed.
 
-## Formal run
+Our requires paid admission and four provider-specific rates per million tokens.
+Its SQLite cap is cumulative and concurrent for Our; it does not debit peer
+calls. The runner's `--cost-cap` guards persisted attempt costs with a reserve,
+not per-request shared three-agent spending. Confirmed costs, unknown costs and
+in-flight reservations remain distinct. All example rates/caps below must be
+replaced with the intended tariff and authorization. Judge fees are separate.
 
-Use a fresh run id and an explicit task scope. For all 321 tasks:
+## SpreadsheetBench 2
 
 ```powershell
-tableflow-processing-bench run `
-  --backend all `
-  --model claude-sonnet-5 `
-  --all-tasks `
-  --run-id processing-comparison
+tableflow-processing-bench inspect --data-root third_party/spreadsheetbench2/data
+
+tableflow-processing-bench run --backend all --model '<model>' --all-tasks `
+  --data-root third_party/spreadsheetbench2/data `
+  --output-root runs/spreadsheetbench --run-id comparison-run1 `
+  --workers 8 --timeout-sec 3600 --context-window 200000 --skip-preflight `
+  --allow-paid --our-protocol openai_chat `
+  --budget-ledger runs/spreadsheetbench/comparison-run1/our-credits.sqlite `
+  --max-total-credits 100 --credit-rates 1 4 0.02 1
+
+tableflow-processing-bench score --backend all --workers 4 `
+  --data-root third_party/spreadsheetbench2/data `
+  --official-repo third_party/spreadsheetbench2 `
+  --run-root runs/spreadsheetbench/comparison-run1
+
+tableflow-processing-bench report --run-root runs/spreadsheetbench/comparison-run1 `
+  --output runs/spreadsheetbench/comparison-run1/report.md
 ```
 
-Authentication and quota failures trip a backend-wide circuit breaker instead
-of consuming the remaining task queue. After fixing the credential or quota,
-rerun the same command. The manifest contract is verified, completed and valid
-agent-failure tasks remain terminal, and only infrastructure-interrupted or
-previously unattempted tasks are scheduled:
+For a smoke run, replace `--all-tasks` with `--task Template/06_05` and use a fresh
+run id. Repeat with fresh run ids and ledgers for Run2/Run3. Repeating the same
+command resumes its manifest; completed and genuine agent-failure episodes remain
+terminal. Native recovery requires a valid original checkpoint and preserves
+consumed calls, costs and cleanup evidence. Missing state must not silently become
+a new paid session. Resume and scoring operate in the original run directory.
+
+All agents share the selected business instruction, input, model, timeout and
+output requirement. Our receives the instruction through `ProcessingTask` and
+uses its own tools. CC/Codex receive the released SB2 CLI prompt and tools. The
+official YAML supplies the cumulative request limit (50 by default); transport
+admission blocks excess requests before sending them. Gold metadata is used
+only after generation. Agent-native prompts and tools are part of the comparison.
+
+## SheetCopilot
+
+Configure Our's operator settings before running SheetCopilot or the CITBench
+pilot; task text cannot authorize spending:
 
 ```powershell
-tableflow-processing-bench run `
-  --backend all `
-  --model claude-sonnet-5 `
-  --all-tasks `
-  --run-id processing-comparison
+$env:DF_PROCESSING_ALLOW_PAID = '1'
+$env:DF_PROCESSING_SWE_PROVIDER_PROTOCOL = 'openai_chat'
+$env:DF_PROCESSING_BUDGET_LEDGER = 'runs/our-evaluation-credits.sqlite'
+$env:DF_PROCESSING_MAX_TOTAL_CREDITS = '100'
+$env:DF_PROCESSING_CREDIT_RATES = '[1,4,0.02,1]'
+$env:DF_PROCESSING_PRECISE_QUERIES = '0'
+
+tableflow-sheetcopilot-bench inspect --data-root third_party/sheetcopilot
+tableflow-sheetcopilot-bench run --data-root third_party/sheetcopilot `
+  --all-backends --model '<model>' --scope processing --repeats 3 --workers 4 `
+  --run-id comparison --output-root runs/sheetcopilot --execute
+tableflow-sheetcopilot-bench score --data-root third_party/sheetcopilot `
+  --official-repo third_party/sheetcopilot --all-backends --model '<model>' `
+  --run-root runs/sheetcopilot/comparison --gt-version v2
 ```
 
-Use `--no-resume` when an existing backend directory should be rejected rather
-than resumed. In single-worker mode, tasks are scheduled strictly one at a time,
-so a provider halt is observed before another paid task starts. With multiple
-workers, already-started tasks are allowed to finish, while queued tasks are
-cancelled after the halt is observed.
+Without `--execute`, generation commands produce a zero-request plan. Each
+backend/model/source condition is separate. `--model` accepts provider IDs;
+`--all-models` selects the historical comparison list. GT-v1 and GT-v2 scores
+are distinct. New independent budgets use new ledgers; resumed runs retain costs.
 
-The report's paper metrics are:
+## CITBench diagnostic pilot
 
-- `Modification`: per-task target-cell match rate, averaged over all 297
-  non-visual tasks.
-- `Accuracy`: exact task success for non-visual tasks.
-- `Visualization Acc`: average expert-checklist pass rate over 24 tasks.
-- `Overall Acc`: when Visualization is scored, the task-count-weighted
-  combination of non-visual exact success and visualization checklist pass
-  rate. Until then it is reported for the 297 non-visual tasks only and is
-  labelled accordingly.
-
-`regression_accuracy` and the visualization `score > 0.7` pass rate are retained
-as diagnostics, not substituted for the paper's headline metrics.
-
-Dataset files, generated workbooks, trajectories, generated result reports, API
-keys, and `runs/` are not part of the code submission.
-
-## Tests
-
-From the repository root:
+The pilot constructs four deterministic tasks from released CITBench source
+tables. Its manifest marks them as non-paper-comparable. Source tables alone are
+not the complete frozen paper release.
 
 ```powershell
-pytest packages/tableflow-bench/processing/tests -q
+tableflow-citbench-bench --data-root third_party/citbench
+tableflow-citbench-pilot build --source-root third_party/citbench `
+  --dataset-root runs/citbench/dataset
+tableflow-citbench-pilot plan --dataset-root runs/citbench/dataset `
+  --backend our --model '<model>' --all-tasks --run-id diagnostic
+tableflow-citbench-pilot run --dataset-root runs/citbench/dataset `
+  --backend our --model '<model>' --all-tasks --run-id diagnostic --execute
+tableflow-citbench-pilot score --dataset-root runs/citbench/dataset `
+  --backend our --model '<model>' --run-root runs/citbench/experiments/diagnostic
 ```
+
+Defaults follow the working directory or `TABLEFLOW_BENCH_PROJECT_ROOT`.
+`TABLEFLOW_BENCH_CITBENCH_ROOT` and `TABLEFLOW_BENCH_CITBENCH_DATA_ROOT` override
+the source and generated-dataset locations.
+
+## Scoring and offline checks
+
+`completed` means a readable delivered artifact; official scoring determines
+correctness. Genuine `agent_failure` remains in the denominator with zero score.
+Provider/host interruptions and failed formula refresh are infrastructure-unknown,
+not model zeros. Preserve their records for diagnosis and safe continuation.
+Scoring uses copies, reuses successful checkpoints and leaves originals unchanged.
+Non-visual scoring uses the released evaluator; visualization uses its official
+GLM-4.6V checklist. The full SB2 split is 297 non-visual and 24 visual tasks.
+
+Reports distinguish non-visual exact accuracy, target-cell Modification,
+Regression, visual checklist accuracy and their task-weighted overall accuracy.
+State denominators and missing coverage. Time includes Excel execution; subtract
+only measured waiting components. Missing timers remain unknown. Partial pools
+and mixed provider/source results retain those labels.
+
+```powershell
+python -m pytest tests/processing packages/tableflow-bench/processing/tests `
+  -m 'not integration and not dataset' -q
+python packages/tableflow-bench/processing/export_prompts.py --output docs/processing/model-surface.json --check
+```
+
+Offline tests use local fixtures and mocked providers. Integration-marked tests
+need dedicated Excel/CLI hosts. Optional public-input replay is enabled with
+`TABLEFLOW_TEST_SB2_DATA_ROOT` and
+`python -m pytest packages/tableflow-bench/processing/tests/test_reader_dataset_replay.py -q`.
+
+## Third-party sources
+
+The repository license covers our SDK and adapters. Official benchmark programs
+retain their own license boundaries; [upstream-lock.json](src/processing/upstream-lock.json)
+records revisions and file hashes. The acquisition command does not rewrite them.
+
+| Source | Handling |
+| --- | --- |
+| [SWE-agent](https://github.com/SWE-agent/SWE-agent) | Bundled MIT runtime; original license and modification notice remain in `src/sweagent/`. |
+| [SpreadsheetBench 2](https://github.com/RUCKBReasoning/SpreadsheetBench-2) | Locked checkout has no root code-license declaration; required code is acquired from upstream. The dataset's MIT label is not asserted as a license for all repository code. |
+| [SheetCopilot](https://github.com/BraveGroup/SheetCopilot) | GPL-3.0; acquisition retains its license beside the external comparators. |
+| Claude Code / Codex | Installed independently under upstream licenses; native instruction hashes and versions are recorded. |

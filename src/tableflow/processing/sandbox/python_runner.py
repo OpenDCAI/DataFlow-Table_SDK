@@ -4,16 +4,14 @@ import json
 import ast
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
 import uuid
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Sequence
-
-from tableflow.core.execution.bounded import run_bounded_process
-from tableflow.core.execution.contracts import ProcessExecutionResult
-from tableflow.core.execution.file_io import run_file_io_script
 
 from ..runtime.execution_events import (
     EVENT_SCHEMA,
@@ -226,11 +224,28 @@ def _apply_service_owner_facts(
     return result
 
 
-# The unified result contract lives in tableflow.core.execution.contracts;
-# the processing name is kept as an alias for in-tree consumers.  Positional
-# construction (returncode, stdout, stderr, command, output_files) and every
-# historical attribute stay source-compatible.
-PythonExecutionResult = ProcessExecutionResult
+@dataclass
+class PythonExecutionResult:
+    returncode: int
+    stdout: str
+    stderr: str
+    command: list[str]
+    output_files: list[str]
+    workbook_operations: dict = field(default_factory=dict)
+    # Private, bounded execution facts.  This is deliberately separate from
+    # stdout/stderr so a timeout or partial write cannot be inferred from text.
+    # It is appended after the existing fields to preserve positional callers.
+    execution_event: dict[str, object] = field(default_factory=dict)
+    # Paths and byte counts are private audit evidence.  Candidate receipts
+    # expose only bounded tails and capture completeness, never these paths.
+    execution_evidence: dict[str, object] = field(default_factory=dict)
+
+    @property
+    def ok(self) -> bool:
+        return self.returncode == 0
+
+    def to_dict(self) -> dict[str, object]:
+        return {**asdict(self), "ok": self.ok}
 
 
 def _execution_event(
@@ -295,8 +310,42 @@ def _with_execution_event(
     return completed
 
 
+def _terminate_process_tree(process: subprocess.Popen[str]) -> None:
+    """Stop only the process group created for this solution invocation."""
+
+    if process.poll() is not None:
+        return
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    else:
+        try:
+            os.killpg(os.getpgid(process.pid), signal.SIGTERM)
+        except (OSError, ProcessLookupError):
+            pass
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        try:
+            process.kill()
+        except OSError:
+            pass
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+
+
 def _legacy_file_list_retry_warranted(
-    completed: ProcessExecutionResult | subprocess.CompletedProcess[str],
+    completed: subprocess.CompletedProcess[str],
     input_root: Path,
 ) -> bool:
     """Retry only a deterministic directory-versus-file ABI mismatch."""
@@ -354,7 +403,7 @@ def _single_workbook_inputs(input_root: Path) -> list[Path]:
 
 
 def _openpyxl_directory_error(
-    completed: ProcessExecutionResult | subprocess.CompletedProcess[str],
+    completed: subprocess.CompletedProcess[str],
     input_root: Path,
 ) -> bool:
     """Recognize only the single-workbook openpyxl directory mismatch."""
@@ -389,6 +438,7 @@ def run_solution_script(
     total_timeout_sec: int | None = None,
     sandbox_enabled: bool = True,
     workbook_recalculation_mode: str = "off",
+    task_excel_host=None,
 ) -> PythonExecutionResult:
     from ..runtime.workbook_structure import StructurePlanError, structure_plan_from_script, prepared_structure_inputs
 
@@ -433,6 +483,7 @@ def run_solution_script(
             timeout_sec=timeout_sec, sandbox_enabled=sandbox_enabled,
             total_timeout_sec=total_timeout_sec,
             workbook_recalculation_mode=workbook_recalculation_mode,
+            **({'task_excel_host':task_excel_host} if task_excel_host is not None else {}),
         )
     try:
         with prepared_structure_inputs(Path(input_dir).resolve(), plan, timeout_sec=timeout_sec) as prepared:
@@ -441,6 +492,7 @@ def run_solution_script(
                 timeout_sec=timeout_sec, sandbox_enabled=sandbox_enabled, structure_prepared=True,
                 total_timeout_sec=total_timeout_sec,
                 workbook_recalculation_mode=workbook_recalculation_mode,
+                **({'task_excel_host':task_excel_host} if task_excel_host is not None else {}),
             )
             result.stdout = ("[native_structure] Applied declared row/column edits to an input copy; "
                              "script coordinates refer to that edited copy.\n" + result.stdout)
@@ -465,11 +517,26 @@ def run_solution_script(
         )
 
 
+def replay_structure_script(script_path: str | Path) -> None:
+    """Standalone CLI entry used only by scripts declaring structural edits."""
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--input", required=True)
+    parser.add_argument("--output_path_dir", required=True)
+    args = parser.parse_args()
+    result = run_solution_script(script_path=script_path, input_dir=args.input,
+                                 output_dir=args.output_path_dir, timeout_sec=300)
+    print(result.stdout, end="")
+    print(result.stderr, end="", file=sys.stderr)
+    raise SystemExit(result.returncode)
+
+
 def _run_prepared_solution_script(
     *, script_path: str | Path, input_dir: str | Path, output_dir: str | Path,
     timeout_sec: int, sandbox_enabled: bool = True, structure_prepared: bool = False,
     total_timeout_sec: int | None = None,
     workbook_recalculation_mode: str = "off",
+    task_excel_host=None,
 ) -> PythonExecutionResult:
     # Opt-in by an explicit SDK import, never by interpreting the task.
     import ast
@@ -506,6 +573,8 @@ def _run_prepared_solution_script(
     # The executor knows the exact prepared script and its sandbox write root.
     # Bind only its tableflow_task scratch; never infer a sibling task/adapter.
     service_kwargs = {"scratch_root": Path(script_path).resolve().parent / '.t' / 'scratch'}
+    if task_excel_host is not None:
+        service_kwargs['task_excel_host'] = task_excel_host
     if str(workbook_recalculation_mode or "off").strip().casefold() != "off":
         service_kwargs["excel_recalculation_mode"] = workbook_recalculation_mode
     try:
@@ -652,6 +721,14 @@ def _run_prepared_solution_inner(
     input_root = Path(input_dir).resolve()
     output = Path(output_dir).resolve()
     output.mkdir(parents=True, exist_ok=True)
+    command = [
+        sys.executable,
+        str(script),
+        "--input",
+        str(input_root),
+        "--output_path_dir",
+        str(output),
+    ]
     env = _execution_environment(
         script=script,
         input_root=input_root,
@@ -666,6 +743,7 @@ def _run_prepared_solution_inner(
     # is outside the script workspace.
     uncaught_root = Path(script_path).resolve().parent / ".t"
     uncaught_root.mkdir(parents=True, exist_ok=True)
+    execution_dir = output.parent / "exec"
     # Give every physical invocation a private event identity.  Reusing one
     # fixed path would allow a previous run's uncaught exception to be
     # mistaken for evidence about a later clean exit.
@@ -685,49 +763,41 @@ def _run_prepared_solution_inner(
             for key in ('DF_PROCESSING_SANDBOX_READ_ROOTS', 'DF_PROCESSING_SANDBOX_WRITE_ROOTS'):
                 roots = json.loads(env[key])
                 env[key] = json.dumps(list(dict.fromkeys([*roots, mailbox])))
-    state_path = (
-        Path(service_env["DF_WORKBOOK_STATE_PATH"])
-        if service_env and service_env.get("DF_WORKBOOK_STATE_PATH")
-        else None
-    )
-    wait_sampler = (
-        (lambda: _workbook_wait_sample(state_path))
-        if state_path is not None
-        else None
-    )
-    result = _finalize_process_result(
-        run_file_io_script(
-            script,
-            input_paths=[input_root],
-            output_dir=output,
-            timeout_sec=timeout_sec,
-            env=env,
-            cwd=script.parent,
-            capture_dir=output.parent / "exec",
-            total_timeout_sec=_resolve_total_timeout(timeout_sec, total_timeout_sec),
-            wait_sampler=wait_sampler,
-        ),
+    completed = _run_command(
+        command,
+        cwd=script.parent,
+        env=env,
         timeout_sec=timeout_sec,
+        total_timeout_sec=total_timeout_sec,
+        controlled_wait_state_path=(
+            Path(service_env["DF_WORKBOOK_STATE_PATH"])
+            if service_env and service_env.get("DF_WORKBOOK_STATE_PATH")
+            else None
+        ),
+        execution_dir=execution_dir,
     )
     uncaught_event = _read_uncaught_event(uncaught_event_path)
     if uncaught_event is not None:
-        result.execution_evidence = {
-            **(result.execution_evidence or {}),
-            "uncaught_event": uncaught_event,
-            "uncaught_event_file": str(uncaught_event_path),
-        }
-    output_files = list(result.output_files)
-    execution_events: list[dict[str, object]] = [dict(result.execution_event)]
+        execution_evidence = dict(
+            getattr(completed, "execution_evidence", {}) or {}
+        )
+        execution_evidence["uncaught_event"] = uncaught_event
+        execution_evidence["uncaught_event_file"] = str(uncaught_event_path)
+        setattr(completed, "execution_evidence", execution_evidence)
+    output_files = [str(path) for path in output.rglob("*") if path.is_file()]
+    execution_events: list[dict[str, object]] = [
+        dict(getattr(completed, "execution_event", {}))
+    ]
     input_compatibility_evidence: dict[str, object] | None = None
     if (
         not output_files
-        and _legacy_file_list_retry_warranted(result, input_root)
+        and _legacy_file_list_retry_warranted(completed, input_root)
         and (total_timeout_sec is None or time.monotonic() - invocation_started < total_timeout_sec)
     ):
         # A direct ``openpyxl.load_workbook(args.input)`` mistake is safe to
         # bridge only when the workspace has exactly one workbook.  For all
         # other legacy list failures retain the historical file-list retry.
-        if _openpyxl_directory_error(result, input_root):
+        if _openpyxl_directory_error(completed, input_root):
             file_inputs = _single_workbook_inputs(input_root)
             compatibility_kind = "single_workbook_file"
         else:
@@ -737,39 +807,43 @@ def _run_prepared_solution_inner(
             legacy_uncaught_path = (
                 uncaught_root / f"uncaught-{uuid.uuid4().hex}-legacy.json"
             )
-            legacy_result = _finalize_process_result(
-                run_file_io_script(
-                    script,
-                    input_paths=file_inputs,
-                    output_dir=output,
-                    timeout_sec=timeout_sec,
-                    env={
-                        **env,
-                        "DF_PROCESSING_UNCAUGHT_EVENT_PATH": str(legacy_uncaught_path),
-                    },
-                    cwd=script.parent,
-                    capture_dir=output.parent / "exec-legacy",
-                    total_timeout_sec=_resolve_total_timeout(
-                        timeout_sec,
-                        (
-                            total_timeout_sec - (time.monotonic() - invocation_started)
-                            if total_timeout_sec is not None
-                            else None
-                        ),
-                    ),
-                    wait_sampler=wait_sampler,
-                ),
+            legacy_command = [
+                sys.executable,
+                str(script),
+                "--input",
+                *[str(path) for path in file_inputs],
+                "--output_path_dir",
+                str(output),
+            ]
+            legacy_completed = _run_command(
+                legacy_command,
+                cwd=script.parent,
+                env={
+                    **env,
+                    "DF_PROCESSING_UNCAUGHT_EVENT_PATH": str(legacy_uncaught_path),
+                },
                 timeout_sec=timeout_sec,
+                total_timeout_sec=(
+                    max(0.0, total_timeout_sec - (time.monotonic() - invocation_started))
+                    if total_timeout_sec is not None else None
+                ),
+                controlled_wait_state_path=(
+                    Path(service_env["DF_WORKBOOK_STATE_PATH"])
+                    if service_env and service_env.get("DF_WORKBOOK_STATE_PATH") else None
+                ),
+                execution_dir=output.parent / "exec-legacy",
             )
             legacy_uncaught_event = _read_uncaught_event(legacy_uncaught_path)
             if legacy_uncaught_event is not None:
-                legacy_result.execution_evidence = {
-                    **(legacy_result.execution_evidence or {}),
-                    "uncaught_event": legacy_uncaught_event,
-                    "uncaught_event_file": str(legacy_uncaught_path),
-                }
-            canonical_evidence = dict(result.execution_evidence or {})
-            legacy_evidence = dict(legacy_result.execution_evidence or {})
+                legacy_evidence = dict(
+                    getattr(legacy_completed, "execution_evidence", {}) or {}
+                )
+                legacy_evidence["uncaught_event"] = legacy_uncaught_event
+                legacy_evidence["uncaught_event_file"] = str(legacy_uncaught_path)
+                setattr(legacy_completed, "execution_evidence", legacy_evidence)
+            canonical_evidence = getattr(completed, "execution_evidence", {})
+            legacy_evidence = getattr(legacy_completed, "execution_evidence", {})
+            legacy_evidence = dict(legacy_evidence)
             legacy_evidence["input_compatibility"] = {
                 "kind": compatibility_kind,
                 "canonical_input_kind": "directory",
@@ -779,11 +853,14 @@ def _run_prepared_solution_inner(
                 "contract_preserved": True,
             }
             input_compatibility_evidence = dict(legacy_evidence["input_compatibility"])
-            legacy_result.execution_evidence = legacy_evidence
-            execution_events.append(dict(legacy_result.execution_event))
-            legacy_output_files = list(legacy_result.output_files)
-            if legacy_result.returncode == 0 or legacy_output_files:
-                result = legacy_result
+            setattr(legacy_completed, "execution_evidence", legacy_evidence)
+            execution_events.append(
+                dict(getattr(legacy_completed, "execution_event", {}))
+            )
+            legacy_output_files = [str(path) for path in output.rglob("*") if path.is_file()]
+            if legacy_completed.returncode == 0 or legacy_output_files:
+                completed = legacy_completed
+                command = legacy_command
                 output_files = legacy_output_files
             else:
                 # Preserve the canonical directory ABI as the primary command,
@@ -792,20 +869,19 @@ def _run_prepared_solution_inner(
                 # factual execution feedback and their labels prevent the model
                 # from mistaking the compatibility failure for the canonical
                 # invocation contract.
-                result = ProcessExecutionResult(
-                    returncode=result.returncode,
+                completed = subprocess.CompletedProcess(
+                    args=command,
+                    returncode=completed.returncode,
                     stdout=(
-                        f"[canonical_directory_input]\n{result.stdout}\n"
+                        f"[canonical_directory_input]\n{completed.stdout}\n"
                         "[file_list_compatibility]\n"
-                        f"{legacy_result.stdout}"
+                        f"{legacy_completed.stdout}"
                     ).strip(),
                     stderr=(
-                        f"[canonical_directory_input]\n{result.stderr}\n"
+                        f"[canonical_directory_input]\n{completed.stderr}\n"
                         "[file_list_compatibility]\n"
-                        f"{legacy_result.stderr}"
+                        f"{legacy_completed.stderr}"
                     ).strip(),
-                    command=result.command,
-                    output_files=output_files,
                 )
                 combined_event = {
                     **execution_events[0],
@@ -816,7 +892,7 @@ def _run_prepared_solution_inner(
                     else "none",
                     "attempts": execution_events,
                 }
-                result.execution_event = combined_event
+                _with_execution_event(completed, combined_event)
                 combined_evidence = {
                     "attempts": [canonical_evidence, legacy_evidence],
                 }
@@ -830,31 +906,35 @@ def _run_prepared_solution_inner(
                     combined_evidence["uncaught_event_file"] = legacy_evidence.get(
                         "uncaught_event_file"
                     )
-                result.execution_evidence = combined_evidence
-    execution_event = dict(result.execution_event)
+                setattr(completed, "execution_evidence", combined_evidence)
+    execution_event = dict(getattr(completed, "execution_event", {}))
     execution_event.setdefault("schema_version", EVENT_SCHEMA)
     execution_event.setdefault("stage", "python")
     execution_event = _classify_program_failure(
         execution_event,
-        result.stderr,
-        uncaught_event=(result.execution_evidence or {}).get("uncaught_event"),
+        completed.stderr,
+        uncaught_event=(
+            (getattr(completed, "execution_evidence", {}) or {}).get(
+                "uncaught_event"
+            )
+        ),
     )
     execution_event["artifact_available"] = bool(output_files)
-    if result.returncode == 0 and output_files:
+    if completed.returncode == 0 and output_files:
         execution_event["side_effects"] = "durable_candidate"
         execution_event["effects"] = {
             "request": "durable_candidate",
             "session": "durable_candidate",
             "script": "durable_candidate",
         }
-    elif result.returncode != 0 and output_files:
+    elif completed.returncode != 0 and output_files:
         execution_event["side_effects"] = "private_partial"
         execution_event["effects"] = {
             "request": "private_partial",
             "session": "unknown",
             "script": "started_unknown",
         }
-    elif result.returncode != 0:
+    elif completed.returncode != 0:
         # An empty output directory does not prove that an already-started
         # script had no filesystem or external effects.
         execution_event.setdefault("side_effects", "unknown")
@@ -879,16 +959,18 @@ def _run_prepared_solution_inner(
         execution_event["cause_evidence"] = evidence
     if len(execution_events) > 1 and "attempts" not in execution_event:
         execution_event["attempts"] = execution_events
-    execution_evidence = dict(result.execution_evidence or {})
+    execution_evidence = dict(
+        getattr(completed, "execution_evidence", {}) or {}
+    )
     if len(execution_events) > 1:
         execution_evidence.setdefault("attempts", execution_events)
     if input_compatibility_evidence is not None:
         execution_evidence["input_compatibility"] = input_compatibility_evidence
     return PythonExecutionResult(
-        returncode=result.returncode,
-        stdout=result.stdout[-20000:],
-        stderr=result.stderr[-20000:],
-        command=result.command,
+        returncode=completed.returncode,
+        stdout=completed.stdout[-20000:],
+        stderr=completed.stderr[-20000:],
+        command=command,
         output_files=output_files,
         execution_event=execution_event,
         execution_evidence=execution_evidence,
@@ -931,7 +1013,7 @@ def _execution_environment(
         return env
 
     # Windows limits directory creation below the nominal 260-character file
-    # boundary. Benchmark/service run roots can already be deep, so keep this
+    # boundary. Caller run roots can already be deep, so keep this
     # private component short instead of turning a completed generation into a
     # post-generation WinError 206.
     temporary_root = script.parent / ".t"
@@ -958,6 +1040,7 @@ def _execution_environment(
     env.update(
         {
             "DF_PROCESSING_SANDBOX_ACTIVE": "1",
+            "TABLEFLOW_READ_ACCELERATION": os.environ.get("TABLEFLOW_READ_ACCELERATION", "1"),
             "DF_PROCESSING_SANDBOX_READ_ROOTS": json.dumps(
                 [str(path) for path in read_roots], ensure_ascii=False
             ),
@@ -972,157 +1055,116 @@ def _execution_environment(
     return env
 
 
-def _resolve_total_timeout(
-    timeout_sec: int | float,
-    total_timeout_sec: int | float | None,
-) -> float:
-    """Resolve the wall-clock cap: explicit value, else the SDK env default."""
+def _read_capture_tail(path: Path, max_bytes: int = 20_000) -> tuple[str, int, bool]:
+    """Read a bounded UTF-8 tail from a durable process stream."""
 
-    if total_timeout_sec is not None:
-        return max(0.0, float(total_timeout_sec))
-    activity_limit = max(1.0, float(timeout_sec))
-    return float(
-        os.getenv(
-            "DF_PROCESSING_SDK_TOTAL_EXEC_TIMEOUT_SEC",
-            str(max(activity_limit * 3.0, activity_limit + 60.0)),
-        )
-    )
+    try:
+        size = int(path.stat().st_size)
+        with path.open("rb") as stream:
+            if size > max_bytes:
+                stream.seek(-max_bytes, os.SEEK_END)
+            raw = stream.read(max_bytes)
+        return raw.decode("utf-8", errors="replace"), size, size > max_bytes
+    except OSError as exc:
+        return f"Unable to read captured process output: {type(exc).__name__}: {exc}", 0, False
 
 
-def _event_from_process_result(
-    result: ProcessExecutionResult,
-    *,
-    timeout_sec: int,
-) -> dict[str, object]:
-    """Map core engine facts onto the processing execution-event schema."""
+def run_workspace_python(
+    *, script_path: Path, workspace_root: Path, execution_dir: Path,
+    timeout_sec: int, total_timeout_sec: float | None = None,
+    native_enabled: bool = False, service_env: dict | None = None,
+    task_excel_host=None,
+) -> subprocess.CompletedProcess[str]:
+    """Run ordinary Python using the same capture, timeout and policy primitives.
 
-    evidence = result.evidence or {}
-    if result.timed_out:
-        kind = "activity" if evidence.get("timeout_kind") == "activity" else "total"
-        activity_owned = (
-            kind == "activity"
-            and evidence.get("timing_complete") is True
-            and float(evidence.get("controlled_wait_seconds") or 0.0) <= 0.0
-        )
-        return _execution_event(
-            code="python_activity_timeout" if kind == "activity" else "python_total_timeout",
-            state="interrupted",
-            origin="model_program" if activity_owned else "unknown",
-            recovery="wait_operator",
-            elapsed_seconds=evidence.get("elapsed_seconds", 0.0),
-            timeout_seconds=timeout_sec,
-            model_actionable=True if activity_owned else None,
-            safe_to_retry=None,
-            termination_kind="resource_limit" if kind == "activity" else "interruption",
-            cause_evidence={
-                "deadline_exceeded": True,
-                "activity_elapsed_seconds": evidence.get("activity_elapsed_seconds", 0.0),
-                "controlled_wait_seconds": evidence.get("controlled_wait_seconds", 0.0),
-                "total_elapsed_seconds": round(float(evidence.get("elapsed_seconds") or 0.0), 3),
-                "timing_complete": evidence.get("timing_complete", True),
-            },
-        )
-    if result.returncode == 127 and evidence.get("process_started") is False:
-        return _execution_event(
-            code="process_start_failed",
-            state="failed",
-            origin="harness",
-            recovery="wait_operator",
-            elapsed_seconds=evidence.get("elapsed_seconds", 0.0),
-            timeout_seconds=timeout_sec,
-            side_effects="none",
-            model_actionable=False,
-            safe_to_retry=False,
-        )
-    return _execution_event(
-        code="process_exit",
-        state="completed" if result.returncode == 0 else "failed",
-        # Process creation and return code are facts only.  The owning
-        # runner classifies a failed exit from the captured traceback
-        # and any correlated service event below.
-        origin="none" if result.returncode == 0 else "unknown",
-        recovery="none",
-        elapsed_seconds=evidence.get("elapsed_seconds", 0.0),
-        timeout_seconds=timeout_sec,
-        model_actionable=False if result.returncode == 0 else None,
-        safe_to_retry=None,
-        termination_kind="error" if result.returncode else "none",
-        cause_evidence={
-            "returncode": int(result.returncode or 0),
-            "entrypoint": "generated_solution_program",
-            "process_started": True,
-        },
-    )
-
-
-def _finalize_process_result(
-    result: ProcessExecutionResult,
-    *,
-    timeout_sec: int,
-) -> ProcessExecutionResult:
-    """Fold core engine facts into the processing execution records.
-
-    The process lifecycle runs in ``tableflow.core.execution``; this layer
-    keeps the processing-private records: the execution event, the bounded
-    evidence dict (capture facts, no engine timings) and the durable
-    ``process_result.json`` audit file.
+    Unlike run_solution_script this does not prepare candidates, recalculate or
+    inspect workbooks. File state persists; a failed program may have written
+    partial output. The process-local policy is not an OS container.
     """
-
-    event = _event_from_process_result(result, timeout_sec=timeout_sec)
-    core = result.evidence or {}
-    evidence: dict[str, object] = {
-        "capture_complete": bool(core.get("capture_complete", False)),
-        "truncated": bool(core.get("truncated", False)),
-        "process_terminated": bool(core.get("process_terminated")),
-    }
-    if "capture_error" in core:
-        evidence["capture_error"] = core["capture_error"]
-    if "stdout_file" in core:
-        evidence.update({
-            "stdout_file": core["stdout_file"],
-            "stderr_file": core["stderr_file"],
-            "stdout_bytes": core["stdout_bytes"],
-            "stderr_bytes": core["stderr_bytes"],
-        })
-        process_result = {
-            "schema_version": "tableflow.processing.process-result.v1",
-            "pid": core.get("pid"),
-            "started_monotonic": core.get("started_monotonic"),
-            "ended_monotonic": core.get("ended_monotonic"),
-            "returncode": result.returncode,
-            "termination_kind": event.get("termination_kind"),
-            "timeout_code": event.get("code") if event.get("state") == "interrupted" else None,
-            "stdout_file": evidence["stdout_file"],
-            "stderr_file": evidence["stderr_file"],
-            "stdout_bytes": evidence["stdout_bytes"],
-            "stderr_bytes": evidence["stderr_bytes"],
-            "capture_complete": evidence["capture_complete"],
-            "truncated": evidence["truncated"],
-            "execution_event": event,
-        }
+    import sysconfig
+    script, root = Path(script_path).resolve(), Path(workspace_root).resolve()
+    if not script.is_file() or not script.is_relative_to(root / 'work'):
+        raise ValueError('Python scripts must be files in this task work/ directory')
+    # Check the actual current source, including a script changed since last use.
+    tree = ast.parse(script.read_text(encoding='utf-8-sig'), filename=str(script))
+    from ..runtime.workbook_structure import uses_workbook_api
+    if uses_workbook_api(tree) and service_env is None:
+        if not native_enabled:
+            execution_dir.mkdir(parents=True, exist_ok=True)
+            message = 'Native Python facade is not enabled in this execution environment. Use table_native when registered; ordinary Python remains available.'
+            (execution_dir / 'stdout.log').write_text('', encoding='utf-8')
+            (execution_dir / 'stderr.log').write_text(message, encoding='utf-8')
+            completed = subprocess.CompletedProcess([sys.executable,str(script)],125,'',message)
+            completed.execution_event = {'code':'native_unavailable','origin':'infrastructure',
+                'model_actionable':False,'state':'failed','side_effects':'none'}
+            return completed
+        from ..runtime.workbook_service import workbook_service, WorkbookServiceStartupError
+        records = {}
         try:
-            process_result_path = Path(str(core["stdout_file"])).parent / "process_result.json"
-            temporary = process_result_path.with_suffix(".tmp")
-            temporary.write_text(
-                json.dumps(process_result, ensure_ascii=False, default=str),
-                encoding="utf-8",
-            )
-            temporary.replace(process_result_path)
-            evidence["process_result_file"] = str(process_result_path)
-        except OSError as exc:
-            evidence["capture_complete"] = False
-            evidence["capture_error"] = f"{type(exc).__name__}: {exc}"
-    event["output_capture"] = {
-        key: value
-        for key, value in evidence.items()
-        if key not in {"stdout_file", "stderr_file", "process_result_file"}
-    }
-    cause_evidence = dict(event.get("cause_evidence") or {})
-    cause_evidence.setdefault("process_terminated", evidence["process_terminated"])
-    event["cause_evidence"] = cause_evidence
-    result.execution_event = event
-    result.execution_evidence = evidence
-    return result
+            with workbook_service(root / 'input', root / 'output', timeout_sec,
+                    scratch_root=root / 'work', excel_recalculation_mode='off',
+                    **({'task_excel_host':task_excel_host} if task_excel_host is not None else {})) as (native_env, records):
+                completed = run_workspace_python(script_path=script,workspace_root=root,
+                    execution_dir=execution_dir,timeout_sec=timeout_sec,
+                    total_timeout_sec=total_timeout_sec,service_env=native_env)
+        except WorkbookServiceStartupError as exc:
+            execution_dir.mkdir(parents=True, exist_ok=True)
+            (execution_dir / 'stdout.log').write_text('', encoding='utf-8')
+            (execution_dir / 'stderr.log').write_text('Native service startup failed; model code was not executed.', encoding='utf-8')
+            completed = subprocess.CompletedProcess([sys.executable,str(script)],125,'','Native service startup failed')
+            completed.execution_event = dict(exc.execution_event)
+            return completed
+        owner_event = records.get('__service_execution__', {})
+        failures = records.get('__service_failures__', [])
+        causal = _service_failure_from_output(completed.stderr, failures, owner_event,
+            uncaught_event=getattr(completed, 'execution_evidence', {}).get('uncaught_event'))
+        if causal:
+            completed.execution_event = merge_execution_events(completed.execution_event, causal)
+        elif owner_event.get('state') in {'failed', 'interrupted'}:
+            completed.execution_event = merge_execution_events(completed.execution_event, owner_event)
+        completed.execution_event = _apply_service_owner_facts(completed.execution_event, owner_event)
+        # The process can exit successfully while service close/cleanup fails.
+        # Do not publish success, nor attribute that cleanup to model code.
+        if completed.returncode == 0 and (owner_event.get('state') in {'failed', 'interrupted'}
+                or owner_event.get('owner_cleanup', {}).get('complete') is False):
+            completed.returncode = 125
+            completed.stderr += '\nNative service did not confirm successful completion and cleanup.'
+            with (execution_dir / 'stderr.log').open('a', encoding='utf-8') as stream:
+                stream.write('\nNative service did not confirm successful completion and cleanup.')
+        return completed
+    env = _execution_environment(script=script, input_root=root / 'input',
+                                 output_root=root / 'output', sandbox_enabled=True)
+    bootstrap = Path(__file__).resolve().parent
+    imports = [Path(sysconfig.get_path(name)).resolve()
+               for name in ('stdlib', 'platstdlib', 'purelib', 'platlib')]
+    imports += [Path(sys.base_prefix) / 'DLLs', bootstrap.parents[2]]
+    # Never inherit sys.path wholesale: an editable install may contain a repo.
+    env['DF_PROCESSING_SANDBOX_READ_ROOTS'] = json.dumps(
+        [str(p) for p in dict.fromkeys([root, bootstrap, *imports])])
+    temporary = root / 'work' / '.tmp'
+    temporary.mkdir(exist_ok=True)
+    env['DF_PROCESSING_SANDBOX_WRITE_ROOTS'] = json.dumps(
+        [str(root / 'work'), str(root / 'output')])
+    if service_env:
+        env.update(service_env)
+        mailbox = service_env.get('DF_WORKBOOK_MAILBOX')
+        if mailbox:
+            for key in ('DF_PROCESSING_SANDBOX_READ_ROOTS','DF_PROCESSING_SANDBOX_WRITE_ROOTS'):
+                env[key] = json.dumps([*json.loads(env[key]), str(Path(mailbox).resolve())])
+    env['TEMP'] = env['TMP'] = str(temporary)
+    uncaught = temporary / ('uncaught-' + uuid.uuid4().hex + '.json')
+    env['DF_PROCESSING_UNCAUGHT_EVENT_PATH'] = str(uncaught)
+    completed = _run_command([sys.executable, str(script)], cwd=root, env=env,
+        timeout_sec=timeout_sec, total_timeout_sec=total_timeout_sec,
+        execution_dir=execution_dir)
+    evidence = _read_uncaught_event(uncaught)
+    completed.execution_evidence = {**getattr(completed, 'execution_evidence', {}),
+                                   'uncaught_event': evidence}
+    event = _classify_program_failure(dict(getattr(completed, 'execution_event', {})),
+                                     completed.stderr, uncaught_event=evidence)
+    event['side_effects'] = 'workspace_may_be_partial' if completed.returncode else 'workspace'
+    completed.execution_event = event
+    return completed
 
 
 def _run_command(
@@ -1135,33 +1177,302 @@ def _run_command(
     controlled_wait_state_path: Path | None = None,
     execution_dir: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    # The bounded process engine lives in tableflow.core.execution; this
-    # wrapper keeps the historical CompletedProcess contract, including the
-    # execution_event / execution_evidence attributes, for in-tree callers.
-    result = _finalize_process_result(
-        run_bounded_process(
-            command,
-            timeout_sec=timeout_sec,
-            total_timeout_sec=_resolve_total_timeout(timeout_sec, total_timeout_sec),
-            env=env,
-            cwd=cwd,
-            capture_dir=execution_dir,
-            wait_sampler=(
-                (lambda: _workbook_wait_sample(controlled_wait_state_path))
-                if controlled_wait_state_path is not None
-                else None
+    started = time.monotonic()
+    capture_dir: Path | None = None
+    stdout_handle = stderr_handle = None
+    capture_error: str | None = None
+    if execution_dir is not None:
+        try:
+            capture_dir = Path(execution_dir).resolve()
+            capture_dir.mkdir(parents=True, exist_ok=True)
+            stdout_handle = (capture_dir / "stdout.log").open("wb")
+            stderr_handle = (capture_dir / "stderr.log").open("wb")
+        except OSError as exc:
+            capture_error = f"{type(exc).__name__}: {exc}"
+            for handle in (stdout_handle, stderr_handle):
+                if handle is not None:
+                    try:
+                        handle.close()
+                    except OSError:
+                        pass
+            capture_dir = None
+            stdout_handle = stderr_handle = None
+    process_kwargs: dict[str, object] = {
+        "cwd": str(cwd),
+        "env": env,
+        "stdin": subprocess.DEVNULL,
+        "stdout": stdout_handle if stdout_handle is not None else subprocess.PIPE,
+        "stderr": stderr_handle if stderr_handle is not None else subprocess.PIPE,
+        "text": stdout_handle is None,
+    }
+    if stdout_handle is None:
+        process_kwargs.update({"encoding": "utf-8", "errors": "replace"})
+    if os.name == "nt":
+        process_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+    else:
+        process_kwargs["start_new_session"] = True
+
+    def finish(
+        completed: subprocess.CompletedProcess[str],
+        event: dict[str, object],
+        *,
+        timeout_message: str = "",
+    ) -> subprocess.CompletedProcess[str]:
+        """Close capture streams, expose bounded tails, and persist facts."""
+
+        nonlocal stdout_handle, stderr_handle
+        for handle in (stdout_handle, stderr_handle):
+            if handle is not None:
+                try:
+                    handle.flush()
+                    handle.close()
+                except OSError:
+                    pass
+        stdout_handle = stderr_handle = None
+        evidence: dict[str, object] = {
+            "capture_complete": capture_dir is not None and capture_error is None,
+            "truncated": False,
+            "process_terminated": bool(
+                process is not None and process.poll() is not None
             ),
-        ),
-        timeout_sec=timeout_sec,
-    )
-    completed = subprocess.CompletedProcess(
-        args=list(result.command),
-        returncode=result.returncode,
-        stdout=result.stdout,
-        stderr=result.stderr,
-    )
-    setattr(completed, "execution_evidence", dict(result.execution_evidence))
-    return _with_execution_event(completed, result.execution_event)
+        }
+        if capture_dir is not None:
+            stdout_path = capture_dir / "stdout.log"
+            stderr_path = capture_dir / "stderr.log"
+            if timeout_message:
+                try:
+                    with stderr_path.open("ab") as stream:
+                        stream.write(("\n" + timeout_message + "\n").encode("utf-8"))
+                except OSError as exc:
+                    evidence["capture_complete"] = False
+                    evidence["capture_error"] = f"{type(exc).__name__}: {exc}"
+            stdout_text, stdout_bytes, stdout_truncated = _read_capture_tail(stdout_path)
+            stderr_text, stderr_bytes, stderr_truncated = _read_capture_tail(stderr_path)
+            if (
+                not stdout_path.exists()
+                or not stderr_path.exists()
+                or stdout_text.startswith("Unable to read captured process output:")
+                or stderr_text.startswith("Unable to read captured process output:")
+            ):
+                evidence["capture_complete"] = False
+                evidence.setdefault("capture_error", "captured process stream is missing or unreadable")
+            completed.stdout = stdout_text
+            completed.stderr = stderr_text
+            evidence.update({
+                "stdout_file": str(stdout_path),
+                "stderr_file": str(stderr_path),
+                "stdout_bytes": stdout_bytes,
+                "stderr_bytes": stderr_bytes,
+                "truncated": stdout_truncated or stderr_truncated,
+            })
+            event["output_capture"] = {
+                key: value
+                for key, value in evidence.items()
+                if key not in {"stdout_file", "stderr_file", "process_result_file"}
+            }
+            process_result = {
+                "schema_version": "tableflow.processing.process-result.v1",
+                "pid": getattr(process, "pid", None),
+                "started_monotonic": round(started, 6),
+                "ended_monotonic": round(time.monotonic(), 6),
+                "returncode": completed.returncode,
+                "termination_kind": event.get("termination_kind"),
+                "timeout_code": event.get("code") if event.get("state") == "interrupted" else None,
+                "stdout_file": str(stdout_path),
+                "stderr_file": str(stderr_path),
+                "stdout_bytes": stdout_bytes,
+                "stderr_bytes": stderr_bytes,
+                "capture_complete": evidence["capture_complete"],
+                "truncated": evidence["truncated"],
+                "execution_event": event,
+            }
+            try:
+                process_result_path = capture_dir / "process_result.json"
+                temporary = process_result_path.with_suffix(".tmp")
+                temporary.write_text(
+                    json.dumps(process_result, ensure_ascii=False, default=str),
+                    encoding="utf-8",
+                )
+                temporary.replace(process_result_path)
+                evidence["process_result_file"] = str(process_result_path)
+            except OSError as exc:
+                evidence["capture_complete"] = False
+                evidence["capture_error"] = f"{type(exc).__name__}: {exc}"
+        elif capture_error:
+            evidence["capture_error"] = capture_error
+        cause_evidence = dict(event.get("cause_evidence") or {})
+        cause_evidence.setdefault(
+            "process_terminated", evidence["process_terminated"]
+        )
+        event["cause_evidence"] = cause_evidence
+        if "output_capture" not in event:
+            event["output_capture"] = {
+                key: value
+                for key, value in evidence.items()
+                if key not in {"stdout_file", "stderr_file", "process_result_file"}
+            }
+        setattr(completed, "execution_evidence", evidence)
+        return _with_execution_event(completed, event)
+
+    process = None
+    try:
+        process = subprocess.Popen(
+            list(command),
+            **process_kwargs,
+        )
+        activity_limit = max(1.0, float(timeout_sec))
+        configured_total = (
+            float(total_timeout_sec)
+            if total_timeout_sec is not None
+            else float(
+                os.getenv(
+                    "DF_PROCESSING_SDK_TOTAL_EXEC_TIMEOUT_SEC",
+                    str(max(activity_limit * 3.0, activity_limit + 60.0)),
+                )
+            )
+        )
+        total_limit = max(
+            activity_limit,
+            configured_total,
+        )
+        activity_elapsed = 0.0
+        controlled_wait_elapsed = 0.0
+        timing_complete = True
+        last_sample = time.monotonic()
+        timeout_code: str | None = None
+        stdout = stderr = ""
+        while True:
+            try:
+                stdout, stderr = process.communicate(timeout=0.2)
+                break
+            except subprocess.TimeoutExpired:
+                now = time.monotonic()
+                interval = max(0.0, now - last_sample)
+                last_sample = now
+                sample_known, wait_active = _workbook_wait_sample(
+                    controlled_wait_state_path
+                )
+                if not sample_known:
+                    timing_complete = False
+                if wait_active:
+                    controlled_wait_elapsed += interval
+                else:
+                    activity_elapsed += interval
+                if timing_complete and activity_elapsed >= activity_limit:
+                    timeout_code = "python_activity_timeout"
+                    break
+                if now - started >= total_limit:
+                    timeout_code = "python_total_timeout"
+                    break
+        if timeout_code is not None:
+            _terminate_process_tree(process)
+            try:
+                stdout, stderr = process.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                stdout, stderr = process.communicate()
+            total_elapsed = time.monotonic() - started
+            timeout_message = (
+                f"Solution subprocess reached its {'activity' if timeout_code == 'python_activity_timeout' else 'total wall-clock'} limit."
+            )
+            stderr = f"{stderr or ''}\n{timeout_message}".strip()
+            completed = subprocess.CompletedProcess(
+                args=list(command),
+                returncode=124,
+                stdout=stdout or "",
+                stderr=stderr,
+            )
+            return finish(
+                completed,
+                _execution_event(
+                    code=timeout_code,
+                    state="interrupted",
+                    origin=(
+                        "model_program"
+                        if timeout_code == "python_activity_timeout"
+                        and timing_complete
+                        and controlled_wait_elapsed <= 0.0
+                        else "unknown"
+                    ),
+                    recovery="wait_operator",
+                    elapsed_seconds=total_elapsed,
+                    timeout_seconds=timeout_sec,
+                    model_actionable=(
+                        True
+                        if timeout_code == "python_activity_timeout"
+                        and timing_complete
+                        and controlled_wait_elapsed <= 0.0
+                        else None
+                    ),
+                    safe_to_retry=None,
+                    termination_kind=(
+                        "resource_limit"
+                        if timeout_code == "python_activity_timeout"
+                        else "interruption"
+                    ),
+                    cause_evidence={
+                        "deadline_exceeded": True,
+                        "activity_elapsed_seconds": round(activity_elapsed, 3),
+                        "controlled_wait_seconds": round(controlled_wait_elapsed, 3),
+                        "total_elapsed_seconds": round(total_elapsed, 3),
+                        "timing_complete": timing_complete,
+                    },
+                ),
+                timeout_message=timeout_message,
+            )
+        if stdout_handle is not None:
+            stdout = stderr = ""
+        completed = subprocess.CompletedProcess(
+            args=list(command),
+            returncode=process.returncode,
+            stdout=stdout or "",
+            stderr=stderr or "",
+        )
+        return finish(
+            completed,
+                _execution_event(
+                code="process_exit",
+                state="completed" if process.returncode == 0 else "failed",
+                # Process creation and return code are facts only.  The owning
+                # runner classifies a failed exit from the captured traceback
+                # and any correlated service event below.
+                origin="none" if process.returncode == 0 else "unknown",
+                recovery="none",
+                elapsed_seconds=time.monotonic() - started,
+                timeout_seconds=timeout_sec,
+                model_actionable=False if process.returncode == 0 else None,
+                safe_to_retry=None,
+                termination_kind="error" if process.returncode else "none",
+                cause_evidence={
+                    "returncode": int(process.returncode or 0),
+                    "entrypoint": "generated_solution_program",
+                    "process_started": True,
+                },
+                ),
+        )
+    except OSError as exc:
+        # Keep the historical return code while adding a machine-readable
+        # startup fact.  No command, path, or environment is echoed here.
+        completed = subprocess.CompletedProcess(
+            args=list(command),
+            returncode=127,
+            stdout="",
+            stderr=f"Failed to start solution subprocess: {type(exc).__name__}: {exc}",
+        )
+        return finish(
+            completed,
+            _execution_event(
+                code="process_start_failed",
+                state="failed",
+                origin="harness",
+                recovery="wait_operator",
+                elapsed_seconds=time.monotonic() - started,
+                timeout_seconds=timeout_sec,
+                side_effects="none",
+                model_actionable=False,
+                safe_to_retry=False,
+            ),
+        )
 
 
 def _controlled_workbook_wait_active(state_path: Path | None) -> bool:

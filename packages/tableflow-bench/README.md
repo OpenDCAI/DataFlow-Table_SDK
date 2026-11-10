@@ -101,9 +101,9 @@ drives the router (`DataFlowSystem`) across a full chain of stages, so its
 `data/` directory stays a placeholder; per-route benchmark data lives under
 each route's own `data/`.
 
-The Processing package includes runnable adapters, dataset loaders, scoring,
-reports, and tests for SpreadsheetBench 2, SheetCopilot, and CITBench. Dataset
-files and generated results remain outside the tracked source tree.
+The Processing suite includes generation, baseline adapters, official scoring,
+reports and tests for SB2 and SheetCopilot, plus CITBench diagnostics. See
+[Processing reproduction](processing/README.md) for commands and data setup.
 
 
 ## Install

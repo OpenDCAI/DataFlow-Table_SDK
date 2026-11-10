@@ -1,16 +1,30 @@
 # DataFlow Table SDK
 
+## Extraction Review Snapshot
+
+For the frozen Extraction implementation, start with the
+[architecture and benchmark adapter guide](docs/extraction_freeze_review.md),
+[offline acceptance record](docs/extraction_freeze_acceptance_20261109.md), and
+[three-model/two-benchmark results](docs/extraction_latest_3models_2bench_3runs_20261108.md).
+The [explicit stable SDK profile](examples/extraction_stable_profile.py) is not
+the same as all SDK defaults or historical benchmark launcher defaults.
+
+After installing the SDK and `packages/tableflow-bench`, run
+`python -m tableflow_bench.extraction doctor` for an offline environment check.
+Benchmark data, credentials and external services are not bundled; historical
+campaign orchestration is not yet a universal one-command reproduction path.
+
 DataFlow Table SDK is a unified, Claude Agent SDK–based system for end-to-end
 table workflows. It combines four specialized routes behind one natural-language
 entry point:
 
 - **extraction** — query structured data out of datasources (CSV / SQLite / Parquet) with SQL
-- **processing** — inspect, transform, and preserve tabular/workbook artifacts with an evidence-driven Python agent
+- **processing** — inspect and transform tables/workbooks in a persistent Python/native workspace
 - **analysis** — answer analytical questions over heterogeneous data with adaptive direct, focused, or deep routes
 - **visualization** — render charts (bar / line / scatter / histogram) from tabular data with an LLM planner
 
-Each route is a self-contained pipeline with its own runtime and tools, and can
-be used independently. A thin **router agent**
+Each route is a self-contained pipeline with its own orchestrator agent,
+sub-agents, and tools, and can be used independently. A thin **router agent**
 sits on top: it reads the task, decides which routes to run and in what order,
 then chains them automatically. The router also handles simple tasks and
 out-of-scope questions directly without invoking any stage.
@@ -23,7 +37,7 @@ User task (natural language)
        │  ├─ out-of-scope / simple → handle directly with Bash or text reply
        │  └─ complex data task → route to stages:
        ├─ run_extraction     → ExtractionEntry             (single agent + SQL tools)
-       ├─ run_processing     → ProcessingClaudeSDKEntry    (profile + one semantic owner + sandbox/evidence)
+       ├─ run_processing     → ProcessingClaudeSDKEntry    (workspace + Python/native tools + validated submission)
        ├─ run_analysis       → InsightEntry                (direct / focused / deep adaptive routes)
        └─ run_visualization  → render_chart / ECharts      (LLM planner + deterministic renderer)
 ```
@@ -205,6 +219,14 @@ from tableflow.processing import ProcessingClaudeSDKEntry, ProcessingTask
 from tableflow.analysis import InsightEntry
 ```
 
+### Processing setup and evaluation
+
+Processing requires Python 3.11+ and `pip install -e ".[processing]"` (add `.[native]`
+for desktop Excel). Its [guide](src/tableflow/processing/README.md) covers the
+public API, provider protocols and caller-owned budget configuration.
+[Processing evaluation source and commands](packages/tableflow-bench/processing/README.md)
+are included separately under `packages/tableflow-bench/processing`.
+
 ## Web UI (chat)
 
 A chat-style web frontend in [`webapp/`](webapp/) for uploading files,
@@ -225,7 +247,7 @@ Each route has its own README with pipeline details, agent/tool breakdowns,
 and configuration knobs:
 
 - [`src/tableflow/extraction/README.md`](src/tableflow/extraction/README.md) — SQL extraction (NL→SQL, single agent)
-- [`src/tableflow/processing/README.md`](src/tableflow/processing/README.md) — table/workbook processing (bounded inspection + code generation + sandboxed evidence loop)
+- [`src/tableflow/processing/README.md`](src/tableflow/processing/README.md) — persistent table/workbook workspace, Python/native tools and validated delivery
 - [`src/tableflow/analysis/README.md`](src/tableflow/analysis/README.md) — heterogeneous-data insight (quick / standard / expanded routes)
 - [`src/tableflow/visualization/README.md`](src/tableflow/visualization/README.md) — chart rendering (fast preview lane + LLM-planned conversation lane)
 - [`webapp/README.md`](webapp/README.md) — chat web UI architecture

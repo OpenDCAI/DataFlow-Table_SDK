@@ -1,0 +1,256 @@
+{
+  "status": "offline_review_not_formal_accuracy",
+  "model": "deepseek-v4-flash",
+  "frozen_product_commit": "3102a594ca8ce755b448aa5add74ed4dbe6c2956",
+  "model_calls_by_review": 0,
+  "valid_failed_tasks_retried": false,
+  "missing_SQL_reconstructed": false,
+  "eof_closure_enabled": false,
+  "first_stop_valid_BIRD_tasks": 275,
+  "second_stop_valid_BIRD_tasks": 286,
+  "first_review": {
+    "response_count": 10,
+    "complete_saved_wire": 8,
+    "current_parser_accepted": 0,
+    "experimental_envelope_only_closable": 3,
+    "responses": [
+      {
+        "task_id": "vaccine_10",
+        "attempt_id": "0c45e2c066684eaa9906287338bef353",
+        "http_status": 200,
+        "usage_known": true,
+        "finish_reason": "length",
+        "content_characters": 0,
+        "max_tokens": 4000,
+        "output_tokens": 4000,
+        "reasoning_tokens": 4000,
+        "full_saved_wire_available": false,
+        "sse_done_observed": false,
+        "current_parser_accepts": false,
+        "experimental_envelope_only_closure_accepts": false,
+        "snapshot_sha256": "86428017cab91161df12fec02b11ddcc7a72500ebf1f887db321596243e309df"
+      },
+      {
+        "task_id": "vaccine_10",
+        "attempt_id": "a3b628c153e84915add35d86878ede04",
+        "http_status": 200,
+        "usage_known": true,
+        "finish_reason": "length",
+        "content_characters": 0,
+        "max_tokens": 4000,
+        "output_tokens": 4000,
+        "reasoning_tokens": 4000,
+        "full_saved_wire_available": false,
+        "sse_done_observed": false,
+        "current_parser_accepts": false,
+        "experimental_envelope_only_closure_accepts": false,
+        "snapshot_sha256": "e349d06a14a62f5136c3c1349e49ba07a40b9e6adcb8fba2fddd7adc252d93cf"
+      },
+      {
+        "task_id": "vaccine_4",
+        "attempt_id": "67e4ef9bcc164e139e06860ed27e51e1",
+        "http_status": 200,
+        "usage_known": true,
+        "finish_reason": "stop",
+        "content_characters": 93,
+        "max_tokens": 4000,
+        "output_tokens": 27,
+        "reasoning_tokens": 0,
+        "full_saved_wire_available": true,
+        "sse_done_observed": true,
+        "current_parser_accepts": false,
+        "experimental_envelope_only_closure_accepts": true,
+        "snapshot_sha256": "979a05655cfc834bc762419b88b3751ba81bd2b5839046661d3764f107444768"
+      },
+      {
+        "task_id": "vaccine_4",
+        "attempt_id": "4af436317364409abce825fc6d3de069",
+        "http_status": 200,
+        "usage_known": true,
+        "finish_reason": "stop",
+        "content_characters": 93,
+        "max_tokens": 4000,
+        "output_tokens": 27,
+        "reasoning_tokens": 0,
+        "full_saved_wire_available": true,
+        "sse_done_observed": true,
+        "current_parser_accepts": false,
+        "experimental_envelope_only_closure_accepts": true,
+        "snapshot_sha256": "686f227c13d7bcd31d0b0ab2524d3825da5654a7ec8fadd43e171e258dd7c0d7"
+      },
+      {
+        "task_id": "vaccine_1",
+        "attempt_id": "ac93aebd264f4a378a7c0b5d95487f7f",
+        "http_status": 200,
+        "usage_known": true,
+        "finish_reason": "stop",
+        "content_characters": 536,
+        "max_tokens": 4000,
+        "output_tokens": 178,
+        "reasoning_tokens": 0,
+        "full_saved_wire_available": true,
+        "sse_done_observed": true,
+        "current_parser_accepts": false,
+        "experimental_envelope_only_closure_accepts": false,
+        "snapshot_sha256": "297bd9b572da16b77a21342a4a367a3032dfb175ed6f75615110c217a5c6994f"
+      },
+      {
+        "task_id": "vaccine_1",
+        "attempt_id": "029fd658e56844e2a8226fc2d72df42e",
+        "http_status": 200,
+        "usage_known": true,
+        "finish_reason": "stop",
+        "content_characters": 1104,
+        "max_tokens": 4000,
+        "output_tokens": 371,
+        "reasoning_tokens": 0,
+        "full_saved_wire_available": true,
+        "sse_done_observed": true,
+        "current_parser_accepts": false,
+        "experimental_envelope_only_closure_accepts": true,
+        "snapshot_sha256": "5188c87615b6af92a2853047bdea68ccf9833b586557f8204cd256b4d3e3c3a3"
+      },
+      {
+        "task_id": "vaccine_2",
+        "attempt_id": "04c20f46511b46a6bdd1b98ac6e7f2be",
+        "http_status": 200,
+        "usage_known": true,
+        "finish_reason": "stop",
+        "content_characters": 1333,
+        "max_tokens": 4000,
+        "output_tokens": 482,
+        "reasoning_tokens": 0,
+        "full_saved_wire_available": true,
+        "sse_done_observed": true,
+        "current_parser_accepts": false,
+        "experimental_envelope_only_closure_accepts": false,
+        "snapshot_sha256": "19030f0083ddf833ca11da38f5d6777b2d6d41e9f6ba420dd25c784adcf36e26"
+      },
+      {
+        "task_id": "vaccine_2",
+        "attempt_id": "faa5324cc3ec4e92a522929e2f8f9c7b",
+        "http_status": 200,
+        "usage_known": true,
+        "finish_reason": "stop",
+        "content_characters": 1333,
+        "max_tokens": 4000,
+        "output_tokens": 482,
+        "reasoning_tokens": 0,
+        "full_saved_wire_available": true,
+        "sse_done_observed": true,
+        "current_parser_accepts": false,
+        "experimental_envelope_only_closure_accepts": false,
+        "snapshot_sha256": "c7e7971ee8e861365103fd0053bd80e2c08697d23e7d73df99236a4047ff8cb7"
+      },
+      {
+        "task_id": "vaccine_3",
+        "attempt_id": "3cd265b8f92140a78cc064c0196f622c",
+        "http_status": 200,
+        "usage_known": true,
+        "finish_reason": "stop",
+        "content_characters": 811,
+        "max_tokens": 4000,
+        "output_tokens": 293,
+        "reasoning_tokens": 0,
+        "full_saved_wire_available": true,
+        "sse_done_observed": true,
+        "current_parser_accepts": false,
+        "experimental_envelope_only_closure_accepts": false,
+        "snapshot_sha256": "44b344abf13a1e1e7315f5c42d14ddb8cdce1792752461dfdb97f3ec2ed16a5c"
+      },
+      {
+        "task_id": "vaccine_3",
+        "attempt_id": "0d55a84231a04002ad244694ca00a073",
+        "http_status": 200,
+        "usage_known": true,
+        "finish_reason": "stop",
+        "content_characters": 907,
+        "max_tokens": 4000,
+        "output_tokens": 320,
+        "reasoning_tokens": 0,
+        "full_saved_wire_available": true,
+        "sse_done_observed": true,
+        "current_parser_accepts": false,
+        "experimental_envelope_only_closure_accepts": false,
+        "snapshot_sha256": "e8357c41e8ee60175ad04647c7822bf64e0688b2088d7a2e757a310b9535c875"
+      }
+    ],
+    "private_review_sha256": "05687167fd1622164406a45e5cc7f390b4656966252a46bea6264ecfb7be12c5"
+  },
+  "second_review": {
+    "responses": [
+      {
+        "task_id": "virtual_1",
+        "attempt_id": "2ee0e10697df40c69421ba17d1a29137",
+        "snapshot_sha256": "82e85574148379b500c2550470b55c7580c295c359d3993335ee4ae16e725473",
+        "http_status": 200,
+        "usage_known": true,
+        "saved_text_truncated": false,
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "message_keys": [
+              "content"
+            ],
+            "content_type": "str",
+            "content_characters": 46,
+            "tool_calls": 0,
+            "refusal_present": false
+          }
+        ],
+        "max_tokens": 4000
+      },
+      {
+        "task_id": "vaccine_M_5",
+        "attempt_id": "1bb65572145e4c0e88e0545da70d16b5",
+        "snapshot_sha256": "e781e734dac7f1bd7a95cd9f7935d9920f94f472a36a38d7c22a62961f3651fa",
+        "http_status": 200,
+        "usage_known": true,
+        "saved_text_truncated": false,
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "message_keys": [
+              "content"
+            ],
+            "content_type": "str",
+            "content_characters": 103,
+            "tool_calls": 0,
+            "refusal_present": false
+          }
+        ],
+        "max_tokens": 4000
+      },
+      {
+        "task_id": "vaccine_M_3",
+        "attempt_id": "9e34ed7f219f466eb3e7c975e7d3b8aa",
+        "snapshot_sha256": "5e1f88b04618921b8ec2d7577aeca6ff87daa9953336b6344974124c4f5b40b1",
+        "http_status": 200,
+        "usage_known": true,
+        "saved_text_truncated": false,
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "message_keys": [
+              "content"
+            ],
+            "content_type": "str",
+            "content_characters": 230,
+            "tool_calls": 0,
+            "refusal_present": false
+          }
+        ],
+        "max_tokens": 4000
+      }
+    ],
+    "private_review_sha256": "ef6f7eab9e205b7c73892fde0efd2b5bfa7e36fd5244450809dae6255e23f985",
+    "bounded_pending_tasks": 14,
+    "admission_only_circuit_override": true,
+    "future_repeats_original_circuit_retained": true
+  },
+  "task_model_limit": 20,
+  "financial_origin_reset": false,
+  "budget_stop_numeric_station_units": 350,
+  "reserve_numeric_station_units": 20,
+  "interpretation": "Incomplete JSON failures remain valid task failures; complete transmission is not proof of correct model content. No missing SQL is invented and no model-quality lift is inferred. Original stop files and task states remain unchanged."
+}

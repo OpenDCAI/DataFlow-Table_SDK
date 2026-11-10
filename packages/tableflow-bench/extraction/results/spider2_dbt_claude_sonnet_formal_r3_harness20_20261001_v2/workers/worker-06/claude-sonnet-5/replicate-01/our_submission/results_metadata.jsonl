@@ -1,0 +1,5 @@
+{"instance_id": "flicks001", "answer_or_path": "flicks.duckdb", "answer_type": "file"}
+{"instance_id": "lever001", "answer_or_path": "lever.duckdb", "answer_type": "file"}
+{"instance_id": "reddit001", "answer_or_path": "reddit.duckdb", "answer_type": "file"}
+{"instance_id": "shopify002", "answer_or_path": "shopify.duckdb", "answer_type": "file"}
+{"instance_id": "superstore001", "answer_or_path": "superstore.duckdb", "answer_type": "file"}

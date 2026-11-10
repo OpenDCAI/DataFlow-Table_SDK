@@ -1,51 +1,161 @@
-# TableFlow Processing
+# Processing
 
-Processing completes table and workbook tasks through the public
-`ProcessingClaudeSDKEntry` and `ProcessingTask` API. The caller supplies an
-instruction, input files, an output directory, and an output artifact contract.
-The runtime returns explicitly selected artifacts and a local execution record.
+Processing edits tables and workbooks in a persistent file workspace. A single
+agent inspects inputs, executes Python and spreadsheet operations, and submits
+files. `ProcessingClaudeSDKEntry` is the public API name retained for caller
+compatibility; its execution loop uses the bundled MIT-licensed SWE-agent runtime.
 
-## Agent workflow
+## Install and run
 
-The agent can inspect the input, run Python, inspect saved results, and submit a
-candidate. Its core tools are:
+Use Python 3.11+ and install from the repository root:
 
-- `inspect_table` for exact cells, ranges, formulas, search, dependencies, and
-  workbook objects;
-- `run_python` in read-only investigation, candidate edit, or explicit finish
-  mode;
-- `submit_candidate` to deliver an already observed candidate;
-- `read_observation` for paged results and `processing_help` for method contracts;
-- `recalculate_candidate` when calculated Excel values are needed.
+```bash
+pip install -e ".[processing]"
+pip install -e ".[native]"  # Windows desktop Excel support
+```
 
-Python remains the general way to investigate and edit files. For operations
-that require desktop Excel objects or calculation, Python code may use the
-`tableflow_workbook` facade. The facade exposes documented methods for cells,
-sheets, formatting, filters, charts, and pivot tables. It is not an openpyxl
-Workbook or a raw COM object. The model can request method details when needed.
+Python file processing works without Excel. Native workbook objects and
+recalculation require Windows, Microsoft Excel and an interactive user session.
+Install in a clean environment without another `sweagent` distribution.
 
-Each candidate edit starts from staged input copies. The runtime preserves the
-candidate and reports execution errors, actual output paths, requested facts,
-and bounded workbook differences. A readable file is not automatically a
-submission: delivery requires a valid `finish` or `submit_candidate` action.
-Submitting a saved candidate does not execute its program again. The runtime
-does not treat formula-graph or planning metadata as a business correctness
-judge.
+```python
+from pathlib import Path
+from tableflow.processing import (
+    ProcessingClaudeSDKConfig, ProcessingClaudeSDKEntry,
+    ProcessingTask, OutputArtifactContract,
+)
 
-## Runtime boundaries
+config = ProcessingClaudeSDKConfig(
+    swe_provider_protocol="openai_responses",  # or openai_chat / anthropic_messages
+    chat_reasoning_effort="medium",           # when supported by the provider
+    swe_allow_paid=True,
+    swe_budget_ledger=Path("runs/processing-credits.sqlite"),
+    swe_max_total_credits=10,
+    swe_credit_rates=(1, 4, 0.02, 1),  # EXAMPLE: replace with the provider tariff
+)
+task = ProcessingTask(
+    "Apply the requested workbook changes.", [Path("book.xlsx")], Path("delivered"),
+    output_artifact_contract=OutputArtifactContract("workbook", ("result.xlsx",)),
+)
+result = ProcessingClaudeSDKEntry(config).run_task(task)
+print(result.success, result.selected_artifacts)
+```
 
-- Input copies and private candidate files are separate from delivered output.
-- Read requests identify the workbook, candidate revision, sheet, coordinates,
-  availability, and truncation or continuation status. Formula text and cached
-  calculated values are separate facts.
-- Generated programs execute with bounded file access and report process errors
-  to the agent when the error can be traced to that program. Provider, host, and
-  Excel failures are recorded separately.
-- Basic file readability and preservation checks run before delivery. A
-  completed task is not an official benchmark score.
-- Desktop Excel support depends on a compatible Windows host with Microsoft
-  Excel. Python and openpyxl tasks can run without using Excel automation.
+Rates are input, output, cache-read and cache-write credits per million tokens.
+The ledger cap is cumulative across concurrent tasks. Paid calls require explicit
+admission, rates and a ledger; confirmed spending, unknown usage and reservations
+are recorded separately. Retries consume call slots and retain uncertain costs.
 
-The implementation is under `agents/`, `runtime/`, `sandbox/`, and `tools/`.
-For a runnable benchmark adapter, see
-`packages/tableflow-bench/processing/README.md` at the repository root.
+The model, key and endpoint default to the shared `DF_MODEL`, `DF_API_KEY` and
+`DF_API_URL` configuration. Set these once through the environment or the root
+`config.local.py`; see the [global configuration](../../../README.md#configure).
+Processing needs no second credential setup. Optional constructor arguments
+`model_name`, `api_key` and `base_url` override these defaults for a direct caller.
+
+For router/Web use, set Processing's execution policy before starting the server:
+
+```text
+DF_PROCESSING_ALLOW_PAID=1
+DF_PROCESSING_SWE_PROVIDER_PROTOCOL=anthropic_messages
+DF_PROCESSING_BUDGET_LEDGER=/absolute/private/path/credits.sqlite
+DF_PROCESSING_MAX_TOTAL_CREDITS=10
+DF_PROCESSING_CREDIT_RATES=[1,4,0.02,1]
+DF_PROCESSING_SDK_RUN_ROOT=/absolute/private/path/processing-runs
+```
+
+Explicit constructor settings override environment defaults. Messages is the
+default transport; select Chat or Responses for the corresponding endpoint.
+Shared `DF_API_KEY`/`DF_API_URL` settings take priority over legacy `DF_LAB_*`
+fallbacks. An endpoint still needs to support the selected provider protocol.
+`DataFlowSystem(model_name=...)` supplies the Processing model. Provider, budget
+and execution policy remain operator-owned. The Processing adapter accepts caller
+files or upstream `extracted_csv`; caller `output_artifact_contract` and
+`workbook_task_contract` pass through from the original system inputs. Successful
+delivery sets `selected_artifacts`, `selected_output_dir` and `processed_folder`
+for existing downstream consumers. Other stage implementations are unchanged.
+
+## Workspace and observations
+
+Inputs are copied to `input/`; edits belong in `work/` or `output/`. Files persist
+between calls, while Python variables and shell state do not. This workspace is
+for trusted-host execution and does not provide OS isolation.
+
+| Tool | Use |
+| --- | --- |
+| `view_xlsx` | List saved sheets or inspect a coordinate-labelled cell/style rectangle. |
+| `run_python` | General table inspection, computation, formula and cell editing. |
+| `shell` | Noninteractive commands in the advertised shell dialect. |
+| `table_native` | Excel objects, workbook operations and explicit calculation. |
+| `table_observe` | Read or search saved output; optionally issue enabled precise queries. |
+| `table_help` | Detailed native contracts and environment information. |
+| `submit` | Validate and seal selected files. |
+
+`view_xlsx` reads at most 50 rows by 20 columns and reports remaining ranges.
+Formula text, stored caches and freshly calculated values remain distinct;
+missing caches remain unknown. Repeated formulas use reversible row patterns.
+`mode="styles"` groups identical saved base formats and shares typed style
+components, preserving coordinates, blanks, exceptions and row/column defaults.
+It does not evaluate conditional/table formatting or named-style inheritance.
+These representations describe stored facts and imply no requested edit.
+
+Large output retains its full saved text, with a 10,000-character head/tail
+preview. `handle:start:end` cursors traverse the unseen middle; legacy offset
+cursors, explicit offsets and literal search remain supported. Calculated-cell
+pages read the same immutable workbook without recalculating or rerunning code.
+Ordinary Python output is retained. Conversation history is append-only.
+
+Precise queries, literal-label location and named scripts are separate settings:
+
+| Config field / environment | Default | Effect |
+| --- | --- | --- |
+| `swe_precise_queries` / `DF_PROCESSING_PRECISE_QUERIES` | off | Expose registered workbook queries and their help/admission contracts. |
+| `swe_label_locator` / `DF_PROCESSING_LABEL_LOCATOR` | off | Enable bounded literal-text location with `view_xlsx(find=...)`. |
+| `swe_named_scripts` / `DF_PROCESSING_NAMED_SCRIPTS` | off | Enable `run_python(save_as=...)`; subsequent script execution is explicit. |
+| `swe_formula_patterns` / `DF_PROCESSING_FORMULA_PATTERNS` | on | Use exact reversible formula patterns when smaller. |
+
+Set environment switches to `0` or `1`. Precise queries being off does not disable
+ordinary Python, native reads, output continuation or workbook library APIs.
+Changing the model surface during a task invalidates continuation binding.
+
+## Excel, delivery and continuation
+
+Each task may reuse one verified private Excel application. Transactions use
+fresh private file copies, reset calculation settings and close their workbooks;
+only application startup is shared. Process identity and cleanup are checked.
+Uncertain ownership blocks reuse; native edits are not replayed implicitly.
+`TABLEFLOW_EXCEL_TASK_REUSE=0` selects a per-call application lifecycle with the
+same calculation and validation contracts. Excel execution and queue timing are
+recorded separately. Calculation copies can retry classified transient COM faults
+only after confirmed cleanup and restoration of their original bytes.
+
+Accepted files are sealed and atomically copied to
+`task.output_dir/output/<run-id>/`. Keep the private run root outside that public
+delivery tree. With `swe_recover_submission=True` (default), a task ending without
+submit may recover its last saved file after the same input, package, preservation,
+cleanup and hash checks. Ambiguous or invalid outputs remain private. Recovery
+makes no model request and is labelled separately from explicit submission.
+Neither delivery nor successful recalculation proves business correctness.
+
+`swe_max_calls` defaults to 50. `swe_resume_from` requires matching task, model,
+surface, accounting and checkpoint hashes plus confirmed cleanup; calls and costs
+are cumulative. Responses checkpoints retain the reasoning/tool chain. Input
+token allowance is a local estimate; leave headroom for provider context limits.
+
+## Contracts and tests
+
+The [system policy](prompts/workspace.py) and [tool definitions](agents/swe_controller.py)
+are the instruction sources. Native methods retain their full runtime validation;
+advanced options are available through `table_help`. Complete generated contracts:
+[default](../../../docs/processing/model-surface.json) and
+[all optional features](../../../docs/processing/model-surface-optional.json).
+
+From the repository root, offline tests send no paid model requests:
+
+```bash
+pip install -e ".[processing,test]"
+python -m pytest tests/processing -m "not integration and not dataset" -q
+python packages/tableflow-bench/processing/export_prompts.py --output docs/processing/model-surface.json --check
+```
+
+[Evaluation source and reproduction commands](../../../packages/tableflow-bench/processing/README.md)
+live separately from the product runtime.

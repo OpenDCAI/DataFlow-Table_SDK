@@ -311,15 +311,13 @@ def _formula_cache_status(
     normalized_type = str(cache_data_type or "").strip().casefold()
     if normalized_type in {"e", "error"}:
         return "saved_workbook_cache_error" if cache_value_present else "saved_workbook_cache_error_unknown"
+    if normalized_type == "str" and cached_value in (None, ""):
+        # The same empty <v/> bytes occur for legitimate empty text results
+        # and missing caches (including numeric shared formulas). Do not
+        # guess from formula spelling or silently promote type to evidence.
+        return "saved_workbook_cache_empty_ambiguous"
     if not cache_value_present:
-        # Numeric/boolean/shared-string caches with an empty ``<v>`` are the
-        # standard uncalculated representation.  Only explicitly typed text
-        # caches may use an empty value as a legitimate result.
-        return (
-            "saved_workbook_cache_blank"
-            if normalized_type in {"str", "inlinestr"}
-            else "formula_cache_unavailable"
-        )
+        return "formula_cache_unavailable"
     if normalized_type in {"str", "inlinestr"} and cached_value in (None, ""):
         return "saved_workbook_cache_blank"
     return "saved_workbook_cache"
@@ -334,7 +332,7 @@ def _formula_cache_value(
     """Preserve an explicit empty text result while keeping unknown values absent."""
 
     normalized_type = str(cache_data_type or "").strip().casefold()
-    if cache_value_present and normalized_type in {"str", "inlinestr"} and cached_value is None:
+    if cache_value_present and normalized_type == "inlinestr" and cached_value is None:
         return ""
     return cached_value
 
@@ -494,7 +492,7 @@ def _basic_openpyxl_fact(
                 cache_value_present=value_present,
                 cache_data_type=cache_data_type,
             )
-            if status != "formula_cache_unavailable":
+            if status not in {"formula_cache_unavailable", "saved_workbook_cache_empty_ambiguous"}:
                 fact_kwargs["calculated_value"] = typed_value
             fact_kwargs["calculation_status"] = status
         elif cache_present is False:
@@ -572,10 +570,10 @@ def _basic_stream_fact(
             else "constant"
         ),
     }
-    # Do not manufacture a ``calculated_value: null`` for a missing or
-    # uncomputed cache (or for constants).  Only an explicitly typed text
-    # cache may use the ``streaming_cached_value_blank`` status.
-    if formula is not None and cache_present and cache_value_present:
+    # Neither a missing payload nor an ambiguous typed-empty cache proves a
+    # calculated value. Explicit inline text results remain representable.
+    if (formula is not None and cache_present and cache_value_present
+            and cache_status != "saved_workbook_cache_empty_ambiguous"):
         fact_kwargs["calculated_value"] = typed_cache_value
     return build_cell_fact(
         **fact_kwargs,
@@ -828,7 +826,7 @@ class WorkbookEvidenceStore:
             storage["calculation_status"] = status
             fact.pop("calculated_value", None)
             storage.pop("calculated_value", None)
-            if record.present and record.value_present:
+            if record.present and record.value_present and status != "saved_workbook_cache_empty_ambiguous":
                 fact["calculated_value"] = value
                 storage["calculated_value"] = value
 
@@ -1128,6 +1126,7 @@ class WorkbookEvidenceStore:
         context_radius: int = 1,
         include_dependencies: bool = True,
         include_reference_facts: bool = False,
+        prefer_streaming: bool = False,
     ) -> dict[str, Any]:
         """Read exact facts from one coherent workbook version.
 
@@ -1137,6 +1136,8 @@ class WorkbookEvidenceStore:
         a change, and return no facts when the file keeps changing.
         """
 
+        if type(prefer_streaming) is not bool:
+            raise ValueError('prefer_streaming must be boolean')
         workbook_path = self._validated_path(path)
         cell_requests = list(cells)
         last_result: dict[str, Any] | None = None
@@ -1148,6 +1149,7 @@ class WorkbookEvidenceStore:
                 context_radius=context_radius,
                 include_dependencies=include_dependencies,
                 include_reference_facts=include_reference_facts,
+                prefer_streaming=prefer_streaming,
                 _version_signature=start_identity.signature,
             )
             last_result = result
@@ -1182,6 +1184,7 @@ class WorkbookEvidenceStore:
         context_radius: int = 1,
         include_dependencies: bool = True,
         include_reference_facts: bool = False,
+        prefer_streaming: bool = False,
         _version_signature: tuple[int, int, int, int, str] | None = None,
     ) -> dict[str, Any]:
         workbook_path = self._validated_path(path)
@@ -1195,7 +1198,10 @@ class WorkbookEvidenceStore:
         if not valid:
             raise ValueError("no valid exact Sheet!A1 cells were supplied")
 
-        large_workbook = is_large_workbook_package(workbook_path)
+        # Value/formula-only readback can use the established streaming reader
+        # even for a small package, avoiding full-book model/cache construction.
+        # Detailed style requests retain the existing default reader policy.
+        large_workbook = prefer_streaming or is_large_workbook_package(workbook_path)
         formula_cache = (
             None
             if large_workbook
@@ -1519,6 +1525,102 @@ class WorkbookEvidenceStore:
             ),
             "authority": "exact before/after cell facts plus static dependency topology",
         }
+
+    def review_cells(self, path, cells, *, baseline_path, calculated=False):
+        """Opt-in local formula/label/source facts, never a semantic verdict.
+
+        Reuse the streaming reference-fact reader and the static formula parser.
+        Parse only selected formulas; no full-book formula index, dependents,
+        inferred targets, arithmetic evaluation or automatic business checks.
+        """
+        if type(calculated) is not bool:raise ValueError('calculated must be boolean')
+        requests=list(cells)
+        if not 1 <= len(requests) <= _MAX_CELL_REQUESTS:
+            raise ValueError('review requires 1..32 exact cells')
+        parsed=[_normalize_cell_request(c) for c in requests]
+        if any(c is None for c in parsed):raise ValueError('review requires exact sheet/cell identities')
+        current=self._validated_path(path);baseline=self._validated_path(baseline_path)
+        identities={p:_read_workbook_identity(p) for p in {current,baseline}}
+        roots=list(dict.fromkeys(_cell_key(s,c) for s,c in parsed))
+        def read(p,keys,links=None):
+            return self._inspect_reference_facts_streaming(p,None,keys,links or {},
+                left_limit=_MAX_NEAREST_SCAN,include_formula_labels=True)
+        after=read(current,roots);before=read(baseline,roots)
+        before_by_key={_cell_key(f['sheet'],f['cell']):f for f in before}
+        references_by_root=[];root_links={};unresolved={};label_links={}
+        # Round-robin source selection preserves coverage among selected roots.
+        for fact in after:
+            name=_public_cell_id(fact['sheet'],fact['cell']);refs=[];unknown=[]
+            if fact.get('formula'):
+                found,unknown=_formula_references(fact['formula'],fact['sheet'])
+                refs=[_cell_key(*p) for x in found if (p:=_split_formula_cell_id(x)) is not None]
+                refs=list(dict.fromkeys(refs))
+            root_links[name]=refs;unresolved[name]=unknown
+            labels=[]
+            for label in fact.get('nearby_text',[]):
+                if label.get('formula'):
+                    found,_=_formula_references(label['formula'],fact['sheet'])
+                    if len(found)==1 and (p:=_split_formula_cell_id(found[0])) is not None:
+                        key=_cell_key(*p);labels.append(key)
+                        label_links[(fact['sheet'],label['cell'])]=key
+            # Context formula labels take their fair place alongside sources;
+            # this is one-hop observed evidence, not expression evaluation.
+            references_by_root.append(list(dict.fromkeys(refs+labels)))
+        selected=[];seen=set()
+        for offset in range(max((len(x) for x in references_by_root),default=0)):
+            for refs in references_by_root:
+                if offset<len(refs) and refs[offset] not in seen:
+                    seen.add(refs[offset]);selected.append(refs[offset])
+                    if len(selected)==_MAX_REFERENCE_FACTS:break
+            if len(selected)==_MAX_REFERENCE_FACTS:break
+        source_facts=read(current,selected) if selected else []
+        def compact(fact, *, labels=True, source_links=True):
+            status=fact.get('status')
+            value=fact.get('storage',{}).get('raw_value',fact.get('value')) if isinstance(fact.get('storage'),dict) else fact.get('value')
+            formula=fact.get('formula')
+            # An absent OOXML cell on an existing sheet is a known literal
+            # blank, not an unknown formula result or a missing worksheet.
+            if fact.get('reason')=='cell_not_instantiated':status='observed_blank'
+            view={'cell':_public_cell_id(fact['sheet'],fact['cell']),'status':status,
+                'value':value if formula is None else fact.get('calculated_value'),
+                'formula':formula,'cache_status':fact.get('calculation_status','constant' if status=='observed_blank' else 'unavailable')}
+            if fact.get('reason') and status!='observed_blank':view['reason']=fact['reason']
+            if 'number_format' in fact:view['number_format']=fact['number_format']
+            if isinstance(fact.get('storage'),dict) and 'date_system' in fact['storage']:
+                view['date_system']=fact['storage']['date_system']
+            if labels:
+                view['label_candidates']=[]
+                for label in fact.get('nearby_text',[]):
+                    item={'cell':_public_cell_id(fact['sheet'],label['cell']),
+                        'relation':label['relation'],'value':label.get('observed_value') if 'formula' in label else label.get('text'),
+                        **{k:label[k] for k in ('formula','cache_status','merged_range','anchor_cell','text_truncated') if k in label}}
+                    key=label_links.get((fact['sheet'],label['cell']))
+                    if key is not None and source_links:item['source_cell']=_public_cell_id(key[0],key[1])
+                    view['label_candidates'].append(item)
+                view['label_candidates_truncated']=fact.get('nearby_text_truncated',False)
+            return view
+        records=[]
+        for fact in after:
+            name=_public_cell_id(fact['sheet'],fact['cell']);refs=root_links[name]
+            old=before_by_key[_cell_key(fact['sheet'],fact['cell'])]
+            records.append({'cell':name,'before':compact(old,source_links=False),'after':compact(fact),
+                'formula_changed':old.get('formula')!=fact.get('formula'),
+                'direct_precedents':[_public_cell_id(s,c) for s,c in refs[:_MAX_REFERENCE_FACTS]],
+                'direct_precedents_total':len(refs),'direct_precedents_truncated':len(refs)>_MAX_REFERENCE_FACTS,
+                'unresolved_formula_references':unresolved[name]})
+        if any(_read_workbook_identity(p).signature!=v.signature for p,v in identities.items()):
+            return {'status':'unavailable','reason':'version_changed','records':[],'sources':[]}
+        return {'status':'available','schema':'local_formula_review_v1',
+            'workbook_sha256':identities[current].signature[-1],
+            'baseline_sha256':identities[baseline].signature[-1],
+            'value_source':'calculated_copy' if calculated else 'saved_values_cache_unverified',
+            'records':records,'sources':[compact(f) for f in source_facts],
+            'sources_truncated':len(set(x for refs in references_by_root for x in refs))>len(selected),
+            'limits':{'selected_cells':32,'source_cells':32,'label_candidates_per_cell':_MAX_NEARBY_TEXT,
+                'label_scan_left':_MAX_NEAREST_SCAN,'label_scan_above':_NEARBY_TEXT_ABOVE,
+                'dependencies':'Supported static A1 references; no dynamic/name/external evaluation',
+                'labels':'Nearby candidates, not asserted row meaning; formula labels retain expression/cache and one-hop source when available'},
+            'correctness_verified':False}
 
     def inspect_objects(
         self,
@@ -2434,9 +2536,10 @@ class WorkbookEvidenceStore:
     def _inspect_reference_facts_streaming(
         self,
         path: Path,
-        index: _FormulaIndex,
+        index: _FormulaIndex | None,
         roots: list[tuple[str, str]],
         roots_by_reference: dict[tuple[str, str], list[str]],
+        *, left_limit: int = _NEARBY_TEXT_LEFT, include_formula_labels: bool = False,
     ) -> list[dict[str, Any]]:
         requested_order = list(dict.fromkeys(roots))
         requested = set(requested_order)
@@ -2446,6 +2549,7 @@ class WorkbookEvidenceStore:
         records: dict[tuple[str, str], dict[str, Any]] = {}
         nearby: dict[tuple[str, str], list[tuple[int, int, dict[str, Any]]]] = defaultdict(list)
         with StreamingWorkbook(path) as workbook:
+            sheet_names=tuple(workbook.sheet_names)
             canonical = {name.casefold(): name for name in workbook.sheet_names}
             for sheet_key, target_coordinates in by_sheet.items():
                 sheet_name = canonical.get(sheet_key.casefold())
@@ -2491,12 +2595,33 @@ class WorkbookEvidenceStore:
                         }
                         if "calculated_value" in fact:
                             records[key]["calculated_value"] = fact["calculated_value"]
-                    if cell.formula is not None or not isinstance(cell.value, str) or not cell.value.strip():
-                        continue
+                    formula_label=False
+                    if cell.formula is not None:
+                        if not include_formula_labels:continue
+                        # Only formulas inside an existing label window can
+                        # contribute a label. Keep requested facts above intact,
+                        # but avoid tokenizing unrelated worksheet formulas.
+                        if not any(
+                            (cell.row == target_row and 0 < target_column - cell.column <= left_limit)
+                            or (cell.column == target_column and 0 < target_row - cell.row <= _NEARBY_TEXT_ABOVE)
+                            for _coordinate, target_row, target_column in target_positions
+                        ):
+                            continue
+                        # A cached textual formula or a pure cell link may be
+                        # a label; retain uncertainty and never evaluate it.
+                        from openpyxl.formula.tokenizer import Tokenizer
+                        try:tokens=Tokenizer(cell.formula).items
+                        except Exception:tokens=[]  # Unsupported formula is not an evaluated label.
+                        operand=[t for t in tokens if t.type!='WHITE-SPACE']
+                        pure_link=(len(operand)==1 and operand[0].subtype=='RANGE') or (
+                            len(operand)==2 and operand[0].value=='+' and operand[1].subtype=='RANGE')
+                        if not (isinstance(cell.value,str) and cell.value.strip() or pure_link):continue
+                        formula_label=True
+                    elif not isinstance(cell.value,str) or not cell.value.strip():continue
                     for _coordinate, target_row, target_column in target_positions:
                         distance = None
                         relation_rank = 0
-                        if cell.row == target_row and 0 < target_column - cell.column <= _NEARBY_TEXT_LEFT:
+                        if cell.row == target_row and 0 < target_column - cell.column <= left_limit:
                             distance = target_column - cell.column
                             relation_rank = 1
                         elif cell.column == target_column and 0 < target_row - cell.row <= _NEARBY_TEXT_ABOVE:
@@ -2511,8 +2636,12 @@ class WorkbookEvidenceStore:
                                 relation_rank,
                                 {
                                     "cell": cell.coordinate,
-                                    "text": str(cell.value),
+                                    "text": str(cell.value) if cell.value is not None else '',
                                     "relation": "same_column_above" if relation_rank == 0 else "same_row_left",
+                                    **({'formula':cell.formula,'cache_status':_basic_stream_fact(
+                                        cell,workbook.number_format(cell.style_id),date_system=workbook.date_system).get('calculation_status'),
+                                        'observed_value':cell.value}
+                                        if formula_label else {}),
                                 },
                             )
                         )
@@ -2537,12 +2666,13 @@ class WorkbookEvidenceStore:
             records[key]["nearby_text"] = _bounded_nearby_text(
                 items,
                 merged_ranges=merged_ranges_by_sheet.get(key[0], []),
+                balanced_relations=include_formula_labels,
             )
             records[key]["nearby_text_truncated"] = len(items) > _MAX_NEARBY_TEXT
         for key in requested_order:
             if key not in records:
                 records[key] = {
-                    "sheet": _sheet_case(index.sheet_names, key[0]),
+                    "sheet": _sheet_case(index.sheet_names if index is not None else sheet_names, key[0]),
                     "cell": key[1],
                     "status": "unresolved",
                     "reason": "cell_not_instantiated",
@@ -2744,19 +2874,32 @@ def _bounded_nearby_text(
     items: Iterable[tuple[int, int, dict[str, Any]]],
     *,
     merged_ranges: Iterable[Any] = (),
+    balanced_relations: bool = False,
 ) -> list[dict[str, Any]]:
     """Return deterministic, bounded text candidates with merge anchors."""
 
     result: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for _distance, _relation_rank, item in sorted(
+    ordered = sorted(
         items,
         key=lambda value: (
             int(value[0]),
             int(value[1]),
             str(value[2].get("cell") or ""),
         ),
-    ):
+    )
+    if balanced_relations:
+        # A column's nearby headers must not consume all four positions and
+        # hide a farther row label. Prefer observed text within each relation;
+        # unknown cell-linked captions remain candidates, not invented text.
+        def rank(value):
+            item=value[2]
+            unknown=('formula' in item and not isinstance(item.get('observed_value'),str))
+            return (unknown,int(value[0]),str(item.get('cell') or ''))
+        groups=[sorted([x for x in ordered if x[1]==kind],key=rank) for kind in (0,1)]
+        heads=[g[0] for g in groups if g]
+        ordered=heads+sorted([x for g in groups for x in g[1:]],key=rank)
+    for _distance, _relation_rank, item in ordered:
         coordinate = str(item.get("cell") or "").replace("$", "").upper()
         if not coordinate or coordinate in seen:
             continue
@@ -2766,6 +2909,7 @@ def _bounded_nearby_text(
             "cell": coordinate,
             "text": raw_text[:240],
             "relation": str(item.get("relation") or ""),
+            **{k:item[k] for k in ('formula','cache_status','observed_value') if k in item},
         }
         if len(raw_text) > 240:
             record["text_truncated"] = True

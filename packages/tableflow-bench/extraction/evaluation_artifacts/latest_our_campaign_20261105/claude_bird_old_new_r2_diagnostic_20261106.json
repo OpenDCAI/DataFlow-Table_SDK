@@ -1,0 +1,779 @@
+{
+  "fixed_tasks": 300,
+  "model": "claude-sonnet-5",
+  "replicate": 2,
+  "historical_git_blob": "39aff2b7d6642b085575a908479df8251799b868",
+  "historical_stream_sha256": "e1e8a7918c88c28e30f544abcb8475b5e74ac69ea89a474b94c6d3a4a6452fc7",
+  "old_policy_reporting": {
+    "direct_debug_repair": {
+      "True": 300
+    },
+    "grounded_query_spec": {
+      "True": 300
+    },
+    "join_evidence_repair": {
+      "True": 300
+    }
+  },
+  "effective_boolean_policy_from_frozen_source": {
+    "ExternalFeedbackRepairPolicy": {
+      "enabled": true,
+      "require_plan": true,
+      "require_clarification_for_generic_rejection": true,
+      "require_direct_fix_for_execution_errors": true,
+      "direct_debug_on_generic_rejection": false
+    },
+    "SemanticContractPolicy": {
+      "enabled": true,
+      "gate_deterministic_omissions": true,
+      "preserve_accepted_phase": true,
+      "prefer_public_evidence_on_rejection": false,
+      "enforce_formula_provenance": false,
+      "ask_complete_definition_for_ambiguous_class": false,
+      "enforce_relationship_output_contract": false,
+      "include_join_evidence_in_repair": false,
+      "query_spec_planning": false,
+      "enforce_phase_delta_contract": false
+    }
+  },
+  "product_source_sha256": "7fb6fd2ebecaa30a57ae02ee5cb2296c0845dbc2f0a80e4d0149a4c514e4b007",
+  "caller_sha256": "b5c1e0b9b665e0fa9cd15ed0c552f095bd2de85033e3481fa6a4b986e3a98a83",
+  "phases": {
+    "phase1_passed": {
+      "old_passed": 100,
+      "new_passed": 73,
+      "both_passed": 49,
+      "lost": 51,
+      "gained": 24,
+      "lost_terminal_categories": {
+        "submitted_but_phase_not_passed": 50,
+        "explicit_agent_error": 1
+      },
+      "lost_mean_new_model_calls": 10.254901960784315,
+      "lost_new_phase1_not_passed": 51,
+      "lost_task_evidence": [
+        {
+          "task_id": "archeology_6",
+          "new_model_calls": 7,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "archeology_M_2",
+          "new_model_calls": 7,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "credit_4",
+          "new_model_calls": 7,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "credit_6",
+          "new_model_calls": 10,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "credit_M_3",
+          "new_model_calls": 11,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "credit_M_4",
+          "new_model_calls": 13,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "cross_db_11",
+          "new_model_calls": 5,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "cross_db_2",
+          "new_model_calls": 12,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "cross_db_3",
+          "new_model_calls": 15,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "cross_db_6",
+          "new_model_calls": 13,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "crypto_3",
+          "new_model_calls": 7,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "crypto_5",
+          "new_model_calls": 7,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "cybermarket_1",
+          "new_model_calls": 8,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "cybermarket_8",
+          "new_model_calls": 8,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "cybermarket_M_1",
+          "new_model_calls": 10,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "disaster_11",
+          "new_model_calls": 11,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "disaster_8",
+          "new_model_calls": 16,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "disaster_M_3",
+          "new_model_calls": 9,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "disaster_M_6",
+          "new_model_calls": 11,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "fake_4",
+          "new_model_calls": 7,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "fake_7",
+          "new_model_calls": 10,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "fake_M_4",
+          "new_model_calls": 17,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "fake_M_5",
+          "new_model_calls": 9,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "gaming_10",
+          "new_model_calls": 12,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "gaming_4",
+          "new_model_calls": 11,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "gaming_5",
+          "new_model_calls": 8,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "gaming_6",
+          "new_model_calls": 7,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "gaming_7",
+          "new_model_calls": 14,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "gaming_8",
+          "new_model_calls": 17,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "gaming_9",
+          "new_model_calls": 13,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "insider_2",
+          "new_model_calls": 16,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "insider_4",
+          "new_model_calls": 16,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "insider_6",
+          "new_model_calls": 8,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "insider_7",
+          "new_model_calls": 9,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "insider_8",
+          "new_model_calls": 17,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "mental_7",
+          "new_model_calls": 8,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "mental_9",
+          "new_model_calls": 12,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "museum_6",
+          "new_model_calls": 8,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "news_6",
+          "new_model_calls": 8,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "polar_7",
+          "new_model_calls": 9,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "polar_9",
+          "new_model_calls": 13,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "robot_6",
+          "new_model_calls": 10,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "solar_3",
+          "new_model_calls": 14,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "solar_5",
+          "new_model_calls": 8,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "vaccine_1",
+          "new_model_calls": 9,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "virtual_1",
+          "new_model_calls": 8,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "virtual_10",
+          "new_model_calls": 9,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "virtual_3",
+          "new_model_calls": 10,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "virtual_4",
+          "new_model_calls": 7,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "solar_M_4",
+          "new_model_calls": 6,
+          "new_error_class": "agent_failure",
+          "new_submit_count": 0,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "explicit_agent_error"
+        },
+        {
+          "task_id": "vaccine_M_2",
+          "new_model_calls": 6,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        }
+      ],
+      "gained_task_ids": [
+        "alien_M_3",
+        "credit_9",
+        "cross_db_5",
+        "fake_M_2",
+        "gaming_M_1",
+        "insider_10",
+        "insider_M_2",
+        "insider_M_5",
+        "mental_M_1",
+        "museum_9",
+        "polar_M_6",
+        "solar_11",
+        "disaster_2",
+        "museum_3",
+        "news_3",
+        "polar_M_3",
+        "robot_8",
+        "solar_8",
+        "vaccine_6",
+        "vaccine_M_3",
+        "vaccine_M_4",
+        "virtual_M_1",
+        "alien_2",
+        "robot_M_4"
+      ]
+    },
+    "phase2_passed": {
+      "old_passed": 63,
+      "new_passed": 51,
+      "both_passed": 32,
+      "lost": 31,
+      "gained": 19,
+      "lost_terminal_categories": {
+        "submitted_but_phase_not_passed": 29,
+        "explicit_agent_error": 2
+      },
+      "lost_mean_new_model_calls": 10.67741935483871,
+      "lost_new_phase1_not_passed": 28,
+      "lost_task_evidence": [
+        {
+          "task_id": "alien_M_5",
+          "new_model_calls": 14,
+          "new_error_class": null,
+          "new_submit_count": 3,
+          "new_phase1_passed": true,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "archeology_6",
+          "new_model_calls": 7,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "archeology_M_2",
+          "new_model_calls": 7,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "credit_4",
+          "new_model_calls": 7,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "credit_6",
+          "new_model_calls": 10,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "credit_M_4",
+          "new_model_calls": 13,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "cross_db_11",
+          "new_model_calls": 5,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "cross_db_2",
+          "new_model_calls": 12,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "crypto_3",
+          "new_model_calls": 7,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "cybermarket_1",
+          "new_model_calls": 8,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "cybermarket_8",
+          "new_model_calls": 8,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "disaster_8",
+          "new_model_calls": 16,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "disaster_M_6",
+          "new_model_calls": 11,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "fake_4",
+          "new_model_calls": 7,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "fake_M_4",
+          "new_model_calls": 17,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "fake_M_5",
+          "new_model_calls": 9,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "gaming_6",
+          "new_model_calls": 7,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "gaming_7",
+          "new_model_calls": 14,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "gaming_8",
+          "new_model_calls": 17,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "insider_4",
+          "new_model_calls": 16,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "insider_7",
+          "new_model_calls": 9,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "insider_8",
+          "new_model_calls": 17,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "mental_7",
+          "new_model_calls": 8,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "mental_9",
+          "new_model_calls": 12,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "museum_6",
+          "new_model_calls": 8,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "museum_M_5",
+          "new_model_calls": 15,
+          "new_error_class": "agent_failure",
+          "new_submit_count": 2,
+          "new_phase1_passed": true,
+          "observed_terminal_category": "explicit_agent_error"
+        },
+        {
+          "task_id": "polar_9",
+          "new_model_calls": 13,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "polar_M_2",
+          "new_model_calls": 13,
+          "new_error_class": null,
+          "new_submit_count": 3,
+          "new_phase1_passed": true,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "robot_6",
+          "new_model_calls": 10,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "virtual_1",
+          "new_model_calls": 8,
+          "new_error_class": null,
+          "new_submit_count": 2,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "submitted_but_phase_not_passed"
+        },
+        {
+          "task_id": "solar_M_4",
+          "new_model_calls": 6,
+          "new_error_class": "agent_failure",
+          "new_submit_count": 0,
+          "new_phase1_passed": false,
+          "observed_terminal_category": "explicit_agent_error"
+        }
+      ],
+      "gained_task_ids": [
+        "alien_M_3",
+        "archeology_3",
+        "credit_9",
+        "disaster_M_4",
+        "gaming_M_1",
+        "insider_10",
+        "insider_M_2",
+        "insider_M_4",
+        "insider_M_5",
+        "insider_M_6",
+        "mental_M_1",
+        "news_7",
+        "disaster_2",
+        "robot_8",
+        "solar_8",
+        "vaccine_6",
+        "vaccine_M_3",
+        "vaccine_M_4",
+        "alien_2"
+      ]
+    }
+  },
+  "paid_model_calls": 0,
+  "created_utc": "2026-11-06T06:12:11.569584+00:00",
+  "limitations": "Historical versus current periods, not concurrent paired model draws. Old policy fields are reported metadata; new booleans are resolved from frozen policy defaults and explicit caller arguments. Their score contribution is unproven. Terminal categories are observations, not semantic root causes. No SQL, task text, GT, credentials or model prompts are exported."
+}

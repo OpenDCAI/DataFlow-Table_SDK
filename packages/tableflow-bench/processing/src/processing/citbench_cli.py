@@ -2,17 +2,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 from .citbench_dataset import inspect_citbench_release
-
-
-def _project_root() -> Path:
-    return Path(__file__).resolve().parents[5]
+from .cli import _project_root
 
 
 def default_data_root() -> Path:
-    return _project_root().parent / "CITBench-main"
+    return Path(os.getenv("TABLEFLOW_BENCH_CITBENCH_ROOT",
+                          str(_project_root() / "third_party" / "citbench")))
 
 
 def main(argv: list[str] | None = None) -> int:

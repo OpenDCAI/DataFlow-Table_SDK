@@ -2,7 +2,7 @@
 
 The profile is deliberately descriptive rather than prescriptive.  It gives
 the planner enough evidence to reason about types, nulls, keys, joins, and
-resource cost without consulting evaluator or gold artifacts.
+resource cost from the supplied input files.
 """
 
 from __future__ import annotations
@@ -19,6 +19,68 @@ import numpy as np
 import pandas as pd
 
 from .workbook_public_profile import profile_workbook
+
+
+def lightweight_workspace_profile(inputs, hashes, supplied=None):
+    """Cheap projection for the SWE controller; dimensions are not content facts.
+
+    Reuse fingerprint-bound extents when supplied. For small packages scan
+    physical OOXML cells once with the existing streaming reader, never expand
+    a declared rectangle. Large packages report unknown rather than a fake bound.
+    """
+    from openpyxl import load_workbook
+    from .ooxml_preflight import OOXML_SUFFIXES
+    from .workbook_streaming import StreamingWorkbook
+    import zipfile
+    result = []
+    for name, path in inputs.items():
+        item = {'path': name}
+        cached = (supplied or {}).get('by_sha256', {}).get(hashes[name], {})
+        if path.suffix.lower() in OOXML_SUFFIXES:
+            # A bounded light profile, not a mandatory full scan of giant books.
+            with zipfile.ZipFile(path) as archive:
+                scan_bytes=sum(p.file_size for p in archive.infolist()
+                    if p.filename.startswith('xl/worksheets/') or p.filename=='xl/sharedStrings.xml')
+            extents={}
+            if scan_bytes<=8*1024*1024:
+                with StreamingWorkbook(path) as reader:
+                    for title in reader.sheet_paths:
+                        cached_sheet=cached.get('sheets',{}).get(title,{})
+                        if 'content_used_range' not in cached_sheet:
+                            extents[title]=reader.actual_sheet_extent(title)
+            wb = load_workbook(path, read_only=True, data_only=False)
+            try:
+                sheets = []
+                for ws in wb.worksheets:
+                    try:
+                        stored = ws.calculate_dimension()
+                    except ValueError:
+                        stored = None
+                    sheet = {'sheet': ws.title, 'stored_range': stored,
+                             'range_source': 'stored_dimension' if stored else 'unknown',
+                             'stored_range_kind':'declared_dimension'}
+                    bound=cached.get('sheets',{}).get(ws.title,{})
+                    if 'content_used_range' in bound:
+                        sheet['content_used_range']=bound['content_used_range']
+                        sheet['content_range_source']='supplied_profile'
+                    elif ws.title in extents:
+                        sheet['content_used_range']=extents[ws.title]['content_used_range']
+                        sheet['style_used_range']=extents[ws.title]['style_used_range']
+                        sheet['merge_range_extent']=extents[ws.title]['merge_range_extent']
+                        sheet['content_range_source']='complete_physical_ooxml_scan'
+                    else:
+                        sheet['content_used_range']=None
+                        sheet['content_range_source']='unknown_large_package_not_scanned'
+                    sheets.append(sheet)
+                item['sheets'] = sheets
+            finally:
+                wb.close()
+        elif path.suffix.lower() in {'.csv', '.tsv'}:
+            with path.open(encoding='utf-8-sig', newline='') as stream:
+                item['columns'] = next(csv.reader(stream, delimiter='\t' if path.suffix.lower() == '.tsv' else ','), [])
+        result.append(item)
+    return {'inputs':result,'sheet_catalog_complete':True,'cell_facts_included':False,
+            'range_note':'content_used_range is the observed nonempty-cell extent. Choose edit ranges from the task. Stored dimensions can include styled blanks. A missing extent means unknown; inspect relevant ranges with view_xlsx or Python.'}
 
 
 _KEY_NAME_RE = re.compile(r"(?:^|_)(?:id|key|code|name|rownames?|number|no|uuid)(?:$|_)", re.IGNORECASE)

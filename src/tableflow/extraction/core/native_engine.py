@@ -12,14 +12,21 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Dict, List, Sequence, Tuple
 
 import duckdb
 import pandas as pd
+import sqlglot
+from sqlglot import exp
+from sqlglot.optimizer.scope import traverse_scope
 
 from tableflow.core.data_loader import load_table as _shared_load_table
 from tableflow.extraction.config import IMAGE_EXTS
+from tableflow.extraction.core.sampling import representative_values
+from tableflow.extraction.core.evidence_quality import join_name_prior
+from tableflow.extraction.core.execution_budget import execute_dataframe
 
 _IMAGE_EXTS = set(IMAGE_EXTS)
 
@@ -259,14 +266,15 @@ def infer_native_join_hints(datasource_specs: Sequence[Dict[str, Any]]) -> List[
         for j in range(i + 1, len(table_names)):
             left_name = table_names[i]
             right_name = table_names[j]
-            join_key = _common_join_key(
+            join_keys = _named_join_keys(
                 left_name,
                 list(table_frames[left_name].columns),
                 right_name,
                 list(table_frames[right_name].columns),
             )
-            if join_key:
-                left_key, right_key = join_key
+            # An equality-only hint cannot express ambiguity; defer multiple
+            # alternatives to the measured relationship evidence instead.
+            for left_key, right_key in join_keys if len(join_keys) == 1 else []:
                 hint = f'{left_name}."{left_key}" = {right_name}."{right_key}"'
                 if hint not in hints:
                     hints.append(hint)
@@ -308,9 +316,17 @@ def _join_value_set(series: pd.Series, max_values: int = 2000) -> set[str]:
 
 
 def _value_overlap_join_hints(table_frames: Dict[str, pd.DataFrame]) -> List[str]:
-    candidates: List[Tuple[float, str]] = []
+    candidates: List[Tuple[float, int, str]] = []
     table_names = list(table_frames.keys())
-    value_cache: Dict[Tuple[str, str], set[str]] = {}
+    value_cache: Dict[Tuple[str, str], Tuple[set[str], bool]] = {}
+    role_specs: Dict[str, tuple] = {}
+
+    def values_for(table: str, frame: pd.DataFrame, column: Any) -> Tuple[set[str], bool]:
+        key = (table, str(column))
+        if key not in value_cache:
+            sample = frame[column].iloc[:2000].dropna()
+            value_cache[key] = (_join_value_set(sample), sample.is_unique)
+        return value_cache[key]
 
     for i in range(len(table_names)):
         for j in range(i + 1, len(table_names)):
@@ -321,13 +337,13 @@ def _value_overlap_join_hints(table_frames: Dict[str, pd.DataFrame]) -> List[str
             for left_col in left_df.columns:
                 if not _is_key_like_column(str(left_col)):
                     continue
-                left_values = value_cache.setdefault((left_name, str(left_col)), _join_value_set(left_df[left_col]))
+                left_values, left_unique = values_for(left_name, left_df, left_col)
                 if len(left_values) < 2:
                     continue
                 for right_col in right_df.columns:
                     if not _is_key_like_column(str(right_col)):
                         continue
-                    right_values = value_cache.setdefault((right_name, str(right_col)), _join_value_set(right_df[right_col]))
+                    right_values, right_unique = values_for(right_name, right_df, right_col)
                     if len(right_values) < 2:
                         continue
                     overlap = left_values & right_values
@@ -340,11 +356,20 @@ def _value_overlap_join_hints(table_frames: Dict[str, pd.DataFrame]) -> List[str
                     if _normalize_name(str(left_col)) == _normalize_name(str(right_col)):
                         score += 0.05
                     hint = f'{left_name}."{left_col}" = {right_name}."{right_col}"'
-                    candidates.append((score, hint))
+                    role_specs[hint] = (left_name, str(left_col), right_name, str(right_col), left_unique, right_unique)
+                    candidates.append((score, 0, hint))
 
+    support_counts = Counter((role_specs[hint][0], role_specs[hint][2], score) for score, _, hint in candidates)
+    candidates = [(score, join_name_prior(*role_specs[hint][:4], left_unique=role_specs[hint][4],
+        right_unique=role_specs[hint][5], has_alternative=support_counts[(role_specs[hint][0], role_specs[hint][2], score)] > 1), hint)
+        for score, _, hint in candidates]
+    groups = defaultdict(list)
+    for item in candidates:
+        groups[(role_specs[item[2]][0], role_specs[item[2]][2])].append(item)
+    candidates = [item for group in groups.values() for item in sorted(group, key=lambda item: (item[0], item[1]), reverse=True)]
     candidates.sort(key=lambda item: item[0], reverse=True)
     hints: List[str] = []
-    for _, hint in candidates:
+    for _, _, hint in candidates:
         if hint not in hints:
             hints.append(hint)
         if len(hints) >= 12:
@@ -360,7 +385,7 @@ def build_native_schema_text(datasource_specs: Sequence[Dict[str, Any]], sample_
         parts.append(f"Rows: {len(df)}")
         parts.append("Columns:")
         for column in df.columns:
-            sample_values = df[column].dropna().astype(str).head(sample_rows).tolist()
+            sample_values = representative_values(df[column], sample_rows)
             dtype = str(df[column].dtype)
             sample_text = ", ".join(sample_values) if sample_values else "n/a"
             parts.append(f'- "{column}" ({dtype}) sample: {sample_text}')
@@ -376,48 +401,45 @@ def _table_roots(table_name: str) -> List[str]:
     return list(dict.fromkeys([root for root in roots if root]))
 
 
+def _named_join_keys(
+    left_name: str,
+    left_cols: Sequence[str],
+    right_name: str,
+    right_cols: Sequence[str],
+) -> List[Tuple[str, str]]:
+    left_norm = {_normalize_name(col): col for col in left_cols}
+    right_norm = {_normalize_name(col): col for col in right_cols}
+
+    left_roots = _table_roots(left_name)
+    right_roots = _table_roots(right_name)
+    candidates: set[Tuple[str, str]] = set()
+
+    if "id" in left_norm:
+        for root in left_roots:
+            candidate = f"{root}id"
+            if candidate in right_norm:
+                candidates.add((left_norm["id"], right_norm[candidate]))
+
+    if "id" in right_norm:
+        for root in right_roots:
+            candidate = f"{root}id"
+            if candidate in left_norm:
+                candidates.add((left_norm[candidate], right_norm["id"]))
+    if candidates:
+        return sorted(candidates)
+    # Names provide candidates, not proof of entity identity. Keep alternatives
+    # stable rather than silently choosing whichever a set happens to return.
+    return [(left_norm[key], right_norm[key]) for key in sorted(left_norm.keys() & right_norm.keys())]
+
+
 def _common_join_key(
     left_name: str,
     left_cols: Sequence[str],
     right_name: str,
     right_cols: Sequence[str],
 ) -> Tuple[str, str] | None:
-    left_norm = {_normalize_name(col): col for col in left_cols}
-    right_norm = {_normalize_name(col): col for col in right_cols}
-
-    left_roots = _table_roots(left_name)
-    right_roots = _table_roots(right_name)
-
-    if "id" in left_norm:
-        for root in left_roots:
-            candidate = f"{root}id"
-            if candidate in right_norm:
-                return left_norm["id"], right_norm[candidate]
-
-    if "id" in right_norm:
-        for root in right_roots:
-            candidate = f"{root}id"
-            if candidate in left_norm:
-                return left_norm[candidate], right_norm["id"]
-
-    for key in left_norm.keys() & right_norm.keys():
-        return left_norm[key], right_norm[key]
-
-    if "id" in left_norm:
-        left_id = left_norm["id"]
-        primary_like_right = {f"{root}id" for root in right_roots}
-        for right_key, right_col in right_norm.items():
-            if right_key.endswith("id") and right_key not in primary_like_right:
-                return left_id, right_col
-
-    if "id" in right_norm:
-        right_id = right_norm["id"]
-        primary_like_left = {f"{root}id" for root in left_roots}
-        for left_key, left_col in left_norm.items():
-            if left_key.endswith("id") and left_key not in primary_like_left:
-                return left_col, right_id
-
-    return None
+    candidates = _named_join_keys(left_name, left_cols, right_name, right_cols)
+    return candidates[0] if len(candidates) == 1 else None
 
 
 def _execute_duckdb_query(table_frames: Dict[str, pd.DataFrame], sql: str) -> pd.DataFrame:
@@ -425,7 +447,7 @@ def _execute_duckdb_query(table_frames: Dict[str, pd.DataFrame], sql: str) -> pd
     try:
         for table_name, df in table_frames.items():
             conn.register(table_name, df)
-        return conn.execute(sql).df()
+        return execute_dataframe(conn, sql)
     finally:
         conn.close()
 
@@ -434,5 +456,105 @@ def execute_native_sql(datasource_specs: Sequence[Dict[str, Any]], sql: str) -> 
     postgres_config = _postgres_execution_config(datasource_specs)
     if postgres_config is not None:
         return _postgres_query_dataframe(postgres_config, str(sql or ""))
-    table_frames = load_native_tables(datasource_specs)
+    table_frames = load_native_tables(_execution_datasources(datasource_specs, sql))
     return _execute_duckdb_query(table_frames, sql)
+
+
+def _execution_datasources(datasource_specs: Sequence[Dict[str, Any]], sql: str) -> Sequence[Dict[str, Any]]:
+    """Avoid loading unused local files, without narrowing available SQL sources."""
+    tabular = [spec for spec in datasource_specs if not _is_image_spec(spec)]
+    if any(datasource_type(spec) not in {'csv', 'parquet', 'sqlite'} or (
+            datasource_type(spec) == 'sqlite' and not (spec.get('connection_config') or {}).get('table_name'))
+           for spec in tabular):
+        return datasource_specs
+    try:
+        queries = sqlglot.parse(sql, read='duckdb')
+        if len(queries) != 1 or not isinstance(queries[0], exp.Query):
+            return datasource_specs
+        names = set()
+        for scope in traverse_scope(queries[0]):
+            aliases = set()
+            # selected_sources omits SEMI/ANTI operands, which execution still needs.
+            for alias, _ in scope.references:
+                if alias in aliases or alias not in scope.sources:
+                    return datasource_specs
+                aliases.add(alias)
+                source = scope.sources[alias]
+                if not isinstance(source, exp.Table):
+                    continue  # CTE/subquery definitions are traversed separately.
+                if not isinstance(source.this, exp.Identifier) or source.catalog or source.db not in {'', 'main'}:
+                    return datasource_specs  # Dynamic or catalog introspection may depend on every source.
+                names.add(source.name.casefold())
+    except (sqlglot.errors.SqlglotError, ValueError, TypeError):
+        return datasource_specs
+    available = {_table_name_from_spec(spec).casefold() for spec in tabular}
+    if names - available:
+        return datasource_specs
+    return [spec for spec in tabular if _table_name_from_spec(spec).casefold() in names]
+
+
+def run_native_extraction(
+    *,
+    question: str,
+    datasource_specs: Sequence[Dict[str, Any]],
+    output_mode: str,
+    data_format: str,
+) -> Dict[str, Any]:
+    table_frames = load_native_tables(datasource_specs)
+
+    sql = _plan_multi_source_sql(question, table_frames)
+    result_df = _execute_duckdb_query(table_frames, sql)
+    primary_table = next(iter(table_frames))
+
+    result_df = result_df.reset_index(drop=True)
+    rows = _rows_from_dataframe(result_df)
+    query_result_data = {
+        "data": rows,
+        "columns": list(result_df.columns),
+        "row_count": len(result_df),
+    }
+
+    export_data = None
+    if output_mode == "data":
+        if data_format == "csv":
+            export_data = {
+                "format": "csv",
+                "content": result_df.to_csv(index=False, lineterminator="\n"),
+                "data": rows,
+                "columns": list(result_df.columns),
+                "row_count": len(result_df),
+            }
+        else:
+            export_data = {
+                "format": data_format,
+                "data": rows,
+                "columns": list(result_df.columns),
+                "row_count": len(result_df),
+            }
+
+    if output_mode == "qa":
+        if len(result_df) == 1 and len(result_df.columns) == 1:
+            final_answer = f"{result_df.columns[0]} = {result_df.iloc[0, 0]}"
+        else:
+            final_answer = f"Retrieved {len(result_df)} rows from {primary_table}."
+    else:
+        final_answer = f"Retrieved {len(result_df)} rows from {primary_table}."
+
+    return {
+        "success": True,
+        "final_answer": final_answer,
+        "last_sql": sql,
+        "sql_history": [
+            {
+                "sql": sql,
+                "success": True,
+                "row_count": len(result_df),
+                "source": "native",
+            }
+        ],
+        "query_result_data": query_result_data,
+        "export_data": export_data,
+        "error": "",
+    }
+
+

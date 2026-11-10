@@ -8,9 +8,7 @@ from pathlib import Path
 
 # One gateway for all three systems (OpenAI- and Anthropic-compatible).
 GATEWAY_BASE_URL = os.environ.get("DS_GATEWAY_BASE_URL", "http://39.96.222.203:3000/v1")
-GATEWAY_API_KEY = os.environ.get(
-    "DS_GATEWAY_API_KEY", "sk-jec0dWY6gDT7WhlDDpShgcChXdGGFDj0fEUS1tD6fGlyTKXn"
-)
+GATEWAY_API_KEY = os.environ.get("DS_GATEWAY_API_KEY", "")
 MODEL_NAME = os.environ.get("DS_MODEL", "claude-sonnet-5")
 
 # Sonnet list prices (USD per million tokens).

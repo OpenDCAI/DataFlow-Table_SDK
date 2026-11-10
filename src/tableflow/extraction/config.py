@@ -77,16 +77,36 @@ class ExtractionConfig:
     fast_api_base: Optional[str] = None
     fast_api_key: Optional[str] = None
     fast_context_mode: str = "adaptive"
+    fast_semantic_review: bool = False
+    fast_semantic_planning: bool = False
+    fast_evidence_checks: bool = False
+    fast_column_alignment: bool = False
+    fast_population_review: bool = False
+    fast_role_bridge: bool = False
+    fast_precision_review: bool = False
+    fast_singular_grain: bool = False
+    fast_descriptive_binding: bool = False
+    fast_request_timeout_seconds: float = 90.0
+    fast_max_output_tokens: int = 1200
+    format_retry_max_output_tokens: Optional[int] = None
+    allow_eof_object_closure: bool = False
     repair_mode: str = DEFAULT_REPAIR_MODE
     # Multi-turn SQL refinement: rejected fast attempts are fed back (SQL +
     # result preview + reasons) for up to N regeneration rounds before the
     # heavier repair escalation. 0 disables the loop.
     fast_retry_rounds: int = 2
+    repair_policy_mode: str = "legacy"
     repair_high_risk_gate: bool = False
     repair_max_evidence_calls: int = 1
     repair_max_submissions: int = 2
     repair_compact_context: bool = True
     repair_auto_submit_candidates: bool = True
+    semantic_contract_mode: str = "enforce"
+    fast_candidate_mode: str = "off"
+
+    def __post_init__(self) -> None:
+        if self.repair_policy_mode not in {"legacy", "adaptive_evidence"}:
+            raise ValueError("repair_policy_mode must be legacy or adaptive_evidence")
 
     def savedir_for_case(self, run_name: str, level: str, case_id: str) -> Path:
         return Path(self.base_savedir) / run_name / level / case_id

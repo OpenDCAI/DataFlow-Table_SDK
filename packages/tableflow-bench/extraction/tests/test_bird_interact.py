@@ -1,12 +1,21 @@
+import asyncio
 import json
+import os
 import unittest
+from unittest.mock import Mock, patch
 
 from tableflow_bench.extraction.bird_interact.metrics import summarize
 from tableflow_bench.extraction.bird_interact.replicates import summarize_replicates
 from tableflow_bench.extraction.bird_interact.models import BirdRunRecord, RunPricing
 from tableflow_bench.extraction.bird_interact.adapters import (
+    ClaudeCodeAdapter,
     CodexAdapter,
     HeadlessCLIAdapter,
+    _codex_bridge_base,
+    _codex_runtime_home,
+    _disable_reasoning_for_model,
+    _headless_cli_timeout_seconds,
+    _our_timeout_seconds,
     _headless_prompt,
     _interactive_turn_from_state,
     _native_prompt,
@@ -14,6 +23,21 @@ from tableflow_bench.extraction.bird_interact.adapters import (
     _normalize_usage,
     _parse_cli_output,
     _platform_command,
+)
+from tableflow_bench.extraction.bird_interact.claude_messages_bridge import (
+    _has_terminal_submission,
+    _message_events,
+    chat_to_messages,
+    messages_to_chat,
+)
+from tableflow_bench.extraction.bird_interact.codex_responses_bridge import (
+    _chat_payload_from_sse,
+    _codex_model_entry,
+    _empty_response_retry_request,
+    _response_events,
+    _response_shape,
+    chat_to_response,
+    responses_to_chat,
 )
 from tableflow.extraction.agents.interactive_sql_agent import (
     ExternalFeedbackRepairPolicy,
@@ -30,7 +54,8 @@ from tableflow_bench.extraction.bird_interact.protocol import (
     NativePhaseResult,
     undefined_business_terms,
 )
-from tableflow_bench.extraction.bird_interact.runner import BirdRunner
+from tableflow_bench.extraction.bird_interact.runner import BirdRunner, _context_safe_tool_response
+from tableflow_bench.extraction.bird_interact.native_mcp import BirdNativeActionServer, _agent_context_view
 from tableflow_bench.extraction.bird_interact.sampling import (
     create_oneshot_readonly_manifest,
     create_sample_manifest,
@@ -49,7 +74,92 @@ def _task(index: int, database: str, follow_up: bool) -> dict:
     }
 
 
+def _mock_model_replies(agent, replies):
+    agent.api_base, agent.api_key, agent.model = 'http://offline.invalid/v1', 'dummy', 'generic'
+    agent.timeout_seconds = 1
+    responses = []
+    for payload, usage in replies:
+        response = Mock(status_code=200, text='')
+        response.json.return_value = {
+            'choices': [{'message': {'content': json.dumps(payload)}, 'finish_reason': 'stop'}],
+            'usage': {'prompt_tokens': usage['input_tokens'], 'completion_tokens': usage['output_tokens']},
+        }
+        responses.append(response)
+    return patch('tableflow.extraction.agents.interactive_sql_agent.requests.post', side_effect=responses)
+
+
 class BirdInteractTests(unittest.TestCase):
+    def test_codex_runtime_home_uses_a_configurable_persistent_cache(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as directory:
+            expected = Path(directory) / "runtime-home"
+            with patch.dict("os.environ", {"BIRD_CODEX_RUNTIME_HOME": str(expected)}, clear=True):
+                actual = _codex_runtime_home()
+                self.assertEqual(actual, expected)
+                self.assertTrue(actual.exists())
+
+    def test_codex_native_mcp_approves_only_the_task_scoped_bird_server(self):
+        from pathlib import Path
+        from tableflow_bench.extraction.bird_interact.adapters import _codex_config
+
+        config = _codex_config(
+            "http://127.0.0.1:4019/v1",
+            Path("C:/temp/bird-mcp.json"),
+            Path("C:/temp/events.jsonl"),
+            Path("C:/temp/bird-workspace"),
+        )
+        self.assertIn("[mcp_servers.bird]", config)
+        self.assertIn('default_tools_approval_mode = "approve"', config)
+
+    def test_headless_cli_timeout_is_long_enough_and_configurable(self):
+        with patch.dict("os.environ", {}, clear=True):
+            self.assertEqual(_headless_cli_timeout_seconds(), 600.0)
+        with patch.dict("os.environ", {"BIRD_HEADLESS_TIMEOUT_SECONDS": "720"}):
+            self.assertEqual(_headless_cli_timeout_seconds(), 720.0)
+        with patch.dict("os.environ", {"BIRD_HEADLESS_TIMEOUT_SECONDS": "invalid"}):
+            self.assertEqual(_headless_cli_timeout_seconds(), 600.0)
+
+    def test_our_timeout_matches_headless_budget_and_is_configurable(self):
+        with patch.dict("os.environ", {}, clear=True):
+            self.assertEqual(_our_timeout_seconds(), 600.0)
+        with patch.dict(
+            "os.environ",
+            {"BIRD_HEADLESS_TIMEOUT_SECONDS": "720"},
+            clear=True,
+        ):
+            self.assertEqual(_our_timeout_seconds(), 720.0)
+        with patch.dict(
+            "os.environ",
+            {"BIRD_HEADLESS_TIMEOUT_SECONDS": "720", "BIRD_OUR_TIMEOUT_SECONDS": "900"},
+            clear=True,
+        ):
+            self.assertEqual(_our_timeout_seconds(), 900.0)
+        with patch.dict(
+            "os.environ",
+            {"BIRD_OUR_TIMEOUT_SECONDS": "invalid"},
+            clear=True,
+        ):
+            self.assertEqual(_our_timeout_seconds(), 600.0)
+
+    def test_reasoning_disable_can_target_configured_models(self):
+        with patch.dict("os.environ", {"BIRD_DISABLE_REASONING_MODELS": "deepseek-v4-flash, other-model"}, clear=True):
+            self.assertTrue(_disable_reasoning_for_model("deepseek-v4-flash"))
+            self.assertFalse(_disable_reasoning_for_model("claude-sonnet-5"))
+        with patch.dict("os.environ", {"BIRD_DISABLE_MODEL_REASONING": "true"}, clear=True):
+            self.assertTrue(_disable_reasoning_for_model("any-model"))
+
+    def test_action_parser_keeps_first_json_object_when_model_adds_prose(self):
+        payload = InteractiveSQLAgent._json_object(
+            "I will use the permitted action.\n"
+            "```json\n"
+            '{"action":"get_schema","arguments":{}}\n'
+            "```\n"
+            'Diagnostic note: {"example_only":true}'
+        )
+        self.assertEqual(payload, {"action": "get_schema", "arguments": {}})
+
     def test_sampling_is_deterministic_and_data_free(self):
         from tempfile import TemporaryDirectory
         from pathlib import Path
@@ -230,7 +340,7 @@ class BirdInteractTests(unittest.TestCase):
         self.assertIsInstance(issues, list)
         self.assertEqual(InteractiveSQLAgent._projected_columns(sql), [])
 
-    def test_resume_retries_infrastructure_failure(self):
+    def test_resume_retries_incomplete_attempts(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory
 
@@ -243,11 +353,36 @@ class BirdInteractTests(unittest.TestCase):
             backend="our", mode="c-interact", task_id="retry", database="db", elapsed_seconds=1.0,
             error_class="infra_failure", error="connection refused"
         )
+        quota_failed = BirdRunRecord(
+            backend="our", mode="c-interact", task_id="quota", database="db", elapsed_seconds=1.0,
+            error_class="quota_exhausted", error="insufficient quota"
+        )
+        usage_failed = BirdRunRecord(
+            backend="our", mode="c-interact", task_id="usage", database="db", elapsed_seconds=1.0,
+            error_class="usage_unavailable", error="missing usage"
+        )
         with TemporaryDirectory() as directory:
             output = Path(directory) / "records.jsonl"
             output.write_text(
-                "\n".join(json.dumps(record.to_dict()) for record in (complete, failed)) + "\n",
+                "\n".join(
+                    json.dumps(record.to_dict())
+                    for record in (complete, failed, quota_failed, usage_failed)
+                ) + "\n",
                 encoding="utf-8",
+            )
+            self.assertEqual(_completed_task_ids(output), {"complete"})
+
+    def test_resume_accepts_utf8_bom(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from tableflow_bench.extraction.bird_interact.execution import _completed_task_ids
+
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "records.jsonl"
+            output.write_text(
+                json.dumps({"task_id": "complete", "error_class": None}) + "\n",
+                encoding="utf-8-sig",
             )
             self.assertEqual(_completed_task_ids(output), {"complete"})
 
@@ -294,7 +429,9 @@ class BirdInteractTests(unittest.TestCase):
                 BirdServiceClient, "schema", return_value="CREATE TABLE records (id INT);"
             ), patch.object(BirdServiceClient, "execute", return_value={"success": True}), patch.object(
                 BirdServiceClient, "ask_user", return_value="I'm not sure I understand your question."
-            ), patch.object(BirdServiceClient, "cleanup"):
+            ), patch.object(BirdServiceClient, "cleanup"), patch(
+                run_preflight.__module__ + "._get_json", return_value={"status": "ok"}
+            ):
                 report = run_preflight(
                     data_path=data,
                     mode="c-interact",
@@ -303,6 +440,38 @@ class BirdInteractTests(unittest.TestCase):
                 )
         simulator_check = next(check for check in report.checks if check["name"] == "official_user_simulator")
         self.assertEqual(simulator_check["status"], "fail")
+
+    def test_preflight_uses_a_focused_business_ambiguity_for_simulator_probe(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        from tableflow_bench.extraction.bird_interact.services import BirdServiceClient
+
+        task = {
+            **_task(1, "db", True),
+            "sol_sql": "SELECT 1",
+            "user_query_ambiguity": {
+                "critical_ambiguity": [{"term": "active customer"}],
+            },
+        }
+        with TemporaryDirectory() as directory:
+            data = Path(directory) / "bird.jsonl"
+            data.write_text(json.dumps(task) + "\n", encoding="utf-8")
+            with patch.object(BirdServiceClient, "initialize"), patch.object(
+                BirdServiceClient, "schema", return_value="CREATE TABLE records (id INT);"
+            ), patch.object(BirdServiceClient, "execute", return_value={"success": True}), patch.object(
+                BirdServiceClient, "ask_user", return_value="An active customer has a current subscription."
+            ) as ask_user, patch.object(BirdServiceClient, "cleanup"), patch(
+                run_preflight.__module__ + "._get_json", return_value={"status": "ok"}
+            ):
+                run_preflight(
+                    data_path=data,
+                    mode="c-interact",
+                    backend="our",
+                    service_urls={"db_service": "http://example.invalid", "user_service": "http://example.invalid"},
+                )
+        self.assertIn("active customer", ask_user.call_args.args[1])
 
     def test_product_schema_payload_retains_generic_semantic_context(self):
         from pathlib import Path
@@ -475,6 +644,200 @@ class BirdInteractTests(unittest.TestCase):
         self.assertEqual(record.error_class, "agent_failure")
         self.assertIn("invalid action", record.error)
 
+    def test_provider_quota_rejection_is_not_retriable_infrastructure(self):
+        class QuotaRejectedAgent:
+            backend_name = "quota-rejected"
+
+            def next_action(self, _state):
+                raise RuntimeError(
+                    "API Error: 403 chat pre-consumed quota failed, user quota: $0.01"
+                )
+
+        task = load_tasks_from_rows([_task(1, "db", False)])[0]
+        record = BirdRunner(client=FakeBirdClient()).run(
+            task=task, mode="c-interact", agent=QuotaRejectedAgent()
+        )
+        self.assertEqual(record.error_class, "quota_exhausted")
+        self.assertIn("pre-consumed quota", record.error)
+
+    def test_provider_insufficient_user_quota_is_not_retriable(self):
+        class QuotaRejectedAgent:
+            backend_name = "quota-rejected"
+
+            def next_action(self, _state):
+                raise RuntimeError('{"code":"insufficient_user_quota"}')
+
+        task = load_tasks_from_rows([_task(1, "db", False)])[0]
+        record = BirdRunner(client=FakeBirdClient()).run(
+            task=task, mode="c-interact", agent=QuotaRejectedAgent()
+        )
+        self.assertEqual(record.error_class, "quota_exhausted")
+
+    def test_provider_content_filter_is_counted_as_model_outcome(self):
+        class RefusedAgent:
+            backend_name = "codex"
+
+            def next_action(self, _state):
+                raise RuntimeError('{"detail":"upstream_content_filter"}')
+
+        task = load_tasks_from_rows([_task(1, "db", False)])[0]
+        record = BirdRunner(client=FakeBirdClient()).run(
+            task=task, mode="c-interact", agent=RefusedAgent()
+        )
+        self.assertEqual(record.error_class, "provider_refusal")
+
+    def test_repeated_empty_provider_output_is_counted_as_model_outcome(self):
+        class EmptyOutputAgent:
+            backend_name = "codex"
+
+            def next_action(self, _state):
+                raise RuntimeError('{"detail":"upstream_empty_response_after_protocol_retry"}')
+
+        task = load_tasks_from_rows([_task(1, "db", False)])[0]
+        record = BirdRunner(client=FakeBirdClient()).run(
+            task=task, mode="c-interact", agent=EmptyOutputAgent()
+        )
+        self.assertEqual(record.error_class, "model_protocol_failure")
+
+    def test_headless_cli_budget_expiry_is_not_retried_as_infrastructure(self):
+        class TimedOutAgent:
+            backend_name = "codex"
+
+            def next_action(self, _state):
+                raise RuntimeError(
+                    "Headless CLI exceeded its 600s timeout; "
+                    "the CLI process tree was terminated."
+                )
+
+        task = load_tasks_from_rows([_task(1, "db", False)])[0]
+        record = BirdRunner(client=FakeBirdClient()).run(
+            task=task, mode="c-interact", agent=TimedOutAgent()
+        )
+        self.assertEqual(record.error_class, "agent_timeout")
+
+    def test_bulk_knowledge_is_compacted_only_in_agent_context(self):
+        response = {
+            "knowledge": json.dumps(
+                [
+                    {"knowledge": "Margin definition", "definition": "long formula"},
+                    {"knowledge": "Customer rule", "definition": "another long formula"},
+                ]
+            )
+        }
+        compact = _context_safe_tool_response(
+            "get_all_knowledge_definitions", response
+        )
+        self.assertEqual(
+            compact["knowledge_catalog"], ["Margin definition", "Customer rule"]
+        )
+        self.assertIn("get_knowledge_definition", compact["context_note"])
+        self.assertEqual(
+            _context_safe_tool_response("get_schema", response), response
+        )
+
+    def test_schema_context_keeps_ddl_and_drops_repeated_samples(self):
+        response = {
+            "schema": (
+                'CREATE TABLE "orders" (id integer PRIMARY KEY);\n\n'
+                "First 3 rows:\nid\n1\n2\n3\n\n\n"
+                'CREATE TABLE "customers" (id integer PRIMARY KEY);\n\n'
+                "First 3 rows:\nid\n4\n5\n6\n"
+            )
+        }
+        compact = _context_safe_tool_response("get_schema", response)["schema"]
+        self.assertIn('CREATE TABLE "orders"', compact)
+        self.assertIn('CREATE TABLE "customers"', compact)
+        self.assertNotIn("First 3 rows:", compact)
+        self.assertIn("execute_sql", compact)
+
+    def test_bulk_column_meanings_are_reduced_to_a_retrievable_catalog(self):
+        response = {
+            "column_meanings": json.dumps(
+                {
+                    "db|orders|amount": "Long numeric amount description",
+                    "db|orders|created_at": "Long timestamp description",
+                }
+            )
+        }
+        compact = _context_safe_tool_response(
+            "get_all_column_meanings", response
+        )
+        self.assertEqual(
+            compact["column_catalog"],
+            ["db|orders|amount", "db|orders|created_at"],
+        )
+        self.assertIn("get_column_meaning", compact["context_note"])
+
+    def test_non_json_provider_response_keeps_a_safe_diagnostic_preview(self):
+        from unittest.mock import Mock, patch
+
+        agent = object.__new__(InteractiveSQLAgent)
+        agent.api_base = "http://gateway/v1"
+        agent.api_key = "test-key"
+        agent.model = "test-model"
+        agent.timeout_seconds = 1.0
+        agent.disable_reasoning = False
+        agent.structured_output_mode = "prompt"
+        invalid = Mock(status_code=200, text="upstream temporarily unavailable")
+        invalid.json.side_effect = ValueError("not json")
+        with patch(
+            "tableflow.extraction.agents.interactive_sql_agent.requests.post",
+            return_value=invalid,
+        ), patch("tableflow.extraction.agents.interactive_sql_agent.time.sleep"):
+            with self.assertRaisesRegex(
+                RuntimeError, "upstream temporarily unavailable"
+            ):
+                agent._request_json([], max_tokens=20)
+
+    def test_interactive_agent_accepts_unexpected_sse_completion_framing(self):
+        from unittest.mock import Mock, patch
+
+        agent = object.__new__(InteractiveSQLAgent)
+        agent.api_base = "http://gateway/v1"
+        agent.api_key = "test-key"
+        agent.model = "test-model"
+        agent.timeout_seconds = 1.0
+        agent.disable_reasoning = False
+        agent.structured_output_mode = "prompt"
+        streamed = Mock(status_code=200)
+        streamed.json.side_effect = ValueError("not a single JSON body")
+        streamed.text = (
+            'data: {"choices":[{"delta":{"content":"{\\"action\\":\\"get_schema\\","}}]}\n'
+            'data: {"choices":[{"delta":{"content":"\\"arguments\\":{}}"},"finish_reason":"stop"}]}\n'
+            'data: {"usage":{"prompt_tokens":4,"completion_tokens":2}}\n'
+            "data: [DONE]"
+        )
+        with patch(
+            "tableflow.extraction.agents.interactive_sql_agent.requests.post",
+            return_value=streamed,
+        ):
+            payload, usage = agent._request_json([], max_tokens=20)
+        self.assertEqual(payload["action"], "get_schema")
+        self.assertEqual(usage["input_tokens"], 4)
+
+    def test_runtime_feedback_does_not_repeat_unchanged_planning_artifacts(self):
+        agent = object.__new__(InteractiveSQLAgent)
+        session = type("Session", (), {
+            "semantic_contract": {"required_slots": ["grain"]},
+            "query_spec": {"entity_grain": "customer"},
+            "active_repair_plan": {},
+        })()
+        turn = type("Turn", (), {
+            "objective": "List customers",
+            "feedback": "schema returned",
+            "allowed_actions": ("submit_sql",),
+            "budget_remaining": 8,
+            "reserved_submit_budget": 2,
+            "submission_remaining": 1,
+            "clarification_remaining": 0,
+            "debug_attempt": False,
+            "history": ({"action": "get_schema", "response": {"schema": "DDL"}},),
+        })()
+        payload = agent._runtime_feedback(turn, session, {"failure_class": "none"})
+        self.assertNotIn("semantic_contract", payload)
+        self.assertNotIn("grounded_query_spec", payload)
+        self.assertNotIn("repair_packet", payload)
+
     def test_c_interact_debug_retains_remaining_clarification_action(self):
         runner = BirdRunner(client=FakeBirdClient())
         self.assertEqual(
@@ -548,6 +911,33 @@ class BirdInteractTests(unittest.TestCase):
         self.assertEqual(usage["input_tokens"], 10)
         self.assertEqual(model, "claude-sonnet-5")
 
+    def test_cli_parser_extracts_action_from_nested_output_event(self):
+        stdout = json.dumps(
+            {
+                "output": [
+                    {
+                        "message": {
+                            "content": [
+                                {
+                                    "type": "output_text",
+                                    "text": json.dumps(
+                                        {
+                                            "action": "get_schema",
+                                            "arguments": {},
+                                        }
+                                    ),
+                                }
+                            ]
+                        }
+                    }
+                ],
+                "usage": {"input_tokens": 10, "output_tokens": 3},
+            }
+        )
+        action, usage, _ = _parse_cli_output(stdout)
+        self.assertEqual(action["action"], "get_schema")
+        self.assertEqual(usage["input_tokens"], 10)
+
     def test_headless_adapter_retries_one_invalid_action_shape_and_keeps_usage(self):
         from unittest.mock import Mock, patch
 
@@ -580,8 +970,10 @@ class BirdInteractTests(unittest.TestCase):
             }
         )
         with (
-            patch("tableflow_bench.extraction.bird_interact.adapters.subprocess.run", side_effect=[invalid, valid]) as run,
-            patch("tableflow_bench.extraction.bird_interact.adapters._platform_command", side_effect=lambda command: command),
+            patch(
+                "tableflow_bench.extraction.bird_interact.adapters._run_cli_with_timeout",
+                side_effect=[invalid, valid],
+            ) as run,
         ):
             action, usage = adapter.next_action(state)
         self.assertEqual(action.name, "submit_sql")
@@ -634,6 +1026,642 @@ class BirdInteractTests(unittest.TestCase):
             adapter.runtime_metadata["gateway_upstream_host"], "gateway.example"
         )
 
+    def test_codex_uses_a_dedicated_deepseek_bridge_when_configured(self):
+        with patch.dict(
+            "os.environ",
+            {
+                "BIRD_CODEX_API_BASE": "http://127.0.0.1:4011/v1",
+                "BIRD_CODEX_DEEPSEEK_API_BASE": "http://127.0.0.1:4019/v1",
+            },
+            clear=True,
+        ):
+            deepseek_base, deepseek_kind = _codex_bridge_base(
+                "deepseek-v4-flash", "https://gateway.example/v1"
+            )
+            gpt_base, gpt_kind = _codex_bridge_base(
+                "gpt-5.6-terra", "https://gateway.example/v1"
+            )
+        self.assertEqual(deepseek_base, "http://127.0.0.1:4019/v1")
+        self.assertEqual(deepseek_kind, "responses_to_chat_completions")
+        self.assertEqual(gpt_base, "http://127.0.0.1:4011/v1")
+        self.assertEqual(gpt_kind, "responses_to_gateway")
+
+    def test_codex_minimal_tools_are_an_explicit_bird_only_option(self):
+        with (
+            patch.dict("os.environ", {"BIRD_CODEX_MINIMAL_TOOLS": "1"}, clear=True),
+            patch(
+                "tableflow_bench.extraction.bird_interact.adapters.shutil.which",
+                return_value=r"C:\\npm\\codex.CMD",
+            ),
+            patch(
+                "tableflow_bench.extraction.bird_interact.adapters._command_version",
+                return_value="codex-cli 0.147.0",
+            ),
+        ):
+            adapter = CodexAdapter(model="deepseek-v4-flash")
+        self.assertTrue(adapter.runtime_metadata["minimal_codex_tools"])
+        self.assertEqual(
+            [item for item in adapter.command_args if item == "--disable"].count("--disable"),
+            4,
+        )
+        for feature in ("apps", "browser_use", "computer_use", "shell_tool"):
+            self.assertIn(feature, adapter.command_args)
+
+    def test_codex_action_schema_matches_the_current_runner_allowlist(self):
+        from tableflow_bench.extraction.bird_interact.adapters import _bird_action_output_schema
+
+        schema = _bird_action_output_schema(["get_schema", "submit_sql"])
+        self.assertEqual(schema["properties"]["action"]["enum"], ["get_schema", "submit_sql"])
+        self.assertEqual(schema["required"], ["action", "arguments"])
+        self.assertTrue(schema["properties"]["arguments"]["additionalProperties"])
+
+    def test_claude_bare_mode_is_an_explicit_bird_only_option(self):
+        from unittest.mock import patch
+
+        with (
+            patch.dict("os.environ", {"BIRD_CLAUDE_BARE_MODE": "1"}, clear=True),
+            patch(
+                "tableflow_bench.extraction.bird_interact.adapters.shutil.which",
+                return_value=r"C:\\npm\\claude.CMD",
+            ),
+            patch(
+                "tableflow_bench.extraction.bird_interact.adapters._command_version",
+                return_value="claude-code 2.1.226",
+            ),
+        ):
+            adapter = ClaudeCodeAdapter(model="deepseek-v4-flash")
+        self.assertTrue(adapter.runtime_metadata["claude_bare_mode"])
+        self.assertIn("--bare", adapter.command_args)
+
+    def test_claude_code_uses_an_anthropic_to_openai_protocol_bridge_when_configured(self):
+        from unittest.mock import patch
+
+        with (
+            patch.dict(
+                "os.environ",
+                {"BIRD_CLAUDE_API_BASE": "http://127.0.0.1:4013/v1"},
+            ),
+            patch(
+                "tableflow_bench.extraction.bird_interact.adapters.shutil.which",
+                return_value=r"C:\\npm\\claude.CMD",
+            ),
+            patch(
+                "tableflow_bench.extraction.bird_interact.adapters._command_version",
+                return_value="claude-code 2.1.220",
+            ),
+        ):
+            adapter = ClaudeCodeAdapter(
+                model="gpt-5.6-terra",
+                api_base="https://gateway.example/v1",
+                api_key="not-a-real-key",
+            )
+            claude_adapter = ClaudeCodeAdapter(
+                model="claude-sonnet-5",
+                api_base="https://gateway.example/v1",
+                api_key="not-a-real-key",
+            )
+        self.assertEqual(adapter.api_base, "http://127.0.0.1:4013/v1")
+        self.assertEqual(
+            adapter.runtime_metadata["gateway_protocol_bridge"],
+            "anthropic_messages_to_openai",
+        )
+        self.assertEqual(claude_adapter.api_base, "http://127.0.0.1:4013/v1")
+        self.assertEqual(
+            claude_adapter.runtime_metadata["gateway_protocol_bridge"],
+            "anthropic_messages_to_openai",
+        )
+
+    def test_claude_messages_bridge_preserves_text_without_tools(self):
+        translated = messages_to_chat(
+            {
+                "model": "deepseek-v4-flash",
+                "max_tokens": 32,
+                "system": "Return one action.",
+                "messages": [{"role": "user", "content": [{"type": "text", "text": "List orders."}]}],
+            }
+        )
+        self.assertEqual(translated["model"], "deepseek-v4-flash")
+        self.assertEqual(translated["messages"][0], {"role": "system", "content": "Return one action."})
+        self.assertEqual(translated["messages"][1], {"role": "user", "content": "List orders."})
+        wrapped = chat_to_messages(
+            {"choices": [{"message": {"content": "{\\\"action\\\": \\\"submit_sql\\\"}"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 5, "completion_tokens": 3}},
+            model="deepseek-v4-flash",
+        )
+        self.assertEqual(wrapped["content"][0]["text"], "{\\\"action\\\": \\\"submit_sql\\\"}")
+        self.assertEqual(wrapped["usage"], {"input_tokens": 5, "output_tokens": 3})
+
+    def test_claude_messages_bridge_can_fold_system_for_user_assistant_only_gateway(self):
+        with patch.dict(os.environ, {"TABLEFLOW_CHAT_USER_ASSISTANT_ONLY": "1"}):
+            translated = messages_to_chat(
+                {
+                    "model": "deepseek-v4-flash",
+                    "max_tokens": 32,
+                    "system": "Return one action.",
+                    "messages": [{"role": "user", "content": "List orders."}],
+                }
+            )
+        self.assertEqual(translated["messages"], [{"role": "user", "content": "Return one action.\n\nList orders."}])
+
+    def test_claude_messages_bridge_folds_tool_history_for_restricted_gateway(self):
+        with patch.dict(os.environ, {"TABLEFLOW_CHAT_USER_ASSISTANT_ONLY": "1"}):
+            translated = messages_to_chat(
+                {
+                    "model": "deepseek-v4-flash",
+                    "max_tokens": 32,
+                    "messages": [
+                        {"role": "user", "content": "Inspect the project."},
+                        {
+                            "role": "assistant",
+                            "content": [{"type": "tool_use", "id": "call_1", "name": "exec", "input": {"command": "dir"}}],
+                        },
+                        {"role": "tool", "tool_call_id": "call_1", "content": "TASK.md contents"},
+                    ],
+                }
+            )
+        self.assertEqual(["user", "assistant", "user"], [message["role"] for message in translated["messages"]])
+        self.assertIn("Requested tool call", translated["messages"][1]["content"])
+        self.assertIn("TASK.md contents", translated["messages"][2]["content"])
+
+    def test_claude_messages_bridge_translates_native_mcp_tool_round_trip(self):
+        translated = messages_to_chat(
+            {
+                "model": "gpt-5.6-terra",
+                "max_tokens": 64,
+                "messages": [
+                    {"role": "user", "content": "Inspect the database."},
+                    {
+                        "role": "assistant",
+                        "content": [
+                            {
+                                "type": "tool_use",
+                                "id": "call_schema",
+                                "name": "mcp__bird__get_schema",
+                                "input": {},
+                            }
+                        ],
+                    },
+                    {
+                        "role": "user",
+                        "content": [{"type": "tool_result", "tool_use_id": "call_schema", "content": "CREATE TABLE t(id int)"}],
+                    },
+                ],
+                "tools": [{"name": "mcp__bird__get_schema", "description": "schema", "input_schema": {"type": "object", "properties": {}}}],
+            }
+        )
+        self.assertEqual(translated["tools"][0]["function"]["name"], "mcp__bird__get_schema")
+        self.assertEqual(translated["messages"][1]["tool_calls"][0]["id"], "call_schema")
+        self.assertEqual(translated["messages"][2]["role"], "tool")
+
+    def test_deepseek_action_transport_controls_are_shared_by_cli_bridges(self):
+        with patch.dict(
+            "os.environ",
+            {
+                "BIRD_CLI_ACTION_MAX_TOKENS": "4000",
+                "BIRD_DISABLE_REASONING_MODELS": "deepseek-v4-flash",
+            },
+            clear=True,
+        ):
+            claude_request = messages_to_chat(
+                {
+                    "model": "deepseek-v4-flash",
+                    "max_tokens": 16000,
+                    "messages": [{"role": "user", "content": "Return one action."}],
+                }
+            )
+            codex_request = responses_to_chat(
+                {
+                    "model": "deepseek-v4-flash",
+                    "max_output_tokens": 16000,
+                    "input": "Return one action.",
+                }
+            )
+        for request in (claude_request, codex_request):
+            self.assertEqual(request["max_tokens"], 4000)
+            self.assertFalse(request["enable_thinking"])
+
+    def test_total_task_timeout_is_terminal_not_infrastructure_failure(self):
+        class NeverCalledAgent:
+            backend_name = "timeout-agent"
+
+            def __init__(self):
+                self.calls = 0
+
+            def next_action(self, _state):
+                self.calls += 1
+                return BirdAction("submit_sql", {"sql": "SELECT 1"}), {}
+
+        task = load_tasks_from_rows([_task(1, "db", False)])[0]
+        agent = NeverCalledAgent()
+        with patch(
+            "tableflow_bench.extraction.bird_interact.runner.time.perf_counter",
+            side_effect=[0.0, 2.0, 3.0],
+        ):
+            record = BirdRunner(
+                client=FakeBirdClient(), task_timeout_seconds=1.0
+            ).run(task=task, mode="a-interact", agent=agent)
+        self.assertEqual(record.error_class, "agent_timeout")
+        self.assertEqual(agent.calls, 0)
+
+        wrapped = chat_to_messages(
+            {
+                "choices": [{"message": {"content": None, "tool_calls": [{"id": "call_submit", "type": "function", "function": {"name": "mcp__bird__submit_sql", "arguments": "{\"sql\":\"SELECT 1\"}"}}]}}],
+                "usage": {"prompt_tokens": 7, "completion_tokens": 2},
+            },
+            model="gpt-5.6-terra",
+        )
+        self.assertEqual(wrapped["stop_reason"], "tool_use")
+        self.assertEqual(wrapped["content"][0]["name"], "mcp__bird__submit_sql")
+
+    def test_claude_messages_bridge_detects_only_a_terminal_mcp_submission(self):
+        terminal = [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "call_submit",
+                        "content": json.dumps({"ok": True, "terminal_reason": "submitted"}),
+                    }
+                ],
+            }
+        ]
+        self.assertTrue(_has_terminal_submission(terminal))
+        self.assertFalse(_has_terminal_submission([{ "role": "user", "content": "ordinary input" }]))
+
+    def test_claude_messages_bridge_emits_streaming_text_and_tool_events(self):
+        response = {
+            "id": "msg_test",
+            "type": "message",
+            "role": "assistant",
+            "model": "deepseek-v4-flash",
+            "content": [
+                {"type": "text", "text": "working"},
+                {"type": "tool_use", "id": "tool_1", "name": "read_file", "input": {"path": "TASK.md"}},
+            ],
+            "stop_reason": "tool_use",
+            "stop_sequence": None,
+            "usage": {"input_tokens": 5, "output_tokens": 3},
+        }
+
+        async def collect() -> str:
+            return "".join([chunk async for chunk in _message_events(response)])
+
+        stream = asyncio.run(collect())
+        self.assertIn("event: message_start", stream)
+        self.assertIn('"type": "text_delta", "text": "working"', stream)
+        self.assertIn('"type": "input_json_delta"', stream)
+        self.assertIn("event: message_stop", stream)
+
+    def test_codex_responses_bridge_preserves_text_and_usage(self):
+        translated = responses_to_chat(
+            {
+                "model": "deepseek-v4-flash",
+                "instructions": "Return one action.",
+                "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "List orders."}]}],
+                "max_output_tokens": 64,
+            }
+        )
+        self.assertEqual(translated["messages"][0], {"role": "system", "content": "Return one action."})
+        self.assertEqual(translated["messages"][1], {"role": "user", "content": "List orders."})
+        response = chat_to_response(
+            {"choices": [{"message": {"content": "{\\\"action\\\": \\\"submit_sql\\\"}"}}], "usage": {"prompt_tokens": 5, "completion_tokens": 3}},
+            model="deepseek-v4-flash",
+        )
+        self.assertEqual(response["output"][0]["content"][0]["text"], "{\\\"action\\\": \\\"submit_sql\\\"}")
+        self.assertEqual(response["usage"]["input_tokens"], 5)
+
+    def test_codex_responses_bridge_reassembles_chat_sse(self):
+        events = [
+            {"id": "chat-1", "model": "deepseek-v4-flash", "choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call-1", "type": "function", "function": {"name": "exec", "arguments": '{"command":"dir"'}}]}}]},
+            {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "}"}}]}, "finish_reason": "tool_calls"}]},
+        ]
+        payload = _chat_payload_from_sse("".join(f"data: {json.dumps(event)}\n" for event in events) + "data: [DONE]\n")
+        call = payload["choices"][0]["message"]["tool_calls"][0]
+        self.assertEqual("exec", call["function"]["name"])
+        self.assertEqual('{"command":"dir"}', call["function"]["arguments"])
+        self.assertEqual("tool_calls", payload["choices"][0]["finish_reason"])
+
+    def test_codex_responses_bridge_accepts_single_text_block(self):
+        translated = responses_to_chat(
+            {
+                "model": "gpt-5.6-terra",
+                "input": [{"type": "message", "role": "user", "content": {"type": "input_text", "text": "List orders."}}],
+            }
+        )
+        self.assertEqual(translated["messages"], [{"role": "user", "content": "List orders."}])
+
+    def test_codex_model_entry_satisfies_current_catalog_contract(self):
+        entry = _codex_model_entry("claude-sonnet-5")
+        self.assertEqual(entry["slug"], "claude-sonnet-5")
+        self.assertEqual(entry["minimal_client_version"], [0, 147, 0])
+        self.assertEqual(entry["shell_type"], "disabled")
+        self.assertIn("supports_parallel_tool_calls", entry)
+        self.assertEqual(entry["base_instructions"], "")
+
+    def test_codex_model_entry_uses_supported_workspace_shell(self):
+        entry = _codex_model_entry("deepseek-v4-flash", enable_workspace_tools=True)
+        self.assertEqual(entry["shell_type"], "shell_command")
+        self.assertEqual(entry["apply_patch_tool_type"], "freeform")
+        self.assertEqual(entry["tool_mode"], "default_tools")
+
+    def test_workspace_tool_budget_counts_only_completed_calls(self):
+        from tableflow_bench.extraction.bird_interact.codex_responses_bridge import _workspace_tool_output_count
+
+        self.assertEqual(
+            1,
+            _workspace_tool_output_count([
+                {"type": "function_call", "name": "shell"},
+                {"type": "function_call_output", "call_id": "call_1", "output": "ok"},
+            ]),
+        )
+
+    def test_workspace_tool_budget_ends_with_a_completed_response(self):
+        from tableflow_bench.extraction.bird_interact.codex_responses_bridge import _workspace_budget_exhausted_response
+
+        response = _workspace_budget_exhausted_response(
+            model="deepseek-v4-flash", completed_calls=48, limit=48
+        )
+        self.assertEqual("completed", response["status"])
+        self.assertEqual("message", response["output"][0]["type"])
+        self.assertIn("Stop issuing commands", response["output"][0]["content"][0]["text"])
+        self.assertEqual(0, response["usage"]["total_tokens"])
+
+    def test_codex_responses_bridge_accepts_block_text(self):
+        response = chat_to_response(
+            {
+                "choices": [
+                    {"message": {"content": [{"type": "text", "text": '{"action":"submit_sql"}'}]}}
+                ]
+            },
+            model="claude-sonnet-5",
+        )
+        self.assertEqual(response["output"][0]["content"][0]["text"], '{"action":"submit_sql"}')
+
+    def test_codex_responses_bridge_accepts_legacy_function_call(self):
+        response = chat_to_response(
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": None,
+                            "function_call": {"name": "shell", "arguments": '{"command":"dir"}'},
+                        }
+                    }
+                ]
+            },
+            model="claude-sonnet-5",
+        )
+        self.assertEqual(response["output"][0]["type"], "function_call")
+        self.assertEqual(response["output"][0]["name"], "shell")
+
+    def test_codex_empty_response_diagnostic_contains_shape_not_content(self):
+        shape = _response_shape(
+            {
+                "choices": [
+                    {
+                        "finish_reason": "length",
+                        "message": {"content": None, "reasoning_content": "private reasoning"},
+                    }
+                ],
+                "usage": {"prompt_tokens": 20, "completion_tokens": 30},
+            }
+        )
+        self.assertEqual(shape["finish_reason"], "length")
+        self.assertTrue(shape["has_reasoning_content"])
+        self.assertNotIn("private reasoning", json.dumps(shape))
+
+    def test_codex_empty_response_retry_adds_only_protocol_instruction(self):
+        original = {"model": "claude-sonnet-5", "messages": [{"role": "user", "content": "task"}]}
+        retry = _empty_response_retry_request(original)
+        self.assertEqual(retry["messages"][1:], original["messages"])
+        self.assertIn("Never return an empty", retry["messages"][0]["content"])
+        self.assertEqual(original["messages"][0]["role"], "user")
+
+    def test_codex_responses_bridge_maps_developer_to_system(self):
+        translated = responses_to_chat(
+            {
+                "model": "deepseek-v4-flash",
+                "input": [{"type": "message", "role": "developer", "content": "Follow the public contract."}],
+            }
+        )
+        self.assertEqual(translated["messages"], [{"role": "system", "content": "Follow the public contract."}])
+
+    def test_codex_responses_bridge_preserves_builtin_tools_as_functions(self):
+        translated = responses_to_chat(
+            {
+                "model": "deepseek-v4-flash",
+                "input": "Return an action.",
+                "tools": [{"type": "shell"}],
+            }
+        )
+        self.assertEqual(translated["tools"][0]["function"]["name"], "shell")
+        self.assertTrue(translated["tools"][0]["function"]["parameters"]["additionalProperties"])
+        self.assertIn("command", translated["tools"][0]["function"]["parameters"]["properties"])
+
+    def test_codex_responses_bridge_maps_custom_exec_to_javascript_schema(self):
+        translated = responses_to_chat(
+            {
+                "model": "deepseek-v4-flash",
+                "input": "Inspect the project.",
+                "tools": [{"type": "custom", "name": "exec", "format": {"type": "grammar"}}],
+            },
+            inject_bird_functions=False,
+        )
+        function = translated["tools"][0]["function"]
+        self.assertEqual("exec", function["name"])
+        self.assertIn("code", function["parameters"]["properties"])
+        self.assertIn("not a shell", function["description"])
+
+    def test_codex_responses_bridge_restores_custom_exec_calls(self):
+        response = chat_to_response(
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": None,
+                            "tool_calls": [
+                                {
+                                    "id": "call_exec",
+                                    "type": "function",
+                                    "function": {"name": "exec", "arguments": '{"code":"text(\\"ok\\")"}'},
+                                }
+                            ],
+                        }
+                    }
+                ]
+            },
+            model="deepseek-v4-flash",
+            custom_tool_names={"exec"},
+        )
+        item = response["output"][0]
+        self.assertEqual("custom_tool_call", item["type"])
+        self.assertEqual("exec", item["name"])
+        self.assertEqual('text("ok")', item["input"])
+
+    def test_codex_responses_bridge_restores_raw_custom_exec_history(self):
+        translated = responses_to_chat(
+            {
+                "model": "deepseek-v4-flash",
+                "input": [
+                    {"role": "user", "content": "Inspect the project."},
+                    {"type": "custom_tool_call", "id": "call_exec", "call_id": "call_exec", "name": "exec", "input": 'text("ok")'},
+                    {"type": "custom_tool_call_output", "call_id": "call_exec", "output": "TASK.md"},
+                ],
+            },
+            inject_bird_functions=False,
+        )
+        self.assertEqual('{"code": "text(\\"ok\\")"}', translated["messages"][1]["tool_calls"][0]["function"]["arguments"])
+
+    def test_codex_responses_bridge_maps_and_restores_apply_patch(self):
+        translated = responses_to_chat(
+            {
+                "model": "gpt-5.6-terra",
+                "input": "Edit the project.",
+                "tools": [{"type": "custom", "name": "apply_patch", "format": {"type": "grammar"}}],
+            },
+            inject_bird_functions=False,
+        )
+        function = translated["tools"][0]["function"]
+        self.assertIn("patch", function["parameters"]["properties"])
+        response = chat_to_response(
+            {
+                "choices": [{"message": {"content": None, "tool_calls": [{
+                    "id": "call_patch", "type": "function",
+                    "function": {"name": "apply_patch", "arguments": '{"patch":"*** Begin Patch\\n*** End Patch"}'},
+                }]}}],
+            },
+            model="gpt-5.6-terra",
+            custom_tool_names={"apply_patch"},
+        )
+        self.assertEqual("*** Begin Patch\n*** End Patch", response["output"][0]["input"])
+
+    def test_codex_responses_bridge_flattens_native_mcp_namespace_tools(self):
+        translated = responses_to_chat(
+            {
+                "model": "deepseek-v4-flash",
+                "input": "Use the available BIRD actions.",
+                "tools": [
+                    {
+                        "type": "namespace",
+                        "name": "mcp__bird",
+                        "tools": [
+                            {
+                                "type": "function",
+                                "name": "get_schema",
+                                "description": "Read task schema.",
+                                "parameters": {"type": "object", "properties": {}},
+                            }
+                        ],
+                    }
+                ],
+            }
+        )
+        self.assertEqual(translated["tools"][0]["function"]["name"], "get_schema")
+        self.assertNotIn("mcp__bird", [tool["function"]["name"] for tool in translated["tools"]])
+
+    def test_codex_responses_bridge_injects_flat_bird_functions_when_namespace_is_omitted(self):
+        translated = responses_to_chat(
+            {
+                "model": "gpt-5.6-terra",
+                "input": [
+                    {
+                        "type": "additional_tools",
+                        "tools": [{"type": "namespace", "name": "mcp__bird", "tools": []}],
+                    },
+                    {"role": "user", "content": "Use the available BIRD actions."},
+                ],
+            }
+        )
+        names = {tool["function"]["name"] for tool in translated["tools"]}
+        self.assertIn("get_schema", names)
+        response = chat_to_response(
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": None,
+                            "tool_calls": [
+                                {
+                                    "id": "call_schema",
+                                    "type": "function",
+                                    "function": {"name": "get_schema", "arguments": "{}"},
+                                }
+                            ],
+                        }
+                    }
+                ]
+            },
+            model="gpt-5.6-terra",
+        )
+        self.assertEqual(response["output"][0]["type"], "function_call")
+        self.assertEqual(response["output"][0]["name"], "get_schema")
+
+    def test_codex_native_bridge_qualifies_flat_bird_actions_for_local_mcp(self):
+        response = chat_to_response(
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": None,
+                            "tool_calls": [
+                                {
+                                    "id": "call_schema",
+                                    "type": "function",
+                                    "function": {"name": "get_schema", "arguments": "{}"},
+                                }
+                            ],
+                        }
+                    }
+                ]
+            },
+            model="deepseek-v4-flash",
+            restore_bird_mcp_calls=True,
+        )
+        item = response["output"][0]
+        self.assertEqual(item["type"], "function_call")
+        self.assertEqual(item["namespace"], "mcp__bird")
+        self.assertEqual(item["name"], "get_schema")
+
+        async def collect_events():
+            return [event async for event in _response_events(response)]
+
+        events = asyncio.run(collect_events())
+        self.assertTrue(any("response.output_item.added" in event for event in events))
+
+    def test_codex_action_json_bridge_does_not_inject_native_mcp_functions(self):
+        translated = responses_to_chat(
+            {
+                "model": "deepseek-v4-flash",
+                "input": "Return exactly one BIRD action as JSON.",
+            },
+            inject_bird_functions=False,
+        )
+        self.assertNotIn("tools", translated)
+
+    def test_codex_responses_bridge_ignores_internal_reasoning_items(self):
+        translated = responses_to_chat(
+            {
+                "model": "deepseek-v4-flash",
+                "input": [
+                    {"type": "reasoning", "summary": []},
+                    {"type": "message", "role": "user", "content": "Inspect the public project."},
+                ],
+            }
+        )
+        self.assertEqual(translated["messages"], [{"role": "user", "content": "Inspect the public project."}])
+
+    def test_codex_responses_bridge_ignores_additional_tool_metadata(self):
+        translated = responses_to_chat(
+            {
+                "model": "gpt-5.6-terra",
+                "input": [
+                    {"type": "additional_tools", "role": "developer"},
+                    {"type": "message", "role": "user", "content": "Inspect the public project."},
+                ],
+            }
+        )
+        self.assertEqual(translated["messages"], [{"role": "user", "content": "Inspect the public project."}])
+
     def test_codex_usage_removes_cached_tokens_from_input(self):
         usage = _normalize_usage(
             {
@@ -645,6 +1673,24 @@ class BirdInteractTests(unittest.TestCase):
         )
         self.assertEqual(usage["input_tokens"], 20)
         self.assertEqual(usage["cached_input_tokens"], 80)
+
+    def test_cli_usage_falls_back_to_claude_code_model_usage(self):
+        stdout = json.dumps(
+            {
+                "result": '{"action":"submit_sql","sql":"SELECT 1"}',
+                "usage": {"input_tokens": 0, "output_tokens": 0},
+                "modelUsage": {
+                    "deepseek-v4-flash": {
+                        "inputTokens": 2059,
+                        "outputTokens": 28,
+                        "cacheReadInputTokens": 7,
+                    }
+                },
+            }
+        )
+        _, usage, model = _parse_cli_output(stdout)
+        self.assertEqual(model, "deepseek-v4-flash")
+        self.assertEqual(usage, {"input_tokens": 2059, "output_tokens": 28, "cached_input_tokens": 7})
 
     def test_native_mcp_actions_are_not_dispatched_twice_by_runner(self):
         task = load_tasks_from_rows([{**_task(1, "db", False), "sol_sql": "SELECT 1"}])[0]
@@ -659,6 +1705,15 @@ class BirdInteractTests(unittest.TestCase):
         self.assertEqual(record.actions[0]["action"], "submit_sql")
         self.assertEqual(record.bird_coins_used, 3.0)
 
+    def test_native_mcp_phase_two_receives_phase_one_evidence(self):
+        task = load_tasks_from_rows([{**_task(1, "db", True), "sol_sql": "SELECT 1"}])[0]
+        agent = NativeFollowUpCaptureAgent()
+        record = BirdRunner(client=FakeBirdClient()).run(task=task, mode="a-interact", agent=agent)
+        self.assertTrue(record.phase1_passed)
+        self.assertTrue(record.phase2_passed)
+        self.assertEqual(agent.phase_two_history[0]["action"], "submit_sql")
+        self.assertEqual(agent.phase_two_history[0]["arguments"]["sql"], "SELECT 1")
+
     def test_native_mcp_event_reader_preserves_actions_and_terminal_reason(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory
@@ -672,6 +1727,102 @@ class BirdInteractTests(unittest.TestCase):
             )
             events, reason = _read_mcp_events(path)
         self.assertEqual(events[0]["action"], "execute_sql")
+        self.assertEqual(reason, "budget_exhausted")
+
+    def test_native_mcp_server_enforces_allowlist_and_records_official_action(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as directory:
+            client = FakeBirdClient()
+            server = BirdNativeActionServer(
+                task_id="task-1",
+                allowed_actions={"get_schema", "submit_sql"},
+                client=client,
+                event_log=Path(directory) / "events.jsonl",
+                budget_remaining=4.0,
+            )
+            self.assertFalse(server.dispatch("ask_user", {"text": "What does X mean?"})["ok"])
+            schema = server.dispatch("get_schema")
+            submitted = server.dispatch("submit_sql", {"sql": "SELECT 1"})
+            events, reason = _read_mcp_events(Path(directory) / "events.jsonl")
+
+        self.assertTrue(schema["ok"])
+        self.assertTrue(submitted["ok"])
+        self.assertEqual([row["action"] for row in events], ["get_schema", "submit_sql"])
+        self.assertEqual(events[-1]["bird_coin_cost"], 3.0)
+        self.assertEqual(reason, "submitted")
+
+    def test_native_mcp_compacts_bulk_evidence_only_for_cli_context(self):
+        schema = {
+            "schema": (
+                'CREATE TABLE "orders" (id integer PRIMARY KEY);\n\n'
+                "First 3 rows:\nid\n1\n2\n3\n"
+            )
+        }
+        compact_schema = _agent_context_view("get_schema", schema)
+        self.assertIn('CREATE TABLE "orders"', compact_schema["schema"])
+        self.assertNotIn("First 3 rows:", compact_schema["schema"])
+
+        knowledge = {
+            "knowledge": json.dumps([
+                {"knowledge": "Margin", "definition": "long formula"},
+                {"knowledge": "Customer", "definition": "long rule"},
+            ])
+        }
+        compact_knowledge = _agent_context_view("get_all_knowledge_definitions", knowledge)
+        self.assertEqual(compact_knowledge["knowledge_catalog"], ["Margin", "Customer"])
+        self.assertNotIn("long formula", json.dumps(compact_knowledge))
+
+        columns = {
+            "column_meanings": json.dumps({"db|orders|amount": "long description"})
+        }
+        compact_columns = _agent_context_view("get_all_column_meanings", columns)
+        self.assertEqual(compact_columns["column_catalog"], ["db|orders|amount"])
+        self.assertEqual(_agent_context_view("execute_sql", {"rows": [[1]]}), {"rows": [[1]]})
+
+    def test_native_mcp_audits_raw_schema_while_returning_compact_schema(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        raw_schema = (
+            'CREATE TABLE "orders" (id integer PRIMARY KEY);\n\n'
+            "First 3 rows:\nid\n1\n2\n3\n"
+        )
+        with TemporaryDirectory() as directory:
+            event_log = Path(directory) / "events.jsonl"
+            client = FakeBirdClient()
+            client.schema = lambda _task_id: raw_schema
+            server = BirdNativeActionServer(
+                task_id="task-1",
+                allowed_actions={"get_schema"},
+                client=client,
+                event_log=event_log,
+            )
+            result = server.dispatch("get_schema")
+            events, _ = _read_mcp_events(event_log)
+
+        self.assertNotIn("First 3 rows:", result["result"]["schema"])
+        self.assertIn("First 3 rows:", events[0]["response"]["schema"])
+
+    def test_native_mcp_server_stops_before_exceeding_budget(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as directory:
+            event_log = Path(directory) / "events.jsonl"
+            server = BirdNativeActionServer(
+                task_id="task-1",
+                allowed_actions={"submit_sql"},
+                client=FakeBirdClient(),
+                event_log=event_log,
+                budget_remaining=2.5,
+            )
+            result = server.dispatch("submit_sql", {"sql": "SELECT 1"})
+            events, reason = _read_mcp_events(event_log)
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(events, [])
         self.assertEqual(reason, "budget_exhausted")
 
     def test_native_mcp_without_events_blocks_the_run(self):
@@ -709,6 +1860,51 @@ class BirdInteractTests(unittest.TestCase):
         prompt = _headless_prompt(state)
         self.assertIn("Find the average score for each site.", prompt)
         self.assertIn("The previous SQL returned no rows.", prompt)
+
+    def test_headless_efficiency_guidance_is_opt_in_and_reports_progress(self):
+        task = load_tasks_from_rows([_task(1, "db", False)])[0]
+        state = BirdTurnState(
+            "a-interact",
+            task,
+            1,
+            task.amb_user_query,
+            ["get_schema", "submit_sql"],
+            history=[
+                {"action": "initial_context", "response": {}},
+                {"action": "get_schema", "response": {"schema": "CREATE TABLE t(id INT);"}},
+            ],
+        )
+        with patch.dict(
+            os.environ,
+            {
+                "BIRD_HEADLESS_EFFICIENCY_GUIDANCE": "1",
+                "BIRD_HEADLESS_ACTION_TARGET": "8",
+            },
+            clear=False,
+        ):
+            prompt = _headless_prompt(state)
+        self.assertIn("Aim to finish within about 8 decisions", prompt)
+        self.assertIn('"decision_turns_used": 1', prompt)
+        self.assertIn('"decision_turns_target": 8', prompt)
+
+        final_window = BirdTurnState(
+            "a-interact",
+            task,
+            1,
+            task.amb_user_query,
+            ["execute_sql", "submit_sql"],
+            history=[{"action": "get_schema", "response": {}}] * 6,
+        )
+        with patch.dict(
+            os.environ,
+            {
+                "BIRD_HEADLESS_EFFICIENCY_GUIDANCE": "1",
+                "BIRD_HEADLESS_ACTION_TARGET": "8",
+            },
+            clear=False,
+        ):
+            final_prompt = _headless_prompt(final_window)
+        self.assertIn("final decision window", final_prompt)
 
     def test_product_repair_packet_retains_rejected_sql_and_schema_candidates(self):
         task = load_tasks_from_rows([_task(1, "db", False)])[0]
@@ -1288,7 +2484,6 @@ class BirdInteractTests(unittest.TestCase):
                 ({"action": "submit_sql", "arguments": {"sql": "SELECT 1"}}, {"input_tokens": 3, "output_tokens": 2, "cached_input_tokens": 0}),
             ]
         )
-        agent._request_json = lambda *_args, **_kwargs: next(responses)
         turn = InteractiveExtractionTurn(
             task_id="generic-task",
             mode="interactive",
@@ -1298,7 +2493,8 @@ class BirdInteractTests(unittest.TestCase):
             allowed_actions=("submit_sql",),
             action_descriptions={},
         )
-        decision, usage = agent._request_decision([], turn)
+        with _mock_model_replies(agent, responses):
+            decision, usage = agent._request_decision([], turn)
         self.assertEqual(decision["action"], "submit_sql")
         self.assertEqual(usage["input_tokens"], 5)
 
@@ -1310,7 +2506,6 @@ class BirdInteractTests(unittest.TestCase):
                 ({"action": "ask_user", "arguments": {"text": "Which reporting period should I use?"}}, {"input_tokens": 3, "output_tokens": 2, "cached_input_tokens": 0}),
             ]
         )
-        agent._request_json = lambda *_args, **_kwargs: next(responses)
         turn = InteractiveExtractionTurn(
             task_id="generic-task",
             mode="interactive",
@@ -1320,7 +2515,8 @@ class BirdInteractTests(unittest.TestCase):
             allowed_actions=("ask_user", "submit_sql"),
             action_descriptions={},
         )
-        decision, usage = agent._request_decision([], turn)
+        with _mock_model_replies(agent, responses):
+            decision, usage = agent._request_decision([], turn)
         self.assertEqual(decision["action"], "ask_user")
         self.assertEqual(decision["arguments"]["text"], "Which reporting period should I use?")
         self.assertEqual(usage["input_tokens"], 5)
@@ -1359,6 +2555,195 @@ class BirdInteractTests(unittest.TestCase):
         self.assertEqual(usage["input_tokens"], 4)
         self.assertEqual(post.call_count, 2)
         sleep.assert_called_once_with(0.5)
+
+    def test_interactive_agent_retries_gateway_route_error_misreported_as_400(self):
+        from unittest.mock import Mock, patch
+
+        agent = object.__new__(InteractiveSQLAgent)
+        agent.api_base = "http://gateway/v1"
+        agent.api_key = "test-key"
+        agent.model = "test-model"
+        agent.timeout_seconds = 1.0
+        temporary = Mock(
+            status_code=400,
+            text='{"error":{"message":"unknown provider for model test-model",'
+            '"type":"upstream_error"}}',
+        )
+        success = Mock(status_code=200, text="")
+        success.json.return_value = {
+            "choices": [{"message": {"content": '{"action":"get_schema","arguments":{}}'}}],
+            "usage": {"prompt_tokens": 4, "completion_tokens": 2},
+        }
+        with (
+            patch(
+                "tableflow.extraction.agents.interactive_sql_agent.requests.post",
+                side_effect=[temporary, success],
+            ) as post,
+            patch("tableflow.extraction.agents.interactive_sql_agent.time.sleep") as sleep,
+        ):
+            payload, _ = agent._request_json([], max_tokens=50)
+        self.assertEqual(payload["action"], "get_schema")
+        self.assertEqual(post.call_count, 2)
+        sleep.assert_called_once_with(0.5)
+
+    def test_interactive_agent_waits_longer_for_explicit_gateway_cpu_overload(self):
+        from unittest.mock import Mock, patch
+
+        agent = object.__new__(InteractiveSQLAgent)
+        agent.api_base = "http://gateway/v1"
+        agent.api_key = "test-key"
+        agent.model = "test-model"
+        agent.timeout_seconds = 1.0
+        overloaded = Mock(
+            status_code=503,
+            text='{"error":{"message":"system cpu overloaded"}}',
+        )
+        success = Mock(status_code=200, text="")
+        success.json.return_value = {
+            "choices": [{"message": {"content": '{"action":"get_schema","arguments":{}}'}}],
+            "usage": {"prompt_tokens": 4, "completion_tokens": 2},
+        }
+        with (
+            patch(
+                "tableflow.extraction.agents.interactive_sql_agent.requests.post",
+                side_effect=[overloaded, success],
+            ) as post,
+            patch("tableflow.extraction.agents.interactive_sql_agent.time.sleep") as sleep,
+        ):
+            payload, _ = agent._request_json([], max_tokens=50)
+        self.assertEqual(payload["action"], "get_schema")
+        self.assertEqual(post.call_count, 2)
+        sleep.assert_called_once_with(5.0)
+
+    def test_interactive_agent_does_not_replay_non_json_reply_with_unknown_usage(self):
+        from unittest.mock import Mock, patch
+
+        agent = object.__new__(InteractiveSQLAgent)
+        agent.api_base = "http://gateway/v1"
+        agent.api_key = "test-key"
+        agent.model = "test-model"
+        agent.timeout_seconds = 1.0
+        agent.disable_reasoning = False
+        agent.structured_output_mode = "json_object"
+        non_json = Mock(status_code=200, text="")
+        non_json.json.side_effect = ValueError("Expecting value")
+        success = Mock(status_code=200, text="")
+        success.json.return_value = {
+            "choices": [{"message": {"content": '{"action":"get_schema","arguments":{}}'}}],
+            "usage": {"prompt_tokens": 4, "completion_tokens": 2},
+        }
+        with (
+            patch(
+                "tableflow.extraction.agents.interactive_sql_agent.requests.post",
+                side_effect=[non_json, success],
+            ) as post,
+            patch("tableflow.extraction.agents.interactive_sql_agent.time.sleep") as sleep,
+        ):
+            with self.assertRaisesRegex(RuntimeError, 'usage may be unknown'):
+                agent._request_json([], max_tokens=50)
+        self.assertEqual(post.call_count, 1)
+        sleep.assert_not_called()
+
+    def test_interactive_agent_can_disable_reasoning_for_structured_actions(self):
+        from unittest.mock import Mock, patch
+
+        agent = object.__new__(InteractiveSQLAgent)
+        agent.api_base = "http://gateway/v1"
+        agent.api_key = "test-key"
+        agent.model = "test-model"
+        agent.timeout_seconds = 1.0
+        agent.disable_reasoning = True
+        success = Mock(status_code=200, text="")
+        success.json.return_value = {
+            "choices": [{"message": {"content": '{"action":"get_schema","arguments":{}}'}}],
+            "usage": {"prompt_tokens": 4, "completion_tokens": 2},
+        }
+        with patch(
+            "tableflow.extraction.agents.interactive_sql_agent.requests.post",
+            return_value=success,
+        ) as post:
+            agent._request_json([], max_tokens=50)
+        self.assertFalse(post.call_args.kwargs["json"].get("enable_thinking"))
+
+    def test_interactive_agent_json_mode_includes_explicit_instruction(self):
+        from unittest.mock import Mock, patch
+
+        agent = object.__new__(InteractiveSQLAgent)
+        agent.api_base = "http://gateway/v1"
+        agent.api_key = "test-key"
+        agent.model = "test-model"
+        agent.timeout_seconds = 1.0
+        success = Mock(status_code=200, text="")
+        success.json.return_value = {
+            "choices": [{"message": {"content": '{"action":"get_schema","arguments":{}}'}}],
+            "usage": {"prompt_tokens": 4, "completion_tokens": 2},
+        }
+        with patch(
+            "tableflow.extraction.agents.interactive_sql_agent.requests.post",
+            return_value=success,
+        ) as post:
+            agent._request_json(
+                [{"role": "user", "content": "Choose the next action."}],
+                max_tokens=50,
+            )
+        messages = post.call_args.kwargs["json"]["messages"]
+        self.assertTrue(
+            any("json" in str(message.get("content") or "").lower() for message in messages)
+        )
+
+    def test_interactive_agent_prompt_mode_keeps_json_contract_without_response_format(self):
+        from unittest.mock import Mock, patch
+
+        agent = object.__new__(InteractiveSQLAgent)
+        agent.api_base = "http://gateway/v1"
+        agent.api_key = "test-key"
+        agent.model = "test-model"
+        agent.timeout_seconds = 1.0
+        agent.disable_reasoning = False
+        agent.structured_output_mode = "prompt"
+        success = Mock(status_code=200, text="")
+        success.json.return_value = {
+            "choices": [{"message": {"content": '{"action":"get_schema","arguments":{}}'}}],
+            "usage": {"prompt_tokens": 4, "completion_tokens": 2},
+        }
+        with patch(
+            "tableflow.extraction.agents.interactive_sql_agent.requests.post",
+            return_value=success,
+        ) as post:
+            agent._request_json(
+                [{"role": "user", "content": "Choose the next action."}],
+                max_tokens=50,
+            )
+        request = post.call_args.kwargs["json"]
+        self.assertNotIn("response_format", request)
+        self.assertIn("json", request["messages"][0]["content"].lower())
+        self.assertFalse(request["stream"])
+
+    def test_interactive_agent_json_mode_injects_lowercase_json_each_turn(self):
+        from unittest.mock import Mock, patch
+
+        agent = object.__new__(InteractiveSQLAgent)
+        agent.api_base = "http://gateway/v1"
+        agent.api_key = "test-key"
+        agent.model = "test-model"
+        agent.timeout_seconds = 1.0
+        agent.disable_reasoning = False
+        agent.structured_output_mode = "json_object"
+        success = Mock(status_code=200, text="")
+        success.json.return_value = {
+            "choices": [{"message": {"content": '{"action":"get_schema","arguments":{}}'}}],
+            "usage": {"prompt_tokens": 4, "completion_tokens": 2},
+        }
+        with patch(
+            "tableflow.extraction.agents.interactive_sql_agent.requests.post",
+            return_value=success,
+        ) as post:
+            agent._request_json(
+                [{"role": "user", "content": "Return JSON for the next action."}],
+                max_tokens=50,
+            )
+        request = post.call_args.kwargs["json"]
+        self.assertEqual(request["messages"][-1]["content"], "Return exactly one valid json object.")
 
     def test_repair_packet_classifies_postgres_type_errors(self):
         turn = InteractiveExtractionTurn(
@@ -1523,10 +2908,6 @@ class BirdInteractTests(unittest.TestCase):
                 },
             ]
         )
-        agent._request_json = lambda *_args, **_kwargs: (
-            next(responses),
-            {"input_tokens": 1, "output_tokens": 1, "cached_input_tokens": 0},
-        )
         turn = InteractiveExtractionTurn(
             task_id="generic-task",
             mode="interactive",
@@ -1536,9 +2917,10 @@ class BirdInteractTests(unittest.TestCase):
             allowed_actions=("ask_user", "submit_sql"),
             action_descriptions={},
         )
-        plan, usage = agent._request_external_repair_plan(
-            [], turn, {"failure_class": "execution_binding"}
-        )
+        with _mock_model_replies(agent, ((payload, {'input_tokens': 1, 'output_tokens': 1}) for payload in responses)):
+            plan, usage = agent._request_external_repair_plan(
+                [], turn, {"failure_class": "execution_binding"}
+            )
         self.assertEqual(plan["recommended_action"], "submit_sql")
         self.assertEqual(usage["input_tokens"], 2)
 
@@ -1562,10 +2944,6 @@ class BirdInteractTests(unittest.TestCase):
                 },
             ]
         )
-        agent._request_json = lambda *_args, **_kwargs: (
-            next(responses),
-            {"input_tokens": 1, "output_tokens": 1, "cached_input_tokens": 0},
-        )
         turn = InteractiveExtractionTurn(
             task_id="generic-task",
             mode="c-interact",
@@ -1579,9 +2957,10 @@ class BirdInteractTests(unittest.TestCase):
                 {"action": "submit_sql", "response": {"passed": False}},
             ),
         )
-        plan, usage = agent._request_external_repair_plan(
-            [], turn, {"failure_class": "semantic_contract_gap"}
-        )
+        with _mock_model_replies(agent, ((payload, {'input_tokens': 1, 'output_tokens': 1}) for payload in responses)):
+            plan, usage = agent._request_external_repair_plan(
+                [], turn, {"failure_class": "semantic_contract_gap"}
+            )
         self.assertEqual(plan["recommended_action"], "submit_sql")
         self.assertEqual(usage["input_tokens"], 2)
 
@@ -1602,8 +2981,8 @@ class BirdInteractTests(unittest.TestCase):
     def test_product_repair_rejects_cosmetic_changes_after_external_rejection(self):
         rejected = "SELECT clientref AS customer_id FROM customers WHERE autopay = 'Yes'"
         cosmetic = (
-            "SELECT DISTINCT clientref AS id FROM customers WHERE autopay = 'Yes' "
-            "ORDER BY clientref"
+            "select clientref as customer_id from customers /* same query */ "
+            "where autopay = 'Yes'"
         )
         substantive = "SELECT coreregistry AS customer_id FROM customers WHERE autopay = 'Yes'"
         self.assertFalse(
@@ -1612,6 +2991,19 @@ class BirdInteractTests(unittest.TestCase):
         self.assertTrue(
             InteractiveSQLAgent._has_substantive_sql_change(rejected, substantive)
         )
+
+    def test_product_repair_allows_distinct_order_and_output_contract_changes(self):
+        previous = "SELECT clientref AS customer_id FROM customers"
+        for candidate in (
+            "SELECT DISTINCT clientref AS customer_id FROM customers",
+            previous + " ORDER BY clientref",
+            previous + " LIMIT 1",
+            "SELECT clientref AS required_id FROM customers",
+        ):
+            with self.subTest(candidate=candidate):
+                self.assertTrue(
+                    InteractiveSQLAgent._has_substantive_sql_change(previous, candidate)
+                )
 
     def test_schema_relationship_candidates_require_public_identifier_evidence(self):
         schema = """
@@ -1763,6 +3155,31 @@ class NativeNoActionAgent:
 
     def run_native_phase(self, _state):
         return NativePhaseResult(terminal_reason="no_mcp_actions")
+
+
+class NativeFollowUpCaptureAgent:
+    backend_name = "native-follow-up"
+    runtime_metadata = {"native_mcp_tools": True}
+
+    def run_native_phase(self, state):
+        if state.phase == 2:
+            self.phase_two_history = list(state.history)
+        return NativePhaseResult(
+            actions=[
+                {
+                    "phase": state.phase,
+                    "action": "submit_sql",
+                    "arguments": {"sql": "SELECT 1"},
+                    "response": {
+                        "passed": True,
+                        "reward": 0.7 if state.phase == 1 else 0.3,
+                        "has_follow_up": state.phase == 1,
+                        "follow_up_query": "next" if state.phase == 1 else "",
+                    },
+                    "bird_coin_cost": 3.0,
+                }
+            ]
+        )
 
 
 class CaptureAllowedActionsAgent:

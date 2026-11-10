@@ -1,0 +1,55 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "name": "dataset",
+      "status": "pass",
+      "detail": "Loaded 300 task(s) from D:\\projects\\Dataflow-Table\\DataFlow-Table_SDK-bird-eval\\packages\\tableflow-bench\\extraction\\data\\bird-interact-lite\\bird_interact_with_gt.jsonl."
+    },
+    {
+      "name": "ground_truth",
+      "status": "pass",
+      "detail": "Ground-truth SQL is present locally."
+    },
+    {
+      "name": "follow_up",
+      "status": "pass",
+      "detail": "Follow-up fields are compatible with the selected mode."
+    },
+    {
+      "name": "db_service",
+      "status": "pass",
+      "detail": "Healthy: {'status': 'healthy', 'service': 'db_environment'}"
+    },
+    {
+      "name": "system_service",
+      "status": "pass",
+      "detail": "Healthy: {'status': 'healthy', 'service': 'system_agent', 'model': 'openai/gpt-5.6-terra', 'adk_available': True, 'adk_error': ''}"
+    },
+    {
+      "name": "user_service",
+      "status": "pass",
+      "detail": "Healthy: {'status': 'healthy', 'service': 'user_simulator'}"
+    },
+    {
+      "name": "official_lifecycle",
+      "status": "pass",
+      "detail": "init/schema/execute/cleanup completed; schema_chars=13055, execute_success=True."
+    },
+    {
+      "name": "official_user_simulator",
+      "status": "pass",
+      "detail": "Clarification probe returned 200 character(s)."
+    },
+    {
+      "name": "model",
+      "status": "pass",
+      "detail": "Configured model='gpt-5.6-terra'; expected='gpt-5.6-terra'."
+    },
+    {
+      "name": "tableflow_action_bridge",
+      "status": "pass",
+      "detail": "Resumable interactive Extraction session is importable."
+    }
+  ]
+}

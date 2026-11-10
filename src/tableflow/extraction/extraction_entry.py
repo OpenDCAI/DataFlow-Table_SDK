@@ -35,8 +35,33 @@ class ExtractionEntry:
         repair_max_evidence_calls: Optional[int] = None,
         repair_max_submissions: Optional[int] = None,
         repair_compact_context: Optional[bool] = None,
+        semantic_contract_mode: str = "enforce",
+        fast_context_mode: str = "adaptive",
+        fast_semantic_review: bool = False,
+        fast_semantic_planning: bool = False,
+        fast_request_timeout_seconds: float = 90.0,
+        fast_max_output_tokens: int = 1200,
+        fast_evidence_checks: bool = False,
+        fast_column_alignment: bool = False,
+        fast_population_review: bool = False,
+        fast_role_bridge: bool = False,
+        fast_precision_review: bool = False,
+        fast_singular_grain: bool = False,
+        fast_descriptive_binding: bool = False,
+        fast_candidate_mode: str = "off",
+        repair_policy_mode: str = "legacy",
     ) -> None:
         setup_logging()
+        if fast_context_mode not in {"adaptive", "off", "full", "measured", "candidates", "grounded", "format_adaptive"}:
+            raise ValueError("fast_context_mode must be adaptive, off, full, measured, candidates, grounded, or format_adaptive")
+        if fast_request_timeout_seconds <= 0:
+            raise ValueError("fast_request_timeout_seconds must be positive")
+        if fast_candidate_mode not in {"off", "adaptive"}:
+            raise ValueError("fast_candidate_mode must be off or adaptive")
+        if not isinstance(fast_max_output_tokens, int) or isinstance(fast_max_output_tokens, bool) or fast_max_output_tokens < 1:
+            raise ValueError("fast_max_output_tokens must be a positive integer")
+        if fast_semantic_planning and fast_semantic_review:
+            raise ValueError('Enable semantic planning or semantic review, not both.')
         if not model_name:
             model_name = get_model()
         resolved_pipeline_mode = (
@@ -87,7 +112,22 @@ class ExtractionEntry:
             fast_model_name=resolved_fast_model,
             fast_api_base=resolved_fast_api_base,
             fast_api_key=resolved_fast_api_key,
+            fast_context_mode=fast_context_mode,
+            fast_semantic_review=fast_semantic_review,
+            fast_semantic_planning=fast_semantic_planning,
+            fast_evidence_checks=fast_evidence_checks,
+            fast_column_alignment=fast_column_alignment,
+            fast_population_review=fast_population_review,
+            fast_role_bridge=fast_role_bridge,
+            fast_precision_review=fast_precision_review,
+            fast_singular_grain=fast_singular_grain,
+            fast_descriptive_binding=fast_descriptive_binding,
+            fast_request_timeout_seconds=fast_request_timeout_seconds,
+            fast_max_output_tokens=fast_max_output_tokens,
+            fast_candidate_mode=fast_candidate_mode,
             repair_mode=resolved_repair_mode,
+            repair_policy_mode=repair_policy_mode,
+            semantic_contract_mode=semantic_contract_mode,
             repair_high_risk_gate=(
                 repair_high_risk_gate
                 if repair_high_risk_gate is not None
@@ -127,7 +167,26 @@ class ExtractionEntry:
         datasource_specs: Sequence[Dict[str, Any]],
         required_columns: Optional[Sequence[str]] = None,
         semantic_context: str = "",
+        output_contract: Optional[Dict[str, Any]] = None,
+        output_contract_mode: str = "enforce",
+        declared_sql: Optional[str] = None,
+        declared_fallback: bool = True,
     ) -> Dict[str, Any]:
+        from .core.output_contract import (normalize_output_contract, validate_output_contract,
+                                          output_contract_feedback, output_contract_documentation,
+                                          output_contract_repair_evidence)
+        if output_contract_mode not in {"observe", "enforce"}:
+            raise ValueError('output_contract_mode must be observe or enforce.')
+        if type(declared_fallback) is not bool or (not declared_fallback and declared_sql is None):
+            raise ValueError('Disabling model fallback requires an explicit declared SQL plan.')
+        normalized_contract = normalize_output_contract(output_contract) if output_contract is not None else None
+        public_constraint_receipt = None
+        if self.config.repair_policy_mode == "adaptive_evidence":
+            from .core.public_constraints import public_column_contract, merge_contracts
+            public_contract, public_constraint_receipt = public_column_contract(semantic_context)
+            normalized_contract = merge_contracts(normalized_contract, public_contract)
+        if normalized_contract is not None:
+            semantic_context = output_contract_documentation(semantic_context, normalized_contract)
         logger.info(
             "extraction start: model=%s, datasources=%d, types=%s, question=%r",
             self.config.model_name,
@@ -135,32 +194,65 @@ class ExtractionEntry:
             [s.get("type", "?") for s in datasource_specs],
             (question or "")[:120],
         )
-        agent = self._build_agent(datasource_specs)
-        try:
-            result = asyncio.run(
-                agent.run(
-                    question=question,
-                    datasource_specs=datasource_specs,
-                    required_columns=required_columns,
-                    semantic_context=semantic_context,
-                )
-            )
-        except RuntimeError as exc:
-            if "asyncio.run() cannot be called" not in str(exc):
-                raise
-            loop = asyncio.new_event_loop()
+        result, declared_attempt = None, None
+        if declared_sql is not None:
+            from .core.declared_plan import try_declared_extraction
+            result, declared_attempt = try_declared_extraction(question=question, datasource_specs=datasource_specs,
+                sql=declared_sql, required_columns=required_columns, semantic_context=semantic_context)
+            if result is not None and normalized_contract is not None and output_contract_mode == 'enforce':
+                check = validate_output_contract(result.get('query_result_data'), normalized_contract)
+                if check['status'] in {'violated', 'unverified'}:
+                    declared_attempt = {**declared_attempt, 'status': 'output_contract_' + check['status'],
+                                        'output_contract_validation': check}
+                    result = None
+        if result is None and not declared_fallback:
+            result = {'success': False, 'error_type': 'declared_plan_not_accepted',
+                'error': 'Declared plan was not accepted; model fallback is disabled.',
+                'last_sql': '', 'llm_usage_history': [], 'llm_input_tokens': 0,
+                'llm_output_tokens': 0, 'llm_total_tokens': 0, 'cost': 0.0,
+                'declared_plan_attempt': declared_attempt}
+        if result is None:
+            agent = self._build_agent(datasource_specs)
+            runtime_options = ({"output_contract_mode": output_contract_mode}
+                if isinstance(agent, HybridSQLAgent) and self.config.repair_policy_mode == "adaptive_evidence" else {})
             try:
-                result = loop.run_until_complete(
+                result = asyncio.run(
                     agent.run(
                         question=question,
                         datasource_specs=datasource_specs,
                         required_columns=required_columns,
                         semantic_context=semantic_context,
+                        **runtime_options,
                     )
                 )
-            finally:
-                loop.close()
+            except RuntimeError as exc:
+                if "asyncio.run() cannot be called" not in str(exc):
+                    raise
+                loop = asyncio.new_event_loop()
+                try:
+                    result = loop.run_until_complete(
+                        agent.run(question=question, datasource_specs=datasource_specs,
+                                  required_columns=required_columns, semantic_context=semantic_context, **runtime_options))
+                finally:
+                    loop.close()
+            if declared_attempt is not None:
+                result = {**result, 'declared_plan_attempt': declared_attempt}
 
+        if normalized_contract is not None:
+            if result.get('success'):
+                report = validate_output_contract(result.get('query_result_data'), normalized_contract)
+                result = {**result, 'output_contract_validation': {**report, 'mode': output_contract_mode}}
+                if output_contract_mode == 'enforce' and report['status'] in {'violated', 'unverified'}:
+                    result.update(success=False, error_type='output_contract_' + report['status'],
+                                  error=output_contract_feedback(report))
+                    evidence = output_contract_repair_evidence(result)
+                    if evidence is not None:
+                        result['output_contract_repair_evidence'] = evidence
+            else:
+                result = {**result, 'output_contract_validation': {'status': 'not_evaluated',
+                    'reason': 'Upstream extraction failed.', 'mode': output_contract_mode, 'model_calls': 0}}
+        if public_constraint_receipt is not None:
+            result["public_constraint_receipt"] = public_constraint_receipt
         qrd = result.get("query_result_data") or {}
         logger.info(
             "extraction done: success=%s, rows=%s, policy=%s, sql=%r%s",

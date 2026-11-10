@@ -1,0 +1,4 @@
+{"instance_id": "intercom001", "answer_or_path": "intercom.duckdb", "answer_type": "file"}
+{"instance_id": "jira001", "answer_or_path": "jira.duckdb", "answer_type": "file"}
+{"instance_id": "quickbooks003", "answer_or_path": "quickbooks.duckdb", "answer_type": "file"}
+{"instance_id": "shopify001", "answer_or_path": "shopify.duckdb", "answer_type": "file"}

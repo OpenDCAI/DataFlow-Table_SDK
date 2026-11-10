@@ -424,17 +424,11 @@ def _run_isolated_calculate_worker(
     disable_iteration: bool, force_synchronous_rebuild: bool,
 ) -> dict[str, Any]:
     """The standalone scoring CLI uses the same lock/worker as the adapter."""
-    import importlib.util
     if disable_iteration:
         return {"ok": False, "processed": 0,
                 "error": "official scoring cannot override workbook iteration settings"}
-    source = (os.getenv("TABLEFLOW_SCORER_SDK_SOURCE_ROOT") or
-              os.getenv("TABLEFLOW_PROCESSING_SDK_SOURCE_ROOT") or
-              str(Path(__file__).resolve().parents[2] / "src"))
-    module_path = Path(source) / "tableflow/processing/runtime/excel_recalculation.py"
-    spec = importlib.util.spec_from_file_location("tableflow_scoring_cli_runtime", module_path)
-    runtime = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(runtime)
+    from tableflow_bench.processing.scoring import _load_verified_excel_runtime
+    runtime = _load_verified_excel_runtime()
     method = "full_rebuild" if force_synchronous_rebuild else "automatic"
     report = runtime.recalculate_workbook_copies([path], excel_executable=executable,
         timeout_sec=timeout_sec, calculation_method=method)

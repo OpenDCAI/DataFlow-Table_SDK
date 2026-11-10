@@ -21,6 +21,10 @@ from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 
 
 CONTRACT_SCHEMA_VERSION = "dataflow.processing.workbook_cell_fact.v2"
+COLOR_INPUT_DESCRIPTION = (
+    'Canonical #RRGGBB; also accepts RRGGBB and OOXML 00RRGGBB/FFRRGGBB '
+    '(cell alpha is not applied). No color dicts, names, theme/indexed colors or partial alpha.'
+)
 PIVOT_AGGREGATES = {'sum': -4157, 'count': -4112, 'average': -4106, 'min': -4139, 'max': -4136}
 PIVOT_DISPLAY_MODES = {'normal': -4143, 'percent_row': 6, 'percent_column': 7, 'percent_total': 8}
 CHART_TYPES = {'column': 51, 'bar': 57, 'line': 4, 'scatter': -4169, 'pie': 5, 'area': 1}
@@ -52,7 +56,8 @@ LEGEND_POSITIONS = {'bottom': -4107, 'top': -4160, 'left': -4131,
 CHART_OPTIONS = frozenset({'title', 'x_title', 'y_title', 'markers', 'smooth',
                            'left', 'top', 'width', 'height', 'legend',
                            'legend_position', 'x_axis', 'y_axis', 'subtype',
-                           'data_labels', 'trendlines'})
+                           'data_labels', 'trendlines', 'series_options',
+                           'secondary_y_title', 'secondary_y_axis'})
 # One parameter allow-list is shared by IPC admission and on-demand model help.
 # Moving it here does not broaden the executor's accepted requests.
 WORKBOOK_PARAMETER_CONTRACTS = {
@@ -71,7 +76,7 @@ WORKBOOK_PARAMETER_CONTRACTS = {
     'chart': ({'sheet', 'name', 'kind', 'series'} | CHART_OPTIONS,
               {'sheet', 'name', 'kind', 'series'}),
     'update_chart': ({'sheet', 'name', 'kind', 'series'} | CHART_OPTIONS, {'sheet', 'name'}),
-    'chart_info': ({'sheet', 'name'}, {'sheet', 'name'}),
+    'chart_info': ({'sheet', 'name', 'series_properties'}, {'sheet', 'name'}),
     'format': ({'sheet', 'address', 'number_format', 'fill', 'bold', 'font_color',
                 'wrap', 'conditional_formula'}, {'sheet', 'address'}),
     'objects': ({'sheet'}, {'sheet'}),
@@ -80,8 +85,197 @@ WORKBOOK_PARAMETER_CONTRACTS = {
                {'sheet', 'address', 'field'}),
     'observe': ({'requests'}, {'requests'}),
 }
+
+
+def native_method_contract(name, *, calculate_arguments=None):
+    """One short model contract derived from the admission registry.
+
+    Long-tail option names remain available in method help; this rendering
+    cannot broaden the executor's allow-list or change required parameters.
+    """
+    if name == 'calculate':
+        allowed, required = set(calculate_arguments or {}), set()
+    else:
+        allowed, required = WORKBOOK_PARAMETER_CONTRACTS[name]
+    common = {'sheet', 'address', 'matrix', 'formulas', 'name', 'position',
+              'source_sheet', 'source_range', 'destination', 'rows', 'columns',
+              'values', 'kind', 'series', 'field', 'criteria', 'to_sheet',
+              'to_address', 'mode', 'fill', 'conditional_formula', 'number_format',
+              'axis', 'action', 'index', 'count', 'focus_cells'}
+    # Identity/address first, then required values, then common optional fields.
+    priority = ['sheet', 'address', 'name', 'position', 'matrix', 'kind', 'series',
+                'source_sheet', 'source_range', 'destination', 'to_sheet', 'to_address',
+                'field', 'criteria', 'rows', 'columns', 'values', 'formulas']
+    ordered = sorted((required | (allowed & common)),
+                     key=lambda key: (priority.index(key) if key in priority else len(priority), key))
+    parts = [key if key in required else key + '?' for key in ordered]
+    if allowed - set(ordered):
+        parts.append('...')
+    return {'method': name, 'signature': name + '(' + ','.join(parts) + ')',
+            'accepted_parameters': sorted(allowed), 'required_parameters': sorted(required)}
+
+
+def native_surface_signatures(methods, *, calculate_arguments=None):
+    return '; '.join(native_method_contract(name, calculate_arguments=calculate_arguments)['signature']
+                     for name in methods)
+
+
+def workbook_operation_schema(methods, *, include_calculate=False, bind_methods=None, calculate_arguments=None,
+                              model_surface=False):
+    """Bind JSON method selectors to the existing admission allow-lists.
+
+    Types live once; branches bind allowed names and required parameters. This
+    avoids repeating the full chart-option schema for every operation. Semantic
+    and workbook-dependent checks remain in validate_native_arguments/Excel.
+    The model projection retains common argument types and the bound methods'
+    required fields. Other per-method constraints live in on-demand help
+    and unchanged runtime admission, rather than every provider request.
+    No aliases, coercion or new execution methods are introduced here.
+    """
+    methods = list(methods)
+    contracts = {name: WORKBOOK_PARAMETER_CONTRACTS[name] for name in methods}
+    if include_calculate:
+        methods.append('calculate')
+        contracts['calculate'] = (set(calculate_arguments or {}), set())
+    bound = set(methods) if bind_methods is None else set(bind_methods)
+    if not bound.issubset(methods):
+        raise ValueError('Cannot bind a method outside the public operation surface')
+    allowed_names = set().union(*(allowed for allowed, _ in contracts.values()))
+    # A compact deployment can bind common methods while retaining the existing
+    # executor/help for long-tail options. Do not enumerate every chart-option
+    # type on every request just to provide a small read/write tool.
+    exposed_names = allowed_names if bind_methods is None else allowed_names & {
+        'sheet','address','name','kind','matrix','formulas','position','series','values','markers','smooth'}
+    if model_surface:
+        # Keep common calls self-contained, including actual Excel objects.
+        # Advanced options still pass through to the full canonical validator.
+        exposed_names |= allowed_names & {'rows', 'columns', 'filters', 'criteria',
+            'field', 'source_sheet', 'source_range', 'destination'}
+    properties = {name: {} for name in sorted(exposed_names)}
+    if include_calculate and calculate_arguments:
+        properties.update(calculate_arguments)
+    if model_surface:
+        for name in ('markers', 'smooth', 'baseline'):
+            properties.pop(name, None)  # Advanced optional types remain in method help/admission.
+    # Broad complex types deliberately leave advanced options to the existing
+    # executor rather than reject previously legal JSON shapes at this boundary.
+    strings = {'sheet','address','name','source_sheet','source_range','destination',
+               'to_sheet','to_address','axis','action'}
+    nullable_strings = {'kind','title','x_title','y_title','markers','copy_from',
+                        'number_format','fill','font_color','conditional_formula'}
+    nullable_booleans = {'formulas','refresh','series_properties','bold','wrap','legend','smooth'}
+    for name in properties:
+        if name in strings:
+            properties[name] = {'type':'string'}
+        elif name in nullable_strings:
+            properties[name] = {'type':['string','null']}
+        elif name in nullable_booleans:
+            properties[name] = {'type':['boolean','null']}
+        elif name in {'position','index','count','field'}:
+            properties[name] = {'type':['integer','null']}
+    if 'matrix' in properties:
+        properties['matrix'] = {'type':['array','string','number','boolean','null'],
+            'description':'Values or =formula strings: a 2D array or single-cell scalar. Never put this matrix in formulas.'}
+    if 'formulas' in properties:
+        properties['formulas']['description'] = 'Boolean: read true=formula text, false=values; write true=execute =strings, false=literal text. Explicit for =strings.'
+    if 'series' in properties:
+        properties['series'] = {'type':['array','object','null'],
+            'description':'One or more {sheet,x,y,name?} objects; x/y are equally sized A1 vectors.',
+            'items':{'type':'object','properties':{key:{'type':'string'} for key in ('sheet','x','y','name')}}}
+    if 'values' in properties:
+        properties['values']['description'] = 'Pivot values: [{field,aggregate,show_as?,caption?}]; aggregate=sum/count/average/min/max.'
+    if 'markers' in properties:
+        properties['markers']['description'] = 'Global marker style string, not a per-series array.'
+    if 'smooth' in properties:
+        properties['smooth']['description'] = 'Global smoothing boolean, not a per-series array.'
+    for name in ('fill', 'font_color'):
+        if name in properties:
+            properties[name]['description'] = COLOR_INPUT_DESCRIPTION
+    if model_surface:
+        groups = {}
+        for name, (_, required) in contracts.items():
+            if name not in bound:
+                continue
+            groups.setdefault(tuple(sorted(required)), []).append(name)
+        branches = []
+        for required, names in groups.items():
+            branch = {'properties': {'method': {'enum': names}}}
+            if required:
+                branch['properties']['arguments'] = {'required': list(required)}
+                branch['required'] = ['arguments']
+            branches.append(branch)
+        for needs_arguments in (True, False):
+            names = [name for name, (_, required) in contracts.items()
+                     if name not in bound and bool(required) == needs_arguments]
+            if names:
+                branch = {'properties': {'method': {'enum': names}}}
+                if needs_arguments:
+                    branch['required'] = ['arguments']
+                branches.append(branch)
+        return {'type': 'object', 'properties': {
+            'method': {'type': 'string', 'enum': methods},
+            'arguments': {'type': 'object', 'properties': properties, 'additionalProperties': True}},
+            'required': ['method'], 'additionalProperties': False, 'oneOf': branches}
+    branches = []
+    for name, (allowed, required) in contracts.items():
+        if name not in bound:
+            continue
+        arguments = {'propertyNames':{'enum':sorted(allowed)}} if allowed else {'maxProperties':0}
+        if required:
+            arguments['required'] = sorted(required)
+        branch = {'properties':{'method':{'const':name},'arguments':arguments}}
+        if required:
+            branch['required'] = ['arguments']
+        branches.append(branch)
+    remaining = [name for name in methods if name not in bound]
+    if remaining:
+        # Existing advanced methods keep their full canonical admission. They
+        # all take arguments on this deployment; derive even that from contract.
+        for needs_arguments in (True,False):
+            group = [name for name in remaining if bool(contracts[name][1])==needs_arguments]
+            if group:
+                branch = {'properties':{'method':{'enum':group}}}
+                if needs_arguments:
+                    branch['required'] = ['arguments']
+                branches.append(branch)
+    return {'type':'object','properties':{
+        'method':{'type':'string','enum':methods},
+        'arguments':{'type':'object','properties':properties,'additionalProperties':bool(remaining)}},
+        'required':['method'],'additionalProperties':False,'oneOf':branches}
 _MISSING = object()
 _ERROR_MARKERS = frozenset({"#REF!", "#VALUE!", "#NAME?", "#DIV/0!", "#N/A", "#NUM!", "#NULL!"})
+
+
+def normalize_rgb_color(value: Any, *, parameter: str = 'color') -> str:
+    """Canonical cell RGB; never guess theme colors or flatten transparency.
+
+    OOXML/openpyxl cell colors commonly carry 00 or FF prefixes. Excel's cell
+    Interior/Font.Color has no alpha channel. Accept these explicit conventions
+    only; intermediate alpha and symbolic color objects need caller handling.
+    """
+    if isinstance(value, str):
+        if re.fullmatch(r'#[0-9a-fA-F]{6}', value):
+            return value.upper()
+        if re.fullmatch(r'[0-9a-fA-F]{6}', value):
+            return '#' + value.upper()
+        if re.fullmatch(r'(?:00|[fF]{2})[0-9a-fA-F]{6}', value):
+            return '#' + value[2:].upper()
+    raise WorkbookProtocolError('invalid_color', COLOR_INPUT_DESCRIPTION,
+        operation='format', details={'parameter': parameter, 'actual': value})
+
+
+def rgb_to_excel_color(value: str) -> int:
+    canonical = normalize_rgb_color(value)
+    red, green, blue = (int(canonical[i:i+2], 16) for i in (1, 3, 5))
+    return red + (green << 8) + (blue << 16)
+
+
+def excel_color_to_rgb(value: Any) -> str | None:
+    """OLE cell RGB only; Null/mixed/automatic/system values are not RGB."""
+    if isinstance(value, numbers.Integral) and not isinstance(value, bool) and 0 <= value <= 0xFFFFFF:
+        number = int(value)
+        return '#%02X%02X%02X' % (number & 255, (number >> 8) & 255, (number >> 16) & 255)
+    return None
 
 
 class WorkbookProtocolError(ValueError):

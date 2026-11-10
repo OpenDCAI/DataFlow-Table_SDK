@@ -16,7 +16,6 @@ dependencies = [
   "pandas",
   "pydantic>=2.0",
   "pyyaml",
-  "duckdb",
   "sqlglot",
   "matplotlib",
   "seaborn",
@@ -24,6 +23,16 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+processing = [
+  "swe-rex==1.4.0", "openai>=2.0", "openpyxl>=3.1",
+  "datasets", "rich", "ruamel.yaml", "tenacity", "unidiff",
+  "simple-parsing", "rich-argparse", "flask", "flask-cors",
+  "flask-socketio", "python-dotenv", "pydantic-settings", "litellm",
+  "GitPython", "ghapi", "tabulate", "textual>=1.0.0",
+  "packaging", "jinja2", "tqdm", "jsonschema",
+]
+native = ["pywin32; sys_platform == 'win32'"]
+test = ["pytest", "jsonschema"]
 vision = [
   "anthropic",
   "pillow",
@@ -40,7 +49,17 @@ postgres = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["tableflow*"]
+include = ["tableflow*", "sweagent*"]
 
 [tool.setuptools.package-dir]
 "" = "src"
+
+[tool.setuptools.package-data]
+"tableflow.processing" = ["runtime/swe_resources/**/*"]
+"sweagent" = ["LICENSE", "NOTICE.md"]
+
+[tool.pytest.ini_options]
+markers = [
+  "integration: requires desktop Excel or an installed external agent CLI with its native model catalog",
+  "dataset: optional replay using an explicitly configured external dataset",
+]

@@ -1,0 +1,189 @@
+{
+  "schema_version": 1,
+  "verified_utc": "2026-11-08T02:33:11.514778+00:00",
+  "status": "all18_units_closed_with_disclosed_unscored_tasks",
+  "model_calls_by_audit": 0,
+  "published_results_commit": "ea05b98c9d08c43e0b4ba7b393e7ad98ac59baa5",
+  "remote_branch_verified": "refs/heads/dev/extraction-release-20261101",
+  "remote_commit_matches_local": true,
+  "publication_scope": "Result commit independently verified on origin before this separate audit is committed. Every referenced source below is a blob at that verified commit; the audit does not hash itself.",
+  "requirements": {
+    "three_models": [
+      "claude-sonnet-5",
+      "gpt-5.6-terra",
+      "deepseek-v4-flash"
+    ],
+    "benchmarks": {
+      "bird-interact": 300,
+      "spider2-dbt": 67
+    },
+    "independent_rounds_per_group": 3,
+    "experiment_groups": 6,
+    "closed_units": 18,
+    "pending_units": 0,
+    "live_paid_evaluation_owners": 0,
+    "solver_model_requests_per_task": 20,
+    "same_round_benchmarks_dispatched_concurrently": true,
+    "valid_wrong_answers_resampled": false,
+    "old_ds_valid_results_used": 0,
+    "claude_and_gpt_closed_artifacts_unchanged_since_1b23ca8": true,
+    "product_source_unchanged_during_recent_closure": true,
+    "historical_cli_baselines_not_contemporary_reruns": true
+  },
+  "source_profiles": {
+    "claude_gpt": "e1448945df3e7cf77dc806ee43e7e16a5432475e",
+    "repaired_deepseek": "3102a594ca8ce755b448aa5add74ed4dbe6c2956",
+    "disclosure": "Shared protocol and SQLGlot compatibility differences are explicit. DS R1/R2/R3 keep one accepted product fingerprint; admission-only stop reviews do not alter per-task inference. Claude Spider resource policy differs between older segments."
+  },
+  "verification": {
+    "fixed_task_cohorts_and_score_counts": "8 BIRD and8 Spider task-evidenced exports verified; original Claude R1 inspected against retained canonical data separately.",
+    "bird_scoring_data_sha256": "4753f3e6cd994f8985f692d6b84d8c95b78125950e444dc986f17cc33614404a",
+    "ds_all12_unique_segments": "Verified in pinned runtime: product snapshots, runtime locks, continuation lineage, original245958748 accounting origin,350/20 protections,20 calls and8GiB.",
+    "tests_passed": 85,
+    "test_modules": [
+      "test_bird_repeat_archive.py",
+      "test_spider_repeat_archive.py",
+      "test_model_account_windows.py",
+      "test_latest_campaign_report.py"
+    ],
+    "git_lf_crlf_reference_checks": "All18 source rows and DS closing-summary references match committed blobs under only explicit line-ending normalization."
+  },
+  "accounting": {
+    "unit": "numeric station balance units, not verified cash USD",
+    "quota_ticks_per_unit": 500000,
+    "formula": "(closing total_used - original opening total_used - evidenced foreign-window quota ticks) /500000; never reset on recharge or new run directories.",
+    "gpt_deepseek_model_stop_numeric_units": 350,
+    "physical_balance_reserve_numeric_units": 20,
+    "gpt_model_cycle_observed_debit": 313.576914,
+    "ds_model_cycle_observed_debit": 201.787768,
+    "ds_fresh_three_repeat_debit": 105.031184,
+    "ds_available_at_declared_closing_cutoff": 331.534384,
+    "ds_fresh_joint_request_starts": 15919,
+    "ds_fresh_joint_request_receipts": 15919,
+    "ds_fresh_usage_unknown_receipts": 30,
+    "gpt_request_starts_and_receipts": 12269,
+    "gpt_usage_unknown_receipts": 39,
+    "interpretation": "All failed attempts are retained; any billed failures remain included in observed balance movement. Unknown usage is not assumed free. Do not add overlapping branch audits. Closing account observations are not provider invoices and do not prove absence of external shared-account activity."
+  },
+  "limitations": {
+    "unscored_tasks": "Finite recovery ended; unresolved transport/reference/resource events are explicit, not claimed as scored wrong answers or dropped from fixed denominators.",
+    "spider_input_reuse": "Legal provided inputs and provided relations are separated from modeled-SQL successes.",
+    "ds_r3": "66 invalid-JSON BIRD task failures retained; protocol quality not claimed recovered.",
+    "gpt_spider_historical_cli_r1": "Official score evidence unavailable; baseline quality means use2 known rounds, not3.",
+    "old_claude_receipts": "Preserved legacy audit checkpoints contain missing/unknown receipts; observed mixed-cycle debit is not reconstructed as a complete per-request invoice."
+  },
+  "evidence_files": [
+    {
+      "file": "docs/extraction_latest_our_three_models_3run_20261108.json",
+      "git_blob_bytes_sha256": "edf4af2b4918f5154338a2199b4394f0d5c56ccef4beadc11e16eb945c55225c"
+    },
+    {
+      "file": "docs/extraction_latest_our_three_models_3run_20261108.md",
+      "git_blob_bytes_sha256": "39d7e07e090edf5ed080fc88d74202d054999a77afa15105a9c47d690a0cf7d4"
+    },
+    {
+      "file": "packages/tableflow-bench/extraction/evaluation_artifacts/latest_our_campaign_20261105/campaign_matrix.json",
+      "git_blob_bytes_sha256": "946ca66afc07402c7849883cebc1bd7806fd7ccdd483f25c3fe701554084a6cd"
+    },
+    {
+      "file": "packages/tableflow-bench/extraction/evaluation_artifacts/latest_our_campaign_20261105/claude_bird_r2_closed_20261106.json",
+      "git_blob_bytes_sha256": "92a3b3805da16dd0b40a40e7b7ab70d9e9d1c54c2a0319c4019a7a96d151ff10"
+    },
+    {
+      "file": "packages/tableflow-bench/extraction/evaluation_artifacts/latest_our_campaign_20261105/claude_bird_r3_closed_20261106.json",
+      "git_blob_bytes_sha256": "a248fe8a423fb3f696f95054627119c4b5b7d1a2f95e243cd29c090bc2a4bd8e"
+    },
+    {
+      "file": "packages/tableflow-bench/extraction/evaluation_artifacts/latest_our_campaign_20261105/claude_spider_r2_closed_20261106.json",
+      "git_blob_bytes_sha256": "b84f01f4bd8e3f7b96e81d1b6d5c826b02c95536a76730e1a6b853bd17c9fb75"
+    },
+    {
+      "file": "packages/tableflow-bench/extraction/evaluation_artifacts/latest_our_campaign_20261105/claude_spider_r3_closed_20261106.json",
+      "git_blob_bytes_sha256": "8a2171884deb21e63c157d047a8d691b5337a64754abd2bd25b2239ea2c2b62c"
+    },
+    {
+      "file": "packages/tableflow-bench/extraction/evaluation_artifacts/latest_our_campaign_20261105/deepseek_repaired_bird_r1_closed_20261107.json",
+      "git_blob_bytes_sha256": "3143774f83e69503af0412e05fb0fd235de48bf1110c576d33763a5241a8a0b8"
+    },
+    {
+      "file": "packages/tableflow-bench/extraction/evaluation_artifacts/latest_our_campaign_20261105/deepseek_repaired_bird_r2_closed_20261107.json",
+      "git_blob_bytes_sha256": "b6f91df4fe1d0759af6ea01eacf3ed322e5c065b50cfcafb1baa66f6f7b5fe7e"
+    },
+    {
+      "file": "packages/tableflow-bench/extraction/evaluation_artifacts/latest_our_campaign_20261105/deepseek_repaired_bird_r3_closed_20261107.json",
+      "git_blob_bytes_sha256": "c1fb9f0bcacb6bc82e731890c28d4b08c835915d1b5c9a5032fa039348725d25"
+    },
+    {
+      "file": "packages/tableflow-bench/extraction/evaluation_artifacts/latest_our_campaign_20261105/deepseek_repaired_r1_closed_summary_20261107.json",
+      "git_blob_bytes_sha256": "adf8baa850e1b5776cdc343031de9e48b35849d5bf7c7776d9f9b933b419d82c"
+    },
+    {
+      "file": "packages/tableflow-bench/extraction/evaluation_artifacts/latest_our_campaign_20261105/deepseek_repaired_r1_protocol_stop_review_20261107.json",
+      "git_blob_bytes_sha256": "4d759cca2089ba3abb51a3587ad3994f6100918ecc27a5483b6f5c290a72a8cd"
+    },
+    {
+      "file": "packages/tableflow-bench/extraction/evaluation_artifacts/latest_our_campaign_20261105/deepseek_repaired_r2_closed_summary_20261107.json",
+      "git_blob_bytes_sha256": "954da161a47c0373f658ae5146ac7837fadf2299fdad8483017dec5f4f38dec8"
+    },
+    {
+      "file": "packages/tableflow-bench/extraction/evaluation_artifacts/latest_our_campaign_20261105/deepseek_repaired_r2_protocol_stop_review_20261107.json",
+      "git_blob_bytes_sha256": "a6982cdb65393e87747ce5f1dccc039bdead7d7f141118a330d49f63845d81ee"
+    },
+    {
+      "file": "packages/tableflow-bench/extraction/evaluation_artifacts/latest_our_campaign_20261105/deepseek_repaired_r3_closed_summary_20261107.json",
+      "git_blob_bytes_sha256": "a4f7903e13d8790e4d3c9635defa68f90b279624b92b63e3e2f2492c3884136e"
+    },
+    {
+      "file": "packages/tableflow-bench/extraction/evaluation_artifacts/latest_our_campaign_20261105/deepseek_repaired_r3_operational_reviews_20261108.json",
+      "git_blob_bytes_sha256": "c63af8f26fa11aac087719e2481bd463e33416003ab88a1f8ddfa49f9b39087e"
+    },
+    {
+      "file": "packages/tableflow-bench/extraction/evaluation_artifacts/latest_our_campaign_20261105/deepseek_repaired_spider_r1_closed_20261107.json",
+      "git_blob_bytes_sha256": "531fe1af42cd3feb8dafbbdd8b66aa744c2cff5eaef595d482f5cc3d22644540"
+    },
+    {
+      "file": "packages/tableflow-bench/extraction/evaluation_artifacts/latest_our_campaign_20261105/deepseek_repaired_spider_r2_closed_20261107.json",
+      "git_blob_bytes_sha256": "66e937b07561658a0252d49d84cedf802653cfe48b36daa3599b2188c3513455"
+    },
+    {
+      "file": "packages/tableflow-bench/extraction/evaluation_artifacts/latest_our_campaign_20261105/deepseek_repaired_spider_r3_closed_20261107.json",
+      "git_blob_bytes_sha256": "8e85e8c859a2faa98f2bfcdc5f38f8532a7289ff1ae8c4159178eadcfab6b8fe"
+    },
+    {
+      "file": "packages/tableflow-bench/extraction/evaluation_artifacts/latest_our_campaign_20261105/gpt_3run_closed_summary_20261107.json",
+      "git_blob_bytes_sha256": "8be945a2f39147775e33667559939916ca23fd392bf52a44a64b99ecb2be95ad"
+    },
+    {
+      "file": "packages/tableflow-bench/extraction/evaluation_artifacts/latest_our_campaign_20261105/gpt_bird_r1_closed_20261107.json",
+      "git_blob_bytes_sha256": "145f9b7a3da67287ee0fa3c965dc7058e022c2f4775ab25abdba7780115a37d6"
+    },
+    {
+      "file": "packages/tableflow-bench/extraction/evaluation_artifacts/latest_our_campaign_20261105/gpt_bird_r2_closed_20261107.json",
+      "git_blob_bytes_sha256": "5c43cbc6bc81e420209980e69261a0e84bc7d3591955b3e1e27d534ac7b7ea84"
+    },
+    {
+      "file": "packages/tableflow-bench/extraction/evaluation_artifacts/latest_our_campaign_20261105/gpt_bird_r3_closed_20261107.json",
+      "git_blob_bytes_sha256": "2372fd45e92af7517d683e883a5dc561048e530cf3def745113857f2f0677d11"
+    },
+    {
+      "file": "packages/tableflow-bench/extraction/evaluation_artifacts/latest_our_campaign_20261105/gpt_spider_r1_closed_20261106.json",
+      "git_blob_bytes_sha256": "efdcf04ced8d5e5b61222e741e78f4f1193f6e81ba815ce008960ca2d2bb63aa"
+    },
+    {
+      "file": "packages/tableflow-bench/extraction/evaluation_artifacts/latest_our_campaign_20261105/gpt_spider_r2_closed_20261107.json",
+      "git_blob_bytes_sha256": "8fc1dbeb645f5d81eb4451a0ab024270152d539cfe7397cf11e4b4f33d281a6f"
+    },
+    {
+      "file": "packages/tableflow-bench/extraction/evaluation_artifacts/latest_our_campaign_20261105/gpt_spider_r3_closed_20261107.json",
+      "git_blob_bytes_sha256": "ed02d0e3123d87e8039ca530ca0b889a8d9e0f3b6c6ebeabf333afe35a11ef8e"
+    },
+    {
+      "file": "packages/tableflow-bench/extraction/evaluation_artifacts/latest_our_campaign_20261105/historical_cli_baselines_verified_20261107.json",
+      "git_blob_bytes_sha256": "4510b3c34a45a600d7da8d5ac19b9fe88ddc8dd6b767bdd24add6ccfd7a910f3"
+    },
+    {
+      "file": "packages/tableflow-bench/extraction/evaluation_artifacts/latest_our_claude_r1_20261101/summary.json",
+      "git_blob_bytes_sha256": "4a90ad2c74ba00e9a48c688de2fcea7f4bb7aed343e0862114bff87c49fca337"
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 param(
-    [switch]$ResetApiKey
+    [switch]$ResetApiKey,
+    [string]$ApiBase = "https://api.zcloudapi.com/v1"
 )
 
 $ErrorActionPreference = "Stop"
@@ -15,8 +16,13 @@ function Set-UserAndProcessEnvironmentVariable {
 }
 
 Set-UserAndProcessEnvironmentVariable -Name "BIRD_MODEL" -Value "claude-sonnet-5"
-Set-UserAndProcessEnvironmentVariable -Name "BIRD_API_BASE" -Value "http://123.129.219.111:3000/v1"
+Set-UserAndProcessEnvironmentVariable -Name "BIRD_API_BASE" -Value $ApiBase.TrimEnd("/")
 Set-UserAndProcessEnvironmentVariable -Name "BIRD_CODEX_API_BASE" -Value "http://127.0.0.1:4011/v1"
+Set-UserAndProcessEnvironmentVariable -Name "BIRD_CLAUDE_API_BASE" -Value "http://127.0.0.1:4013/v1"
+Set-UserAndProcessEnvironmentVariable -Name "BIRD_CODEX_DEEPSEEK_API_BASE" -Value "http://127.0.0.1:4019/v1"
+# This provider capability applies only to the interactive action protocol.
+# Keeping it model-scoped preserves the normal Sonnet and GPT request paths.
+Set-UserAndProcessEnvironmentVariable -Name "BIRD_DISABLE_REASONING_MODELS" -Value "deepseek-v4-flash"
 
 if ($ResetApiKey -or [string]::IsNullOrWhiteSpace($env:BIRD_API_KEY)) {
     $secureKey = Read-Host "Enter the current team BIRD API key (input hidden)" -AsSecureString

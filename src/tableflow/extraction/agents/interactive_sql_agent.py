@@ -15,11 +15,13 @@ import os
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 import requests
 import sqlglot
 from sqlglot import exp
+from ..core.model_output import StructuredOutputError, json_object, request_json_completion
+from ..core.sql_repair_change import may_change_sql_result
 
 
 @dataclass(frozen=True)
@@ -100,6 +102,7 @@ class _Session:
     active_repair_plan: dict[str, Any] = field(default_factory=dict)
     semantic_contract: dict[str, Any] = field(default_factory=dict)
     query_spec: dict[str, Any] = field(default_factory=dict)
+    sent_context_fingerprints: dict[str, str] = field(default_factory=dict)
 
 
 class InteractiveSQLAgent:
@@ -123,6 +126,8 @@ class InteractiveSQLAgent:
         timeout_seconds: float = 120.0,
         external_feedback_repair: ExternalFeedbackRepairPolicy | None = None,
         semantic_contract: SemanticContractPolicy | None = None,
+        format_retry_max_output_tokens: int | None = None,
+        allow_eof_object_closure: bool = False,
     ) -> None:
         self.model = str(model or "").strip()
         self.api_base = str(
@@ -138,6 +143,8 @@ class InteractiveSQLAgent:
             or ""
         )
         self.timeout_seconds = timeout_seconds
+        self.format_retry_max_output_tokens = format_retry_max_output_tokens
+        self.allow_eof_object_closure = allow_eof_object_closure
         self.external_feedback_repair = (
             external_feedback_repair or ExternalFeedbackRepairPolicy()
         )
@@ -176,6 +183,10 @@ class InteractiveSQLAgent:
                 ],
                 semantic_contract=contract,
                 query_spec=query_spec,
+                sent_context_fingerprints={
+                    "semantic_contract": self._context_fingerprint(contract),
+                    "grounded_query_spec": self._context_fingerprint(query_spec),
+                },
             )
             self._sessions[key] = session
         else:
@@ -223,7 +234,7 @@ class InteractiveSQLAgent:
                     {
                         "role": "assistant",
                         "content": "ExternalRepairPlan:\n"
-                        + json.dumps(deterministic_plan, ensure_ascii=False),
+                        + json.dumps(self._visible_repair_plan(deterministic_plan), ensure_ascii=False),
                     }
                 )
                 usage_before_action = self._empty_usage()
@@ -231,6 +242,7 @@ class InteractiveSQLAgent:
                 self.external_feedback_repair.enabled
                 and self.external_feedback_repair.require_plan
                 and packet.get("failure_class") != "none"
+                and packet.get("source_action") != "execute_sql"
             ):
                 plan, plan_usage = self._request_external_repair_plan(
                     session.messages, turn, packet
@@ -241,7 +253,7 @@ class InteractiveSQLAgent:
                     {
                         "role": "assistant",
                         "content": "ExternalRepairPlan:\n"
-                        + json.dumps(plan, ensure_ascii=False),
+                        + json.dumps(self._visible_repair_plan(plan), ensure_ascii=False),
                     }
                 )
                 usage_before_action = plan_usage
@@ -370,8 +382,9 @@ class InteractiveSQLAgent:
                     "role": "user",
                     "content": (
                         "The proposed submit_sql does not materially change the rejected query. "
-                        "Changing only aliases, DISTINCT, ORDER BY, formatting, or equivalent "
-                        "boolean ordering is not a repair. Use the RepairPacket and return one "
+                        "Repeating the same query with only formatting changes is not a repair. "
+                        "DISTINCT, ordering, limits and output names may be meaningful fixes when "
+                        "supported by the task contract. Use the RepairPacket and return one "
                         "materially different allowed action. Reconsider at least one of: output "
                         "entity/grain, physical projection column, join path, predicate, aggregation, "
                         "or grouping; do not repeat that SQL."
@@ -388,16 +401,17 @@ class InteractiveSQLAgent:
                 "content": json.dumps(decision, ensure_ascii=False),
             }
         )
+        final_metadata = (repair_metadata or dict(session.active_repair_plan)
+                          or ({"query_spec": session.query_spec} if session.query_spec else {}))
+        if usage.get('json_object_closures'):
+            final_metadata = {**final_metadata, 'serialization_recovery': {
+                'closed_object_containers': usage['json_object_closures'], 'values_synthesized': False}}
         return InteractiveExtractionDecision(
             action=decision["action"],
             arguments=decision["arguments"],
             usage=usage,
             model=self.model,
-            repair_metadata=(
-                repair_metadata
-                or dict(session.active_repair_plan)
-                or ({"query_spec": session.query_spec} if session.query_spec else {})
-            ),
+            repair_metadata=final_metadata,
         )
 
     def _initial_definition_question(
@@ -625,43 +639,25 @@ class InteractiveSQLAgent:
             *messages,
             {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)},
         ]
-        payload, usage = self._request_json(planning_messages, max_tokens=500)
         try:
-            return self._validate_external_repair_plan(
-                payload, turn, packet, must_clarify, must_submit,
-                require_target_slot=bool(packet.get("semantic_contract")) and must_clarify,
-            ), usage
-        except ValueError as exc:
-            # A plan is an internal safety boundary. Let the model correct an
-            # invalid plan once rather than converting a recoverable planning
-            # mistake into a caller-visible task failure.
-            retry_payload, retry_usage = self._request_json(
-                [
-                    *planning_messages,
-                    {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)},
-                    {
-                        "role": "user",
-                        "content": (
-                            "That ExternalRepairPlan is invalid: " + str(exc)
-                            + ". Return a corrected plan that obeys every required field "
-                            "and action constraint."
-                        ),
-                    },
-                ],
+            return self._request_json(
+                planning_messages,
                 max_tokens=500,
-            )
-            try:
-                return self._validate_external_repair_plan(
-                    retry_payload, turn, packet, must_clarify, must_submit,
+                validate=lambda payload: self._validate_external_repair_plan(
+                    payload, turn, packet, must_clarify, must_submit,
                     require_target_slot=bool(packet.get("semantic_contract")) and must_clarify,
-                ), self._sum_usage(usage, retry_usage)
-            except ValueError:
-                # A second malformed internal plan must not turn a model output
-                # protocol error into an infrastructure outage. Preserve the
-                # caller's action budget and use only already-visible evidence.
-                return self._fallback_external_repair_plan(
-                    turn, packet, must_clarify, must_submit
-                ), self._sum_usage(usage, retry_usage)
+                ),
+            )
+        except StructuredOutputError as error:
+            if error.category not in {'json_content', 'schema_validation'} or not error.usage['usage_known']:
+                raise error
+            plan = self._fallback_external_repair_plan(turn, packet, must_clarify, must_submit)
+            plan['protocol_recovery'] = {'reason': 'unparseable_internal_repair_plan',
+                                         'answer_generated_by_fallback': False}
+            usage = {key: error.usage[key] for key in
+                     ('input_tokens', 'output_tokens', 'cached_input_tokens', 'json_object_closures')
+                     if key in error.usage}
+            return plan, usage
 
     @staticmethod
     def _fallback_external_repair_plan(
@@ -728,47 +724,47 @@ class InteractiveSQLAgent:
                 raise ValueError(f"{action} requires a non-empty sql or text argument.")
             return {"action": action, "arguments": arguments}
 
-        usage = self._empty_usage()
-        try:
-            payload, usage = self._request_json(messages, max_tokens=1200)
-            return validate(payload), usage
-        except ValueError as exc:
-            # OpenAI-compatible gateways can occasionally ignore json_object
-            # after a long repair context. One bounded format retry is safer
-            # than turning a recoverable output-shape error into task failure.
-            retry_messages = [
-                *messages,
-                {
-                    "role": "user",
-                    "content": (
-                        "Your previous response was not a valid allowed action: "
-                        + str(exc)
-                        + ". Return JSON only: {\"action\": one allowed action, "
-                        "\"arguments\": object}. Do not include explanation."
-                    ),
-                },
-            ]
-            retry_payload, retry_usage = self._request_json(
-                retry_messages, max_tokens=1200
-            )
-            return validate(retry_payload), self._sum_usage(usage, retry_usage)
+        # An assistant-side planning artifact must not become an action prefill.
+        # Every action request ends with the same explicit caller contract.
+        action_request = {
+            'instruction': 'Use prior plans as evidence and choose the next allowed tool action. '
+                'Return an action, not another repair plan, explanation, or internal metadata.',
+            'required_response': {'action': 'one allowed action', 'arguments': {}},
+            'allowed_actions': list(turn.allowed_actions),
+        }
+        return self._request_json(
+            [*messages, {'role': 'user', 'content': json.dumps(action_request, ensure_ascii=False)}],
+            max_tokens=1200, validate=validate,
+        )
+
+    @staticmethod
+    def _visible_repair_plan(plan: Mapping[str, Any]) -> dict[str, Any]:
+        """Keep operational recovery telemetry out of the model's planning evidence."""
+        return {key: value for key, value in plan.items() if key != 'protocol_recovery'}
 
     def _request_json(
-        self, messages: Sequence[Mapping[str, str]], *, max_tokens: int
+        self, messages: Sequence[Mapping[str, str]], *, max_tokens: int,
+        validate: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     ) -> tuple[dict[str, Any], dict[str, int]]:
-        def request_body(request_messages: Sequence[Mapping[str, str]]) -> dict[str, Any]:
+        def request_body(request_messages: Sequence[Mapping[str, str]], output_limit: int) -> dict[str, Any]:
+            instruction = {"role": "system", "content": "Return exactly one valid json object."}
+            prompt_mode = getattr(self, "structured_output_mode", "json_object") == "prompt"
+            outgoing = ([instruction, *request_messages] if prompt_mode else
+                        [*request_messages, {**instruction, "role": "user"}])
+            payload = {
+                "model": self.model, "temperature": 0, "max_tokens": output_limit,
+                "stream": False, "messages": outgoing,
+            }
+            if not prompt_mode:
+                payload["response_format"] = {"type": "json_object"}
+            if getattr(self, "disable_reasoning", False):
+                payload["enable_thinking"] = False
             request_kwargs = {
                 "headers": {
                     "Authorization": f"Bearer {self.api_key}",
                     "Content-Type": "application/json",
                 },
-                "json": {
-                    "model": self.model,
-                    "temperature": 0,
-                    "max_tokens": max_tokens,
-                    "response_format": {"type": "json_object"},
-                    "messages": request_messages,
-                },
+                "json": payload,
                 "timeout": self.timeout_seconds,
             }
             for attempt in range(self._MAX_TRANSIENT_REQUEST_RETRIES + 1):
@@ -784,52 +780,76 @@ class InteractiveSQLAgent:
                         ) from exc
                     time.sleep(0.5 * (2**attempt))
                     continue
-                if (
-                    response.status_code in self._TRANSIENT_HTTP_STATUSES
-                    and attempt < self._MAX_TRANSIENT_REQUEST_RETRIES
-                ):
-                    time.sleep(0.5 * (2**attempt))
+                text = response.text if isinstance(response.text, str) else ""
+                upstream_route_error = (
+                    response.status_code == 400 and '"upstream_error"' in text
+                    and "unknown provider for model" in text.lower()
+                )
+                if (response.status_code in self._TRANSIENT_HTTP_STATUSES or upstream_route_error) and attempt < self._MAX_TRANSIENT_REQUEST_RETRIES:
+                    overloaded = bool(re.search(r"system[ _]cpu[ _]overloaded", text, re.IGNORECASE))
+                    time.sleep((5.0 if overloaded else 0.5) * (2**attempt))
                     continue
                 if response.status_code >= 400:
                     raise RuntimeError(
                         "Interactive SQL model error "
-                        f"{response.status_code}: {response.text[:300]}"
+                        f"{response.status_code}: {self._safe_response_preview(text)}"
                     )
-                return response.json()
+                try:
+                    body = response.json()
+                    if not isinstance(body, dict):
+                        raise ValueError("Expected a completion object")
+                    return body
+                except ValueError as error:
+                    if text.lstrip().startswith("data:"):
+                        try:
+                            return self._completion_from_sse(text)
+                        except ValueError as framing_error:
+                            raise RuntimeError("Malformed streamed completion; usage may be unknown.") from framing_error
+                    raise RuntimeError(
+                        "Interactive SQL model returned a non-JSON response; usage may be unknown: "
+                        + self._safe_response_preview(text)
+                    ) from error
             raise AssertionError("Transient request retry loop unexpectedly ended.")
 
-        def usage_from_body(body: Mapping[str, Any]) -> dict[str, int]:
-            usage = body.get("usage") or {}
-            details = usage.get("prompt_tokens_details") or {}
-            return {
-                "input_tokens": int(usage.get("prompt_tokens") or 0),
-                "output_tokens": int(usage.get("completion_tokens") or 0),
-                "cached_input_tokens": int(details.get("cached_tokens") or 0),
-            }
+        payload, reply = request_json_completion(request_body, messages, max_tokens=max_tokens,
+            retry_max_tokens=getattr(self, 'format_retry_max_output_tokens', None), validate=validate,
+            allow_eof_object_closure=getattr(self, 'allow_eof_object_closure', False))
+        return payload, {key: reply['usage'][key] for key in
+                         ('input_tokens', 'output_tokens', 'cached_input_tokens', 'json_object_closures')
+                         if key in reply['usage']}
 
-        def parse(body: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, int]]:
-            choice = (body.get("choices") or [{}])[0]
-            message = choice.get("message") or {}
-            return self._json_object(message.get("content")), usage_from_body(body)
+    def _safe_response_preview(self, text: str) -> str:
+        preview = str(text).replace(self.api_key, "[redacted]") if self.api_key else str(text)
+        preview = re.sub(r"(?i)bearer\s+\S+|\bsk-[A-Za-z0-9_-]+", "[redacted]", preview)
+        return preview[:300]
 
-        first_body = request_body(messages)
-        try:
-            return parse(first_body)
-        except ValueError:
-            # This covers every structured stage (QuerySpec, repair plan, and
-            # action decision), not only the final action. The retry carries no
-            # new task evidence and only restates the output protocol.
-            retry_body = request_body(
-                [
-                    *messages,
-                    {
-                        "role": "user",
-                        "content": "Return one valid JSON object only. No prose or Markdown.",
-                    },
-                ]
-            )
-            payload, retry_usage = parse(retry_body)
-            return payload, self._sum_usage(usage_from_body(first_body), retry_usage)
+    @staticmethod
+    def _completion_from_sse(text: str) -> dict[str, Any]:
+        content: list[str] = []
+        usage: dict[str, Any] = {}
+        saw_choice = False
+        for line in text.splitlines():
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                continue
+            event = json.loads(data)
+            if not isinstance(event, dict) or event.get("error"):
+                raise ValueError("Invalid completion event")
+            if isinstance(event.get("usage"), dict):
+                usage = event["usage"]
+            for choice in event.get("choices") or []:
+                if choice.get("index", 0) != 0:
+                    continue
+                saw_choice = True
+                delta = choice.get("delta") or choice.get("message") or {}
+                value = delta.get("content")
+                if isinstance(value, str):
+                    content.append(value)
+        if not saw_choice:
+            raise ValueError("Stream contains no completion choice")
+        return {"choices": [{"message": {"content": "".join(content)}}], "usage": usage}
 
     def _request_grounded_query_spec(
         self,
@@ -1013,16 +1033,26 @@ class InteractiveSQLAgent:
             "clarification_remaining": turn.clarification_remaining,
             "debug_attempt": turn.debug_attempt,
             "latest_action": dict(turn.history[-1]) if turn.history else {},
-            "repair_packet": packet,
-            "active_external_repair_plan": session.active_repair_plan,
+            "active_external_repair_plan": self._visible_repair_plan(session.active_repair_plan),
         }
-        if session.semantic_contract:
-            payload["semantic_contract"] = session.semantic_contract
-        if session.query_spec:
-            payload["grounded_query_spec"] = session.query_spec
+        if packet.get("failure_class") != "none":
+            payload["repair_packet"] = packet
+        # The conversation already contains the initial contract. Send later
+        # replacements only when public evidence actually changes it.
+        previous = getattr(session, "sent_context_fingerprints", None)
+        for name, value in (("semantic_contract", session.semantic_contract),
+                            ("grounded_query_spec", session.query_spec)):
+            fingerprint = self._context_fingerprint(value)
+            if previous is not None and previous.get(name) != fingerprint:
+                payload[name] = value
+                previous[name] = fingerprint
         return "Runtime feedback for the same task phase:\n" + json.dumps(
             payload, ensure_ascii=False, default=str
         )
+
+    @staticmethod
+    def _context_fingerprint(value: Mapping[str, Any]) -> str:
+        return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
     @staticmethod
     def _validate_external_repair_plan(
@@ -1111,6 +1141,23 @@ class InteractiveSQLAgent:
         latest = dict(turn.history[-1]) if turn.history else {}
         response = latest.get("response") or {}
         action = str(latest.get("action") or "")
+        if action == "execute_sql" and isinstance(response, Mapping) and response.get("success") is False:
+            message = str(response.get("error") or response.get("message") or "")
+            sql = self._sql_argument(latest.get("arguments") or {})
+            failure = self._failure_class(message, [])
+            if "only select queries allowed" in message.lower():
+                failure = "execution_tool_boundary"
+            elif failure == "semantic_contract_gap":
+                failure = "execution_error"
+            return {
+                "source_action": "execute_sql", "failure_class": failure,
+                "previous_sql": sql, "execution_message": message[:600],
+                "guidance": [
+                    "Repair the reported execution or tool-boundary error using public evidence.",
+                    "An execution error is not a new business rule; do not invent a user requirement.",
+                    "Use only currently allowed actions and preserve the submission budget.",
+                ],
+            }
         failed = action == "submit_sql" and isinstance(response, Mapping) and not bool(
             response.get("passed")
         )
@@ -1953,50 +2000,8 @@ class InteractiveSQLAgent:
 
     @staticmethod
     def _has_substantive_sql_change(previous_sql: str, candidate_sql: str) -> bool:
-        """Require a semantic repair after an external rejection.
-
-        A retry may validly change a projection, table, join, predicate,
-        aggregation, or grouping. Cosmetic changes such as aliases, ordering,
-        formatting, and DISTINCT do not explain an externally rejected query.
-        This is generic SQL AST reasoning; it does not inspect scorer data.
-        """
-
-        try:
-            previous = sqlglot.parse_one(previous_sql, read="postgres")
-            candidate = sqlglot.parse_one(candidate_sql, read="postgres")
-        except Exception:
-            return InteractiveSQLAgent._fingerprint(previous_sql) != InteractiveSQLAgent._fingerprint(candidate_sql)
-
-        def semantic_signature(tree: exp.Expression) -> tuple[str, ...]:
-            projection = [
-                expression.this.sql(dialect="postgres", normalize=True, pretty=False)
-                if isinstance(expression, exp.Alias)
-                else expression.sql(dialect="postgres", normalize=True, pretty=False)
-                for expression in InteractiveSQLAgent._select_expressions(tree)
-            ]
-            tables = sorted(
-                table.sql(dialect="postgres", normalize=True, pretty=False)
-                for table in tree.find_all(exp.Table)
-            )
-            joins = sorted(
-                join.sql(dialect="postgres", normalize=True, pretty=False)
-                for join in tree.find_all(exp.Join)
-            )
-            predicates = sorted(
-                expression.sql(dialect="postgres", normalize=True, pretty=False)
-                for expression in (*tree.find_all(exp.Where), *tree.find_all(exp.Having))
-            )
-            groups = sorted(
-                expression.sql(dialect="postgres", normalize=True, pretty=False)
-                for expression in tree.find_all(exp.Group)
-            )
-            aggregates = sorted(
-                expression.sql(dialect="postgres", normalize=True, pretty=False)
-                for expression in tree.find_all(exp.AggFunc)
-            )
-            return tuple(projection + tables + joins + predicates + groups + aggregates)
-
-        return semantic_signature(previous) != semantic_signature(candidate)
+        """Reject structural duplicates without claiming semantic equivalence."""
+        return may_change_sql_result(previous_sql, candidate_sql)
 
     @classmethod
     def _static_submission_issues(
@@ -2035,21 +2040,31 @@ class InteractiveSQLAgent:
             tree = sqlglot.parse_one(sql, read="postgres")
         except Exception:
             return []
-        aliases: dict[str, set[str]] = {}
-        for table in tree.find_all(exp.Table):
-            table_name = str(table.name or "").lower()
-            columns = catalog.get(table_name)
-            if columns is None:
-                continue
-            aliases[str(table.alias_or_name or table.name).lower()] = columns
         issues: list[str] = []
-        for column in tree.find_all(exp.Column):
-            qualifier = str(column.table or "").lower()
-            name = str(column.name or "").lower()
-            if qualifier and qualifier in aliases and name not in aliases[qualifier]:
-                issues.append(
-                    f"column {qualifier}.{name} is not present in the public schema for that alias"
-                )
+        from sqlglot.optimizer.scope import traverse_scope
+        try:
+            scopes = list(traverse_scope(tree))
+            sources = {id(scope): {name.lower(): source for name, (_, source) in scope.selected_sources.items()}
+                       for scope in scopes}
+        except sqlglot.errors.OptimizeError:
+            return []
+        for scope in scopes:
+            for column in scope.columns:
+                qualifier, name = str(column.table or "").lower(), str(column.name or "").lower()
+                if not qualifier or column.is_star:
+                    continue
+                owner = scope
+                source = sources[id(owner)].get(qualifier)
+                while source is None and owner.can_be_correlated and owner.parent is not None:
+                    owner = owner.parent
+                    source = sources.get(id(owner), {}).get(qualifier)
+                # Derived/CTE columns and unknown schemas remain unverified.
+                # A same-spelled alias elsewhere is not this column's owner.
+                if not isinstance(source, exp.Table) or source.db or source.catalog:
+                    continue
+                columns = catalog.get(str(source.name or "").lower())
+                if columns is not None and name not in columns:
+                    issues.append(f"column {qualifier}.{name} is not present in the public schema for that alias")
         return list(dict.fromkeys(issues))[:6]
 
     @staticmethod
@@ -2184,26 +2199,30 @@ class InteractiveSQLAgent:
         if not text:
             return ""
         try:
-            tree = sqlglot.parse_one(text, read="postgres")
+            statements = sqlglot.parse(text, read="postgres")
+            if not statements or any(tree is None for tree in statements):
+                raise ValueError("Incomplete SQL parse")
+            for tree in statements:
+                for node in tree.walk():
+                    if not isinstance(node, (exp.And, exp.Or)):
+                        continue
+                    left = node.this
+                    right = node.expression
+                    if left is None or right is None:
+                        continue
+                    left_sql = left.sql(dialect="postgres", normalize=True, pretty=False)
+                    right_sql = right.sql(dialect="postgres", normalize=True, pretty=False)
+                    if right_sql < left_sql:
+                        node.set("this", right.copy())
+                        node.set("expression", left.copy())
 
-            for node in tree.walk():
-                if not isinstance(node, (exp.And, exp.Or)):
-                    continue
-                left = node.this
-                right = node.expression
-                if left is None or right is None:
-                    continue
-                left_sql = left.sql(dialect="postgres", normalize=True, pretty=False)
-                right_sql = right.sql(dialect="postgres", normalize=True, pretty=False)
-                if right_sql < left_sql:
-                    node.set("this", right.copy())
-                    node.set("expression", left.copy())
-
-            text = tree.sql(
-                dialect="postgres", normalize=True, pretty=False
-            )
+            text = json.dumps([
+                tree.sql(dialect="postgres", normalize=True, pretty=False, comments=False)
+                for tree in statements
+            ])
         except Exception:
-            text = re.sub(r"\s+", " ", text).lower()
+            # Lowercasing or collapsing raw text can change string literals.
+            pass
         return hashlib.sha256(text.encode("utf-8")).hexdigest()[:20]
 
     @staticmethod
@@ -2218,20 +2237,13 @@ class InteractiveSQLAgent:
     def _sum_usage(left: Mapping[str, int], right: Mapping[str, int]) -> dict[str, int]:
         return {
             key: int(left.get(key) or 0) + int(right.get(key) or 0)
-            for key in ("input_tokens", "output_tokens", "cached_input_tokens")
+            for key in ("input_tokens", "output_tokens", "cached_input_tokens", 'json_object_closures')
+            if key != 'json_object_closures' or left.get(key) or right.get(key)
         }
 
     @staticmethod
     def _json_object(content: Any) -> dict[str, Any]:
-        text = str(content or "").strip()
-        for candidate in (text, re.search(r"\{.*\}", text, re.DOTALL).group(0) if re.search(r"\{.*\}", text, re.DOTALL) else ""):
-            try:
-                parsed = json.loads(candidate)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(parsed, dict):
-                return parsed
-        raise ValueError("Model did not return a valid JSON action object.")
+        return json_object(content)
 
     @staticmethod
     def _system_prompt() -> str:

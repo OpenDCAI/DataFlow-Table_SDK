@@ -1,0 +1,161 @@
+{
+  "kind": "archived_deepseek_spider_claude_code_score_audit",
+  "model_calls": 0,
+  "scorer_reexecuted": false,
+  "runs": [
+    {
+      "run": 1,
+      "submitted": 57,
+      "correct": 16,
+      "fixed_tasks": 67,
+      "fixed_cohort_accuracy": 0.23880597014925373,
+      "task_level_score_verified": false,
+      "evidence_level": "archived_summary_only",
+      "source": {
+        "ref": "HEAD",
+        "commit": "e1448945df3e7cf77dc806ee43e7e16a5432475e",
+        "blob": "3064fc6d1520459a25c1f1e42504f228bfeda13c",
+        "path": "packages/tableflow-bench/extraction/evaluation_artifacts/deepseek_r1_20260927/deepseek_r1_summary.json",
+        "sha256": "2f5a02e1964027ec43e076dbc917ad38294baa299cfe0d9f8577fcec7ec5f77e"
+      }
+    },
+    {
+      "run": 2,
+      "fixed_tasks": 67,
+      "submitted": 57,
+      "correct": 16,
+      "fixed_cohort_accuracy": 0.23880597014925373,
+      "candidate_accuracy_not_report_denominator": 0.2807017543859649,
+      "task_level_score_verified": true,
+      "evidence_level": "archived_official_task_scores_recounted",
+      "raw_record_count": 67,
+      "unique_recorded_tasks": 67,
+      "score_error_count": 8,
+      "correct_task_ids": [
+        "app_reporting002",
+        "f1003",
+        "google_play001",
+        "hive001",
+        "marketo001",
+        "maturity001",
+        "mrr001",
+        "mrr002",
+        "playbook001",
+        "quickbooks002",
+        "quickbooks003",
+        "retail001",
+        "shopify_holistic_reporting001",
+        "shopify002",
+        "superstore001",
+        "workday002"
+      ],
+      "duplicate_record_error_classes": {},
+      "reported_step_budget_max": 20,
+      "official_score_source": {
+        "ref": "origin/archive/deepseek-final-results-20260929",
+        "commit": "c86c125e905ae2301965f04479df45de1bc33400",
+        "blob": "9b684b442c371b28b2a01d1fdb1cc7bec733f047",
+        "path": "packages/tableflow-bench/extraction/results/spider2_dbt_deepseek_formal_r2_harness20_20260927/official_score_claude-code.json",
+        "sha256": "3160be6e2b2dd66958bae8ec520057a274580f9ec5873f1ad89f83fc3a68531e"
+      },
+      "run_record_source": {
+        "ref": "origin/archive/deepseek-final-results-20260929",
+        "commit": "c86c125e905ae2301965f04479df45de1bc33400",
+        "blob": "0d86f3f0fa163f9ab54701fe2951df5fa6b0ffa7",
+        "path": "packages/tableflow-bench/extraction/results/spider2_dbt_deepseek_formal_r2_harness20_20260927/deepseek-v4-flash/replicate-01/claude-code.jsonl",
+        "sha256": "c344ffe5e445deff1f8a93d09f1558c50a93d82a28447548e5c0272c71cc3599"
+      }
+    },
+    {
+      "run": 3,
+      "fixed_tasks": 67,
+      "submitted": 54,
+      "correct": 15,
+      "fixed_cohort_accuracy": 0.22388059701492538,
+      "candidate_accuracy_not_report_denominator": 0.2777777777777778,
+      "task_level_score_verified": true,
+      "evidence_level": "archived_official_task_scores_recounted",
+      "raw_record_count": 77,
+      "unique_recorded_tasks": 67,
+      "score_error_count": 9,
+      "correct_task_ids": [
+        "airport001",
+        "app_reporting002",
+        "asana001",
+        "f1001",
+        "f1002",
+        "google_play001",
+        "lever001",
+        "marketo001",
+        "maturity001",
+        "mrr001",
+        "playbook001",
+        "quickbooks002",
+        "quickbooks003",
+        "shopify_holistic_reporting001",
+        "superstore001"
+      ],
+      "duplicate_record_error_classes": {
+        "shopify_holistic_reporting001": [
+          "infra_failure",
+          null
+        ],
+        "shopify002": [
+          "infra_failure",
+          null
+        ],
+        "movie_recomm001": [
+          "infra_failure",
+          null
+        ],
+        "xero_new002": [
+          "infra_failure",
+          null
+        ],
+        "divvy001": [
+          "infra_failure",
+          "agent_failure"
+        ],
+        "google_play002": [
+          "infra_failure",
+          "agent_failure"
+        ],
+        "apple_store001": [
+          "infra_failure",
+          null
+        ],
+        "sap001": [
+          "infra_failure",
+          null
+        ],
+        "jira001": [
+          "infra_failure",
+          null
+        ],
+        "f1002": [
+          "infra_failure",
+          null
+        ]
+      },
+      "reported_step_budget_max": 20,
+      "official_score_source": {
+        "ref": "origin/archive/deepseek-final-results-20260929",
+        "commit": "c86c125e905ae2301965f04479df45de1bc33400",
+        "blob": "29f2ef9e2f249752f7c996065a81c164b48ffefb",
+        "path": "packages/tableflow-bench/extraction/results/spider2_dbt_deepseek_formal_r3_harness20_20260927/official_score_claude-code.json",
+        "sha256": "e5ecd96caed338f3a1459b3861f0afafcaa9d3a37e520e3bd41155eae83d4abf"
+      },
+      "run_record_source": {
+        "ref": "origin/archive/deepseek-final-results-20260929",
+        "commit": "c86c125e905ae2301965f04479df45de1bc33400",
+        "blob": "5e3be32915a9b5f85bb19cb8fc9303ce6f0b807f",
+        "path": "packages/tableflow-bench/extraction/results/spider2_dbt_deepseek_formal_r3_harness20_20260927/deepseek-v4-flash/replicate-01/claude-code.jsonl",
+        "sha256": "c0d4ee36d4b5fc1c0d0f4cd6ba8773b26611e1c2021a6a71738665222040965d"
+      }
+    }
+  ],
+  "reported_three_record_mean": 0.23383084577114427,
+  "task_level_verified_r2_r3_mean": 0.23134328358208955,
+  "all_three_rounds_task_level_verified": false,
+  "interpretation": "R2/R3 are recounted from unique official score rows, not submission rates or JSONL line counts. R1 remains summary-level evidence in the accessible archive. The original candidate databases were not rescored and no model was called."
+}

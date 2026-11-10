@@ -1,7 +1,6 @@
 """Evidence-based intent classification for public processing instructions.
 
-The deterministic layer deliberately recognises a small operation ontology,
-not a catalogue of benchmark sentences.  It extracts action/object relations
+The deterministic layer recognises a small operation ontology and extracts action/object relations
 from directive clauses, records negative and hypothetical clauses separately,
 and leaves novel language unresolved for the model plan to ground with an
 exact quote from the public instruction.
@@ -353,8 +352,8 @@ def _new_sheet_relation(
 
     ``Create a summary tab`` makes the sheet object the thing being created,
     while ``add a column on the Sales sheet`` merely names a destination.
-    The distinction is grammatical and does not depend on sheet names or a
-    catalogue of benchmark sentences.
+    The distinction follows the grammatical relationship between the action,
+    sheet object, and destination.
     """
 
     actions = list(_CREATE_ACTION.finditer(clause))

@@ -1,10 +1,9 @@
 """Small, opt-in-safe network bootstrap for benchmark provider calls.
 
-The benchmark is often launched from a shell that does not inherit Clash's
-process environment.  On this host the local listener is normally
-``127.0.0.1:7897``.  When no proxy is configured, we use that listener only if
-it is actually reachable; otherwise we leave the environment unchanged so a
-direct route can still work.  Loopback traffic remains outside the proxy.
+An explicitly configured process proxy is preserved. Optional local proxy
+candidates come from operator configuration, never from a developer's machine.
+When none is configured, the direct route is unchanged. Loopback adapter
+traffic remains outside the proxy.
 
 This module never reads or writes credentials and never changes the user's
 global proxy settings.  It only prepares the current process and its children.
@@ -40,9 +39,7 @@ def ensure_benchmark_network_route(
     base_url: str,
     *,
     enabled: bool | None = None,
-    proxy_candidates: tuple[str, ...] = (
-        "http://127.0.0.1:7897",
-    ),
+    proxy_candidates: tuple[str, ...] = (),
 ) -> dict[str, object]:
     """Ensure a usable process-local route for an external benchmark gateway.
 
@@ -107,7 +104,7 @@ def ensure_benchmark_network_route(
         os.environ["HTTP_PROXY"] = candidate
         os.environ["HTTPS_PROXY"] = candidate
         # Keep local adapter/bridge hops direct while external HTTPS traffic
-        # uses the detected Clash listener.
+        # uses the verified operator-configured listener.
         os.environ["NO_PROXY"] = loopback_bypass
         os.environ["no_proxy"] = loopback_bypass
         return NetworkRoute(

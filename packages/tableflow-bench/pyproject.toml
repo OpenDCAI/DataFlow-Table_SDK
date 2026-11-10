@@ -21,6 +21,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+processing = [
+  "dataflow-table-sdk[processing]",
+  "openai>=2.0", "Pillow>=10", "PyYAML>=6", "tqdm", "requests",
+  "pywin32>=311; platform_system == 'Windows'",
+]
 vision = [
   "dataflow-table-sdk[vision]",
 ]
@@ -30,9 +35,16 @@ bird = [
   "mcp>=1.0,<2.0",
   "starlette==1.3.1",
 ]
+spider2 = [
+  "db-dtypes>=1.0",
+  "duckdb>=1.0",
+  "google-cloud-bigquery>=3.0",
+  "snowflake-connector-python>=3.0",
+]
 
 [project.scripts]
 tableflow-processing-bench = "tableflow_bench.processing.cli:main"
+tableflow-processing-assets = "tableflow_bench.processing.official_assets:main"
 tableflow-sheetcopilot-bench = "tableflow_bench.processing.sheetcopilot_cli:main"
 tableflow-citbench-bench = "tableflow_bench.processing.citbench_cli:main"
 tableflow-citbench-pilot = "tableflow_bench.processing.citbench_pilot_cli:main"
@@ -42,6 +54,7 @@ packages = [
   "tableflow_bench.extraction",
   "tableflow_bench.extraction.bird_interact",
   "tableflow_bench.extraction.spider2",
+  "tableflow_bench.extraction.spider2_dbt",
   "tableflow_bench.processing",
   "tableflow_bench.analysis",
   "tableflow_bench.visualization",
@@ -49,7 +62,7 @@ packages = [
 ]
 
 [tool.setuptools.package-data]
-"tableflow_bench.processing" = ["*.ps1"]
+"tableflow_bench.processing" = ["*.ps1", "upstream-lock.json"]
 
 [tool.setuptools.package-dir]
 "tableflow_bench.extraction" = "extraction/src/extraction"

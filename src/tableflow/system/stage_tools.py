@@ -84,6 +84,11 @@ def _summarize(stage_name: str, result: dict[str, Any]) -> dict[str, Any]:
         summary["row_count"] = qrd.get("row_count")
         summary["columns"] = qrd.get("columns")
         summary["extracted_csv"] = result.get("extracted_csv")
+        summary["extracted_artifact"] = result.get("extracted_artifact")
+        summary["extraction_success"] = result.get("extraction_success")
+        summary["publication"] = result.get("publication")
+        summary["output_contract_validation"] = result.get("output_contract_validation")
+        summary["delivery_validation"] = result.get("delivery_validation")
         summary["error"] = result.get("error")
         # Transparently surface the quality signals the stage already paid
         # for. Without these the router cannot tell a real result from a
@@ -127,10 +132,15 @@ def _summarize(stage_name: str, result: dict[str, Any]) -> dict[str, Any]:
             "hand it to run_analysis with the original question; if it IS the "
             "final answer, deliver it."
         )
+        summary["error_type"] = result.get("error_type")
+        summary["error_type"] = result.get("error_type")
+
     elif stage_name == "processing":
-        summary["run_dir"] = result.get("run_dir")
         summary["processed_folder"] = result.get("processed_folder")
-        summary["selected_attempt"] = result.get("selected_attempt")
+        summary["artifacts"] = result.get("selected_artifacts") or []
+        if not result.get("success"):
+            summary["error"] = (result.get("publication_error") or
+                                (result.get("task_outcome") or {}).get("failure") or result.get("error"))
     elif stage_name == "analysis":
         summary["status"] = result.get("status", "completed")
         summary["response_type"] = result.get("response_type")

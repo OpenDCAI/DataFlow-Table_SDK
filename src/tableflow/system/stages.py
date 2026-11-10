@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -296,10 +297,16 @@ def extraction_result_to_csv(extraction_result: dict[str, Any], out_dir: Path) -
         out_dir.mkdir(parents=True, exist_ok=True)
         xlsx_path = render_xlsx(structured, out_dir / "extracted.xlsx")
         # also emit a flat CSV for downstream stages / quick preview
+        csv_temporary = out_dir / "extracted.csv.tmp"
         try:
-            render_csv(structured, out_dir / "extracted.csv")
+            render_csv(structured, csv_temporary)
+            csv_temporary.replace(out_dir / "extracted.csv")
         except Exception as exc:  # pragma: no cover - convenience only
             logger.warning("extracted.csv (companion) render failed: %s", exc)
+            try:
+                csv_temporary.unlink(missing_ok=True)
+            except OSError:
+                pass  # Never advertise this temporary file as a CSV artifact.
         return xlsx_path
 
     data = extraction_result.get("query_result_data")
@@ -313,21 +320,14 @@ def extraction_result_to_csv(extraction_result: dict[str, Any], out_dir: Path) -
 
 
 def processing_output_folder(processing_result: dict[str, Any]) -> Path:
-    """Locate the output folder of the accepted processing attempt."""
+    """Locate the explicitly delivered workspace output folder."""
     selected_output_dir = processing_result.get("selected_output_dir")
     if selected_output_dir:
         folder = Path(str(selected_output_dir))
         if folder.is_dir():
             return folder
         raise ValueError(f"processing selected output folder not found: {folder}")
-    run_dir = processing_result.get("run_dir")
-    idx = processing_result.get("selected_attempt")
-    if not run_dir or idx is None:
-        raise ValueError("processing result missing run_dir / selected_attempt")
-    folder = Path(run_dir) / "attempts" / f"attempt_{idx}" / "output"
-    if not folder.exists():
-        raise ValueError(f"processing output folder not found: {folder}")
-    return folder
+    raise ValueError("processing result missing explicitly selected_output_dir")
 
 
 def _first_tabular(paths: list[str]) -> str | None:
@@ -393,6 +393,8 @@ def _visualization_source(inputs: dict[str, Any], context: dict[str, Any]) -> st
     # session artifacts, especially for extraction→visualization chains.
     if context.get("extracted_csv"):
         return str(context["extracted_csv"])
+    if context.get("extracted_artifact"):
+        return str(context["extracted_artifact"])
 
     chosen = _newest_tabular_in_folder(context.get("processed_folder"))
     if chosen:
@@ -435,8 +437,12 @@ def _visualization_source(inputs: dict[str, Any], context: dict[str, Any]) -> st
 async def run_extraction_stage(
     inputs: dict[str, Any], context: dict[str, Any]
 ) -> dict[str, Any]:
-    """Run the extraction SDK. inputs: question, datasource_specs, required_columns?."""
+    """Extract and publish a table; optional SDK contracts are caller-declared."""
     from tableflow.extraction import ExtractionEntry
+
+    # These legacy pointers must never identify a previous attempt as this output.
+    context.pop("extracted_csv", None)
+    context.pop("extracted_artifact", None)
 
     work_dir = Path(context.get("work_dir", "./dataflow_runs"))
     model = inputs.get("model_name", context.get("model_name", get_model()))
@@ -487,13 +493,29 @@ async def run_extraction_stage(
             f"{question}\n\n[Original user question (verbatim)]\n{original_question}"
         )
 
+    optional_extract = {key: inputs[key] for key in (
+        "semantic_context", "output_contract", "output_contract_mode"
+    ) if key in inputs}
+    if "semantic_context" in optional_extract and not isinstance(optional_extract["semantic_context"], str):
+        raise ValueError("extraction semantic_context must be a string")
+    optional_entry = {}
+    for key in ("repair_policy_mode", "repair_max_evidence_calls", "repair_max_submissions"):
+        if key in inputs:
+            optional_entry[key] = inputs[key]
+    if "fast_model_name" in inputs:
+        if not isinstance(inputs["fast_model_name"], str) or not inputs["fast_model_name"].strip():
+            raise ValueError("extraction fast_model_name must be a nonempty string")
+        optional_entry["fast_model_name"] = inputs["fast_model_name"]
+
     def _call() -> dict[str, Any]:
-        entry = ExtractionEntry(model_name=model, base_savedir=str(work_dir / "extraction"))
+        entry = ExtractionEntry(model_name=model, base_savedir=str(work_dir / "extraction"), **optional_entry)
         return entry.extract(
             question=effective_question,
             datasource_specs=datasource_specs,
             required_columns=inputs.get("required_columns"),
             semantic_context=semantic_context,
+
+            **optional_extract,
         )
 
     result = await asyncio.to_thread(_call)
@@ -561,6 +583,46 @@ async def run_extraction_stage(
                 "original question and adjust, or read the designated source "
                 "directly."
             )
+
+    result = dict(result)
+    result.pop("extracted_csv", None)
+    result.pop("extracted_artifact", None)
+    result["extraction_success"] = bool(result.get("success"))
+    if not result["extraction_success"]:
+        result["publication"] = {"status": "not_attempted", "reason": "extraction_failed"}
+        return result
+
+    # A structured image table need not also contain query_result_data.
+    try:
+        artifact = extraction_result_to_csv(
+            result, work_dir / "adapters" / new_run_dir_name("extraction")
+        )
+        if not artifact.is_file():
+            raise FileNotFoundError("Extraction serializer returned no artifact file")
+        if "delivery_contract" in inputs:
+            from tableflow.extraction.core.delivery_contract import check_delivery
+            delivery = check_delivery(artifact.parent, inputs["delivery_contract"])
+            result["delivery_validation"] = delivery
+            if delivery["status"] != "passed":
+                result.update(success=False, error_type="delivery_contract_not_satisfied",
+                              error="The table artifact was written, but declared delivery requirements are not satisfied.")
+                result["publication"] = {"status": "rejected", "path": str(artifact),
+                                         "reason": "delivery_contract_not_satisfied"}
+                return result
+        csv_path = artifact if artifact.suffix.lower() == ".csv" else artifact.with_suffix(".csv")
+        result["extracted_artifact"] = context["extracted_artifact"] = str(artifact)
+        if csv_path.is_file():
+            result["extracted_csv"] = context["extracted_csv"] = str(csv_path)
+        result["publication"] = {"status": "published", "path": str(artifact),
+                                 "format": artifact.suffix.lower().lstrip(".")}
+    except Exception as exc:
+        logger.warning("extraction artifact publication failed: %s", exc)
+        for key in ("extracted_csv", "extracted_artifact"):
+            context.pop(key, None)
+            result.pop(key, None)
+        result.update(success=False, error_type="artifact_publication_failed",
+                      error="Extraction succeeded but its table artifact could not be published.")
+        result["publication"] = {"status": "failed", "error_type": type(exc).__name__}
     return result
 
 
@@ -568,17 +630,48 @@ async def run_processing_stage(
     inputs: dict[str, Any], context: dict[str, Any]
 ) -> dict[str, Any]:
     """Run the processing SDK. inputs: task_objective, input_paths? (else uses extracted_csv)."""
+    from tableflow.processing import (
+        ProcessingClaudeSDKEntry, ProcessingTask, OutputArtifactContract,
+    )
+
+    """Run processing using explicit inputs or the latest extraction artifact."""
     from tableflow.processing import ProcessingClaudeSDKEntry, ProcessingTask
 
     work_dir = Path(context.get("work_dir", "./dataflow_runs"))
     run_id = new_run_dir_name("processing")
 
+    global_inputs = context.get("global_inputs", {})
     input_paths = _resolve_stage_inputs(inputs, context, legacy_keys=("extracted_csv",))
+    if not input_paths:
+        # Webapp-driven runs keep their data inputs in global_inputs; try them
+        # before the final raise (precedence: explicit args > webapp inputs >
+        # artifact-bus fallbacks handled above).
+        input_paths = list(
+            global_inputs.get("selected_input_paths")
+            or global_inputs.get("input_paths")
+            or []
+        )
     if not input_paths:
         raise ValueError(
             "processing stage needs input_paths or a tabular artifact produced "
             "by an earlier stage (run_extraction first, or pass input_paths)"
         )
+
+    # Delivery and preservation requirements belong to the original caller,
+    # not to the router's generated tool arguments.
+    output_contract = global_inputs.get("output_artifact_contract", OutputArtifactContract())
+    if isinstance(output_contract, dict):
+        output_contract = OutputArtifactContract(**output_contract)
+    if not isinstance(output_contract, OutputArtifactContract):
+        raise ValueError("output_artifact_contract must be an OutputArtifactContract or object")
+    workbook_contract = global_inputs.get("workbook_task_contract") or {}
+    if not isinstance(workbook_contract, dict):
+        raise ValueError("workbook_task_contract must be an object")
+
+        extracted = context.get("extracted_csv") or context.get("extracted_artifact")
+        if not extracted:
+            raise ValueError("processing stage needs input_paths or an upstream extraction artifact")
+        input_paths = [extracted]
 
     output_dir = work_dir / "processing" / run_id
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -616,11 +709,14 @@ async def run_processing_stage(
             task_objective=objective,
             input_paths=[Path(p) for p in input_paths],
             output_dir=output_dir,
-            # "gt.csv" is a benchmark-scoring convention; give product users a
-            # readable default when the task text doesn't name an output file.
-            default_output_name="result.csv",
+            output_artifact_contract=output_contract,
+            workbook_task_contract=dict(workbook_contract),
         )
-        return ProcessingClaudeSDKEntry().run_task(task).to_dict()
+        entry = ProcessingClaudeSDKEntry()
+        model = inputs.get("model_name") or context.get("model_name")
+        if model:
+            entry.config = replace(entry.config, model_name=str(model))
+        return entry.run_task(task).to_dict()
 
     result = await asyncio.to_thread(_call)
 
@@ -660,6 +756,8 @@ async def run_processing_stage(
                 context["latest_tabular_artifact"] = newest
         except Exception as exc:  # pragma: no cover - defensive
             logger.warning("processing→folder adapter failed: %s", exc)
+            result["success"] = False
+            result["publication_error"] = str(exc)
     return result
 
 
@@ -911,8 +1009,9 @@ EXTRACTION_STAGE = StageSpec(
         "screenshot or photo of a table). Use whenever the goal is to PULL or "
         "EXTRACT a table/rows/columns out of a source — including 'extract the "
         "table from this image', 'read the table in this picture', or querying "
-        "structured data. Produces a table (also written to a CSV for "
-        "downstream stages). Choose this over analysis when the user wants the "
+        "structured data. Publishes CSV or an image-table XLSX artifact for "
+        "downstream stages; publication failures are reported. Optional semantic_context "
+        "and output_contract pass caller requirements to the SDK. Choose this over analysis when the user wants the "
         "DATA itself, not insights about it."
     ),
     runner=run_extraction_stage,
@@ -920,6 +1019,14 @@ EXTRACTION_STAGE = StageSpec(
         "question": str,
         "datasource_specs": list,
         "required_columns": list,
+        "semantic_context": str,
+        "output_contract": dict,
+        "output_contract_mode": str,
+        "repair_policy_mode": str,
+        "repair_max_evidence_calls": int,
+        "repair_max_submissions": int,
+        "delivery_contract": dict,
+        "fast_model_name": str,
     },
     produces="table_data",
     consumes=None,

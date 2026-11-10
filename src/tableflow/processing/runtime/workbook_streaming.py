@@ -645,18 +645,18 @@ def _formula_cache_value_present(element: Any, *, data_type: str) -> bool:
 
     OOXML permits a formula's ``<v>`` element to be present but empty when a
     workbook has never been calculated.  That is not a verified numeric blank.
-    Text formula results are different: an explicitly present text cache may
-    legitimately be the empty string.  Keep the node-presence observation
-    separate from the parsed Python value so callers can make that distinction.
+    A typed string ``<v/>`` is also ambiguous: it may represent an empty
+    result or an absent cache. Preserve node presence separately; type alone
+    is not proof of an explicitly stored value.
     """
 
     if element is None:
         return False
     normalized_type = str(data_type or "").strip().casefold()
-    if normalized_type in {"str", "inlinestr"}:
-        # A present text cache, including ``<v/>`` or ``<is/>``, is an explicit
-        # empty string rather than an uncomputed numeric cache.
-        return True
+    if normalized_type == "inlinestr":
+        # An explicit text node can represent the empty string. A bare <is/>
+        # has no text payload and must not be promoted to a calculated value.
+        return any(node.tag == "{" + MAIN + "}t" for node in element.iter())
     return element.text is not None
 
 

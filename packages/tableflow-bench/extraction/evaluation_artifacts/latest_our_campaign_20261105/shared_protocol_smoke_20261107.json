@@ -1,0 +1,27 @@
+{
+  "kind": "synthetic_protocol_check_not_benchmark_accuracy",
+  "product_commit": "f8cb398",
+  "models": [
+    {"model": "deepseek-v4-flash", "stages_passed": 3, "starts": 3, "receipts": 3, "input_tokens": 1397, "output_tokens": 438},
+    {"model": "gpt-5.6-terra", "stages_passed": 3, "starts": 3, "receipts": 3, "input_tokens": 67641, "output_tokens": 100},
+    {"model": "claude-sonnet-5", "stages_passed": 3, "starts": 3, "receipts": 3, "input_tokens": 31572, "output_tokens": 143}
+  ],
+  "stages": ["direct_sql", "interactive_action", "internal_repair_plan"],
+  "total_requests": 9,
+  "input_tokens": 100610,
+  "output_tokens": 681,
+  "unknown_usage": 0,
+  "http_errors": 0,
+  "format_retries_used": 0,
+  "internal_plan_fallbacks_used": 0,
+  "sql_executed": false,
+  "formal_results_changed": false,
+  "formal_holds_unchanged": true,
+  "opening_total_used_units": 293974249,
+  "closing_total_used_units": 294043816,
+  "observed_combined_account_debit_usd": 0.139134,
+  "account_conversion_units_per_usd": 500000,
+  "individual_overlapping_account_windows_are_not_additive": true,
+  "accuracy_estimate": null,
+  "limitation": "Simple synthetic inputs only; not long-context protocol validation or a new formal evaluation. Model labels are requested labels, not independent verification of hidden upstream routing."
+}

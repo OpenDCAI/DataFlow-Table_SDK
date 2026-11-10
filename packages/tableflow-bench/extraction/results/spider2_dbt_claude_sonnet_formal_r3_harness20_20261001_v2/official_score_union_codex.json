@@ -1,0 +1,168 @@
+{
+  "scorer": "official_eval_utils.duckdb_match_isolated",
+  "submitted": 32,
+  "correct": 5,
+  "accuracy": 0.15625,
+  "rows": [
+    {
+      "instance_id": "chinook001",
+      "score": 0,
+      "error": "matcher_error:CatalogException"
+    },
+    {
+      "instance_id": "google_ads001",
+      "score": 0,
+      "error": "matcher_error:IOException"
+    },
+    {
+      "instance_id": "mrr001",
+      "score": 0,
+      "error": null
+    },
+    {
+      "instance_id": "playbook001",
+      "score": 1,
+      "error": null
+    },
+    {
+      "instance_id": "shopify_holistic_reporting001",
+      "score": 0,
+      "error": null
+    },
+    {
+      "instance_id": "airport001",
+      "score": 0,
+      "error": null
+    },
+    {
+      "instance_id": "mrr002",
+      "score": 0,
+      "error": null
+    },
+    {
+      "instance_id": "nba001",
+      "score": 0,
+      "error": null
+    },
+    {
+      "instance_id": "provider001",
+      "score": 0,
+      "error": null
+    },
+    {
+      "instance_id": "movie_recomm001",
+      "score": 0,
+      "error": null
+    },
+    {
+      "instance_id": "tpch001",
+      "score": 0,
+      "error": null
+    },
+    {
+      "instance_id": "twilio001",
+      "score": 0,
+      "error": null
+    },
+    {
+      "instance_id": "intercom001",
+      "score": 0,
+      "error": null
+    },
+    {
+      "instance_id": "jira001",
+      "score": 0,
+      "error": null
+    },
+    {
+      "instance_id": "quickbooks003",
+      "score": 1,
+      "error": null
+    },
+    {
+      "instance_id": "shopify001",
+      "score": 0,
+      "error": null
+    },
+    {
+      "instance_id": "asset001",
+      "score": 0,
+      "error": null
+    },
+    {
+      "instance_id": "hubspot001",
+      "score": 0,
+      "error": null
+    },
+    {
+      "instance_id": "pendo001",
+      "score": 0,
+      "error": null
+    },
+    {
+      "instance_id": "retail001",
+      "score": 1,
+      "error": null
+    },
+    {
+      "instance_id": "scd001",
+      "score": 0,
+      "error": null
+    },
+    {
+      "instance_id": "zuora001",
+      "score": 0,
+      "error": null
+    },
+    {
+      "instance_id": "flicks001",
+      "score": 0,
+      "error": null
+    },
+    {
+      "instance_id": "lever001",
+      "score": 0,
+      "error": null
+    },
+    {
+      "instance_id": "superstore001",
+      "score": 0,
+      "error": null
+    },
+    {
+      "instance_id": "atp_tour001",
+      "score": 0,
+      "error": null
+    },
+    {
+      "instance_id": "greenhouse001",
+      "score": 0,
+      "error": null
+    },
+    {
+      "instance_id": "marketo001",
+      "score": 0,
+      "error": null
+    },
+    {
+      "instance_id": "social_media001",
+      "score": 0,
+      "error": "matcher_error:IOException"
+    },
+    {
+      "instance_id": "app_reporting002",
+      "score": 1,
+      "error": null
+    },
+    {
+      "instance_id": "maturity001",
+      "score": 1,
+      "error": null
+    },
+    {
+      "instance_id": "quickbooks002",
+      "score": 0,
+      "error": null
+    }
+  ]
+}

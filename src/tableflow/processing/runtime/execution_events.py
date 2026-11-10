@@ -1,8 +1,7 @@
 """Shared execution facts and runtime dispatch decisions.
 
-This module deliberately knows nothing about benchmarks or scoring.  Producers
-record only evidence they can prove; the processing runtime owns the single
-mapping from those facts to control-flow decisions.
+Producers record observed execution facts. The processing runtime maps those
+facts to completion, feedback, recovery, and pause decisions.
 """
 
 from __future__ import annotations

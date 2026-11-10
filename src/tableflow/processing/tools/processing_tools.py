@@ -3,10 +3,7 @@ from __future__ import annotations
 import json
 import asyncio
 import logging
-import inspect
-import os
 import re
-import uuid
 from contextvars import ContextVar
 from copy import deepcopy, copy
 from datetime import date, datetime
@@ -15,24 +12,18 @@ from pathlib import Path
 from typing import Any, Callable
 
 import pandas as pd
-from pydantic import ValidationError
 from openpyxl import load_workbook
 from openpyxl.cell.cell import MergedCell
 from openpyxl.utils import get_column_letter
 from openpyxl.utils.cell import range_boundaries
 
 from claude_agent_sdk import create_sdk_mcp_server, tool
-from .observation_transport import ObservationTransport
+from .observation_transport import ObservationTransport, root_continuation_arguments
 from .tool_surface import (
     QUERY_REGISTRY,
-    READERS,
     TARGET_KEYS,
-    INSPECTION_DESCRIPTION,
     INSPECTION_SCHEMA,
-    OBSERVATION_REQUEST_SCHEMA,
-    OPTIONAL_OBSERVE_SCHEMA,
     CORE_INSPECTION_SCHEMA,
-    CORE_OPTIONAL_OBSERVE_SCHEMA,
     query_arguments,
     query_contract,
     unify_continuations,
@@ -42,7 +33,6 @@ from ..runtime.candidate_probe import (
     CandidateProbeSession,
     _formula_anomaly_advisories,
 )
-from ..runtime.operation_graph import OperationGraphSession
 from ..runtime.workbook_evidence_store import (
     WORKBOOK_EVIDENCE_SUFFIXES,
     WorkbookEvidenceStore,
@@ -56,26 +46,23 @@ from ..runtime.workbook_streaming import StreamingWorkbook, is_large_workbook_pa
 from ..runtime.workbook_sheet_roles import SheetRole, formula_shape, normalize_sheet_role_name
 from ..runtime.workbook_contract import (
     WORKBOOK_PARAMETER_CONTRACTS,
+    COLOR_INPUT_DESCRIPTION,
     PIVOT_AGGREGATES, PIVOT_DISPLAY_MODES,
     CHART_TYPES, CHART_SUBTYPES, MARKER_STYLES, LEGEND_POSITIONS,
     DATA_LABEL_PROPERTIES, DATA_LABEL_POSITIONS, TRENDLINE_TYPES, TRENDLINE_PROPERTIES,
     WorkbookProtocolError,
     json_safe,
     normalize_enum,
-    normalize_string_list,
     require_integer,
     require_strict_bool,
     structured_formula,
 )
 from ..runtime.observation_contract import (
-    OBSERVABLE_OBJECT_KINDS as _OBSERVABLE_OBJECT_KINDS,
     OBSERVATION_FIELDS as _CELL_OBSERVATION_FIELDS,
-    normalize_finite_range as _normalize_finite_range,
     normalize_observation_fields as _normalize_observation_fields_shared,
     normalize_observe_requests as _normalize_observe_requests_shared,
-    normalize_single_cell_address as _normalize_single_cell_address,
 )
-from ..runtime.context_lifecycle_r2.fair_pagination import (
+from ..runtime.fair_pagination import (
     FairPageBudgetError,
     plan_fair_first_page,
 )
@@ -85,8 +72,7 @@ from ..runtime.cell_fact_contract import (
     project_cell_fact as _project_cell_fact_shared,
     read_cell_facts as _read_cell_facts_shared,
 )
-from ..runtime.investigation import BashBackend, InvestigationSession
-from ..runtime.program_adapter import write_adapter_files
+from ..runtime.investigation import _read_capture, _MAX_PERSIST_OUTPUT_BYTES
 
 
 def _track_tool_activity(tools, session):
@@ -698,91 +684,8 @@ def _a1_range(
 
 
 def _coalesced_style_runs(cell_facts: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Encode exact per-cell content/style facts as rectangular runs.
-
-    The preview matrix already carries every visible value and formula.  The
-    old model-facing payload repeated those values one cell at a time merely
-    to attach a content kind and optional style id. Grouping adjacent cells
-    with the same facts preserves every coordinate without duplicating matrix
-    values. Despite the compatibility name, unstyled nonblank cells are also
-    encoded so number/text/boolean distinctions are not lost.
-    """
-
-    grouped: dict[tuple[int | None, str], dict[int, set[int]]] = {}
-    for fact in cell_facts:
-        if not isinstance(fact, dict):
-            continue
-        coordinate = str(fact.get("cell") or "").replace("$", "").upper()
-        try:
-            min_column, min_row, max_column, max_row = range_boundaries(coordinate)
-        except (TypeError, ValueError):
-            continue
-        if min_column != max_column or min_row != max_row:
-            continue
-        style_id = (
-            int(fact["style_id"])
-            if fact.get("style_id") is not None
-            else None
-        )
-        key = (style_id, str(fact.get("content_kind") or ""))
-        grouped.setdefault(key, {}).setdefault(min_row, set()).add(min_column)
-
-    runs: list[dict[str, Any]] = []
-    for (style_id, content_kind), rows in sorted(
-        grouped.items(),
-        key=lambda item: (
-            item[0][0] is None,
-            -1 if item[0][0] is None else int(item[0][0]),
-            item[0][1],
-        ),
-    ):
-        horizontal: list[tuple[int, int, int]] = []
-        for row, columns in sorted(rows.items()):
-            start = end = None
-            for column in sorted(columns):
-                if start is None:
-                    start = end = column
-                elif column == int(end) + 1:
-                    end = column
-                else:
-                    horizontal.append((row, int(start), int(end)))
-                    start = end = column
-            if start is not None:
-                horizontal.append((row, int(start), int(end)))
-
-        # Merge identical horizontal spans across adjacent rows.  This keeps a
-        # dense formatted block such as D14:I40 to one exact rectangle.
-        active: dict[tuple[int, int], tuple[int, int]] = {}
-        rectangles: list[tuple[int, int, int, int]] = []
-        current_row = None
-        for row, start_column, end_column in horizontal:
-            if current_row is not None and row != current_row:
-                for span, (start_row, last_row) in list(active.items()):
-                    if last_row < row - 1:
-                        rectangles.append((span[0], start_row, span[1], last_row))
-                        active.pop(span)
-            span = (start_column, end_column)
-            previous = active.get(span)
-            active[span] = (
-                previous[0] if previous and previous[1] == row - 1 else row,
-                row,
-            )
-            current_row = row
-        for span, (start_row, last_row) in active.items():
-            rectangles.append((span[0], start_row, span[1], last_row))
-
-        for min_column, min_row, max_column, max_row in sorted(
-            rectangles,
-            key=lambda item: (item[1], item[0], item[3], item[2]),
-        ):
-            run: dict[str, Any] = {
-                "range": _a1_range(min_column, min_row, max_column, max_row),
-                "content_kind": content_kind,
-            }
-            if style_id is not None:
-                run["style_id"] = style_id
-            runs.append(run)
-    return runs
+    from ..runtime.style_observation import coalesced_style_runs
+    return coalesced_style_runs(cell_facts)
 
 
 def _compact_style_catalog(catalog: Any) -> list[dict[str, Any]]:
@@ -2087,30 +1990,6 @@ def safe_workbook_formula_cells(
     }
 
 
-def _load_sheet_role_overrides(workspace_root: str | Path) -> dict[tuple[str, str], SheetRole]:
-    report_path = Path(workspace_root).resolve().parent / "sheet_role_isolation_report.json"
-    try:
-        report = json.loads(report_path.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
-    overrides: dict[tuple[str, str], SheetRole] = {}
-    for input_report in report.get("inputs") or []:
-        if not isinstance(input_report, dict):
-            continue
-        local_name = str(input_report.get("local_name") or "").casefold()
-        for item in input_report.get("sheets") or []:
-            if not isinstance(item, dict) or not local_name:
-                continue
-            sheet_name = str(item.get("sheet") or "")
-            if not sheet_name:
-                continue
-            overrides[(local_name, sheet_name.casefold())] = SheetRole(
-                str(item.get("role") or "source"),
-                str(item.get("normalized_name") or ""),
-                bool(item.get("values_accessible")),
-                str(item.get("role_basis") or "staged_sheet_role_report"),
-            )
-    return overrides
 
 
 def _public_runtime_text(value: Any, *, private_root: Any = "", limit: int) -> str:
@@ -2500,7 +2379,7 @@ def _project_range_preview(preview: dict[str, Any], fields: list[str] | None) ->
         current["unsupported"] = unsupported
         current.setdefault(
             "use",
-            "inspect_table kind=cells (or kind=dependencies) for these facts",
+            'table_observe(requests=[...]) with kind=cells or dependencies for these facts',
         )
     preview["observation_fields"] = list(fields)
     if "style" not in fields:
@@ -2551,7 +2430,7 @@ def _project_sheet_preview(
         current["unsupported"] = unsupported
         current.setdefault(
             "use",
-            "inspect_table kind=cells/ranges (or kind=dependencies) for these facts",
+            'table_observe(requests=[...]) with kind=cells or dependencies for these facts',
         )
     preview["observation_fields"] = requested
     if isinstance(preview.get("window"), dict):
@@ -3661,7 +3540,7 @@ def _fit_candidate_receipt_content(
                     **({
                         "calculated_values_truncated": True,
                         "calculated_values_continuation": (
-                            "Query exact cells or ranges with inspect_workbook_cells/read_facts."
+                            "Read calculated values with table_native: source is the saved workbook path; operations contains method=read with sheet/address arguments and read_state=saved."
                         ),
                     } if (
                         (item.get("excel_recalculation") or {}).get("calculated_values_truncated")
@@ -3711,7 +3590,7 @@ def _fit_candidate_receipt_content(
             recalc["calculated_values"] = values[:1]
             recalc["calculated_values_truncated"] = True
             recalc["calculated_values_continuation"] = (
-                "Query exact cells or ranges with inspect_workbook_cells/read_facts."
+                "Read calculated values with table_native: source is the saved workbook path; operations contains method=read with sheet/address arguments and read_state=saved."
             )
     if len(json.dumps(minimal, ensure_ascii=False, default=str).encode("utf-8")) <= max_bytes:
         return minimal
@@ -3754,7 +3633,7 @@ def _fit_candidate_receipt_content(
             **({
                 "calculated_values_truncated": True,
                 "calculated_values_continuation": (
-                    "Query exact cells or ranges with inspect_workbook_cells/read_facts."
+                    "Read calculated values with table_native: source is the saved workbook path; operations contains method=read with sheet/address arguments and read_state=saved."
                 ),
             } if (
                 (item.get("excel_recalculation") or {}).get("calculated_values_truncated")
@@ -4000,6 +3879,70 @@ def _public_capture_facts(
     return result
 
 
+def _attach_execution_output(
+    receipt: dict[str, Any], observation: dict[str, Any],
+    transport: ObservationTransport, *, owner_root: Path,
+) -> dict[str, Any]:
+    """Make already captured edit output retrievable, never execute or reread a workbook.
+
+    Keep short tails inline. Only output not fully represented by those tails
+    gets an immutable snapshot in the existing transport. Capture paths come
+    from the execution owner, never tool arguments, and must stay inside its
+    candidate directory with no symlink/junction traversal.
+    """
+    execution = observation.get('execution') or {}
+    evidence = execution.get('execution_evidence') or {}
+    visible = receipt.get('execution')
+    if not isinstance(evidence, dict) or not isinstance(visible, dict):
+        return receipt
+    omitted = [name for name in ('stdout', 'stderr')
+               if isinstance(evidence.get(name + '_bytes'), int)
+               and evidence[name + '_bytes'] > len(str(visible.get(name + '_tail') or '').encode('utf8'))]
+    if not omitted:
+        return receipt
+    result = deepcopy(receipt)
+    output = result['execution']['output_continuation'] = {'available': False}
+    for name in omitted:
+        result['execution'][name + '_delivery_complete'] = False
+    try:
+        root = Path(owner_root).resolve(strict=True)
+        probe = Path(observation['probe_dir'])
+        if not probe.is_absolute() or not probe.resolve(strict=True).is_relative_to(root):
+            raise ValueError('capture outside execution owner')
+        snapshot = {'kind': 'execution_output', 'candidate_id': receipt.get('candidate_id'),
+                    'input_version': observation.get('input_version'),
+                    'capture_complete': evidence.get('capture_complete')}
+        for name in omitted:
+            path = Path(evidence[name + '_file'])
+            if not path.is_absolute() or not path.resolve(strict=True).is_relative_to(probe.resolve()):
+                raise ValueError('capture outside candidate')
+            cursor = path
+            while cursor != root:
+                if cursor.is_symlink() or getattr(cursor, 'is_junction', lambda: False)():
+                    raise ValueError('linked capture path')
+                if cursor == cursor.parent:
+                    raise ValueError('capture is not lexically inside owner')
+                cursor = cursor.parent
+            if not path.is_file():
+                raise ValueError('capture is not a regular file')
+            text, truncated, size = _read_capture(path, limit=_MAX_PERSIST_OUTPUT_BYTES)
+            if size != path.stat().st_size or size != evidence[name + '_bytes']:
+                raise ValueError('capture size changed or could not be read')
+            public = _public_runtime_text(text, private_root=probe, limit=len(text))
+            snapshot.update({name: public, name + '_bytes': size,
+                             name + '_stored_text_complete': not truncated,
+                             name + '_complete': not truncated and evidence.get('capture_complete') is True,
+                             name + '_redacted': public != text})
+        page = transport.publish(snapshot)
+        output.update(available=True, tool='read_observation',
+                      arguments={'observation_id': page['observation_id'], 'pointer': '', 'offset': 0},
+                      note='Saved process output, not a workbook read or another execution.')
+    except (OSError, ValueError, KeyError, TypeError):
+        logging.getLogger(__name__).exception('Captured execution output could not be published')
+        output.update(code='execution_output_unavailable', origin='harness', model_actionable=False)
+    return result
+
+
 def _public_execution_event(event: Any) -> dict[str, Any]:
     """Project stage/ownership facts without leaking private lifecycle data."""
 
@@ -4129,7 +4072,7 @@ def _public_candidate_receipt(
         ):
             recalculation_payload["calculated_values_truncated"] = True
             recalculation_payload["calculated_values_continuation"] = (
-                "Query exact cells or ranges with inspect_workbook_cells/read_facts."
+                "Read calculated values with table_native: source is the saved workbook path; operations contains method=read with sheet/address arguments and read_state=saved."
             )
         artifacts.append(
             {
@@ -4279,12 +4222,21 @@ def _public_candidate_receipt(
 
 def _select_receipt_detail(receipt: dict[str, Any], detail: str,
                            transport: ObservationTransport) -> dict[str, Any]:
-    """Only auto-added artifact context is optional; requested facts never are."""
-    if detail == "full" or not receipt.get("accepted"):
+    """Summary-first for both preferences; full automatic details remain durable.
+
+    Requested observations and actionable failure evidence are never deferred.
+    The legacy full preference means all diagnostics remain retrievable, not that
+    the first model response must inline them. No new detail-selection vocabulary.
+    """
+    if not receipt.get("accepted"):
         return receipt
     if (receipt.get("execution") or {}).get("ok") is False:
         return receipt
-    if receipt.get("factual_blockers") or receipt.get("infrastructure_issues"):
+    # A nonterminal infrastructure notice must stay visible, but is not a
+    # request for every automatic formula/source comparison. The deep copy
+    # below preserves the complete notice and calculation status; concrete
+    # execution/artifact/formula failures still take the full-evidence paths.
+    if receipt.get("factual_blockers"):
         return receipt
     for artifact in receipt.get("artifacts", []):
         calc = artifact.get("excel_recalculation") or {}
@@ -4346,13 +4298,11 @@ async def _stop_after_explicit_submission(session):
 def build_processing_mcp_server(
     workspace_root: str | Path,
     *,
-    operation_graph_session: OperationGraphSession | None = None,
     candidate_probe_session: CandidateProbeSession | None = None,
-    tool_surface: str = "legacy",
     activity_tracker: Any = None,
     as_tool_definitions: bool = False,
 ):
-    """Build the single tool registry for MCP or a direct provider loop.
+    """Build the core registry used by the workspace reader process.
 
     Direct callers receive the very same schema/handler objects; they do not
     recreate readers, execution admission, candidate owners or submission.
@@ -4369,13 +4319,8 @@ def build_processing_mcp_server(
     # Guidance follows the registered surface, not a legacy tool alias. These
     # strings change no schema, query dispatch, read scope or execution policy.
     candidate_python_hint = (
-        "run_python(mode='inspect', candidate_id=...)" if tool_surface == 'core' else None
+        "run_python(code=...) on the saved workbook path"
     )
-    calculation_query_hint = (
-        "Query exact cells or ranges with inspect_table(candidate_id=...) using cells/ranges requests."
-        if tool_surface in {'core', 'unified'} else None
-    )
-    sheet_role_overrides = _load_sheet_role_overrides(root)
     # Candidate execution registers immutable, hash-bound calculated copies in
     # its evidence store. Queries must reuse that same store; a fresh store
     # would falsely report missing caches immediately after successful Excel
@@ -4415,47 +4360,7 @@ def build_processing_mcp_server(
     core_scratch_snapshot: ContextVar[dict[str, Any] | None] = ContextVar(
         "tableflow_core_scratch_snapshot", default=None
     )
-    core_receipt_detail: ContextVar[str] = ContextVar(
-        "tableflow_core_receipt_detail", default="full"
-    )
-    core_python_lock = asyncio.Lock()
 
-    def _serialize_core_python(handler):
-        @wraps(handler)
-        async def serialized(args):
-            # Mutable task files have one owner. Independent sessions remain
-            # parallel; one session's inspect/edit calls cannot race a commit.
-            async with core_python_lock:
-                return await handler(args)
-        return serialized
-
-    def _resolve_investigation_candidate(
-        candidate_id: str,
-        artifact_name: str,
-    ) -> tuple[Path | None, str]:
-        if candidate_probe_session is None:
-            return None, "candidate inspection is unavailable in this session"
-        return candidate_probe_session.resolve_candidate_artifact(
-            candidate_id,
-            artifact_name,
-        )
-
-    investigation_session = InvestigationSession(
-        root,
-        private_root=(Path(probe_root) / "investigations" if probe_root else root / ".dfi"),
-        evidence_store=workbook_evidence_store,
-        candidate_resolver=_resolve_investigation_candidate,
-        source_version="table-objects-workbench",
-        sandbox_enabled=os.getenv("DF_PROCESSING_STABLE_SANDBOX", "1").strip().lower()
-        not in {"0", "false", "no", "off"},
-        max_calls=max(1, int(os.getenv("DF_PROCESSING_SDK_INVESTIGATION_MAX_CALLS", "32"))),
-        deadline_provider=(
-            lambda: getattr(candidate_probe_session, "task_deadline_monotonic", None)
-            if candidate_probe_session is not None
-            else None
-        ),
-        observation_transport=observation_transport,
-    )
 
     def _json_public(value: Any) -> Any:
         """Convert tool output to finite, loss-aware JSON without ``str`` NaN."""
@@ -4472,8 +4377,7 @@ def build_processing_mcp_server(
 
     def _ok(payload: Any) -> dict[str, Any]:
         public = _json_public(payload)
-        if tool_surface in {'unified', 'core'}:
-            public = unify_continuations(public)
+        public = unify_continuations(public)
         if raw_reader_response.get():
             return {
                 "content": [{
@@ -4530,31 +4434,6 @@ def build_processing_mcp_server(
             "structuredContent": _json_public(error),
         }
 
-    def _owner_err(operation: str, exc: Exception) -> dict[str, Any]:
-        """Expose an owner exception without blaming the generated program.
-
-        Script and formula failures normally arrive as execution facts. A
-        thrown owner exception is a separate boundary: only the established
-        typed protocol error can prove caller responsibility here. This
-        response does not grant a retry or assume side effects were absent.
-        """
-        if isinstance(exc, WorkbookProtocolError):
-            return _err(
-                _public_runtime_text(str(exc), limit=800),
-                code=exc.code,
-                details=exc.to_dict(),
-            )
-        return _err(
-            _public_runtime_text(
-                f"{operation} failed: {type(exc).__name__}: {exc}", limit=800,
-            ),
-            code="tool_handler_failed",
-            details={
-                "origin": "harness", "model_actionable": False,
-                "phase": "execution_owner", "operation": operation,
-                "exception_type": type(exc).__name__, "side_effects": "unknown",
-            },
-        )
 
     def _validate_args(args: Any, allowed: set[str]) -> dict[str, Any] | None:
         """Reject unknown top-level fields before a handler can ignore them.
@@ -4715,1745 +4594,8 @@ def build_processing_mcp_server(
         return file_path, candidate_id, error
 
     def _sheet_role(file_path: Path, sheet_name: str) -> SheetRole:
-        return sheet_role_overrides.get(
-            (file_path.name.casefold(), sheet_name.casefold()),
-            _unrestricted_product_sheet_role(sheet_name),
-        )
+        return _unrestricted_product_sheet_role(sheet_name)
 
-    def _observe_workbook_sheet(
-        file_path: Path,
-        sheet_name: str,
-        *,
-        max_row: int,
-        max_column: int,
-    ) -> None:
-        if operation_graph_session is None:
-            return
-        entities = [file_path.name, sheet_name, f"{file_path.name}!{sheet_name}"]
-        if max_row > 0 and max_column > 0:
-            entities.append(f"{sheet_name}!A1:{get_column_letter(max_column)}{max_row}")
-        operation_graph_session.observe_entities(entities)
-
-    def _source_workbook_for_watch(
-        *,
-        base_candidate_id: str,
-        artifact_name: str,
-    ) -> tuple[Path | None, str]:
-        if base_candidate_id:
-            if candidate_probe_session is None:
-                return None, "candidate session unavailable"
-            return candidate_probe_session.resolve_candidate_artifact(
-                base_candidate_id,
-                artifact_name,
-            )
-        source_workbooks = sorted(
-            path
-            for path in root.iterdir()
-            if path.is_file() and path.suffix.casefold() in WORKBOOK_EVIDENCE_SUFFIXES
-        )
-        if len(source_workbooks) != 1:
-            return None, "watch cells require exactly one source workbook or a base_candidate_id"
-        return source_workbooks[0], ""
-
-    def _canonical_cell_requests(raw_requests: Any) -> list[dict[str, str]]:
-        """Normalize exact cell requests for shared, candidate-bound reads."""
-
-        if not isinstance(raw_requests, (list, tuple)):
-            return []
-        normalized: list[dict[str, str]] = []
-        seen: set[tuple[str, str]] = set()
-        for raw in raw_requests:
-            if isinstance(raw, dict):
-                sheet = raw.get("sheet")
-                address = raw.get("cell")
-            elif isinstance(raw, str) and "!" in raw:
-                sheet, address = raw.rsplit("!", 1)
-            else:
-                continue
-            if not isinstance(sheet, str) or not sheet.strip():
-                continue
-            cell = _normalize_single_cell_address(address)
-            if not sheet or cell is None:
-                continue
-            key = (sheet.casefold(), cell.casefold())
-            if key in seen:
-                continue
-            seen.add(key)
-            normalized.append({"sheet": sheet, "cell": cell})
-        return normalized
-
-    def _subset_cell_payload(
-        payload: dict[str, Any],
-        requests: list[dict[str, str]],
-    ) -> dict[str, Any]:
-        """Return only requested facts from a cached superset read."""
-
-        facts_by_key = {
-            (
-                str(item.get("sheet") or "").casefold(),
-                str(item.get("cell") or "").casefold(),
-            ): item
-            for item in list(payload.get("cells") or [])
-            if isinstance(item, dict)
-        }
-        selected = [
-            facts_by_key[(item["sheet"].casefold(), item["cell"].casefold())]
-            for item in requests
-            if (item["sheet"].casefold(), item["cell"].casefold()) in facts_by_key
-        ]
-        result = dict(payload)
-        result["cells"] = selected
-        requested_keys = {
-            (item["sheet"].casefold(), item["cell"].casefold()) for item in requests
-        }
-        if isinstance(payload.get("missing"), list):
-            result["missing"] = [
-                item
-                for item in payload["missing"]
-                if isinstance(item, dict)
-                and (
-                    str(item.get("sheet") or "").casefold(),
-                    str(item.get("cell") or "").casefold(),
-                ) in requested_keys
-            ]
-        return result
-
-    def _cached_inspect_cells(
-        path: Path,
-        requests: list[dict[str, str]],
-        *,
-        context_radius: int,
-        include_dependencies: bool,
-        include_reference_facts: bool,
-        cache: list[dict[str, Any]] | None,
-    ) -> dict[str, Any]:
-        """Reuse one coherent evidence-store read for overlapping requests."""
-
-        canonical = _canonical_cell_requests(requests)
-        if not canonical:
-            raise ValueError("no valid exact workbook cells were supplied")
-        path_key = str(path.resolve()).casefold()
-        try:
-            source_signature = _read_workbook_identity(path).signature
-        except Exception as exc:
-            raise ValueError(f"cannot establish workbook version: {type(exc).__name__}") from exc
-        requested_keys = {
-            (item["sheet"].casefold(), item["cell"].casefold())
-            for item in canonical
-        }
-        for entry in list(cache or []):
-            if (
-                entry.get("path_key") == path_key
-                and entry.get("source_signature") == source_signature
-                and requested_keys.issubset(entry.get("keys") or set())
-                and int(entry.get("context_radius") or 0) >= int(context_radius)
-                and bool(entry.get("include_dependencies")) >= bool(include_dependencies)
-                and bool(entry.get("include_reference_facts")) >= bool(include_reference_facts)
-            ):
-                return _subset_cell_payload(entry["payload"], canonical)
-        shared = _read_cell_facts_shared(
-            workbook_evidence_store,
-            path,
-            canonical,
-            context_radius=max(0, min(int(context_radius), 2)),
-            include_dependencies=bool(include_dependencies),
-            include_reference_facts=bool(include_reference_facts),
-        )
-        if not shared.get("ok"):
-            info = shared.get("error_info") or {}
-            raise WorkbookProtocolError(
-                info.get("code", "reader_failure"), str(shared.get("error") or "cannot inspect workbook cells"),
-                operation="read_cell_facts", phase=info.get("phase", "read"),
-                origin=info.get("origin", "harness"), model_actionable=info.get("model_actionable", False),
-                details=info.get("details"), side_effects="none",
-            )
-        payload = dict(shared.get("facts") or {})
-        if cache is not None:
-            cache.append(
-                {
-                    "path_key": path_key,
-                    "source_signature": source_signature,
-                    "keys": requested_keys,
-                    "context_radius": int(context_radius),
-                    "include_dependencies": bool(include_dependencies),
-                    "include_reference_facts": bool(include_reference_facts),
-                    "payload": payload,
-                }
-            )
-        return payload
-
-    def _compare_cell_payloads(
-        before_payload: dict[str, Any] | None,
-        after_payload: dict[str, Any],
-        requests: list[dict[str, str]],
-        *,
-        before_error: str = "",
-    ) -> dict[str, Any]:
-        """Build the legacy watch shape from already-read before/after facts."""
-
-        def _fact_map(payload: dict[str, Any] | None) -> dict[tuple[str, str], dict[str, Any]]:
-            return {
-                (
-                    str(item.get("sheet") or "").casefold(),
-                    str(item.get("cell") or "").casefold(),
-                ): item
-                for item in list((payload or {}).get("cells") or [])
-                if isinstance(item, dict)
-            }
-
-        before_by_key = _fact_map(before_payload)
-        after_by_key = _fact_map(after_payload)
-        comparisons: list[dict[str, Any]] = []
-        for request in requests:
-            key = (request["sheet"].casefold(), request["cell"].casefold())
-            old = before_by_key.get(key, {})
-            new = after_by_key.get(key, {})
-            changed_fields = [
-                field
-                for field in (
-                    "value",
-                    "formula",
-                    "calculated_value",
-                    "calculation_status",
-                    "style_id",
-                    "number_format",
-                )
-                if old.get(field) != new.get(field)
-            ]
-            before_view = {
-                field: old.get(field)
-                for field in ("value", "formula", "style_id", "number_format")
-            }
-            after_view = {
-                field: new.get(field)
-                for field in ("value", "formula", "style_id", "number_format")
-            }
-            if before_error:
-                before_view = {"status": "unavailable", "reason": before_error}
-            for view, fact in ((before_view, old), (after_view, new)):
-                for field in ("calculated_value", "calculation_status"):
-                    if field in fact:
-                        view[field] = fact[field]
-            comparison = {
-                "cell": f"{request['sheet']}!{request['cell']}",
-                "changed_fields": changed_fields,
-                "before": before_view,
-                "after": after_view,
-                "after_direct_precedents": list(new.get("direct_precedents") or []),
-                "after_direct_dependents": list(new.get("direct_dependents") or []),
-                "unresolved_formula_references": list(
-                    new.get("unresolved_formula_references") or []
-                ),
-            }
-            if before_error:
-                comparison["before_status"] = "unavailable"
-            if not new:
-                comparison["after_status"] = "unavailable"
-            comparisons.append(comparison)
-        return {
-            "watched_cells": comparisons,
-            "calculation_propagation": (
-                "static dependents are reported; recalculated downstream values require the separate Excel "
-                "recalculation receipt and are never inferred here"
-            ),
-            "authority": "exact before/after cell facts plus static dependency topology",
-        }
-
-    def _prime_candidate_cell_cache(
-        observation: dict[str, Any],
-        args: dict[str, Any],
-        requests: list[dict[str, Any]],
-        cache: list[dict[str, Any]],
-    ) -> None:
-        """Read the union of after-cells once before individual projections."""
-
-        if not observation.get("accepted") or candidate_probe_session is None:
-            return
-        workbooks = [
-            item
-            for item in observation.get("artifacts") or []
-            if isinstance(item, dict)
-            and item.get("kind") == "workbook"
-            and item.get("readable")
-        ]
-        if not workbooks:
-            return
-        workbook_names = [str(item.get("name") or "") for item in workbooks]
-
-        def resolve_name(raw_name: Any) -> str | None:
-            requested = raw_name if isinstance(raw_name, str) and raw_name.strip() else ""
-            if requested:
-                matches = [
-                    name for name in workbook_names
-                    if name.casefold() == requested.casefold()
-                ]
-                return matches[0] if len(matches) == 1 else None
-            return workbook_names[0] if len(workbook_names) == 1 else None
-
-        by_artifact: dict[str, list[dict[str, str]]] = {}
-        watch_cells = args.get("watch_cells")
-        watch_name = resolve_name(args.get("watch_artifact_name"))
-        if isinstance(watch_cells, list) and watch_cells and watch_name:
-            by_artifact.setdefault(watch_name, []).extend(
-                _canonical_cell_requests(watch_cells)
-            )
-
-        max_radius = 0
-        include_dependencies = bool(isinstance(watch_cells, list) and watch_cells)
-        include_reference_facts = False
-        for item in requests:
-            if not isinstance(item, dict) or item.get("status") != "pending":
-                continue
-            if item.get("kind") != "cells":
-                continue
-            artifact_name = resolve_name(item.get("artifact_name"))
-            if not artifact_name:
-                continue
-            fields = list(item.get("fields") or ())
-            # The shared observation grammar gives exact-cell reads a default
-            # radius of one, matching the direct inspect_workbook_cells
-            # reader.  Prime with that same effective radius (rather than
-            # only when the caller explicitly selected the context field) so
-            # a legacy watch and an observe request can share one read.
-            max_radius = max(
-                max_radius,
-                int(item.get("context_radius", 1)),
-                1 if "context" in fields else 0,
-            )
-            include_dependencies = include_dependencies or any(
-                field in fields for field in ("dependencies", "reference_facts")
-            )
-            include_reference_facts = include_reference_facts or (
-                "reference_facts" in fields
-            )
-            by_artifact.setdefault(artifact_name, []).extend(
-                _canonical_cell_requests(
-                    [
-                        {"sheet": str(item.get("sheet") or ""), "cell": str(cell)}
-                        for cell in item.get("cells") or []
-                    ]
-                )
-            )
-
-        for artifact_name, raw_cells in by_artifact.items():
-            cells = _canonical_cell_requests(raw_cells)
-            if not cells:
-                continue
-            after_path, _error = candidate_probe_session.resolve_candidate_artifact(
-                str(observation.get("candidate_id") or ""),
-                artifact_name,
-            )
-            if after_path is None:
-                continue
-            # Keep the evidence-store request bound while still allowing a
-            # larger union to be served by several bounded, non-overlapping
-            # reads.  The usual watch/observe overlap is one read.
-            for start in range(0, len(cells), _MAX_EXECUTE_OBSERVE_CELLS):
-                _cached_inspect_cells(
-                    after_path,
-                    cells[start : start + _MAX_EXECUTE_OBSERVE_CELLS],
-                    context_radius=max_radius,
-                    include_dependencies=include_dependencies,
-                    include_reference_facts=include_reference_facts,
-                    cache=cache,
-                )
-
-    def _candidate_watch_evidence(
-        observation: dict[str, Any],
-        args: dict[str, Any],
-        *,
-        cell_cache: list[dict[str, Any]] | None = None,
-        context_radius: int = 0,
-        include_reference_facts: bool = False,
-    ) -> dict[str, Any] | None:
-        watch_cells = args.get("watch_cells")
-        if not isinstance(watch_cells, list) or not watch_cells or not observation.get("accepted"):
-            return None
-        if candidate_probe_session is None:
-            return {"status": "unavailable", "reason": "candidate session unavailable"}
-        candidate_id = str(observation.get("candidate_id") or "")
-        requested_artifact = (
-            args.get("watch_artifact_name")
-            if isinstance(args.get("watch_artifact_name"), str)
-            and args.get("watch_artifact_name").strip()
-            else ""
-        )
-        workbook_artifacts = [
-            item
-            for item in observation.get("artifacts") or []
-            if isinstance(item, dict)
-            and item.get("kind") == "workbook"
-            and item.get("readable")
-        ]
-        if not workbook_artifacts:
-            return {
-                "status": "unavailable",
-                "reason": "no_readable_workbook",
-            }
-        if not requested_artifact and len(workbook_artifacts) == 1:
-            requested_artifact = str(workbook_artifacts[0].get("name") or "")
-        if not requested_artifact:
-            return {
-                "status": "unavailable",
-                "reason": "ambiguous_artifact",
-                "artifact_names": [
-                    str(item.get("name") or "")[:160]
-                    for item in workbook_artifacts[:8]
-                ],
-            }
-        watch_requests = _canonical_cell_requests(watch_cells)
-        if not watch_requests:
-            return {
-                "status": "invalid_request",
-                "reason": "watch_cells must contain exact sheet/cell objects",
-            }
-        after_path, after_error = candidate_probe_session.resolve_candidate_artifact(
-            candidate_id,
-            requested_artifact,
-        )
-        if after_path is None:
-            return {"status": "unavailable", "reason": after_error or "candidate workbook missing"}
-        before_path, before_error = _source_workbook_for_watch(
-            base_candidate_id=(
-                str(observation.get("source_candidate_id") or "")
-                if "input_version" in observation
-                else str(args.get("base_candidate_id") or "").strip()
-            ),
-            artifact_name=requested_artifact,
-        )
-        before_read_error = before_error or ""
-        if before_path is not None and before_path.suffix.casefold() != after_path.suffix.casefold():
-            before_path = None
-            before_read_error = "source and candidate workbook types differ"
-        try:
-            after_payload = _cached_inspect_cells(
-                after_path,
-                watch_requests,
-                context_radius=context_radius,
-                include_dependencies=True,
-                include_reference_facts=include_reference_facts,
-                cache=cell_cache,
-            )
-        except Exception as exc:
-            return {
-                "status": "unavailable",
-                "reason": f"cannot inspect watched cells: {type(exc).__name__}: {exc}",
-            }
-        before_payload: dict[str, Any] | None = None
-        if before_path is not None:
-            try:
-                before_payload = _cached_inspect_cells(
-                    before_path,
-                    watch_requests,
-                    context_radius=0,
-                    include_dependencies=True,
-                    include_reference_facts=False,
-                    cache=cell_cache,
-                )
-            except Exception as exc:
-                before_read_error = (
-                    f"cannot inspect source watch cells: {type(exc).__name__}: {exc}"
-                )
-        evidence = _compare_cell_payloads(
-            before_payload,
-            after_payload,
-            watch_requests,
-            before_error=before_read_error,
-        )
-        return {"status": "observed", "artifact_name": requested_artifact, **evidence}
-
-    def _candidate_observe_results(
-        observation: dict[str, Any],
-        requests: list[dict[str, Any]],
-        *,
-        cell_cache: list[dict[str, Any]] | None = None,
-        context_radius: int = 0,
-        include_reference_facts: bool = False,
-    ) -> list[dict[str, Any]]:
-        """Run optional post-execution reads against this exact candidate.
-
-        This deliberately calls the existing evidence store and range/object
-        readers directly.  It does not recurse through MCP, open another
-        model session, recalculate Excel, or affect candidate acceptance.
-        """
-
-        results: list[dict[str, Any]] = []
-        if not requests:
-            return results
-        if not observation.get("accepted"):
-            return [
-                {
-                    "request_index": int(item.get("request_index") or 0),
-                    "kind": str(item.get("kind") or ""),
-                    "status": "unavailable",
-                    "reason": "candidate execution was not accepted",
-                }
-                for item in requests
-            ]
-        if candidate_probe_session is None:
-            return [
-                {
-                    "request_index": int(item.get("request_index") or 0),
-                    "kind": str(item.get("kind") or ""),
-                    "status": "unavailable",
-                    "reason": "candidate session unavailable",
-                }
-                for item in requests
-            ]
-
-        candidate_id = str(observation.get("candidate_id") or "")
-        workbooks = [
-            item
-            for item in observation.get("artifacts") or []
-            if isinstance(item, dict)
-            and item.get("kind") == "workbook"
-            and item.get("readable")
-        ]
-        workbook_names = [str(item.get("name") or "") for item in workbooks]
-
-        def _base_result(item: dict[str, Any]) -> dict[str, Any]:
-            result = {
-                "request_index": int(item.get("request_index") or 0),
-                "request_source": "observe",
-                "kind": str(item.get("kind") or ""),
-                "candidate_id": candidate_id,
-            }
-            if item.get("sheet") not in (None, ""):
-                result["sheet"] = str(item.get("sheet"))
-            if item.get("object_kind") not in (None, ""):
-                result["object_kind"] = str(item.get("object_kind"))
-            if item.get("object_name") not in (None, ""):
-                result["object_name"] = str(item.get("object_name"))
-            return result
-
-        for item in requests:
-            result = _base_result(item)
-            if item.get("status") == "invalid_request":
-                result.update(
-                    {
-                        "status": "invalid_request",
-                        "reason": str(item.get("reason") or "invalid observation request"),
-                    }
-                )
-                results.append(result)
-                continue
-            requested_artifact = (
-                item.get("artifact_name")
-                if isinstance(item.get("artifact_name"), str)
-                and item.get("artifact_name").strip()
-                else ""
-            )
-            if not workbooks:
-                result.update({"status": "unavailable", "reason": "no_readable_workbook"})
-                results.append(result)
-                continue
-            if requested_artifact:
-                if requested_artifact not in workbook_names:
-                    folded = [
-                        name for name in workbook_names
-                        if name.casefold() == requested_artifact.casefold()
-                    ]
-                    if len(folded) == 1:
-                        requested_artifact = folded[0]
-                    else:
-                        result.update(
-                            {
-                                "status": "unavailable",
-                                "reason": "artifact_not_found",
-                                "artifact_names": workbook_names[:8],
-                            }
-                        )
-                        results.append(result)
-                        continue
-            elif len(workbooks) == 1:
-                requested_artifact = workbook_names[0]
-            else:
-                result.update(
-                    {
-                        "status": "unavailable",
-                        "reason": "ambiguous_artifact",
-                        "artifact_names": workbook_names[:8],
-                    }
-                )
-                results.append(result)
-                continue
-            result["artifact_name"] = requested_artifact
-            after_path, after_error = candidate_probe_session.resolve_candidate_artifact(
-                candidate_id,
-                requested_artifact,
-            )
-            if after_path is None:
-                result.update(
-                    {
-                        "status": "unavailable",
-                        "reason": after_error or "candidate workbook missing",
-                    }
-                )
-                results.append(result)
-                continue
-
-            if item.get("kind") == "cells":
-                fields = list(item.get("fields") or (
-                    "value", "formula", "calculation", "format"
-                ))
-                requested_context_radius = int(
-                    item.get("context_radius", context_radius)
-                )
-                requested_dependencies = bool(
-                    item.get("include_dependencies", False)
-                    or "dependencies" in fields
-                )
-                requested_reference_facts = bool(
-                    item.get("include_reference_facts", include_reference_facts)
-                    or "reference_facts" in fields
-                )
-                cell_requests = _canonical_cell_requests(
-                    [
-                        {"sheet": str(item["sheet"]), "cell": str(cell)}
-                        for cell in item.get("cells") or []
-                    ]
-                )
-                try:
-                    payload = _cached_inspect_cells(
-                        after_path,
-                        cell_requests,
-                        context_radius=max(
-                            int(requested_context_radius),
-                            1 if "context" in fields else 0,
-                        ),
-                        include_dependencies=requested_dependencies,
-                        include_reference_facts=requested_reference_facts,
-                        cache=cell_cache,
-                    )
-                    payload = _project_cell_observation_payload(payload, fields)
-                except Exception as exc:
-                    result.update(
-                        {
-                            "status": "unavailable",
-                            "reason": f"cannot inspect observed cells: {type(exc).__name__}: {exc}",
-                        }
-                    )
-                    results.append(result)
-                    continue
-                result["observation_fields"] = fields
-                result["cells"] = payload.get("cells") or []
-                result["_continuation_request"] = {
-                    "tool": "inspect_workbook_cells",
-                    "arguments": {
-                        "candidate_id": candidate_id,
-                        "artifact_name": requested_artifact,
-                        "cells": cell_requests,
-                        "fields": fields,
-                        "context_radius": requested_context_radius,
-                        "include_dependencies": requested_dependencies,
-                        "include_reference_facts": requested_reference_facts,
-                    },
-                }
-                for key in (
-                    "missing",
-                    "invalid_requests",
-                    "reader",
-                    "version_status",
-                    "version_check_attempts",
-                    "reference_facts",
-                    "reference_facts_truncated",
-                    "unresolved_formula_references",
-                ):
-                    if key in payload:
-                        result[key] = payload[key]
-                if payload.get("version_status") == "version_changed":
-                    result.update(
-                        {
-                            "status": "unavailable",
-                            "reason": "workbook changed during observation; retry the exact query",
-                        }
-                    )
-                elif payload.get("missing") or payload.get("invalid_requests"):
-                    result["status"] = "partial"
-                    result["reason"] = "one or more requested cells were unavailable"
-                else:
-                    result["status"] = "complete"
-                results.append(result)
-                continue
-
-            if item.get("kind") == "ranges":
-                fields = list(item.get("fields") or (
-                    "value", "formula", "calculation", "format"
-                ))
-                include_cell_facts = bool(item.get("include_cell_facts", True))
-                range_requests = [
-                    {
-                        "sheet": str(item["sheet"]),
-                        "range": str(value),
-                        "include_cell_facts": include_cell_facts,
-                    }
-                    for value in item.get("ranges") or []
-                ]
-                try:
-                    payload = safe_workbook_ranges_preview(
-                        after_path,
-                        range_requests,
-                        sheet_role_resolver=lambda sheet_name: _unrestricted_product_sheet_role(sheet_name),
-                        evidence_store=workbook_evidence_store,
-                    )
-                    for preview in payload.get("ranges") or []:
-                        if isinstance(preview, dict):
-                            _project_range_preview(preview, fields)
-                except Exception as exc:
-                    result.update(
-                        {
-                            "status": "unavailable",
-                            "failure_code": "reader_failure",
-                            "origin": "harness",
-                            "model_actionable": False,
-                            "reason": f"cannot inspect observed ranges: {type(exc).__name__}: {exc}",
-                        }
-                    )
-                    results.append(result)
-                    continue
-                result["observation_fields"] = fields
-                result["ranges"] = payload.get("ranges") or []
-                result["requested_range_count"] = payload.get("requested_range_count")
-                result["returned_range_count"] = payload.get("returned_range_count")
-                result["_continuation_request"] = {
-                    "tool": "inspect_ranges",
-                    "arguments": {
-                        "candidate_id": candidate_id,
-                        "artifact_name": requested_artifact,
-                        "ranges": [
-                            {
-                                "sheet": str(item.get("sheet") or ""),
-                                "range": str(value),
-                                "fields": fields,
-                                "include_cell_facts": include_cell_facts,
-                            }
-                            for value in item.get("ranges") or []
-                        ],
-                    },
-                }
-                if len(result["ranges"]) < len(range_requests):
-                    result["status"] = "partial"
-                    result["reason"] = "observation cell budget truncated the requested ranges"
-                elif any(not bool(item.get("range_complete")) for item in result["ranges"]):
-                    result["status"] = "partial"
-                    result["reason"] = "one or more requested ranges require continuation"
-                else:
-                    result["status"] = "complete"
-                results.append(result)
-                continue
-
-            if item.get("kind") == "objects":
-                # `object_id`/`object_name` without `object_kind` previously fell through a
-                # silent ``or "directory"`` default, so the call answered a *different*
-                # question -- a directory listing -- instead of reporting the missing
-                # parameter. To the model that reads as "the object I asked about is not
-                # here", which sends it looking for a problem that does not exist.
-                object_kind_requested = item.get("object_kind")
-                if (item.get("object_id") or item.get("object_name")) and not (
-                    isinstance(object_kind_requested, str) and object_kind_requested.strip()
-                ):
-                    result.update(
-                        {
-                            "status": "invalid_request",
-                            "reason": (
-                                "objects requires object_kind when object_id or object_name is "
-                                "given; without it the request would silently answer a "
-                                "directory query instead. Example: object_id 'Sheet1!chart_1' "
-                                "implies object_kind 'chart'."
-                            ),
-                            "parameter": "object_kind",
-                        }
-                    )
-                    results.append(result)
-                    continue
-                try:
-                    payload = workbook_evidence_store.inspect_objects(
-                        after_path,
-                        kind=str(object_kind_requested or "directory"),
-                        sheet=str(item.get("sheet") or ""),
-                        object_id=str(item.get("object_id") or ""),
-                        object_name=str(item.get("object_name") or ""),
-                        fields=item.get("fields") if isinstance(item.get("fields"), list) else (),
-                        version_bound_to=candidate_id,
-                    )
-                except Exception as exc:
-                    result.update(
-                        {
-                            "status": "unavailable",
-                            "failure_code": "reader_failure",
-                            "origin": "harness",
-                            "model_actionable": False,
-                            "reason": f"cannot inspect observed objects: {type(exc).__name__}: {exc}",
-                        }
-                    )
-                    results.append(result)
-                    continue
-                for key, value in payload.items():
-                    if key not in {"path", "version_bound_to"}:
-                        result[key] = value
-                result["_continuation_request"] = {
-                    "tool": "inspect_workbook_objects",
-                    "arguments": {
-                        "candidate_id": candidate_id,
-                        "artifact_name": requested_artifact,
-                        "kind": str(object_kind_requested or "directory"),
-                        "sheet": str(item.get("sheet") or ""),
-                        "object_id": str(item.get("object_id") or ""),
-                        "object_name": str(item.get("object_name") or ""),
-                        "fields": item.get("fields") if isinstance(item.get("fields"), list) else [],
-                        "offset": 0,
-                        "limit": 20,
-                        "property_offset": 0,
-                        "property_limit": 20,
-                    },
-                }
-                status = str(payload.get("status") or "unavailable")
-                unsupported = any(
-                    isinstance(obj, dict)
-                    and any(value == "unsupported" for value in (obj.get("field_status") or {}).values())
-                    for obj in payload.get("objects") or []
-                )
-                result["status"] = (
-                    "partial" if status == "truncated" or unsupported else
-                    "complete" if status == "observed" else
-                    "unavailable"
-                )
-                if result["status"] == "unavailable" and payload.get("message"):
-                    result["reason"] = payload["message"]
-                elif unsupported:
-                    result["reason"] = "one or more requested object fields are unsupported"
-                results.append(result)
-                continue
-
-            result.update({"status": "invalid_request", "reason": "unsupported observation kind"})
-            results.append(result)
-        return results
-
-    @tool(
-        "execute_candidate",
-        (
-            "Execute one complete argparse candidate script in the bounded sandbox and return factual "
-            "execution and artifact observations. Every complete script reads the original input workspace, "
-            "not a previous candidate. Execution history is recorded automatically; revision_reason is optional "
-            "audit text. Candidate execution neither ends the session nor judges business correctness. "
-            "Workbook search and inspection tools can address a produced artifact by candidate_id. The optional "
-            "observe array is the recommended way to request selected cells, finite ranges, or saved object "
-            "facts after this exact candidate executes; for example, a cells request may use "
-            "fields=['formula','calculation']. The older watch_cells/watch_artifact_name inputs remain a "
-            "legacy compatibility path and use the same underlying read. These observations are not correctness judgments. Optional "
-            "write and formula targets are retained for audit; only exact contradictions in the model's own "
-            "declaration can appear as an advisory delta. After a receipt, either "
-            "inspect that candidate, execute one justified complete revision if new evidence requires it, "
-            "or finish by returning the intended observed candidate_id as selected_candidate_id. Do not revise merely because capacity "
-            "remains, and do not copy an already executed script into the final response."
-        ),
-        {
-            "type": "object",
-            "properties": {
-                "script": {"type": "string"},
-                "base_candidate_id": {
-                    "type": "string",
-                    "description": (
-                        "Optional session-local parent candidate identity for a justified revision; "
-                        "the complete script still replays from the original input workspace."
-                    ),
-                },
-                "revision_reason": {
-                    "type": "string",
-                    "description": "Optional audit note for candidate lineage or exact-script confirmation.",
-                },
-                "task_contract": {
-                    **_TASK_CONTRACT_OPTIONAL_SCHEMA,
-                },
-                "write_targets": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "workbook": {"type": "string"},
-                            "sheet": {"type": "string"},
-                            "range": {"type": "string"},
-                            "reason": {"type": "string"},
-                            "source_quote": {"type": "string"},
-                            "status": {
-                                "type": "string",
-                                "enum": ["explicit", "candidate"],
-                            },
-                            "change_mode": {
-                                "type": "string",
-                                "enum": [
-                                    "fill_blank",
-                                    "replace",
-                                    "format",
-                                    "structure",
-                                    "create",
-                                ],
-                            },
-                        },
-                        "required": ["sheet", "range", "change_mode"],
-                        "additionalProperties": False,
-                    },
-                },
-                "formula_error_targets": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "workbook": {"type": "string"},
-                            "sheet": {"type": "string"},
-                            "range": {"type": "string"},
-                            "reason": {"type": "string"},
-                            "source_quote": {"type": "string"},
-                        },
-                        "required": ["sheet", "range", "reason"],
-                        "additionalProperties": False,
-                    },
-                },
-                "watch_cells": {
-                    "type": "array",
-                    "maxItems": _MAX_EXECUTE_OBSERVE_CELLS,
-                    "description": (
-                        "Optional exact cells whose before/after value, formula, style, and static dependency "
-                        "facts should be included in the candidate receipt."
-                    ),
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "sheet": {"type": "string"},
-                            "cell": {"type": "string"},
-                        },
-                        "required": ["sheet", "cell"],
-                        "additionalProperties": False,
-                    },
-                },
-                "watch_artifact_name": {
-                    "type": "string",
-                    "description": "Required only when the script creates more than one workbook artifact.",
-                },
-                # Optional read metadata is validated by the handler, after
-                # execution has its own independent validity decision. Putting
-                # restrictive schema here rejects the whole script at MCP entry.
-                "observe": {
-                    **OPTIONAL_OBSERVE_SCHEMA,
-                    "description": (
-                        f"Optional array of up to {_MAX_EXECUTE_OBSERVE_REQUESTS} post-execution reads for the produced candidate. "
-                        "Each item has kind (cells/ranges/objects), optional artifact_name, and exact sheet. "
-                        f"cells: up to {_MAX_EXECUTE_OBSERVE_CELLS} single A1 strings; ranges: up to 8 finite A1 rectangle strings. "
-                        "Optional fields: value, formula, calculation, format, style, context, dependencies, reference_facts. "
-                        "objects uses object_kind and an exact object_id or object_name; object_id and object_name "
-                        "must identify the same object when both are supplied. Native operation results expose "
-                        "actual result_ranges separately from the legacy operation return value. "
-                        "Malformed read requests return observation errors without discarding execution."
-                    ),
-                    "examples": [[
-                        {"kind": "cells", "sheet": "Sheet1", "cells": ["A1"],
-                         "fields": ["value", "formula", "calculation", "format"]},
-                        {"kind": "ranges", "sheet": "Sheet1", "ranges": ["A1:C3"]},
-                        {"kind": "objects", "sheet": "Sheet1", "object_kind": "chart"},
-                    ]],
-                },
-            },
-            "required": ["script"],
-            "additionalProperties": False,
-        },
-    )
-    async def execute_candidate(args: dict[str, Any]) -> dict[str, Any]:
-        invalid = _validate_args(
-            args,
-            {
-                "script", "task_contract", "base_candidate_id", "revision_reason", "write_targets",
-                "formula_error_targets", "watch_cells", "watch_artifact_name", "observe",
-            },
-        )
-        if invalid is not None:
-            return invalid
-        for records, name, allowed, required, maximum in (
-            (args.get("write_targets"), "write_targets", {"workbook", "sheet", "range", "reason", "source_quote", "status", "change_mode"}, {"sheet", "range", "change_mode"}, 200),
-            (args.get("formula_error_targets"), "formula_error_targets", {"workbook", "sheet", "range", "reason", "source_quote"}, {"sheet", "range", "reason"}, 80),
-            (args.get("watch_cells"), "watch_cells", {"sheet", "cell"}, {"sheet", "cell"}, _MAX_EXECUTE_OBSERVE_CELLS),
-        ):
-            record_error = _validate_object_list(
-                records, name, allowed=allowed, required=required, maximum=maximum,
-            )
-            if record_error:
-                return _err(record_error, code="invalid_record", details={"parameter": name})
-        if candidate_probe_session is None:
-            return _err("candidate execution is unavailable in this session")
-        if not isinstance(args.get("script"), str) or not args.get("script").strip():
-            return _err(
-                "script must be a non-empty string",
-                code="invalid_script",
-                details={"parameter": "script"},
-            )
-        for name in ("base_candidate_id", "revision_reason", "watch_artifact_name"):
-            if args.get(name) is not None and not isinstance(args.get(name), str):
-                return _err(
-                    f"{name} must be a string",
-                    code="invalid_type",
-                    details={"parameter": name},
-                )
-        for name in ("write_targets", "formula_error_targets", "watch_cells"):
-            if args.get(name) is not None and not isinstance(args.get(name), list):
-                return _err(
-                    f"{name} must be an array when supplied",
-                    code="invalid_sequence",
-                    details={"parameter": name},
-                )
-        observe_requests, observe_error = ([], None) if tool_surface in {"unified", "core"} else _normalize_observe_requests(
-            args.get("observe") if "observe" in args else None,
-        )
-        # Observation is an optional post-execution read.  A malformed
-        # observation envelope must not invalidate a valid script or cause a
-        # second execution; preserve the execution and report the query error
-        # as one bounded observation item below.
-        if observe_error:
-            observe_requests = []
-        try:
-            task_contract_supplied = "task_contract" in args
-            task_contract = args.get("task_contract")
-            legacy_write_supplied = "write_targets" in args
-            legacy_formula_supplied = "formula_error_targets" in args
-
-            if task_contract_supplied:
-                if legacy_write_supplied:
-                    # The session grounds the structured declaration first and
-                    # records a warning when the legacy top-level list differs;
-                    # it never silently unions two scopes.
-                    candidate_probe_session.configure_task_contract(
-                        task_contract,
-                        legacy_write_targets=args.get("write_targets"),
-                    )
-                else:
-                    candidate_probe_session.configure_task_contract(task_contract)
-            elif legacy_write_supplied:
-                candidate_probe_session.configure_write_targets(
-                    args.get("write_targets")
-                )
-
-            if legacy_formula_supplied:
-                nested_formula = (
-                    task_contract.get("formula_error_targets")
-                    if isinstance(task_contract, dict)
-                    else None
-                )
-                if task_contract_supplied and isinstance(task_contract, dict) and "formula_error_targets" in task_contract:
-                    if nested_formula != args.get("formula_error_targets"):
-                        candidate_probe_session.declared_contract_warnings.append(
-                            "legacy_and_nested_formula_error_targets_conflict"
-                        )
-                        candidate_probe_session._refresh_active_contract_snapshot()
-                else:
-                    candidate_probe_session.configure_formula_error_targets(
-                        args.get("formula_error_targets")
-                    )
-            execute_kwargs = {
-                "base_candidate_id": (
-                    str(args.get("base_candidate_id") or "").strip() or None
-                ),
-                "revision_reason": str(args.get("revision_reason") or ""),
-                "timeout_seconds": core_execution_timeout.get(),
-                "source_for_validation": core_model_source.get(),
-                "terminal_intent": core_terminal_intent.get(),
-            }
-            if core_execution_seed.get():
-                execute_kwargs["execution_seed"] = core_execution_seed.get()
-            if core_scratch_snapshot.get() is not None:
-                execute_kwargs['scratch_snapshot'] = core_scratch_snapshot.get()
-            # A few legacy/unit owners implement the pre-core execute ABI.
-            # Preserve that compatibility without catching a TypeError raised
-            # by the program itself (which would risk a second execution).
-            try:
-                signature = inspect.signature(candidate_probe_session.execute)
-                parameters = signature.parameters
-                accepts_kwargs = any(
-                    parameter.kind is inspect.Parameter.VAR_KEYWORD
-                    for parameter in parameters.values()
-                )
-                if not accepts_kwargs:
-                    if "execution_seed" in execute_kwargs and "execution_seed" not in parameters:
-                        return _err("candidate continuation is unavailable for this execution owner", code="capability_unavailable")
-                    if 'scratch_snapshot' in execute_kwargs and 'scratch_snapshot' not in parameters:
-                        return _err('task scratch reuse is unavailable for this execution owner', code='capability_unavailable')
-                    execute_kwargs = {
-                        key: value
-                        for key, value in execute_kwargs.items()
-                        if key in parameters
-                    }
-            except (TypeError, ValueError):
-                # The production owner has the full ABI; an opaque test/double
-                # keeps the old call shape rather than forcing a retry.
-                execute_kwargs.pop("timeout_seconds", None)
-                execute_kwargs.pop("source_for_validation", None)
-                if "execution_seed" in execute_kwargs:
-                    return _err("candidate continuation owner ABI is unavailable", code="capability_unavailable")
-                if 'scratch_snapshot' in execute_kwargs:
-                    return _err('task scratch owner ABI is unavailable', code='capability_unavailable')
-            observation = candidate_probe_session.execute(
-                args["script"], **execute_kwargs
-            )
-        except Exception as exc:
-            return _owner_err("candidate execution", exc)
-        cell_cache: list[dict[str, Any]] = []
-        observation_fields = [
-            list(item.get("fields") or ())
-            for item in (observe_requests or [])
-            if isinstance(item, dict) and item.get("status") == "pending"
-        ]
-        observation_context_radius = max(
-            (1 if "context" in fields else 0 for fields in observation_fields),
-            default=0,
-        )
-        observation_include_reference_facts = any(
-            "reference_facts" in fields for fields in observation_fields
-        )
-        try:
-            _prime_candidate_cell_cache(
-                observation,
-                args,
-                observe_requests or [],
-                cell_cache,
-            )
-        except Exception:
-            # The cache is an optimization.  If a pre-read cannot be made,
-            # the normal per-request path below still returns an honest
-            # unavailable result without changing candidate execution.
-            cell_cache.clear()
-        watch_evidence = _candidate_watch_evidence(
-            observation,
-            args,
-            cell_cache=cell_cache,
-            context_radius=observation_context_radius,
-            include_reference_facts=observation_include_reference_facts,
-        )
-        try:
-            post_execution_observations = _candidate_observe_results(
-                observation,
-                observe_requests or [],
-                cell_cache=cell_cache,
-                context_radius=observation_context_radius,
-                include_reference_facts=observation_include_reference_facts,
-            )
-        except Exception as exc:
-            # Observation is optional evidence.  An unexpected reader or
-            # resolver failure must not invalidate the already saved candidate
-            # or request a second script execution.
-            post_execution_observations = [
-                {
-                    "request_index": int(item.get("request_index") or 0),
-                    "kind": str(item.get("kind") or ""),
-                    "candidate_id": str(observation.get("candidate_id") or ""),
-                    "status": "unavailable",
-                    "reason": f"observation failed: {type(exc).__name__}",
-                    "failure_code": "reader_failure",
-                    "origin": "harness",
-                    "model_actionable": False,
-                }
-                for item in (observe_requests or [])
-            ]
-        if watch_evidence is not None and observe_requests:
-            # Keep one response envelope when both the legacy watch parameter
-            # and the new observe array are present.  The legacy request is
-            # represented as a compatible observation item rather than a
-            # duplicated top-level evidence block.
-            post_execution_observations.append(
-                {
-                    "request_index": -1,
-                    "request_source": "watch_cells",
-                    "kind": "cells",
-                    **watch_evidence,
-                }
-            )
-            watch_evidence = None
-        if observe_error and "observe" in args:
-            post_execution_observations.append(
-                {
-                    "request_index": -1,
-                    "kind": "observe",
-                    "candidate_id": str(observation.get("candidate_id") or ""),
-                    "status": "invalid_request",
-                    "reason": observe_error,
-                }
-            )
-        if tool_surface in {"unified", "core"} and "observe" in args:
-            if observation.get("accepted") and observation.get("candidate_id"):
-                post_execution_observations = await _inspection_requests(
-                    args["observe"], {"candidate_id": observation["candidate_id"]},
-                )
-            else:
-                post_execution_observations = [{"status": "unavailable", "reason":
-                    "Execution did not publish a candidate; see execution error. No query or execution was repeated."}]
-        return _ok(
-            _select_receipt_detail(_public_candidate_receipt(
-                observation,
-                workbook_evidence=watch_evidence,
-                observations=(post_execution_observations if "observe" in args else None),
-                calculation_query_hint=calculation_query_hint,
-            ), core_receipt_detail.get(), observation_transport)
-        )
-
-    @tool(
-        "run_python",
-        (
-            "Ordinary Python, no argparse. `from tableflow_task import inputs, scratch, outputs, facts`. "
-            "inputs['name.xlsx'] is an original read-only Path. inspect: print selected rows/calculations; for counts/sums/filters/matches "
-            "compute in Python and print needed results. facts is inspect-only. With candidate_id, outputs['name.xlsx'] is its read-only Path. "
-            "edit: save to outputs/'name.xlsx'; returns a candidate. candidate_id copies its files into outputs to continue; "
-            "inputs still means originals. finish: execute and submit terminally. "
-            "Scratch files persist (failed edits roll back); Python variables do not. "
-            "Native Excel operations use tableflow_workbook in edit/finish; processing_help(topic='native',name=method) gives signatures."
-        ),
-        {
-            "type": "object",
-            "properties": {
-                "mode": {"type": "string", "enum": ["inspect", "edit", "finish"]},
-                "code": {"type": "string"},
-                "candidate_id": {"type": "string", "description": "Saved result to inspect/continue; omit for originals."},
-                "artifact_name": {"type": "string", "description": "Requires candidate_id; selects an existing artifact, NOT a new output filename. Inspect: required if multiple artifacts. Edit/finish: omit to copy all; save new files via outputs/'name.xlsx'."},
-                "observe": {
-                    **OPTIONAL_OBSERVE_SCHEMA,
-                    "description": "Optional post-edit reads for edit mode; finish must submit without observe.",
-                },
-                "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 120},
-                "receipt_detail": {"type": "string", "enum": ["summary", "full"],
-                    "default": "summary", "description": "Edit/finish automatic diagnostics ONLY. Both retain requested observe facts and errors. summary keeps changes/calculation; full adds source comparisons/workbook state, NOT more precise requested cells. Deferred details: read_observation."},
-            },
-            "required": ["mode", "code"],
-            "additionalProperties": False,
-        },
-    )
-    @_serialize_core_python
-    async def run_python(args: dict[str, Any]) -> dict[str, Any]:
-        invalid = _validate_args(
-            args,
-            {"mode", "code", "candidate_id", "artifact_name", "observe", "timeout_seconds", "receipt_detail"},
-        )
-        if invalid is not None:
-            return invalid
-        mode = args.get("mode")
-        if mode not in {"inspect", "edit", "finish"}:
-            return _err("mode must be inspect, edit, or finish", code="invalid_mode")
-        detail = args.get("receipt_detail", "summary")
-        if detail not in ("summary", "full"):
-            return _err("receipt_detail must be summary or full", code="invalid_request")
-        if mode == "inspect" and "receipt_detail" in args:
-            return _err("receipt_detail applies only to edit/finish", code="invalid_request")
-        invalid = _validate_text_args(
-            args,
-            required=("code",),
-            optional=("candidate_id", "artifact_name"),
-        )
-        if invalid is not None:
-            return invalid
-        timeout, timeout_error = _request_int(
-            args,
-            "timeout_seconds",
-            default=30 if mode == "inspect" else 120,
-            minimum=1,
-            maximum=120,
-        )
-        if timeout_error:
-            return _err(timeout_error, code="invalid_integer", details={"parameter": "timeout_seconds"})
-        if mode == "inspect":
-            if args.get("observe") is not None:
-                return _err(
-                    "observe is only valid for edit. To read a saved candidate, use inspect_table(candidate_id=..., requests=[...]); "
-                    "or run_python(mode='inspect', candidate_id=...) and read outputs['name.xlsx'] in code. No execution occurred.",
-                    code="observe_not_valid_for_inspect",
-                )
-            result = investigation_session.run(
-                code=args["code"],
-                candidate_id=args.get("candidate_id"),
-                artifact_name=args.get("artifact_name"),
-                timeout_seconds=timeout,
-                core_output_view=True,
-            )
-            return _investigation_reply(result)
-        if mode == "finish" and args.get("observe") is not None:
-            return _err(
-                "finish does not accept observe; use edit to inspect the exact candidate, then submit_candidate",
-                code="observe_not_valid_for_finish",
-            )
-        if args.get("artifact_name") and not args.get("candidate_id"):
-            return _err(
-                "artifact_name requires an explicit candidate_id; it selects an existing artifact. "
-                "For a new file omit artifact_name and save under outputs/'name.xlsx'.",
-                code="candidate_id_required",
-            )
-        if candidate_probe_session is None:
-            return _err("candidate execution is unavailable in this session", code="capability_unavailable")
-        execution_seed = None
-        if args.get("candidate_id"):
-            resolver = getattr(candidate_probe_session, "execution_seed_for_candidate", None)
-            if not callable(resolver):
-                return _err("candidate continuation is unavailable for this execution owner", code="capability_unavailable")
-            execution_seed, seed_error = resolver(args["candidate_id"], args.get("artifact_name") or "")
-            if seed_error:
-                return _err(f"cannot continue saved candidate: {seed_error}", code=seed_error)
-        adapter_root = Path(candidate_probe_session.probe_root) / "core-adapter"
-        # Source and replay snapshots remain per-call. Only explicit scratch
-        # files cross calls; no old model source or Python globals are reused.
-        adapter_root = adapter_root / f"r{len(candidate_probe_session.physical_executions) + 1}-{uuid.uuid4().hex[:8]}"
-        scratch_snapshot = None
-        scratch_ticket = None
-        try:
-            # Keep the established owner interruption/limit response primary.
-            # A blocked owner never needs workspace copying or a new process.
-            if (getattr(candidate_probe_session, 'execution_gate', {}).get('status') != 'blocked'
-                    and getattr(candidate_probe_session, 'remaining_executions', 1) > 0):
-                scratch_ticket = investigation_session.snapshot_scratch(adapter_root / '.w')
-            if scratch_ticket is not None:
-                scratch_snapshot = {'source': str(adapter_root / '.w'), 'manifest': scratch_ticket}
-        except (OSError, ValueError, RuntimeError) as exc:
-            logging.getLogger(__name__).exception('Task scratch snapshot failed before execution')
-            return _err(
-                f'task scratch snapshot failed: {type(exc).__name__}; no program was started or files omitted',
-                code='scratch_snapshot_unavailable',
-                details={'origin': 'harness', 'model_actionable': False},
-            )
-        try:
-            wrapper, _helper = write_adapter_files(adapter_root, args["code"], execution_seed=execution_seed,
-                scratch_seed=scratch_ticket)
-        except (OSError, ValueError) as exc:
-            return _err(
-                f"ordinary Python adaptation failed: {type(exc).__name__}: {exc}",
-                code="program_adapter_failed",
-            )
-        mapped: dict[str, Any] = {"script": wrapper.read_text(encoding="utf-8")}
-        if "observe" in args:
-            mapped["observe"] = args.get("observe")
-        before = len(candidate_probe_session.executions)
-        source_token = core_model_source.set(args["code"])
-        timeout_token = core_execution_timeout.set(timeout)
-        terminal_token = core_terminal_intent.set(mode == "finish")
-        seed_token = core_execution_seed.set(execution_seed)
-        scratch_token = core_scratch_snapshot.set(scratch_snapshot)
-        detail_token = core_receipt_detail.set(detail)
-        try:
-            response = await execute_candidate.handler(mapped)
-        finally:
-            core_model_source.reset(source_token)
-            core_execution_timeout.reset(timeout_token)
-            core_terminal_intent.reset(terminal_token)
-            core_execution_seed.reset(seed_token)
-            core_scratch_snapshot.reset(scratch_token)
-            core_receipt_detail.reset(detail_token)
-        created = candidate_probe_session.executions[before:]
-        if (created and (created[-1].get('execution') or {}).get('ok') is True
-                and getattr(candidate_probe_session, 'execution_gate', {}).get('status') != 'blocked'):
-            try:
-                completed_scratch = Path(created[-1]['probe_dir']) / '.t' / 'scratch'
-                investigation_session.adopt_scratch(completed_scratch)
-            except (OSError, ValueError, RuntimeError):
-                # Scratch is not a delivery artifact. A promotion failure must
-                # not erase an execution error, rerun code, or invalidate a valid
-                # workbook/submission. Previous session files remain available.
-                logging.getLogger(__name__).exception('Completed task scratch promotion failed')
-                for block in response.get('content', []) if isinstance(response, dict) else []:
-                    if block.get('type') != 'text':
-                        continue
-                    try:
-                        encoded = json.loads(block['text'])
-                    except (ValueError, TypeError, KeyError):
-                        continue
-                    if isinstance(encoded, dict):
-                        encoded['scratch_warning'] = {'code': 'scratch_promotion_failed',
-                            'origin': 'harness', 'model_actionable': False,
-                            'previous_scratch_retained': True, 'candidate_execution_unchanged': True}
-                        block['text'] = json.dumps(encoded, ensure_ascii=False, separators=(',', ':'))
-                        break
-        if mode == "finish" and created:
-            candidate_id = str(created[-1].get("candidate_id") or "")
-            if candidate_id and created[-1].get("artifact_usable"):
-                # ``finish`` is terminal only after the same deterministic
-                # candidate submission check used by submit_candidate.  It
-                # never ranks candidates or executes the script again.
-                submission_event = candidate_probe_session.record_submission_event(
-                    candidate_id,
-                    source="run_python.finish",
-                )
-                if isinstance(response, dict):
-                    response = dict(response)
-                    completion = {
-                        "terminal": bool(submission_event.get("valid")),
-                        "selected_candidate_id": candidate_id,
-                        "rerun": False,
-                        "submission": "validated" if submission_event.get("valid") else "rejected",
-                    }
-                    # ``execute_candidate.handler`` already returned an MCP
-                    # envelope.  Updating only that envelope's private dict
-                    # would leave the model-facing text unchanged, so merge
-                    # the terminal fact into the encoded JSON block too.
-                    response["completion"] = completion
-                    blocks = response.get("content")
-                    if isinstance(blocks, list):
-                        for block in blocks:
-                            if not isinstance(block, dict) or block.get("type") != "text":
-                                continue
-                            try:
-                                encoded = json.loads(str(block.get("text") or ""))
-                            except (TypeError, ValueError, json.JSONDecodeError):
-                                continue
-                            if not isinstance(encoded, dict):
-                                continue
-                            encoded["completion"] = completion
-                            block["text"] = json.dumps(
-                                encoded, ensure_ascii=False, separators=(",", ":")
-                            )
-                            break
-        if mode == "finish":
-            await _stop_after_explicit_submission(candidate_probe_session)
-        return response
-
-    @tool(
-        "submit_candidate",
-        (
-            "Select one already observed, immutable candidate for delivery. This validates the exact saved "
-            "artifact and records explicit model intent without rerunning its program or ranking alternatives. "
-            "Call only with a candidate_id returned by run_python(mode=edit/finish)."
-        ),
-        {
-            "type": "object",
-            "properties": {"candidate_id": {"type": "string"}},
-            "required": ["candidate_id"],
-            "additionalProperties": False,
-        },
-    )
-    async def submit_candidate(args: dict[str, Any]) -> dict[str, Any]:
-        invalid = _validate_args(args, {"candidate_id"})
-        if invalid is not None:
-            return invalid
-        candidate_id = args.get("candidate_id")
-        if not isinstance(candidate_id, str) or not candidate_id.strip():
-            return _err(
-                "candidate_id must be a non-empty string",
-                code="invalid_candidate_id",
-            )
-        if candidate_probe_session is None:
-            return _err("candidate submission is unavailable", code="capability_unavailable")
-        submission_event = candidate_probe_session.record_submission_event(
-            candidate_id.strip(),
-            source="submit_candidate",
-        )
-        if not submission_event.get("valid"):
-            return _err(
-                str(submission_event.get("reason") or "candidate_not_publishable"),
-                code="candidate_not_publishable",
-                details={
-                    "candidate_id": candidate_id.strip(),
-                    "submission": submission_event.get("submission") or {},
-                },
-            )
-        await _stop_after_explicit_submission(candidate_probe_session)
-        return _ok({
-            "schema_version": "dataflow.processing.submit_candidate.v1",
-            "selected_candidate_id": candidate_id.strip(),
-            "submission_status": "ready",
-            "rerun": False,
-            "completion": {"terminal": True, "event": "model_submission"},
-            "business_correctness": "not_judged",
-        })
-
-    @tool(
-        "recalculate_candidate",
-        "Recover incomplete Excel calculation evidence for a saved candidate without rerunning its script or "
-        "creating a candidate. A complete same-session receipt is reused; successful recovery is persisted. "
-        "At most two recovery requests per candidate. Does not submit or judge the business answer; use only "
-        "when calculation evidence is unavailable or explicitly deferred.",
-        {
-            "type": "object",
-            "properties": {"candidate_id": {"type": "string"}},
-            "required": ["candidate_id"],
-            "additionalProperties": False,
-        },
-    )
-    async def recalculate_candidate(args: dict[str, Any]) -> dict[str, Any]:
-        invalid = _validate_args(args, {"candidate_id"})
-        if invalid is not None:
-            return invalid
-        if candidate_probe_session is None:
-            return _err("candidate calculation is unavailable")
-        if not isinstance(args.get("candidate_id"), str) or not args.get("candidate_id").strip():
-            return _err(
-                "candidate_id must be a non-empty string",
-                code="invalid_candidate_id",
-                details={"parameter": "candidate_id"},
-            )
-        try:
-            observation = candidate_probe_session.refresh_excel_recalculation(args["candidate_id"])
-            return _ok(_public_candidate_receipt(observation, calculation_query_hint=calculation_query_hint))
-        except Exception as exc:
-            return _owner_err("candidate calculation", exc)
-
-    @tool(
-        "apply_cell_patch",
-        (
-            "Create an immutable workbook candidate by editing exact cells inside stable range handles "
-            "returned by inspect_sheet. Use this for localized value or formula changes so an inspected "
-            "worksheet identity is not retyped into a monolithic script. The runtime builds and executes a "
-            "complete replayable CLI script internally. A first patch uses input handles and omits "
-            "base_candidate_id; a later patch uses handles from the latest candidate and names that candidate. "
-            "This tool observes safety and calculation facts but does not judge the business answer."
-        ),
-        {
-            "type": "object",
-            "properties": {
-                "patches": {
-                    "type": "array",
-                    "minItems": 1,
-                    "maxItems": 200,
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "range_handle": {"type": "string"},
-                            "cell": {
-                                "type": "string",
-                                "description": "Bare A1 cell inside the inspected range handle.",
-                            },
-                            "value": {
-                                "description": "JSON scalar or null. Excel formulas are strings beginning with '='."
-                            },
-                            "reason": {"type": "string"},
-                        },
-                        "required": ["range_handle", "cell", "value"],
-                        "additionalProperties": False,
-                    },
-                },
-                "base_candidate_id": {"type": "string"},
-                "revision_reason": {"type": "string"},
-                "output_name": {
-                    "type": "string",
-                    "description": "Optional workbook filename for a first patch; defaults to output.xlsx.",
-                },
-                "search_hint_decisions": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "sheet": {"type": "string"},
-                            "range": {"type": "string"},
-                            "decision": {
-                                "type": "string",
-                                "enum": ["write", "no_change", "unresolved"],
-                            },
-                            "reason": {"type": "string"},
-                        },
-                        "required": ["sheet", "range", "decision", "reason"],
-                        "additionalProperties": False,
-                    },
-                },
-                "formula_error_targets": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "sheet": {"type": "string"},
-                            "range": {"type": "string"},
-                            "reason": {"type": "string"},
-                        },
-                        "required": ["sheet", "range", "reason"],
-                        "additionalProperties": False,
-                    },
-                },
-            },
-            "required": ["patches"],
-            "additionalProperties": False,
-        },
-    )
-    async def apply_cell_patch(args: dict[str, Any]) -> dict[str, Any]:
-        invalid = _validate_args(
-            args,
-            {
-                "patches", "base_candidate_id", "revision_reason", "output_name",
-                "search_hint_decisions", "formula_error_targets",
-            },
-        )
-        if invalid is not None:
-            return invalid
-        for records, name, allowed, required, maximum in (
-            (args.get("patches"), "patches", {"range_handle", "cell", "value", "reason"}, {"range_handle", "cell", "value"}, 200),
-            (args.get("search_hint_decisions"), "search_hint_decisions", {"sheet", "range", "decision", "reason"}, {"sheet", "range", "decision", "reason"}, 200),
-            (args.get("formula_error_targets"), "formula_error_targets", {"sheet", "range", "reason"}, {"sheet", "range", "reason"}, 80),
-        ):
-            record_error = _validate_object_list(
-                records, name, allowed=allowed, required=required, maximum=maximum,
-            )
-            if record_error:
-                return _err(record_error, code="invalid_record", details={"parameter": name})
-        if candidate_probe_session is None:
-            return _err("candidate execution is unavailable in this session")
-        if not isinstance(args.get("patches"), list) or not args.get("patches"):
-            return _err(
-                "patches must be a non-empty array",
-                code="invalid_sequence",
-                details={"parameter": "patches"},
-            )
-        for name in ("base_candidate_id", "revision_reason", "output_name"):
-            if args.get(name) is not None and not isinstance(args.get(name), str):
-                return _err(
-                    f"{name} must be a string",
-                    code="invalid_type",
-                    details={"parameter": name},
-                )
-        for name in ("search_hint_decisions", "formula_error_targets"):
-            if args.get(name) is not None and not isinstance(args.get(name), list):
-                return _err(
-                    f"{name} must be an array when supplied",
-                    code="invalid_sequence",
-                    details={"parameter": name},
-                )
-        try:
-            if isinstance(args.get("search_hint_decisions"), list):
-                candidate_probe_session.configure_search_hint_decisions(
-                    args.get("search_hint_decisions")
-                )
-            if isinstance(args.get("formula_error_targets"), list):
-                candidate_probe_session.configure_formula_error_targets(
-                    args.get("formula_error_targets")
-                )
-            observation = candidate_probe_session.apply_cell_patch(
-                args.get("patches"),
-                base_candidate_id=(
-                    str(args.get("base_candidate_id") or "").strip() or None
-                ),
-                revision_reason=args.get("revision_reason") or "",
-                output_name=args.get("output_name") or "output.xlsx",
-            )
-        except Exception as exc:
-            return _owner_err("cell patch", exc)
-        return _ok(_public_candidate_receipt(observation, calculation_query_hint=calculation_query_hint))
-
-    def _investigation_reply(result: dict[str, Any]) -> dict[str, Any]:
-        """Expose investigation facts through the normal MCP envelope.
-
-        Investigation failures are tool failures, not candidate failures.  The
-        full bounded receipt is retained in ``details`` so a caller sees the
-        real traceback/exit code without changing candidate or repair state.
-        """
-
-        if result.get("ok") is True:
-            return _ok(result.get("receipt") or result)
-        receipt = result.get("receipt") if isinstance(result.get("receipt"), dict) else {}
-        error = receipt.get("error") if isinstance(receipt.get("error"), dict) else {}
-        return _err(
-            str(error.get("message") or receipt.get("status") or "investigation failed"),
-            code=str(error.get("code") or "investigation_failed"),
-            details={"investigation": receipt},
-        )
-
-    @tool(
-        "investigate_python",
-        (
-            "Run a short, read-only Python investigation against the public input or one immutable candidate. "
-            "Use it to calculate, compare, or inspect a focused question before creating a deliverable. "
-            "The code needs no argparse and may write only to private scratch; it cannot create or submit a "
-            "candidate, start Excel, consume a candidate slot, or change the input. `inputs` is a read-only "
-            "file-name mapping and `facts.range(file, sheet, a1, fields)` queries the same version-bound cell "
-            "facts as the workbook tools. Pass the exact `file` key shown in `inputs` to `facts.range`; "
-            "the filename is required and is never guessed as `input.xlsx`. Cell `value` is the constant or saved formula cache; check "
-            "`value_available` before computing. `calculation_status` records provenance, not freshness. "
-            "No Excel recalculation occurs. Select outputs explicitly with candidate_id. "
-            "Begin with `from tableflow_task import inputs, scratch, outputs, facts`; outputs is a read-only "
-            "handle in inspect mode and raises an actionable PermissionError; the import is the same protocol used "
-            "by edit/finish. Each call starts a fresh interpreter, "
-            "while files written below `scratch` persist for the lifetime of this investigation session. The "
-            "current investigation budget is reported in every receipt and is separate from candidate calls. "
-            "Use exact ranges and keep printed output focused."
-        ),
-        {
-            "type": "object",
-            "properties": {
-                "code": {"type": "string", "description": "Short Python code; no argparse or output artifact is required."},
-                "candidate_id": {"type": "string", "description": "Optional immutable candidate to inspect; omit for public inputs."},
-                "artifact_name": {"type": "string", "description": "Required only when candidate_id has multiple artifacts."},
-                "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 120},
-            },
-            "required": ["code"],
-            "additionalProperties": False,
-        },
-    )
-    async def investigate_python(args: dict[str, Any]) -> dict[str, Any]:
-        invalid = _validate_args(
-            args,
-            {"code", "candidate_id", "artifact_name", "timeout_seconds"},
-        )
-        if invalid is not None:
-            return invalid
-        invalid = _validate_text_args(
-            args,
-            required=("code",),
-            optional=("candidate_id", "artifact_name"),
-        )
-        if invalid is not None:
-            return invalid
-        timeout, timeout_error = _request_int(
-            args,
-            "timeout_seconds",
-            default=30,
-            minimum=1,
-            maximum=120,
-        )
-        if timeout_error:
-            return _err(timeout_error, code="invalid_integer", details={"parameter": "timeout_seconds"})
-        result = investigation_session.run(
-            code=args["code"],
-            candidate_id=args.get("candidate_id"),
-            artifact_name=args.get("artifact_name"),
-            timeout_seconds=timeout,
-        )
-        return _investigation_reply(result)
-
-    @tool(
-        "run_bash",
-        (
-            "Run a bounded non-interactive Bash investigation in the explicitly configured isolated workspace. "
-            "Use for shell-based inspection or to run a small helper script; it never publishes a workbook, "
-            "selects a candidate, starts Excel, or receives provider credentials. This tool is unavailable "
-            "unless the host has configured a real isolated backend. Do not use it as a fallback for a missing "
-            "backend or to run arbitrary host commands. Container runs use a local image with network disabled, "
-            "a read-only root, explicit CPU/memory/PID limits, and an owner cleanup receipt."
-        ),
-        {
-            "type": "object",
-            "properties": {
-                "command": {"type": "string", "description": "Non-interactive Bash command executed in private scratch."},
-                "candidate_id": {"type": "string", "description": "Optional immutable candidate to inspect."},
-                "artifact_name": {"type": "string", "description": "Required only when candidate_id has multiple artifacts."},
-                "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 120},
-            },
-            "required": ["command"],
-            "additionalProperties": False,
-        },
-    )
-    async def run_bash(args: dict[str, Any]) -> dict[str, Any]:
-        invalid = _validate_args(
-            args,
-            {"command", "candidate_id", "artifact_name", "timeout_seconds"},
-        )
-        if invalid is not None:
-            return invalid
-        invalid = _validate_text_args(
-            args,
-            required=("command",),
-            optional=("candidate_id", "artifact_name"),
-        )
-        if invalid is not None:
-            return invalid
-        timeout, timeout_error = _request_int(
-            args,
-            "timeout_seconds",
-            default=30,
-            minimum=1,
-            maximum=120,
-        )
-        if timeout_error:
-            return _err(timeout_error, code="invalid_integer", details={"parameter": "timeout_seconds"})
-        result = investigation_session.run(
-            command=args["command"],
-            candidate_id=args.get("candidate_id"),
-            artifact_name=args.get("artifact_name"),
-            timeout_seconds=timeout,
-        )
-        return _investigation_reply(result)
 
     def _load_table(path: str, sheet: str | None = None) -> pd.DataFrame | None:
         file_path = _safe_path(path)
@@ -6507,54 +4649,6 @@ def build_processing_mcp_server(
             "head": df.head(head_rows).astype(str).to_dict(orient="records"),
         }
 
-    @tool(
-        "submit_operation_graph",
-        (
-            "Submit a typed operation graph when a materially ambiguous, multi-stage, or high-risk task benefits "
-            "from explicit planning. Every node must cite an exact public-task excerpt or state what remains "
-            "unresolved. Straightforward tasks may finish without this tool."
-        ),
-        {
-            "type": "object",
-            "properties": {"graph": {"type": "object"}},
-            "required": ["graph"],
-            "additionalProperties": False,
-        },
-    )
-    async def submit_operation_graph(args: dict[str, Any]) -> dict[str, Any]:
-        invalid = _validate_args(args, {"graph"})
-        if invalid is not None:
-            return invalid
-        if operation_graph_session is None:
-            return _err("operation graph submission is unavailable in this inspection-only session")
-        raw_graph = args.get("graph")
-        if not isinstance(raw_graph, dict):
-            return _err("graph must be a JSON object")
-        try:
-            validation = operation_graph_session.submit(raw_graph)
-        except ValidationError as exc:
-            return _err(
-                _public_runtime_text(f"invalid operation graph: {exc}", limit=800),
-                code="invalid_request",
-                details={"origin": "model_program", "model_actionable": True,
-                         "phase": "validation", "parameter": "graph"},
-            )
-        except Exception as exc:
-            return _owner_err("operation graph submission", exc)
-        return _ok(
-            {
-                "accepted_as_proposal": validation.accepted_as_proposal,
-                "structurally_valid": validation.structurally_valid,
-                "grounded": validation.grounded,
-                "confirmed_target_ids": validation.confirmed_target_ids,
-                "candidate_target_ids": validation.candidate_target_ids,
-                "issues": [issue.model_dump(mode="json") for issue in validation.issues],
-                "instruction": (
-                    "Repair structural errors before code. Grounding issues are unresolved semantics, not proof "
-                    "that the eventual implementation is wrong."
-                ),
-            }
-        )
 
     @tool(
         "list_input_files",
@@ -7415,14 +5509,6 @@ def build_processing_mcp_server(
             )
         if candidate_id:
             summary["candidate_id"] = candidate_id
-        else:
-            for sheet in summary["sheets"]:
-                _observe_workbook_sheet(
-                    file_path,
-                    str(sheet["sheet"]),
-                    max_row=int(sheet["max_row"]),
-                    max_column=int(sheet["max_column"]),
-                )
         return _ok(summary)
 
     @tool(
@@ -7572,13 +5658,6 @@ def build_processing_mcp_server(
         inspected_workbook_sheets.add(observation_key)
         if candidate_id:
             preview["candidate_id"] = candidate_id
-        else:
-            _observe_workbook_sheet(
-                file_path,
-                sheet_name,
-                max_row=int(preview.get("max_row") or 0),
-                max_column=int(preview.get("max_column") or 0),
-            )
         if candidate_probe_session is not None:
             range_record = candidate_probe_session.record_sheet_inspection(
                 workbook=file_path.name,
@@ -7765,12 +5844,6 @@ def build_processing_mcp_server(
                 inspected_workbook_sheets.add(
                     ("input", str(file_path), sheet_name)
                 )
-                _observe_workbook_sheet(
-                    file_path,
-                    sheet_name,
-                    max_row=int(preview.get("max_row") or 0),
-                    max_column=int(preview.get("max_column") or 0),
-                )
             if candidate_probe_session is not None:
                 range_record = candidate_probe_session.record_sheet_inspection(
                     workbook=file_path.name,
@@ -7858,29 +5931,35 @@ def build_processing_mcp_server(
             )
         if candidate_id:
             payload["candidate_id"] = candidate_id
-        else:
-            _observe_workbook_sheet(
-                file_path,
-                sheet_name,
-                max_row=int(payload["max_row"]),
-                max_column=int(payload["max_column"]),
-            )
         return _ok(payload)
 
     @tool(
         "read_observation",
-        "Continue a large saved tool result without rereading or executing the workbook. Copy its continuation arguments; optionally use a returned JSON pointer to read that section. Records retain exact values and candidate identity. In request-first pages, a block's cell_fact_defaults applies only to that block's cell facts unless a cell explicitly provides the field. If a context key such as kind or status differs between an observation and its result or range, the observation's own value is also carried in that block as observation_<key>. delivery_complete refers only to this selected section, not task correctness.",
+        "Continue a saved result without rereading or executing. Pass returned cursor alone for the next page. To select a different section use observation_id + pointer, starting at offset 0; section offsets and whole-result offsets differ. Records retain exact values and candidate identity. In request-first pages, a block's cell_fact_defaults applies only to that block's cell facts unless a cell explicitly provides the field. Differing outer context is preserved as observation_<key>. delivery_complete refers to this selected section, not task correctness.",
         {"type": "object", "properties": {
+            "cursor": {"type": "string", "description": "Copy from continuation; use alone."},
             "observation_id": {"type": "string"},
             "pointer": {"type": "string"},
             "offset": {"type": "integer", "minimum": 0},
-        }, "required": ["observation_id"], "additionalProperties": False},
+        }, "additionalProperties": False},
     )
     async def read_observation(args: dict[str, Any]) -> dict[str, Any]:
-        invalid = _validate_args(args, {"observation_id", "pointer", "offset"})
+        invalid = _validate_args(args, {"cursor", "observation_id", "pointer", "offset"})
         if invalid is not None:
             return invalid
         try:
+            if "cursor" in args:
+                decoded = root_continuation_arguments(args["cursor"])
+                # Redundant selectors cannot change cursor identity or scope.
+                # Empty/zero values may be optional-argument placeholders.
+                redundant = {key: value for key, value in args.items() if key != "cursor"}
+                if (any(key not in {"observation_id", "pointer", "offset"} for key in redundant)
+                        or ("observation_id" in redundant and redundant["observation_id"] not in ("", decoded["observation_id"]))
+                        or ("pointer" in redundant and redundant["pointer"] != "")
+                        or ("offset" in redundant and (type(redundant["offset"]) is not int
+                            or redundant["offset"] not in (0, decoded["offset"])))):
+                    raise ValueError("use cursor alone; do not mix it with observation_id, pointer or offset")
+                args = decoded
             page = observation_transport.read(
                 args.get("observation_id"), pointer=args.get("pointer", ""), offset=args.get("offset", 0),
             )
@@ -7910,8 +5989,10 @@ def build_processing_mcp_server(
             result = {"request_index": index, "kind": raw.get("kind") if isinstance(raw, dict) else None,
                       **target}
             payloads = []
+            validating_request = True
             try:
                 name, calls = query_arguments(raw, target, candidate_python_hint=candidate_python_hint)
+                validating_request = False
                 errors = []
                 successful = 0
                 for call_index, arguments in enumerate(calls):
@@ -7991,7 +6072,7 @@ def build_processing_mcp_server(
                 result["error"] = {
                     "code": "reader_response_protocol",
                     "message": str(exc),
-                    "details": {"execution_repeated": False},
+                    "details": {"execution_repeated": False, "origin": "harness", "model_actionable": False},
                 }
                 result["coordinate_read_complete"] = False
                 result["fields_complete"] = False
@@ -7999,14 +6080,24 @@ def build_processing_mcp_server(
             except (ValueError, TypeError, KeyError) as exc:
                 message = str(exc)
                 classified = exc.to_dict() if isinstance(exc, WorkbookProtocolError) else None
-                code = classified["code"] if classified else "invalid_request"
+                # Validation owns caller errors. The same Python exception from
+                # a reader implementation must not tell the model to alter its
+                # valid query. Declared workbook errors retain their own origin.
+                code = classified["code"] if classified else ("invalid_request" if validating_request else "reader_failure")
+                details = classified or (_request_error_details(exc) if validating_request else {
+                    "execution_repeated": False, "origin": "harness", "model_actionable": False})
+                if payloads:
+                    result['results'] = payloads
                 result.update(
-                    status='unavailable' if classified and classified.get("phase") in {"read", "identity"} else 'invalid_request',
+                    status=('partial' if payloads else 'unavailable') if (
+                        not validating_request and not classified
+                        or classified and (classified.get("phase") in {"read", "identity"}
+                            or not classified.get("model_actionable", True))) else 'invalid_request',
                     reason=message,
                     error={
                         "code": code,
                         "message": message,
-                        "details": classified or _request_error_details(exc),
+                        "details": details,
                     },
                     coordinate_read_complete=False,
                     fields_complete=False,
@@ -8014,13 +6105,15 @@ def build_processing_mcp_server(
                 )
             except Exception as exc:
                 message = f'Read failed: {type(exc).__name__}: {exc}'
+                if payloads:
+                    result['results'] = payloads
                 result.update(
-                    status='unavailable',
+                    status='partial' if payloads else 'unavailable',
                     reason=message,
                     error={
                         "code": "reader_unavailable",
                         "message": message,
-                        "details": {"execution_repeated": False},
+                        "details": {"execution_repeated": False, "origin": "harness", "model_actionable": False},
                     },
                     coordinate_read_complete=False,
                     fields_complete=False,
@@ -8102,12 +6195,12 @@ def build_processing_mcp_server(
                 _ACTIVE_WORKBOOK_READ_SCOPE.reset(token)
 
     @tool('inspect_table', (
-        "Exact typed values, formula/cache states, formats and objects; no Excel. Target path OR candidate_id. "
+        "Optional precise facts: typed values, formula/cache states, formats and objects; dependencies on request; no Excel. "
+        "Ordinary rows/search/computation: run_python(code=...). No need to use both readers. "
+        "path selects input; candidate_id selects output; plain path with candidate_id aliases its artifact_name. "
         "Batch up to 8 requests. Example: {kind:'ranges',sheet:'S',ranges:['A1:C8'],fields:['value','formula']}. "
-        "Omitted fields retain defaults. "
-        "Table/rows/stats/counts/join_keys: inputs only. Search matches are not write targets. "
+        "Omitted fields for cells/ranges/sheet return value+formula and necessary status; add format/style explicitly. "
         "More arguments: processing_help(topic='query',name=kind). Reply documents encoding and continuation."
-        if tool_surface == 'core' else INSPECTION_DESCRIPTION
     ), INSPECTION_SCHEMA)
     async def inspect_table(args):
         invalid = _validate_args(args, TARGET_KEYS | {'requests'})
@@ -8119,8 +6212,8 @@ def build_processing_mcp_server(
     @tool('processing_help',
           'Read exact query/native API contracts without Excel or execution. '
           'Use topic=query,name=search or topic=native,name=chart; omit name for a directory. '
-          'topic=planning describes optional output metadata. Help changes no state.',
-          {'type': 'object', 'properties': {'topic': {'type':'string','enum':['query','native','planning']},
+          'Help changes no state.',
+          {'type': 'object', 'properties': {'topic': {'type':'string','enum':['query','native']},
             'name': {'type':'string'}}, 'required':['topic'], 'additionalProperties':False})
     async def processing_help(args):
         invalid = _validate_args(args, {'topic', 'name'})
@@ -8143,62 +6236,6 @@ def build_processing_mcp_server(
                 details={'parameter': 'name'},
             )
         name = name.strip().casefold()
-        if topic == 'planning':
-            if tool_surface == 'core':
-                # This surface does not expose legacy planning/final-JSON
-                # fields. On-demand help must describe the registered actions,
-                # not teach a second protocol the caller cannot invoke.
-                return _ok({
-                    'optional': True,
-                    'description': (
-                        'Planning is model-owned; no separate plan, coverage '
-                        'checklist or declaration is required by the tools.'
-                    ),
-                    'execution': {
-                        'tool': 'run_python',
-                        'modes': ['inspect', 'edit', 'finish'],
-                        'observe': 'Optional inspect_table requests after an edit.',
-                    },
-                    'completion': {
-                        'saved_result': {'tool': 'submit_candidate', 'parameter': 'candidate_id'},
-                        'new_result': {'tool': 'run_python', 'mode': 'finish'},
-                        'contract': (
-                            'A successful explicit submission ends the session; '
-                            'do not emit a second completion JSON. Execution '
-                            'success alone is not submission. For non-delivery '
-                            'outcomes use the completion protocol exposed in '
-                            'this session.'
-                        ),
-                    },
-                    'contract_source': 'registered core tools',
-                })
-            return _ok({
-                'optional': True,
-                'description': (
-                    'Optional model-owned coverage metadata. It records intended '
-                    'targets and unresolved choices; it is not permission, a '
-                    'semantic verdict, or an execution precondition.'
-                ),
-                'final_output_fields': [
-                    'summary', 'selected_candidate_id', 'final_script',
-                    'output_files', 'assumptions', 'completion_status', 'questions', 'limitations',
-                ],
-                'non_delivery': {
-                    'needs_clarification': 'Return a summary and nonempty questions when necessary caller inputs or decisions are missing.',
-                    'unsupported': 'Return a summary and nonempty limitations when this environment cannot satisfy a requirement.',
-                    'artifacts': 'Both statuses require empty final_script, selected_candidate_id and output_files. No previous candidate is automatically submitted.',
-                },
-                'task_contract': deepcopy(_TASK_CONTRACT_SCHEMA),
-                'task_formula_graph': {
-                    'type': ['object', 'null'],
-                    'description': (
-                        'Optional dependency notes only; omission is valid and '
-                        'does not trigger a repair.'
-                    ),
-                    'additionalProperties': True,
-                },
-                'contract_source': 'processing_tools.task_contract',
-            })
         if topic == 'query':
             if not name:
                 return _ok({
@@ -8273,10 +6310,10 @@ def build_processing_mcp_server(
                 payload['execution_signature'] = _native_method_signature(implementation, ast)
             if name == 'format':
                 payload['parameter_notes'] = {
-                    'fill': 'A #RRGGBB string, e.g. #FFFF00; not a dict.',
-                    'font_color': 'A #RRGGBB string, e.g. #FFFFFF.',
+                    'fill': COLOR_INPUT_DESCRIPTION,
+                    'font_color': COLOR_INPUT_DESCRIPTION,
                     'bold/wrap': 'Boolean; omitted properties are unchanged.',
-                    'conditional_formula': 'An Excel expression starting with =; adds a conditional rule, not a static fill.',
+                    'conditional_formula': 'An Excel expression starting with =; adds a conditional rule, not a static fill. Do not combine with wrap; set wrap in a separate format operation.',
                     'number_format': 'An Excel number-format string.',
                 }
                 payload['capability_boundary'] = 'Merging cells is not a native format parameter. Use openpyxl merge_cells before entering the native transaction, or after the native context has closed.'
@@ -8286,6 +6323,8 @@ def build_processing_mcp_server(
                     'left/top/width/height': 'Individual numeric dimensions in points, not a position dict.',
                     'legend': 'Boolean; omitted leaves Excel default/existing state.',
                     'series': 'List of {sheet, x: A1 range, y: A1 range, name?: string}.',
+                    'series_options': 'Optional list of {series: one-based index, kind?: column/line/area, axis_group?: primary/secondary}. Only addressed series change; use this for 2-D combinations, not kind=combo. Type/axis assignments are read back before commit.',
+                    'secondary_y_title/secondary_y_axis': 'Title and axis options like y_title/y_axis, applied only to an explicitly created or existing secondary value axis.',
                     'x_axis/y_axis': 'Dict: minimum/maximum (finite number or auto), number_format (string), reverse_order (bool). Numeric x bounds require scatter; pie has no axes.',
                     'data_labels': 'Boolean, or a label-property dict. show_percentage is pie-only; enabled=False cannot specify appearance.',
                     'trendlines': 'List of type and one-based series plus supported properties. Non-stacked column/bar/line/scatter/area only. Polynomial requires order 2..6; moving_average requires period >=2 and has no equation/R-squared.',
@@ -8300,7 +6339,13 @@ def build_processing_mcp_server(
                     'trendlines': {'fields': sorted(set(TRENDLINE_PROPERTIES) | {'series', 'type'}),
                                   'type': sorted(TRENDLINE_TYPES)},
                 }
-                payload['capability_boundary'] = 'No native 3-D, combo charts or secondary-axis editing. Unspecified options keep existing/default appearance; do not copy optional appearance unless the task requires it.'
+                payload['capability_boundary'] = '2-D column/line/area combinations and secondary-axis series are supported. No native 3-D or scatter/pie/bar combinations. Unspecified options keep existing/default appearance; do not copy optional appearance unless the task requires it.'
+                payload['inspection'] = 'chart_info(sheet, name, series_properties=True) returns actual series types, source formulas and axis groups, plus secondary y-axis state; no recalculation or mutation.'
+                payload['combo_example'] = {'sheet': 'Dashboard', 'name': 'AmountAndRate', 'kind': 'column',
+                    'series': [{'sheet': 'Data', 'x': 'A2:A5', 'y': 'B2:B5', 'name': 'Amount'},
+                               {'sheet': 'Data', 'x': 'A2:A5', 'y': 'C2:C5', 'name': 'Rate'}],
+                    'series_options': [{'series': 2, 'kind': 'line', 'axis_group': 'secondary'}],
+                    'secondary_y_axis': {'number_format': '0.0%'}}
             elif name == 'pivot':
                 payload['parameter_notes'] = {
                     'refresh': 'False creates a new pivot using source/destination/field arguments. True refreshes an already existing named pivot; it does not create one.',
@@ -8328,125 +6373,9 @@ def build_processing_mcp_server(
                     'criteria': 'Excel string, e.g. =Open or >10; None clears only this field. values requires a nonempty string list. and/or require criteria and criteria2.',
                     'effect': 'Filters the list in place; it does not delete rows or create a subset table.'}
             return _ok(payload)
-        return _err('topic must be query, native, or planning')
+        return _err('topic must be query or native')
 
-    if tool_surface == 'core':
-        # Core R1 exposes one model-facing execution language.  The existing
-        # execute_candidate implementation remains the single backend, while
-        # run_python adapts ordinary source and submit_candidate only records
-        # explicit selection.  Legacy aliases are intentionally not listed.
-        # Display a smaller contract; handlers, registry validation and full
-        # on-demand help are unchanged. Do not mutate the legacy schemas.
-        inspect_table.input_schema = deepcopy(CORE_INSPECTION_SCHEMA)
-        run_python.input_schema = deepcopy(run_python.input_schema)
-        run_python.input_schema['properties']['observe'] = {
-            **deepcopy(CORE_OPTIONAL_OBSERVE_SCHEMA),
-            'description': 'Edit-only: cells/ranges/objects on this saved result, using inspect_table grammar. No target override. Failure never reruns execution; independent of receipt_detail.',
-        }
-        core_tools = [
-            inspect_table,
-            run_python,
-            submit_candidate,
-            processing_help,
-            read_observation,
-        ]
-        if candidate_probe_session is not None and candidate_probe_session.excel_recalculation_mode in {"auto", "required"}:
-            core_tools.append(recalculate_candidate)
-        if BashBackend.from_environment() is not None:
-            core_tools.append(run_bash)
-        return finish_tools(core_tools)
-
-    if tool_surface == 'unified':
-        from copy import copy
-        candidate_tool = copy(execute_candidate)
-        candidate_tool.input_schema = deepcopy(execute_candidate.input_schema)
-        for key in ('base_candidate_id', 'watch_cells', 'watch_artifact_name'):
-            candidate_tool.input_schema['properties'].pop(key, None)
-        candidate_tool.input_schema['properties']['observe'] = {
-            **OPTIONAL_OBSERVE_SCHEMA,
-            'description': 'Optional inspect_table requests, applied to this newly saved candidate. '
-                           'Same grammar; no path/candidate_id needed. Query errors never rerun a valid script.'}
-        candidate_tool.description = (
-            'Run one complete argparse script (--input, --output_path_dir) from original inputs. '
-            'Save an immutable candidate with errors/diffs; optional observe queries read it. '
-            'It does not submit: return its candidate_id to select without rerunning. '
-            'Use investigate_python for read-only analysis. Revisions are complete scripts, not implicit patches.')
-        unified = [inspect_table, investigate_python, candidate_tool, apply_cell_patch, processing_help, read_observation]
-        if candidate_probe_session is not None and candidate_probe_session.excel_recalculation_mode in {'auto','required'}:
-            unified.append(recalculate_candidate)
-        if BashBackend.from_environment() is not None:
-            unified.append(run_bash)
-        return finish_tools(unified)
-
-    all_tools = [
-        read_observation,
-        submit_operation_graph,
-        execute_candidate,
-        apply_cell_patch,
-        investigate_python,
-        list_input_files,
-        describe_tabular_input,
-        preview_rows,
-        column_stats,
-        value_counts,
-        infer_join_keys,
-        inspect_workbook,
-        inspect_workbook_objects,
-        find_workbook_cells,
-        inspect_workbook_cells,
-        inspect_sheet,
-        inspect_ranges,
-        formula_cells,
-        trace_workbook_dependencies,
-    ]
-    # Do not expose a host shell merely because ``bash``/WSL happens to be
-    # installed.  ``run_bash`` is registered only for an explicitly configured
-    # isolated backend (or an explicit trusted-local deployment).  The handler
-    # remains implemented so a host can opt in without changing the protocol.
-    if BashBackend.from_environment() is not None:
-        all_tools.append(run_bash)
-    if candidate_probe_session is not None and candidate_probe_session.excel_recalculation_mode in {"auto", "required"}:
-        all_tools.append(recalculate_candidate)
-    public_inputs = (
-        sorted(path for path in root.iterdir() if path.is_file())
-        if root.is_dir()
-        else []
-    )
-    recognized = [path for path in public_inputs if path.suffix.casefold() in _TABULAR_SUFFIXES]
-    unknown = [path for path in public_inputs if path.suffix.casefold() not in _TABULAR_SUFFIXES]
-    if not recognized or unknown:
-        selected_tools = all_tools
-    else:
-        selected_names = {
-            "read_observation",
-            "submit_operation_graph",
-            "execute_candidate",
-            "apply_cell_patch",
-            "investigate_python",
-            "list_input_files",
-            "describe_tabular_input",
-            "preview_rows",
-            "column_stats",
-            "value_counts",
-        }
-        if BashBackend.from_environment() is not None:
-            selected_names.add("run_bash")
-        if len(recognized) > 1:
-            selected_names.add("infer_join_keys")
-        if any(path.suffix.casefold() in WORKBOOK_EVIDENCE_SUFFIXES for path in recognized):
-            selected_names.update(
-                {
-                    "inspect_workbook",
-                    "inspect_workbook_objects",
-                    "find_workbook_cells",
-                    "inspect_workbook_cells",
-                    "inspect_sheet",
-                    "inspect_ranges",
-                    "formula_cells",
-                    "trace_workbook_dependencies",
-                    "recalculate_candidate",
-                    "apply_cell_patch",
-                }
-            )
-        selected_tools = [tool_definition for tool_definition in all_tools if tool_definition.name in selected_names]
-    return finish_tools(selected_tools)
+    # Internal read/help transport only. Model execution and submission are
+    # exclusively owned by WorkspaceOwner and its published TOOL_SPEC.
+    inspect_table.input_schema = deepcopy(CORE_INSPECTION_SCHEMA)
+    return finish_tools([inspect_table, processing_help, read_observation])

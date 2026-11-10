@@ -5,6 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import time
+from collections import Counter
+from decimal import Decimal, InvalidOperation
+
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -14,9 +18,29 @@ from claude_agent_sdk import create_sdk_mcp_server, tool
 from sqlglot import exp
 
 from tableflow.extraction.config import ExtractionConfig
+from tableflow.extraction.core.evidence_quality import (
+    join_sample_evidence, normalized_key_expression, sample_key_profile,
+)
 from tableflow.extraction.core.native_engine import load_native_tables
+from tableflow.extraction.core.sql_binding import inspect_sql_bindings
 from tableflow.extraction.core.tooling import execute_sql_payload
 from tableflow.extraction.tools.core_tools import CoreToolContext
+
+
+FAILURE_CLASSES = {
+    "syntax_or_binding",
+    "column_provider_mismatch",
+    "missing_output_contract",
+    "empty_result",
+    "ambiguous_column_binding",
+    "weak_join_path",
+    "type_mismatch",
+    "aggregation_or_order",
+    "high_semantic_risk",
+    "public_result_violation",
+    "semantic_observation",
+}
+
 
 
 def _ok(payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -53,11 +77,15 @@ def _join_norm(value: Any) -> str:
     text = str(value).strip()
     if not text:
         return ""
+    if isinstance(value, str):
+        return text
     try:
-        numeric = float(text.replace(",", ""))
-    except ValueError:
-        return text.lower()
-    return str(int(numeric)) if numeric.is_integer() else str(numeric)
+        numeric = Decimal(text)
+    except InvalidOperation:
+        return text
+    if not numeric.is_finite():
+        return text
+    return str(int(numeric)) if numeric == numeric.to_integral_value() else str(numeric.normalize())
 
 
 def _is_key_like(column: str) -> bool:
@@ -70,54 +98,42 @@ def _is_key_like(column: str) -> bool:
     )
 
 
-def _integer_values(series: pd.Series) -> set[int]:
-    values: set[int] = set()
-    for value in series.dropna().head(2000).tolist():
-        try:
-            numeric = float(str(value).replace(",", ""))
-        except ValueError:
-            return set()
-        if not numeric.is_integer():
-            return set()
-        values.add(int(numeric))
-    return values
-
-
-def _offset_join_evidence(
+def _format_join_evidence(
     left_series: pd.Series,
     left_column: str,
     right_series: pd.Series,
     right_column: str,
+    left_table: str,
+    right_table: str,
 ) -> Optional[Dict[str, Any]]:
-    if not (
-        _is_key_like(left_column) and _is_key_like(right_column)
-    ):
+    if not (_is_key_like(left_column) and _is_key_like(right_column)):
         return None
-    left_values = _integer_values(left_series)
-    right_values = _integer_values(right_series)
-    if len(left_values) < 2 or len(right_values) < 2:
+    left = sample_key_profile(left_series, 2000)
+    right = sample_key_profile(right_series, 2000)
+    measured = join_sample_evidence(left, right, key_like=True)
+    coverage = measured['coverage']
+    if (coverage['comparison'] != 'normalized_candidate'
+            or measured['normalization_ambiguous']
+            or measured['normalized_overlap'] < 2):
         return None
-    left_offset = min(left_values) - 1
-    right_offset = min(right_values) - 1
-    left_normalized = {
-        value - left_offset for value in left_values
-    }
-    right_normalized = {
-        value - right_offset for value in right_values
-    }
-    overlap = left_normalized & right_normalized
-    ratio = len(overlap) / max(
-        1,
-        min(len(left_normalized), len(right_normalized)),
-    )
-    if len(overlap) < 2 or ratio < 0.6:
+    # Format overlap supports a candidate, not an invented arithmetic mapping.
+    # A fully observed unique parent must cover all sampled child records.
+    supported = ((coverage['left_unique'] and coverage['left_complete'] and coverage['right'] == 1)
+                 or (coverage['right_unique'] and coverage['right_complete'] and coverage['left'] == 1))
+    lsql = normalized_key_expression(left_table, left_column, left)
+    rsql = normalized_key_expression(right_table, right_column, right)
+    if not supported or not lsql or not rsql:
         return None
+    overlap = left['normalized'].keys() & right['normalized'].keys()
     return {
+        'support': 'supported',
+        'support_type': 'format_normalized_key_overlap',
         "overlap_count": len(overlap),
-        "overlap_ratio": round(ratio, 4),
-        "left_offset": left_offset,
-        "right_offset": right_offset,
-        "overlap_samples": sorted(overlap)[:5],
+        'overlap_ratio': min(coverage['left'], coverage['right']),
+        'coverage': coverage,
+        'join_rows': sum(left['normalized'][key] * right['normalized'][key] for key in overlap),
+        'normalization_expression': f'{lsql} = {rsql}',
+        'overlap_samples': sorted(overlap)[:5],
     }
 
 
@@ -262,66 +278,14 @@ def ast_diagnostics(
     )
     unsafe = any(tree.find(kind) is not None for kind in unsafe_types)
     known = _table_columns(table_profiles)
-    cte_names = {
-        str(cte.alias_or_name or "").lower()
-        for cte in tree.find_all(exp.CTE)
-        if str(cte.alias_or_name or "")
-    }
-    aliases: Dict[str, str] = {}
-    referenced_tables: List[str] = []
-    for table in tree.find_all(exp.Table):
-        name = str(table.name or "")
-        alias = str(table.alias_or_name or name)
-        if name:
-            referenced_tables.append(name)
-            if name.lower() in known:
-                aliases[alias.lower()] = name.lower()
-                aliases[name.lower()] = name.lower()
-
-    unknown_tables = sorted(
-        {
-            name
-            for name in referenced_tables
-            if name.lower() not in known and name.lower() not in cte_names
-        }
-    )
-    unknown_columns: List[str] = []
-    ambiguous_columns: List[str] = []
-    unbound_qualifiers: List[str] = []
-    referenced_columns: List[str] = []
-    source_tables = sorted(set(aliases.values()))
-    for column in tree.find_all(exp.Column):
-        name = str(column.name or "")
-        qualifier = str(column.table or "")
-        if name == "*":
-            continue
-        referenced_columns.append(
-            f"{qualifier}.{name}" if qualifier else name
-        )
-        if qualifier:
-            resolved_table = aliases.get(qualifier.lower())
-            if not resolved_table:
-                unbound_qualifiers.append(qualifier)
-            elif name.lower() not in known.get(resolved_table, set()):
-                unknown_columns.append(f"{qualifier}.{name}")
-        elif "." in name:
-            table_name, column_name = name.split(".", 1)
-            if column_name.lower() in known.get(table_name.lower(), set()):
-                unknown_columns.append(
-                    f"{name} (quoted qualified identifier)"
-                )
-            else:
-                unknown_columns.append(name)
-        elif source_tables:
-            matches = [
-                table_name
-                for table_name in source_tables
-                if name.lower() in known.get(table_name, set())
-            ]
-            if not matches:
-                unknown_columns.append(name)
-            elif len(matches) > 1:
-                ambiguous_columns.append(name)
+    bindings = inspect_sql_bindings(tree, known)
+    referenced_tables = [table.name for table in tree.find_all(exp.Table) if table.name]
+    referenced_columns = [column.sql(dialect='duckdb') for column in tree.find_all(exp.Column)
+                          if not column.is_star]
+    unknown_tables = bindings['unknown_tables']
+    unknown_columns = bindings['unknown_columns']
+    ambiguous_columns = bindings['ambiguous_unqualified_columns']
+    unbound_qualifiers = bindings['unbound_table_qualifiers']
 
     projected = {
         str(item.alias_or_name or "").strip().lower()
@@ -369,6 +333,7 @@ def ast_diagnostics(
         "unknown_columns": sorted(set(unknown_columns)),
         "unknown_column_candidates": unknown_column_candidates,
         "ambiguous_unqualified_columns": sorted(set(ambiguous_columns)),
+        "binding_analysis_warnings": bindings['binding_analysis_warnings'],
         "projected_output_names": sorted(projected),
         "missing_required_output_names": missing_required,
         "unexpected_output_names": unexpected_outputs,
@@ -386,6 +351,8 @@ def classify_failure(
     sql = str(fast_result.get("last_sql") or "")
     if "high_semantic_risk" in reasons:
         return "high_semantic_risk"
+    if "semantic_contract" in error or "explicit ordering" in error or "explicit top/first/last" in error:
+        return "aggregation_or_order"
     if "empty_result" in reasons:
         return "empty_result"
     if "missing_required" in reasons or "missing required" in error:
@@ -587,6 +554,7 @@ class RepairPacket:
     attempted_sql_fingerprints: List[str]
     allowed_evidence_tools: List[str]
     semantic_context: str = ""
+    output_contract_mode: str = "enforce"
     mechanical_changes: List[Dict[str, str]] = field(default_factory=list)
 
     def payload(self) -> Dict[str, Any]:
@@ -668,6 +636,7 @@ class RepairToolContext:
     escalation_reasons: Sequence[str]
     config: ExtractionConfig
     semantic_context: str = ""
+    output_contract_mode: str = "enforce"
 
     core: CoreToolContext = field(init=False)
     packet: RepairPacket = field(init=False)
@@ -705,6 +674,8 @@ class RepairToolContext:
             semantic_context=str(self.semantic_context or ""),
             preview_rows=self.config.preview_rows,
             sample_values=self.config.sample_values,
+            semantic_contract_mode=self.config.semantic_contract_mode,
+            semantic_observation_mode="review" if self.config.repair_policy_mode == "adaptive_evidence" else "off",
         )
         self.core.resolved_tool_policy = "repair_specialist"
         self.packet = build_repair_packet(
@@ -712,6 +683,9 @@ class RepairToolContext:
             self.fast_result,
             self.escalation_reasons,
         )
+        if self.config.repair_policy_mode == "adaptive_evidence":
+            self._configure_adaptive_tools(self.fast_result)
+        self.packet.output_contract_mode = self.output_contract_mode
         if not self.config.repair_compact_context:
             full_schema = list(
                 self.core.schema_context.get("tables") or []
@@ -738,6 +712,116 @@ class RepairToolContext:
     @property
     def allowed_tools(self) -> List[str]:
         return list(self.packet.allowed_evidence_tools)
+
+    def _configure_adaptive_tools(self, fast_result: Dict[str, Any]) -> None:
+        from ..core.repair_policy import adaptive_failure_class
+        self.packet.failure_class = adaptive_failure_class(
+            fast_result, self.escalation_reasons, self.packet.failure_class)
+        primary = _allowed_evidence_tools(self.packet.failure_class)
+        if (self.packet.failure_class in {"type_mismatch", "aggregation_or_order", "public_result_violation", "semantic_observation"}
+                or not self.packet.ast_diagnostics.get("parseable")):
+            primary = ["inspect_repair_evidence", *primary]
+        else:
+            primary = [*primary, "inspect_repair_evidence"]
+        self.packet.allowed_evidence_tools = list(dict.fromkeys(primary))
+        self.packet.allowed_evidence_tools.append("accept_observed_result")
+        if self.packet.failure_class == "empty_result":
+            self.packet.allowed_evidence_tools.append("accept_empty_result")
+        if int(self.config.repair_max_evidence_calls) <= 0:
+            self.packet.allowed_evidence_tools = ["submit_repair"]
+
+    def inspect_repair_evidence(self, focus: str = "failure") -> Dict[str, Any]:
+        if self.config.repair_policy_mode != "adaptive_evidence" or focus not in {"failure", "source_search"}:
+            return _err({"success": False, "error_type": "unsupported_repair_diagnostic"})
+        args = {"focus": focus}
+        if focus == 'source_search':
+            from ..core.semantic_observations import sql_hash
+            previous = self.last_evidence or {}
+            if (previous.get('diagnostic_focus') == 'source_roles_and_actual_join_expressions'
+                    and previous.get('diagnostic_sql_sha256') == sql_hash(self.packet.normalized_sql)):
+                return _ok({'success': True, 'cached': True, 'new_evidence_calls': 0,
+                    'sql_sha256': previous['diagnostic_sql_sha256'],
+                    'remaining_evidence_calls': max(0, self.config.repair_max_evidence_calls - self.evidence_calls),
+                    'instruction': 'The preceding packet already searched these cached source roles for this original SQL. '
+                                   'Repeating it adds no evidence. Use the remaining budget to verify a specific uncertain key, '
+                                   'or submit a question-grounded repair; do not infer a foreign key from overlap alone.'})
+        budget = self._consume_evidence_budget("inspect_repair_evidence", args)
+        if budget:
+            return budget
+        from ..core.repair_policy import inspect_repair
+        payload = inspect_repair(self, focus)
+        self.last_evidence = payload
+        return self._store_evidence("inspect_repair_evidence", args, _ok(payload))
+
+    def accept_observed_result(self, rationale: str) -> Dict[str, Any]:
+        """Review a soft source observation without overriding hard contracts."""
+        from ..core.repair_policy import public_result_checks
+        from ..core.semantic_observations import saved_activity
+        if (self.config.repair_policy_mode != "adaptive_evidence" or self.evidence_calls <= 0
+                or len(str(rationale).strip()) < 20):
+            return _err({"success": False, "error_type": "review_requires_evidence_and_rationale"})
+        if self.submission_count >= max(1, self.config.repair_max_submissions):
+            return _err({"success": False, "error_type": "repair_budget_exhausted"})
+        sql = self.core.last_sql or self.packet.normalized_sql
+        self.submission_count += 1
+        response = _tool_payload(self.core.execute_sql(sql))
+        current = {"last_sql": sql, "query_result_data": self.core.last_success, "sql_history": self.core.sql_history}
+        reasons, checks = public_result_checks(current, self.semantic_context, contract_mode=self.output_contract_mode)
+        observed = saved_activity(current)
+        if (not response.get("success") or not self.core.last_success or self.core.last_success.get("row_count", 0) <= 0
+                or reasons or not observed.get("review_required")):
+            self.core.last_success = None
+            self.core.last_error = json.dumps(checks, default=str) if reasons else "No successful nonempty soft-observation result to accept."
+            return _err({"success": False, "error_type": "review_acceptance_refused", "checks": checks})
+        self.semantic_review_acceptance = {"sql_sha256": observed["sql_sha256"],
+            "evidence_sha256": observed["evidence_sha256"], "rationale": str(rationale).strip(),
+            "status": "agent_reviewed_not_semantically_proven"}
+        self.selected_source = "reviewed_observed_result"
+        return _ok({"success": True, "review": self.semantic_review_acceptance})
+
+    def accept_empty_result(self, rationale: str) -> Dict[str, Any]:
+        """Explicit model review plus a fresh execution, never broaden predicates."""
+        observed_empty = any(item["tool"] == "explain_empty_result"
+            and item.get("payload", {}).get("success")
+            and any(stage.get("stage") == "original" and stage.get("row_count") == 0
+                    for stage in item.get("payload", {}).get("stages", [])) for item in self.evidence_history)
+        if (self.config.repair_policy_mode != "adaptive_evidence" or self.packet.failure_class != "empty_result"
+                or not observed_empty or len(str(rationale).strip()) < 20):
+            return _err({"success": False, "error_type": "empty_review_requires_evidence_and_rationale"})
+        if self.submission_count >= max(1, int(self.config.repair_max_submissions)):
+            return _err({"success": False, "error_type": "repair_budget_exhausted"})
+        diagnostics = ast_diagnostics(self.packet.normalized_sql,
+            self.core.schema_context.get("tables", []), self.required_columns)
+        if diagnostics.get("blocking_issues") or diagnostics.get("missing_required_output_names"):
+            return _err({"success": False, "error_type": "repair_static_validation_failed", "diagnostics": diagnostics})
+        self.submission_count += 1
+        previous_policy = self.core.resolved_tool_policy
+        try:
+            self.core.resolved_tool_policy = "direct_fast"
+            payload = _tool_payload(self.core.execute_sql(self.packet.normalized_sql))
+        finally:
+            self.core.resolved_tool_policy = previous_policy
+        success = self.core.last_success
+        if not payload.get("success") or not success or success.get("row_count") != 0:
+            self.core.last_success = None
+            return _err({"success": False, "error_type": "empty_result_not_reconfirmed"})
+        from ..core.repair_policy import public_result_checks
+        reasons, checks = public_result_checks({"query_result_data": success}, self.semantic_context,
+            contract_mode=self.output_contract_mode)
+        if reasons:
+            self.core.last_success = None
+            self.core.last_error = json.dumps(checks, default=str)
+            return _err({"success": False, "error_type": "public_result_validation_failed", "checks": checks})
+        self.selected_source = "reviewed_empty_result"
+        self.empty_result_rationale = str(rationale).strip()
+        from ..core.semantic_observations import saved_activity
+        observed = saved_activity({"last_sql": self.packet.normalized_sql, "sql_history": self.core.sql_history})
+        if observed.get("review_required"):
+            self.semantic_review_acceptance = {"sql_sha256": observed["sql_sha256"],
+                "evidence_sha256": observed["evidence_sha256"], "rationale": self.empty_result_rationale,
+                "status": "agent_reviewed_not_semantically_proven"}
+        return _ok({"success": True, "row_count": 0, "empty_result_reviewed": True,
+                    "scope": "Observed empty population, not proof of semantic correctness."})
 
     def _load_frames(self) -> Dict[str, pd.DataFrame]:
         if self._frames is None:
@@ -1000,6 +1084,7 @@ class RepairToolContext:
                 row
                 for row in candidates
                 if int(row.get("preflight_row_count") or 0) > 0
+                and row.get('operation') != 'replace_unsupported_join'
             ),
             None,
         )
@@ -1013,9 +1098,9 @@ class RepairToolContext:
                 "Do not rewrite or copy the candidate SQL."
                 if recommended
                 else (
-                    "No statically valid candidate was generated. Use the "
-                    "diagnostics to make one materially different "
-                    "submit_repair call."
+                    "No candidate is safe for automatic submission. Nonempty results "
+                    "and overlapping IDs do not establish a relationship. Check the "
+                    "source and key roles, then make one evidence-backed submit_repair call."
                 )
             ),
         }
@@ -1510,6 +1595,17 @@ class RepairToolContext:
         self.mechanical_repair_applied = True
         response = self.core.execute_sql(self.packet.normalized_sql)
         payload = _tool_payload(response)
+        if self.core.last_success and payload.get("success") and self.config.repair_policy_mode == "adaptive_evidence":
+            from ..core.repair_policy import public_result_checks
+            reasons, checks = public_result_checks({"query_result_data": self.core.last_success},
+                self.semantic_context, contract_mode=self.output_contract_mode)
+            from ..core.semantic_observations import activity_review_reasons
+            reasons.extend(activity_review_reasons({"last_sql": self.packet.normalized_sql,
+                "sql_history": self.core.sql_history}))
+            if reasons:
+                self.fast_result = {**self.fast_result, "query_result_data": self.core.last_success}
+                self.escalation_reasons = list(dict.fromkeys([*self.escalation_reasons, *reasons]))
+                payload.update(success=False, error=json.dumps(checks, default=str))
         if (
             self.core.last_success
             and int(self.core.last_success.get("row_count") or 0) > 0
@@ -1540,6 +1636,8 @@ class RepairToolContext:
         self.packet.allowed_evidence_tools = _allowed_evidence_tools(
             self.packet.failure_class
         )
+        if self.config.repair_policy_mode == "adaptive_evidence":
+            self._configure_adaptive_tools(updated_fast)
         normalized_fingerprint = sql_fingerprint(
             self.packet.normalized_sql
         )
@@ -1639,6 +1737,9 @@ class RepairToolContext:
                 )
         rows.sort(key=lambda row: row["score"], reverse=True)
         selected_rows = rows[:8]
+        if self.config.repair_policy_mode == "adaptive_evidence":
+            from ..core.repair_policy import role_evidence
+            selected_rows = role_evidence(self)['evidence']
         hit_tables = {
             str(row["table"]).lower() for row in selected_rows
         }
@@ -1654,7 +1755,7 @@ class RepairToolContext:
         output_rows = [
             row
             for row in selected_rows
-            if any(
+            if (self.config.repair_policy_mode == "adaptive_evidence" and 'output' in row.get('roles', [])) or any(
                 required_name in _norm(row["column"])
                 or _norm(row["column"]) in required_name
                 for required_name in required_names
@@ -1667,10 +1768,10 @@ class RepairToolContext:
             row
             for row in selected_rows
             if row not in output_rows
-            and any(
+            and ((self.config.repair_policy_mode == "adaptive_evidence" and 'filter' in row.get('roles', [])) or any(
                 concept in _norm(row["column"])
                 for concept in predicate_concepts
-            )
+            ))
         ]
         if not predicate_rows:
             predicate_rows = [
@@ -2031,20 +2132,12 @@ class RepairToolContext:
             1,
             min(len(left_values), len(right_values)),
         )
-        left_keys = pd.DataFrame(
-            {"_repair_join_key": left[left_column].map(_join_norm)}
-        )
-        right_keys = pd.DataFrame(
-            {"_repair_join_key": right[right_column].map(_join_norm)}
-        )
-        left_keys = left_keys[left_keys["_repair_join_key"] != ""]
-        right_keys = right_keys[right_keys["_repair_join_key"] != ""]
-        merged = left_keys.merge(
-            right_keys,
-            on="_repair_join_key",
-            how="inner",
-        )
-        fan_out = len(merged) / max(1, min(len(left), len(right)))
+        # Exact equality-join size is sum(freq_left * freq_right). Do not
+        # materialize a potentially quadratic many-to-many diagnostic join.
+        left_counts = Counter(value for value in left[left_column].map(_join_norm) if value)
+        right_counts = Counter(value for value in right[right_column].map(_join_norm) if value)
+        join_rows = sum(count * right_counts[key] for key, count in left_counts.items())
+        fan_out = join_rows / max(1, min(len(left), len(right)))
         support = (
             "high"
             if len(overlap) >= 2 and overlap_ratio >= 0.6
@@ -2052,43 +2145,18 @@ class RepairToolContext:
             if overlap
             else "none"
         )
-        offset_evidence = None
+        format_evidence = None
         if not overlap:
-            offset_evidence = _offset_join_evidence(
+            format_evidence = _format_join_evidence(
                 left[left_column],
                 left_column,
                 right[right_column],
                 right_column,
+                left_name, right_name,
             )
-            if offset_evidence:
+            if format_evidence:
                 support = "high"
-                left_keys = pd.DataFrame(
-                    {
-                        "_repair_join_key": pd.to_numeric(
-                            left[left_column],
-                            errors="coerce",
-                        )
-                        - int(offset_evidence["left_offset"])
-                    }
-                ).dropna()
-                right_keys = pd.DataFrame(
-                    {
-                        "_repair_join_key": pd.to_numeric(
-                            right[right_column],
-                            errors="coerce",
-                        )
-                        - int(offset_evidence["right_offset"])
-                    }
-                ).dropna()
-                merged = left_keys.merge(
-                    right_keys,
-                    on="_repair_join_key",
-                    how="inner",
-                )
-                fan_out = len(merged) / max(
-                    1,
-                    min(len(left), len(right)),
-                )
+                fan_out = format_evidence['join_rows'] / max(1, min(len(left), len(right)))
         result = {
             "success": True,
             "left": f"{left_name}.{left_column}",
@@ -2097,7 +2165,7 @@ class RepairToolContext:
             "right_distinct": len(right_values),
             "overlap_count": len(overlap),
             "overlap_ratio": round(overlap_ratio, 4),
-            "join_rows": int(len(merged)),
+            "join_rows": int(join_rows),
             "fan_out": round(fan_out, 4),
             "left_null_rate": round(
                 float(left[left_column].isna().mean()),
@@ -2110,29 +2178,9 @@ class RepairToolContext:
             "support": support,
             "overlap_samples": sorted(overlap)[:5],
         }
-        if offset_evidence:
-            result.update(
-                {
-                    "support_type": "offset_normalized_key_overlap",
-                    "normalized_overlap_count": offset_evidence[
-                        "overlap_count"
-                    ],
-                    "normalized_overlap_ratio": offset_evidence[
-                        "overlap_ratio"
-                    ],
-                    "left_offset": offset_evidence["left_offset"],
-                    "right_offset": offset_evidence["right_offset"],
-                    "normalization_expression": (
-                        f"({left_name}.{left_column} - "
-                        f"{offset_evidence['left_offset']}) = "
-                        f"({right_name}.{right_column} - "
-                        f"{offset_evidence['right_offset']})"
-                    ),
-                    "normalized_overlap_samples": offset_evidence[
-                        "overlap_samples"
-                    ],
-                }
-            )
+        if format_evidence:
+            result.update(format_evidence)
+            result['support'] = support
         if support != "high":
             result["supported_alternatives"] = self._join_alternatives(
                 exclude={
@@ -2207,29 +2255,15 @@ class RepairToolContext:
             "support": "supported" if overlap else "none",
         }
         if not overlap:
-            offset = _offset_join_evidence(
+            formatting = _format_join_evidence(
                 left[left_column],
                 left_column,
                 right[right_column],
                 right_column,
+                left_name, right_name,
             )
-            if offset:
-                result.update(
-                    {
-                        "support": "supported",
-                        "support_type": "offset_normalized_key_overlap",
-                        "overlap_count": offset["overlap_count"],
-                        "overlap_ratio": offset["overlap_ratio"],
-                        "left_offset": offset["left_offset"],
-                        "right_offset": offset["right_offset"],
-                        "normalization_expression": (
-                            f"({left_name}.{left_column} - "
-                            f"{offset['left_offset']}) = "
-                            f"({right_name}.{right_column} - "
-                            f"{offset['right_offset']})"
-                        ),
-                    }
-                )
+            if formatting:
+                result.update(formatting)
         return result
 
     def _repair_join_candidates(
@@ -2267,7 +2301,7 @@ class RepairToolContext:
             on = join.args.get("on")
             equalities = list(on.find_all(exp.EQ)) if on is not None else []
             failed_pairs: set[tuple[str, str, str, str]] = set()
-            for equality in equalities:
+            for equality_index, equality in enumerate(equalities):
                 if not (
                     isinstance(equality.left, exp.Column)
                     and isinstance(equality.right, exp.Column)
@@ -2288,7 +2322,7 @@ class RepairToolContext:
                     str(equality.right.name),
                 )
                 if measurement.get("support_type") == (
-                    "offset_normalized_key_overlap"
+                    "format_normalized_key_overlap"
                 ):
                     candidate_tree = tree.copy()
                     candidate_joins = list(
@@ -2299,7 +2333,12 @@ class RepairToolContext:
                         physical_to_alias,
                     )
                     if condition is not None:
-                        candidate_joins[join_index].set("on", condition)
+                        copied_on = candidate_joins[join_index].args['on']
+                        copied_equality = list(copied_on.find_all(exp.EQ))[equality_index]
+                        if copied_equality is copied_on:
+                            candidate_joins[join_index].set('on', condition)
+                        else:
+                            copied_equality.replace(condition)
                         candidate_tree.set("joins", candidate_joins)
                         candidate = self._register_candidate(
                             candidate_tree.sql(dialect="duckdb"),
@@ -2332,10 +2371,12 @@ class RepairToolContext:
                     candidate_joins = list(
                         candidate_tree.args.get("joins") or []
                     )
-                    candidate_joins[join_index].set(
-                        "on",
-                        cast_condition,
-                    )
+                    copied_on = candidate_joins[join_index].args['on']
+                    copied_equality = list(copied_on.find_all(exp.EQ))[equality_index]
+                    if copied_equality is copied_on:
+                        candidate_joins[join_index].set('on', cast_condition)
+                    else:
+                        copied_equality.replace(cast_condition)
                     candidate_tree.set("joins", candidate_joins)
                     candidate = self._register_candidate(
                         candidate_tree.sql(dialect="duckdb"),
@@ -2361,7 +2402,9 @@ class RepairToolContext:
                         )
                     )
 
-            if failed_pairs and joined_table:
+            # Changing a whole compound ON could silently discard tenant or
+            # validity predicates. Leave complex relationship changes to review.
+            if failed_pairs and joined_table and isinstance(on, exp.EQ):
                 alternatives = self._join_alternatives(
                     exclude={
                         *failed_pairs,
@@ -2390,7 +2433,7 @@ class RepairToolContext:
                         candidate_tree.sql(dialect="duckdb"),
                         source_tool=source_tool,
                         operation="replace_unsupported_join",
-                        confidence="high",
+                        confidence="medium",
                         evidence=alternative,
                         rank_score=float(
                             alternative.get("rank_score") or 0.0
@@ -2425,7 +2468,7 @@ class RepairToolContext:
                 )
                 replacement: Optional[exp.Expression] = None
                 if measurement.get("support_type") == (
-                    "offset_normalized_key_overlap"
+                    "format_normalized_key_overlap"
                 ):
                     replacement = self._join_expression(
                         measurement,
@@ -2575,15 +2618,16 @@ class RepairToolContext:
                 if key in exclude:
                     continue
                 overlap = left_values & right_values
-                offset_evidence = None
+                format_evidence = None
                 if not overlap:
-                    offset_evidence = _offset_join_evidence(
+                    format_evidence = _format_join_evidence(
                         series_by_key[(left_table, left_column)],
                         left_column,
                         series_by_key[(right_table, right_column)],
                         right_column,
+                        left_table, right_table,
                     )
-                    if not offset_evidence:
+                    if not format_evidence:
                         continue
                 ratio = (
                     len(overlap)
@@ -2592,12 +2636,12 @@ class RepairToolContext:
                         min(len(left_values), len(right_values)),
                     )
                     if overlap
-                    else float(offset_evidence["overlap_ratio"])
+                    else float(format_evidence["overlap_ratio"])
                 )
                 overlap_count = (
                     len(overlap)
                     if overlap
-                    else int(offset_evidence["overlap_count"])
+                    else int(format_evidence["overlap_count"])
                 )
                 name_similarity = len(
                     _tokens(left_column) & _tokens(right_column)
@@ -2641,12 +2685,12 @@ class RepairToolContext:
                     "overlap_samples": (
                         sorted(overlap)[:3]
                         if overlap
-                        else offset_evidence["overlap_samples"][:3]
+                        else format_evidence["overlap_samples"][:3]
                     ),
                     "support_type": (
                         "raw_value_overlap"
                         if overlap
-                        else "offset_normalized_key_overlap"
+                        else "format_normalized_key_overlap"
                     ),
                     "rank_score": round(score, 4),
                     "left_unique_ratio": round(
@@ -2658,23 +2702,8 @@ class RepairToolContext:
                         4,
                     ),
                 }
-                if offset_evidence:
-                    row.update(
-                        {
-                            "left_offset": offset_evidence[
-                                "left_offset"
-                            ],
-                            "right_offset": offset_evidence[
-                                "right_offset"
-                            ],
-                            "normalization_expression": (
-                                f"({left_table}.{left_column} - "
-                                f"{offset_evidence['left_offset']}) = "
-                                f"({right_table}.{right_column} - "
-                                f"{offset_evidence['right_offset']})"
-                            ),
-                        }
-                    )
+                if format_evidence:
+                    row.update(format_evidence)
                 candidates.append(
                     (
                         score,
@@ -2682,6 +2711,9 @@ class RepairToolContext:
                     )
                 )
         candidates.sort(key=lambda item: item[0], reverse=True)
+        if self.config.repair_policy_mode == "adaptive_evidence":
+            from ..core.repair_policy import rank_role_joins
+            return rank_role_joins(self, [row for _, row in candidates])
         return [row for _, row in candidates[:5]]
 
     @staticmethod
@@ -2805,13 +2837,13 @@ class RepairToolContext:
     ) -> Optional[Dict[str, Any]]:
         joins: List[Dict[str, Any]] = []
         if self.last_evidence.get("support_type") == (
-            "offset_normalized_key_overlap"
+            "format_normalized_key_overlap"
         ):
             joins.append(self.last_evidence)
         for path in self.last_evidence.get("coherent_paths") or []:
             join = path.get("supported_join") or {}
             if join.get("support_type") == (
-                "offset_normalized_key_overlap"
+                "format_normalized_key_overlap"
             ):
                 joins.append(join)
         if not joins:
@@ -3138,6 +3170,18 @@ class RepairToolContext:
             and self.core.last_success
             and int(self.core.last_success.get("row_count") or 0) > 0
         )
+        if success and self.config.repair_policy_mode == "adaptive_evidence":
+            from ..core.repair_policy import public_result_checks
+            reasons, checks = public_result_checks({"query_result_data": self.core.last_success},
+                self.semantic_context, contract_mode=self.output_contract_mode)
+            from ..core.semantic_observations import activity_review_reasons, saved_activity
+            current = {"last_sql": submitted_sql, "sql_history": self.core.sql_history}
+            reasons.extend(activity_review_reasons(current))
+            checks["semantic_observations"] = saved_activity(current)
+            if reasons:
+                success = False
+                payload.update(success=False, error_type="public_result_validation_failed", public_checks=checks)
+                self.core.last_error = json.dumps(checks, default=str)
         result: Dict[str, Any] = {
             "success": success,
             "sql": submitted_sql,
@@ -3148,6 +3192,7 @@ class RepairToolContext:
             "submission_count": self.submission_count,
             "proposal_count": self.proposal_count,
             "candidate_id": candidate_id,
+            "public_checks": payload.get("public_checks", {}),
         }
         if success:
             self.selected_source = selected_source
@@ -3173,7 +3218,8 @@ class RepairToolContext:
                 "error": payload.get("error") or self.core.last_error,
             }
         )
-        if int(payload.get("row_count") or 0) == 0:
+        if (int(payload.get("row_count") or 0) == 0 if self.config.repair_policy_mode == "legacy"
+                else payload.get("row_count") == 0):
             result["empty_result"] = True
             result["empty_diagnosis"] = _tool_payload(
                 self._explain_empty_result(sql)
@@ -3216,6 +3262,10 @@ class RepairToolContext:
                 != canonical_sql(self.packet.previous_sql)
             ),
             "repair_selected_source": self.selected_source,
+            "repair_policy_mode": self.config.repair_policy_mode,
+            "semantic_review_acceptance": getattr(self, "semantic_review_acceptance", {}),
+            "empty_result_reviewed": self.selected_source == "reviewed_empty_result",
+            "empty_result_rationale": getattr(self, "empty_result_rationale", ""),
             "repair_recovery_status": (
                 "recovered" if success else "not_recovered"
             ),
@@ -3223,6 +3273,30 @@ class RepairToolContext:
 
 
 def build_repair_mcp_server(context: RepairToolContext) -> Any:
+    @tool("accept_observed_result",
+          "Retain a nonempty result after reviewing a concrete soft source observation. "
+          "Explain why the observed spelling or no-op is intentional. Cannot override hard output constraints.",
+          {"rationale": str})
+    async def accept_observed_result(args: Dict[str, Any]) -> Dict[str, Any]:
+        response = context.accept_observed_result(str(args.get("rationale") or ""))
+        return context.core.record_tool_call("accept_observed_result", args, response)
+
+    @tool("inspect_repair_evidence",
+          "Inspect failed expressions, grouping, public result violations, or bounded source samples. "
+          "focus is failure or source_search. Observations do not authorize changing business semantics.",
+          {"focus": str})
+    async def inspect_repair_evidence(args: Dict[str, Any]) -> Dict[str, Any]:
+        response = context.inspect_repair_evidence(str(args.get("focus") or "failure"))
+        return context.core.record_tool_call("inspect_repair_evidence", args, response)
+
+    @tool("accept_empty_result",
+          "After explain_empty_result, explicitly accept a legitimate empty population without changing SQL. "
+          "Requires rationale grounded in the question and measured evidence; public constraints are rechecked.",
+          {"rationale": str})
+    async def accept_empty_result(args: Dict[str, Any]) -> Dict[str, Any]:
+        response = context.accept_empty_result(str(args.get("rationale") or ""))
+        return context.core.record_tool_call("accept_empty_result", args, response)
+
     @tool(
         "repair_bindings",
         (
@@ -3403,6 +3477,9 @@ def build_repair_mcp_server(context: RepairToolContext) -> Any:
         )
 
     tools_by_name = {
+        "accept_observed_result": accept_observed_result,
+        "inspect_repair_evidence": inspect_repair_evidence,
+        "accept_empty_result": accept_empty_result,
         "repair_bindings": repair_bindings,
         "find_semantic_evidence": find_semantic_evidence,
         "build_semantic_repair_plan": build_semantic_repair_plan,

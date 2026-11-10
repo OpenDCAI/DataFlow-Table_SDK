@@ -16,7 +16,7 @@ from .sql_agent import ClaudeSQLAgent
 
 @dataclass
 class HybridSQLAgent:
-    """Run one direct model attempt, then escalate only rejected results."""
+    """Run direct generation, optionally one grounded repair, then SDK escalation."""
 
     config: ExtractionConfig
     api_base: Optional[str] = None
@@ -38,7 +38,7 @@ class HybridSQLAgent:
                 self.config,
                 model_name=target_model,
                 cost_model_name=target_model,
-                max_turns=1,
+                max_turns=2 if self.config.fast_candidate_mode == 'adaptive' else 1,
             )
             self.fast_agent = OpenAISQLAgent(
                 fast_config,
@@ -80,6 +80,7 @@ class HybridSQLAgent:
         required_columns: Optional[Sequence[str]] = None,
         semantic_context: str = "",
         level: str = "",
+        output_contract_mode: str = "enforce",
     ) -> Dict[str, Any]:
         required = [str(column) for column in (required_columns or [])]
         if self._has_image_datasource(datasource_specs):
@@ -87,6 +88,7 @@ class HybridSQLAgent:
                 question=question,
                 datasource_specs=datasource_specs,
                 required_columns=required,
+                semantic_context=semantic_context,
                 level=level,
             )
 
@@ -154,6 +156,13 @@ class HybridSQLAgent:
                     for item in (fast_result.get("sql_history") or [])[-1:]
                 )
                 fast_result = retry_result
+
+        # Postprocessors can change SQL and output shape. In the opt-in policy
+        # their result must reach the same review gate, not bypass it at return.
+        if self.config.repair_policy_mode == "adaptive_evidence":
+            fast_result = await self._finalize_precision_guard(
+                fast_result, question, datasource_specs, required, semantic_context)
+
         fast_duration_ms = int((time.perf_counter() - fast_started) * 1000)
         fast_result.update(
             self._semantic_risk(
@@ -164,6 +173,13 @@ class HybridSQLAgent:
             )
         )
         escalation_reasons = self._rejection_reasons(fast_result, required)
+        if self.config.repair_policy_mode == "adaptive_evidence" and fast_result.get("success"):
+            from ..core.repair_policy import public_result_checks
+            public_reasons, checks = public_result_checks(fast_result, semantic_context, contract_mode=output_contract_mode)
+            fast_result["repair_public_checks"] = checks
+            escalation_reasons.extend(public_reasons)
+            from ..core.semantic_observations import activity_review_reasons
+            escalation_reasons.extend(activity_review_reasons(fast_result))
         if (
             not escalation_reasons
             and self.config.repair_high_risk_gate
@@ -179,7 +195,7 @@ class HybridSQLAgent:
             fast_result["semantic_risk_gate_triggered"] = True
 
         if not escalation_reasons:
-            return self._combine_result(
+            combined = self._combine_result(
                 selected=fast_result,
                 fast_result=fast_result,
                 repair_result=None,
@@ -188,8 +204,13 @@ class HybridSQLAgent:
                 repair_duration_ms=0,
                 selected_phase="fast",
             )
+            if self.config.repair_policy_mode == "adaptive_evidence":
+                return combined
+            return await self._finalize_precision_guard(combined, question, datasource_specs,
+                                                         required, semantic_context)
 
         repair_context = self._repair_context(fast_result, escalation_reasons)
+        repair_context["output_contract_mode"] = output_contract_mode
         repair_started = time.perf_counter()
         repair_kwargs = {
             "question": question,
@@ -197,6 +218,7 @@ class HybridSQLAgent:
             "required_columns": required,
             "level": level,
             "repair_context": repair_context,
+            "semantic_context": semantic_context,
         }
         if getattr(self.repair_agent, "supports_evidence_repair", False):
             repair_kwargs.update(
@@ -207,6 +229,14 @@ class HybridSQLAgent:
                 }
             )
         repair_result = await self.repair_agent.run(**repair_kwargs)
+        if self.config.fast_role_bridge:
+            role_checker = OpenAISQLAgent(self.config)
+            repair_result = await asyncio.to_thread(role_checker.finalize_record_roles, repair_result,
+                question=question, datasource_specs=datasource_specs, required_columns=required,
+                semantic_context=semantic_context)
+        if self.config.repair_policy_mode == "adaptive_evidence":
+            repair_result = await self._finalize_precision_guard(
+                repair_result, question, datasource_specs, required, semantic_context)
         repair_duration_ms = int((time.perf_counter() - repair_started) * 1000)
         repair_result.update(
             self._semantic_risk(
@@ -217,6 +247,15 @@ class HybridSQLAgent:
             )
         )
         repair_rejection_reasons = self._rejection_reasons(repair_result, required)
+        if self.config.repair_policy_mode == "adaptive_evidence" and repair_result.get("success"):
+            from ..core.repair_policy import public_result_checks
+            public_reasons, checks = public_result_checks(repair_result, semantic_context, contract_mode=output_contract_mode)
+            repair_result["repair_public_checks"] = checks
+            repair_rejection_reasons.extend(public_reasons)
+            from ..core.semantic_observations import activity_review_reasons
+            repair_rejection_reasons.extend(activity_review_reasons(repair_result))
+            if repair_result.get("empty_result_reviewed"):
+                repair_rejection_reasons = [reason for reason in repair_rejection_reasons if reason != "empty_result"]
         high_risk_audit = "high_semantic_risk" in escalation_reasons
 
         if high_risk_audit and (
@@ -242,7 +281,7 @@ class HybridSQLAgent:
             selected = repair_result
             selected_phase = "repair"
 
-        return self._combine_result(
+        combined = self._combine_result(
             selected=selected,
             fast_result=fast_result,
             repair_result=repair_result,
@@ -252,6 +291,27 @@ class HybridSQLAgent:
             selected_phase=selected_phase,
             repair_rejection_reasons=repair_rejection_reasons,
         )
+        if self.config.repair_policy_mode == "adaptive_evidence":
+            return combined
+        return await self._finalize_precision_guard(combined, question, datasource_specs,
+                                                     required, semantic_context)
+
+    async def _finalize_precision_guard(self, result, question, datasource_specs, required, semantic_context):
+        if not (self.config.fast_precision_review or self.config.fast_singular_grain or self.config.fast_descriptive_binding):
+            return result
+        started = time.perf_counter()
+        checker = OpenAISQLAgent(self.config, api_base=self.api_base, api_key=self.api_key)
+        result = await asyncio.to_thread(checker.finalize_singular_grain, result,
+            question=question, datasource_specs=datasource_specs, required_columns=required,
+            semantic_context=semantic_context)
+        result = await asyncio.to_thread(checker.finalize_descriptive_binding, result,
+            question=question, datasource_specs=datasource_specs, required_columns=required,
+            semantic_context=semantic_context)
+        result = await asyncio.to_thread(checker.finalize_semantic_guard, result,
+            question=question, datasource_specs=datasource_specs, required_columns=required,
+            semantic_context=semantic_context)
+        result['semantic_guard_duration_ms'] = int((time.perf_counter() - started) * 1000)
+        return result
 
     @staticmethod
     def _semantic_risk(
@@ -388,6 +448,7 @@ class HybridSQLAgent:
         question: str,
         datasource_specs: Sequence[Dict[str, Any]],
         required_columns: Sequence[str],
+        semantic_context: str = "",
         level: str,
     ) -> Dict[str, Any]:
         if not self.config.enable_image_tools:
@@ -426,6 +487,7 @@ class HybridSQLAgent:
             question=question,
             datasource_specs=datasource_specs,
             required_columns=list(required_columns),
+            semantic_context=semantic_context,
             level=level,
         )
         duration_ms = int((time.perf_counter() - started) * 1000)
@@ -623,6 +685,11 @@ class HybridSQLAgent:
     ) -> Dict[str, Any]:
         repair_result = repair_result or {}
         combined = dict(selected)
+        combined["repair_policy_mode"] = self.config.repair_policy_mode
+        if self.config.repair_policy_mode == "adaptive_evidence":
+            combined["fast_public_checks"] = fast_result.get("repair_public_checks", {})
+        combined['evidence_route'] = fast_result.get('evidence_route') or ''
+        combined['evidence_check'] = fast_result.get('evidence_check') or {}
 
         combined["sql_history"] = [
             *self._phase_rows(fast_result.get("sql_history"), "fast"),
@@ -776,6 +843,10 @@ class HybridSQLAgent:
                 for field_name in repair_fields
             },
         }
+        if combined.get('success') is False:
+            from ..core.failure_evidence import extraction_failure_evidence
+            combined['extraction_failure_evidence'] = extraction_failure_evidence(
+                combined, fast_result=fast_result, repair_result=repair_result)
         return combined
 
     def _actual_cost(self, result: Dict[str, Any]) -> float:

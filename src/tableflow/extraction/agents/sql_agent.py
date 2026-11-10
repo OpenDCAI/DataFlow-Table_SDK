@@ -150,6 +150,7 @@ class ClaudeSQLAgent:
             semantic_judge_api_key=self.config.semantic_judge_api_key,
             semantic_judge_model=self.config.semantic_judge_model,
             vision_model=self.config.vision_model,
+            semantic_contract_mode=self.config.semantic_contract_mode,
         )
         planning_evidence = self._planning_evidence(ctx)
         sdk = _load_sdk_symbols()
@@ -575,7 +576,9 @@ class ClaudeSQLAgent:
 
     @staticmethod
     def _system_prompt() -> str:
+        from ..core.query_contract import SQL_GENERATION_GUIDANCE
         return (
+            SQL_GENERATION_GUIDANCE + " "
             "You are a SQL extraction agent. "
             "You are the Claude SDK upgrade of the legacy SQLBot core pipeline: "
             "use the available core tools as capabilities, but decide the order yourself. "

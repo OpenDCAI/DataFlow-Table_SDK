@@ -219,6 +219,141 @@ def _coordinate_page_record(record: dict[str, Any], block: Any) -> tuple[dict[st
     return _readable_value_rows(rendered), False
 
 
+def error_model_text(text: str) -> str:
+    """Omit redundant error aliases in direct-model text, not the public ABI.
+
+    Each event keeps its complete error.message. Only an equal query reason or
+    typed error.details.message is omitted. No reference syntax, new defaults,
+    cross-event folding, history eviction or extra read is introduced. Original
+    MCP payloads and durable snapshots retain every field.
+    """
+    if '"error"' not in text:
+        return text
+    prefix = "ERROR: " if text.startswith("ERROR: ") else ""
+
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            if key in result:
+                raise ValueError("Duplicate response key")
+            result[key] = value
+        return result
+
+    def non_finite(value):
+        raise ValueError("Non-finite response number")
+
+    try:
+        source = json.loads(text[len(prefix):], object_pairs_hook=pairs, parse_constant=non_finite)
+    except (ValueError, TypeError):
+        return text
+    if not isinstance(source, dict):
+        return text
+    rendered = deepcopy(source)
+    changed = False
+
+    def diagnostic(error):
+        nonlocal changed
+        if not (isinstance(error, dict) and isinstance(error.get("code"), str)
+                and isinstance(error.get("message"), str)):
+            return
+        details = error.get("details")
+        if (isinstance(details, dict) and isinstance(details.get("code"), str)
+                and details.get("message") == error["message"]):
+            del details["message"]
+            changed = True
+
+    def query(node, is_query=False):
+        nonlocal changed
+        if not isinstance(node, dict):
+            return
+        error = node.get("error")
+        if is_query and isinstance(error, dict) and isinstance(error.get("code"), str):
+            diagnostic(error)
+            if isinstance(node.get("reason"), str) and node["reason"] == error.get("message"):
+                del node["reason"]
+                changed = True
+        # Never descend into cell values, preview, stdout or arbitrary details.
+        for key in ("observations", "results", "ranges"):
+            items = node.get(key)
+            if isinstance(items, list):
+                for item in items:
+                    query(item, True)
+
+    if rendered.get("schema_version") == "tableflow.processing.error.v1":
+        diagnostic(rendered.get("error"))
+    query(rendered)
+    if rendered.get("delivery_encoding") in _REQUEST_FACTS_ENCODINGS:
+        for record in rendered.get("records", []) if isinstance(rendered.get("records"), list) else []:
+            if not isinstance(record, dict):
+                continue
+            pointer = record.get("pointer")
+            if pointer == "":
+                query(record.get("value"))
+            elif isinstance(pointer, str) and re.fullmatch(r"(?:/(?:observations|results|ranges)/[0-9]+)+", pointer):
+                query(record.get("value"), True)
+            elif isinstance(pointer, str) and re.fullmatch(r"(?:/(?:observations|results|ranges)/[0-9]+)+/error", pointer):
+                diagnostic(record.get("value"))
+    if not changed:
+        return text
+    result = prefix + _encode(rendered)
+    return result if len(result.encode("utf-8")) < len(text.encode("utf-8")) else text
+
+
+def root_continuation_arguments(cursor: str) -> dict[str, Any]:
+    """Decode a root-page cursor; it grants no access beyond observation_id."""
+    if not isinstance(cursor, str) or len(cursor) > 80:
+        raise ValueError("invalid observation cursor")
+    match = re.fullmatch(r"(obs_[1-9][0-9]*):(0|[1-9][0-9]*)", cursor)
+    if match is None:
+        raise ValueError("invalid observation cursor")
+    return {"observation_id": match[1], "pointer": "", "offset": int(match[2])}
+
+
+def continuation_model_text(text: str) -> str:
+    """Bind root next-page scope in one argument, without changing any records.
+
+    Public MCP and snapshots keep the original arguments. Explicit subtree reads
+    remain supported and retain their own offsets. Only a known root page's
+    own next-page link is projected; arbitrary user JSON is never traversed.
+    """
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            if key in result:
+                raise ValueError("Duplicate key in tool response")
+            result[key] = value
+        return result
+
+    def non_finite(value):
+        raise ValueError("Non-finite tool response")
+
+    try:
+        page = json.loads(text, object_pairs_hook=pairs, parse_constant=non_finite)
+    except (ValueError, TypeError):
+        return text
+    if (not isinstance(page, dict) or page.get("pointer") != ""
+            or not isinstance(page.get("records"), list)
+            or page.get("delivery_complete") is not False):
+        return text
+    link = page.get("continuation")
+    if not isinstance(link, dict) or set(link) != {"tool", "arguments"} or link['tool'] != 'read_observation':
+        return text
+    args = link['arguments']
+    if (not isinstance(args, dict) or set(args) != {'observation_id', 'pointer', 'offset'}
+            or args['observation_id'] != page.get('observation_id') or args['pointer'] != ''
+            or type(args['offset']) is not int or args['offset'] < 0):
+        return text
+    cursor = f"{args['observation_id']}:{args['offset']}"
+    try:
+        if root_continuation_arguments(cursor) != args:
+            return text
+    except ValueError:
+        return text
+    link['arguments'] = {'cursor': cursor}
+    result = _encode(page)
+    return result if len(result.encode('utf8')) <= len(text.encode('utf8')) else text
+
+
 def coordinate_model_text(text: str) -> str:
     """Thin direct-controller presentation over the SAME delivered response.
 

@@ -1,8 +1,7 @@
 """Bounded public-only workbook structure profiling.
 
-The profile is intentionally structural. It helps a code-generating agent bind
-the smallest plausible write region without exposing evaluation artifacts or
-turning inferred blank regions into authoritative targets.
+The profile summarizes workbook structure and possible edit regions for the
+agent. Caller constraints and cell-level evidence guide the final selection.
 """
 
 from __future__ import annotations
@@ -1258,8 +1257,7 @@ def _label_row_write_hypotheses(
 ) -> tuple[list[str], list[str]]:
     """Infer narrow, non-binding blank bands beside a public task label.
 
-    The inference is intentionally structural: it uses no evaluator or gold
-    workbook and never treats the result as an authorized write set. Numeric
+    The inference describes structure; the caller selects the write set. Numeric
     formats and same-row formula continuity are strong template signals for a
     row that is meant to be completed, while default/general blank spacers are
     excluded.

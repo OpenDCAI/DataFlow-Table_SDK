@@ -16,7 +16,7 @@ import os
 
 _KEY = ""
 _BASE_URL = ""
-_MODEL = ""
+_MODEL = "claude-sonnet-5"
 
 
 def _set_defaults(names: tuple[str, ...], value: str) -> None:

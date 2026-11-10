@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import shutil
+import shlex
 import sys
 import time
 from collections import Counter
@@ -30,10 +31,6 @@ from .sdk_source import selected_processing_source
 
 RECORD_SCHEMA = "tableflow.processing.benchmark-attempt.v1"
 MANIFEST_SCHEMA = "tableflow.processing.benchmark-run.v1"
-KIRO_INPUT_RATE = 0.8
-KIRO_OUTPUT_RATE = 4.0
-KIRO_CACHE_READ_RATE = 0.08
-KIRO_CACHE_WRITE_RATE = 1.0
 TRANSIENT_PROVIDER_REASONS = frozenset({"provider_overloaded"})
 IDENTITY_FIELDS = (
     "schema_version",
@@ -46,6 +43,7 @@ IDENTITY_FIELDS = (
     "max_infra_attempts",
     "prompt_contract",
     "prompt_transport",
+    "cli_environment_contract",
     "prompt_source_sha256",
     "prompt_set_digest",
     "official_tool_sha256",
@@ -53,6 +51,8 @@ IDENTITY_FIELDS = (
     "task_uids",
     "dataset_public_digest",
     "generation_implementation",
+    "runtime_policy",
+    "credit_rates",
 )
 
 
@@ -72,8 +72,16 @@ def run_backend(
     adapter_contract: dict[str, Any] | None = None,
     cost_cap: float | None = None,
     cost_reserve: float = 0.0,
+    runtime_env: dict[str, str] | None = None,
+    credit_rates: tuple[float, float, float, float] | None = None,
 ) -> dict[str, Any]:
     selected = list(cases)
+    runtime_env = dict(runtime_env or {})
+    if cost_cap is not None and credit_rates is None:
+        raise ValueError("A cost cap requires explicit credit_rates; no tariff is inferred")
+    if credit_rates is not None:
+        from .provider_proxy import TokenCostBudget
+        TokenCostBudget(1, 'credits', *credit_rates)
     if not selected:
         raise ValueError("Task selection is empty")
     if workers < 1 or timeout_sec < 1 or max_infra_attempts < 1:
@@ -113,6 +121,7 @@ def run_backend(
         "max_infra_attempts": max_infra_attempts,
         "prompt_contract": PROMPT_CONTRACT_VERSION,
         "prompt_transport": PROMPT_TRANSPORT,
+        "cli_environment_contract": "windows-cli-v1" if os.name == "nt" and backend != "our" else None,
         "prompt_source_sha256": _prompt_source_hashes(selected),
         "prompt_set_digest": _prompt_set_digest(selected),
         "official_tool_sha256": _official_tool_hashes(selected[0]),
@@ -130,17 +139,14 @@ def run_backend(
         "task_uids": [case.uid for case in selected],
         "dataset_public_digest": public_dataset_digest(selected),
         "generation_implementation": _generation_implementation(backend),
+        "runtime_policy": {key: value for key, value in runtime_env.items()
+                           if key in {'DF_PROCESSING_ALLOW_PAID', 'DF_PROCESSING_BUDGET_LEDGER',
+                                      'DF_PROCESSING_MAX_TOTAL_CREDITS', 'DF_PROCESSING_CREDIT_RATES',
+                                      'DF_PROCESSING_PRECISE_QUERIES', 'DF_PROCESSING_SWE_PROVIDER_PROTOCOL'}},
+        "credit_rates": list(credit_rates) if credit_rates is not None else None,
         "api_key_source": _api_key_source(),
         "oracle_files_staged": False,
         "runtime_task_paths_are_opaque": True,
-        "our_runtime_policy": {
-            "model_routing": False,
-            "script_replay": False,
-            "public_finalizer": "contract_only",
-            "effort": "medium",
-            "thinking_enabled": True,
-            "max_thinking_tokens": 4096,
-        },
     }
     existing_manifest = _read_json(manifest_path)
     if existing_manifest:
@@ -161,7 +167,7 @@ def run_backend(
     budget_threshold = (
         None if cost_cap is None else max(0.0, cost_cap - cost_reserve)
     )
-    existing_cost = estimate_records_cost(existing_records)
+    existing_cost = estimate_records_cost(existing_records, credit_rates)
     if budget_threshold is not None and existing_cost >= budget_threshold:
         _write_json(
             backend_root / "budget_halt.json",
@@ -218,6 +224,7 @@ def run_backend(
             model_call_limit=model_call_limit,
             start_attempt=start_attempt,
             max_attempt_number=max_attempt_number,
+            runtime_env=runtime_env,
         )
 
     def retain(attempts: list[AttemptRecord]) -> dict[str, str] | None:
@@ -235,7 +242,7 @@ def run_backend(
             if _should_halt_provider(reason):
                 return {"reason": reason, "task_uid": attempt.task_uid}
         if budget_threshold is not None:
-            observed_cost = estimate_records_cost(read_records(records_path))
+            observed_cost = estimate_records_cost(read_records(records_path), credit_rates)
             if observed_cost >= budget_threshold:
                 return {
                     "reason": "budget_cap_reached",
@@ -364,17 +371,19 @@ def read_records(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
-def estimate_records_cost(rows: Iterable[dict[str, Any]]) -> float:
-    """Estimate CC-Kiro platform cost from persisted provider token counters."""
+def estimate_records_cost(rows: Iterable[dict[str, Any]], rates=None) -> float | None:
+    """Apply the caller's tariff; an unpriced usage record has unknown cost."""
+    if rates is None:
+        return None
 
     total = 0.0
     for row in rows:
         usage = row.get("usage") or {}
         total += (
-            float(usage.get("input_tokens") or 0) * KIRO_INPUT_RATE
-            + float(usage.get("output_tokens") or 0) * KIRO_OUTPUT_RATE
-            + float(usage.get("cache_read_tokens") or 0) * KIRO_CACHE_READ_RATE
-            + float(usage.get("cache_write_tokens") or 0) * KIRO_CACHE_WRITE_RATE
+            float(usage.get("input_tokens") or 0) * rates[0]
+            + float(usage.get("output_tokens") or 0) * rates[1]
+            + float(usage.get("cache_read_tokens") or 0) * rates[2]
+            + float(usage.get("cache_write_tokens") or 0) * rates[3]
         ) / 1_000_000
     return total
 
@@ -403,6 +412,7 @@ def _run_case(
     model_call_limit: int,
     start_attempt: int,
     max_attempt_number: int,
+    runtime_env: dict[str, str] | None = None,
 ) -> list[AttemptRecord]:
     attempts: list[AttemptRecord] = []
     task_root = backend_root / "work" / case.opaque_id
@@ -433,6 +443,7 @@ def _run_case(
                 timeout_sec=timeout_sec,
                 context_window=context_window,
                 model_call_limit=model_call_limit,
+                runtime_env=dict(runtime_env or {}),
             )
         )
         finished_at = _now()
@@ -649,17 +660,39 @@ def _stage_official_tool_bin(case: BenchmarkCase, root: Path) -> Path:
     if not view_xlsx.is_file() or not submit.is_file():
         raise FileNotFoundError("Official SpreadsheetBench 2 tool bundle is incomplete")
     root.mkdir(parents=True, exist_ok=False)
+    # Preserve the official implementation without exposing the dataset root.
+    local_view = root / "view_xlsx_impl.py"
+    shutil.copyfile(view_xlsx, local_view)
+    cmd_header = "@echo off\r\nchcp 65001 >nul\r\n"
+    python_path = str(sys.executable).replace("%", "%%")
+    view_path = str(local_view).replace("%", "%%")
     (root / "view_xlsx.cmd").write_text(
-        f'@echo off\r\n"{sys.executable}" "{view_xlsx}" %*\r\n',
+        cmd_header + f'"{python_path}" "{view_path}" %*\r\n',
         encoding="utf-8",
     )
     (root / "submit.cmd").write_text(
-        "@echo off\r\necho ^<^<SWE_AGENT_SUBMISSION^>^>\r\n",
+        cmd_header + "echo ^<^<SWE_AGENT_SUBMISSION^>^>\r\n",
         encoding="utf-8",
     )
     (root / "python3.cmd").write_text(
-        f'@echo off\r\n"{sys.executable}" %*\r\n',
+        cmd_header + f'"{python_path}" %*\r\n',
         encoding="utf-8",
+    )
+    for name, script in {
+        "view_xlsx": f'exec {shlex.quote(Path(sys.executable).as_posix())} {shlex.quote(local_view.as_posix())} "$@"\n',
+        "python3": f'exec {shlex.quote(Path(sys.executable).as_posix())} "$@"\n',
+        "submit": submit.read_text(encoding="utf-8"),
+    }.items():
+        target = root / name
+        target.write_text("#!/bin/sh\n" + script, encoding="utf-8", newline="\n")
+        target.chmod(0o755)
+    bash_root = root.resolve().as_posix()
+    if os.name == "nt" and len(bash_root) > 2 and bash_root[1] == ":":
+        bash_root = "/" + bash_root[0].lower() + bash_root[2:]
+    quoted_root = shlex.quote(bash_root)
+    (root / "bash_env.sh").write_text(
+        f'case ":$PATH:" in *:{quoted_root}:*) ;; *) export PATH={quoted_root}:"$PATH" ;; esac\n',
+        encoding="utf-8", newline="\n",
     )
     return root
 

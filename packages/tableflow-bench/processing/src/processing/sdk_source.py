@@ -17,7 +17,7 @@ PROCESSING_MODULES = (
     "tableflow.processing.tools.processing_tools",
     "tableflow.processing.runtime.workbook_streaming",
     "tableflow.processing.runtime.workbook_evidence_store",
-    "tableflow.processing.runtime.standalone_runner",
+    "tableflow.processing.agents.swe_controller",
 )
 
 

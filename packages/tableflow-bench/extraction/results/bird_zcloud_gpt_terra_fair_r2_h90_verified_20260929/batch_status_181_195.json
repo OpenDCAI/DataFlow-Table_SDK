@@ -1,0 +1,15 @@
+﻿{
+    "run_label":  "bird_zcloud_gpt_terra_fair_r2_h90_verified_20260929",
+    "start_at":  181,
+    "end_at":  195,
+    "completed_at_utc":  "2026-09-30T00:20:25.8260207Z",
+    "pending_infrastructure_failures":  [
+                                            "claude-code/gpt-5.6-terra task 192 remains pending after 1 infrastructure retries: agent_timeout: RuntimeError: Headless CLI exceeded its 90s timeout; the CLI process tree was terminated."
+                                        ],
+    "our_structured_output_mode":  "json_object",
+    "our_timeout_seconds":  90,
+    "cli_agent_mode":  "action-json",
+    "our_join_evidence_repair":  true,
+    "our_direct_debug_repair":  true,
+    "our_grounded_query_spec":  true
+}

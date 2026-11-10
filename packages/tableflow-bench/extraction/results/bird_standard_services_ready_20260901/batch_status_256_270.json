@@ -1,0 +1,15 @@
+﻿{
+    "run_label":  "bird_standard_services_ready_20260901",
+    "start_at":  256,
+    "end_at":  270,
+    "completed_at_utc":  "2026-10-04T17:26:55.6475871Z",
+    "pending_infrastructure_failures":  [
+
+                                        ],
+    "our_structured_output_mode":  "prompt",
+    "our_timeout_seconds":  600,
+    "cli_agent_mode":  "action-json",
+    "our_join_evidence_repair":  false,
+    "our_direct_debug_repair":  false,
+    "our_grounded_query_spec":  false
+}

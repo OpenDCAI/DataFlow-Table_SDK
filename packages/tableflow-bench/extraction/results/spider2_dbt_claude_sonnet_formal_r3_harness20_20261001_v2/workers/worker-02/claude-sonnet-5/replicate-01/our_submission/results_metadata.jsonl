@@ -1,0 +1,6 @@
+{"instance_id": "airport001", "answer_or_path": "airport.duckdb", "answer_type": "file"}
+{"instance_id": "biketheft001", "answer_or_path": "biketheft.duckdb", "answer_type": "file"}
+{"instance_id": "hive001", "answer_or_path": "hive.duckdb", "answer_type": "file"}
+{"instance_id": "nba001", "answer_or_path": "nba.duckdb", "answer_type": "file"}
+{"instance_id": "playbook002", "answer_or_path": "playbook.duckdb", "answer_type": "file"}
+{"instance_id": "provider001", "answer_or_path": "provider.duckdb", "answer_type": "file"}

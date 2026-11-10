@@ -1,0 +1,161 @@
+{
+  "model": "gpt-5.6-terra",
+  "agent": "our",
+  "state": "six_units_closed_with_disclosed_unscored_tasks",
+  "frozen_product_commit": "e1448945df3e7cf77dc806ee43e7e16a5432475e",
+  "model_request_limit": 20,
+  "benchmarks": {
+    "bird": {
+      "rounds": [
+        {
+          "replicate": 1,
+          "valid": 299,
+          "unscored": 1,
+          "p1": 74,
+          "p2": 52,
+          "reward_sum": 67.4,
+          "mean_latency_seconds": 85.51097181070239
+        },
+        {
+          "replicate": 2,
+          "valid": 300,
+          "unscored": 0,
+          "p1": 74,
+          "p2": 49,
+          "reward_sum": 66.5,
+          "mean_latency_seconds": 74.04086060066629
+        },
+        {
+          "replicate": 3,
+          "valid": 300,
+          "unscored": 0,
+          "p1": 75,
+          "p2": 53,
+          "reward_sum": 68.4,
+          "mean_latency_seconds": 77.72903964366657
+        }
+      ],
+      "p1_rate": {
+        "mean": 0.2477777777777778,
+        "minimum": 0.24666666666666667,
+        "maximum": 0.25,
+        "range": 0.003333333333333327
+      },
+      "p2_rate": {
+        "mean": 0.1711111111111111,
+        "minimum": 0.16333333333333333,
+        "maximum": 0.17666666666666667,
+        "range": 0.013333333333333336
+      },
+      "average_reward": {
+        "mean": 0.2247777777777778,
+        "minimum": 0.22166666666666668,
+        "maximum": 0.228,
+        "range": 0.00633333333333333
+      },
+      "run_mean_latency_seconds": {
+        "mean": 79.09362401834508,
+        "minimum": 74.04086060066629,
+        "maximum": 85.51097181070239,
+        "range": 11.470111210036094
+      },
+      "sources": [
+        {
+          "file": "gpt_bird_r1_closed_20261107.json",
+          "sha256": "ba9129fc3163ddfe968f31915e7cc7225aaee2bc9970cbb178eaaba12652097a"
+        },
+        {
+          "file": "gpt_bird_r2_closed_20261107.json",
+          "sha256": "9a4f293ae47081ff3f2561cfa0501447133adc02e08937dd2b3c15125e9564a2"
+        },
+        {
+          "file": "gpt_bird_r3_closed_20261107.json",
+          "sha256": "8ec1af41a5723403ed984c6a0435b1200bb9a46e27c450deade8966aef16fa29"
+        }
+      ]
+    },
+    "spider": {
+      "rounds": [
+        {
+          "replicate": 1,
+          "valid": 55,
+          "submitted": 52,
+          "correct": 20,
+          "unscored_count": 12,
+          "mean_latency_seconds": 174.60375456545458,
+          "correct_mechanisms": {
+            "modeled_sql": 12,
+            "provided_relations_only": 2,
+            "provided_input_only": 6
+          }
+        },
+        {
+          "replicate": 2,
+          "valid": 59,
+          "submitted": 56,
+          "correct": 20,
+          "unscored_count": 8,
+          "mean_latency_seconds": 159.8024172169478,
+          "correct_mechanisms": {
+            "modeled_sql": 12,
+            "provided_relations_only": 2,
+            "provided_input_only": 6
+          }
+        },
+        {
+          "replicate": 3,
+          "valid": 59,
+          "submitted": 56,
+          "correct": 21,
+          "unscored_count": 8,
+          "mean_latency_seconds": 159.96342239830489,
+          "correct_mechanisms": {
+            "modeled_sql": 13,
+            "provided_relations_only": 2,
+            "provided_input_only": 6
+          }
+        }
+      ],
+      "fixed_denominator_accuracy": {
+        "mean": 0.3034825870646766,
+        "minimum": 0.29850746268656714,
+        "maximum": 0.31343283582089554,
+        "range": 0.014925373134328401
+      },
+      "run_mean_latency_seconds": {
+        "mean": 164.7898647269024,
+        "minimum": 159.8024172169478,
+        "maximum": 174.60375456545458,
+        "range": 14.801337348506792
+      },
+      "sources": [
+        {
+          "file": "gpt_spider_r1_closed_20261106.json",
+          "sha256": "b92446621acc7ee7eaee50e0dafec45b15660cadcfb85319ab202dbfff72036f"
+        },
+        {
+          "file": "gpt_spider_r2_closed_20261107.json",
+          "sha256": "6ed1aed0f0bbf193b8e511f9150a17ea87c9ea26aa5326f000683ab64ae3dd73"
+        },
+        {
+          "file": "gpt_spider_r3_closed_20261107.json",
+          "sha256": "78a463ae3235dafa294da6b0dfbd602b41206a6298ae04b706eb4e77dd6eb141"
+        }
+      ]
+    }
+  },
+  "accounting": {
+    "model_cycle_numeric_balance_debit": 313.576914,
+    "original_opening_total_used": 226826450,
+    "closing_total_used": 431630408,
+    "excluded_DeepSeek_interval_quota_ticks": 48015501,
+    "quota_ticks_per_balance_unit": 500000,
+    "model_requests_and_receipts": 12269,
+    "unknown_usage_receipts": 39,
+    "missing_receipts": 0,
+    "currency_note": "Numeric station balance units, not independently verified USD cash. No FX conversion. Mixed diagnostics retained conservatively; no per-benchmark allocation.",
+    "closing_quota_cutoff_utc": "2026-11-07T09:56:06.674334+00:00",
+    "private_inventory_sha256": "c354bb324a851d7f521b1ff49fef8061f925e4e38bb710e7cdb19f9776d104b6"
+  },
+  "interpretation": "Rates use fixed300/67 denominators. Unscored tasks are not claimed as scored wrong answers. Latency summaries are the unweighted mean/range of three valid-only run means, not pooled percentiles. Scores include separately reported legal supplied-input reuse. Historical CLI baselines are not contemporary reruns. These artifacts do not establish causal improvement."
+}

@@ -105,6 +105,10 @@ class BirdTurnState:
     # Keep the phase objective separate from the latest tool response stored
     # in ``message``. Interactive agents need both to reason after a turn.
     objective: str = ""
+    # Optional remaining wall-clock time for this backend-task. The runner
+    # computes it; adapters use it only to avoid starting a request that would
+    # exceed the shared task-level evaluation budget.
+    time_remaining_seconds: float | None = None
 
 
 @dataclass

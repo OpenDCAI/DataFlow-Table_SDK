@@ -1,0 +1,498 @@
+{
+  "kind": "independent_missing_baseline_reconstruction_not_original_r1",
+  "created_utc": "2026-11-08T10:38:41.247547+00:00",
+  "model": "gpt-5.6-terra",
+  "source_manifest_sha256": "413f084541660f5c19494abf87662720854c852bd371373ba5dfbb8386251151",
+  "original_r1_restored": false,
+  "original_scores_changed": false,
+  "model_calls_by_exporter": 0,
+  "controller_state_snapshot": {
+    "state": "running",
+    "stop_reason": null,
+    "checked_utc": "2026-11-08T10:38:41.045592+00:00",
+    "finished": 7,
+    "total": 134,
+    "initial_gate_passed": true,
+    "active": [
+      {
+        "job_id": "codex__shopify001",
+        "pid": 48140
+      },
+      {
+        "job_id": "claude-code__asset001",
+        "pid": 40976
+      },
+      {
+        "job_id": "codex__asset001",
+        "pid": 29768
+      },
+      {
+        "job_id": "claude-code__flicks001",
+        "pid": 49256
+      }
+    ],
+    "remaining_unscheduled": 123
+  },
+  "by_backend": [
+    {
+      "backend": "claude-code",
+      "fixed_tasks": 67,
+      "closed_attempts": 4,
+      "valid_outcomes": 4,
+      "unscored_closed": 0,
+      "not_yet_closed": 63,
+      "submitted": 3,
+      "correct": 1,
+      "fixed_cohort_accuracy": 0.014925373134328358
+    },
+    {
+      "backend": "codex",
+      "fixed_tasks": 67,
+      "closed_attempts": 3,
+      "valid_outcomes": 3,
+      "unscored_closed": 0,
+      "not_yet_closed": 64,
+      "submitted": 3,
+      "correct": 1,
+      "fixed_cohort_accuracy": 0.014925373134328358
+    }
+  ],
+  "cli": {
+    "claude-code": {
+      "version": "2.1.226 (Claude Code)",
+      "sha256": "cec4e772e8237357554a8a5a86f821db9081e9fb05499bc4e5fd14b73f48708c"
+    },
+    "codex": {
+      "version": "codex-cli 0.147.0",
+      "sha256": "935a1911ed2556e4ffcec995f4886ac2ac425863ba26fed264df62e30272ad9d"
+    }
+  },
+  "runtime_sha256": {
+    "experiments/run_spider_cli_reconstruction.py": "8defb084988884c1e0f5dc7ea629bb6e046d3238ac2bc7b09986c10fb4b04f8c",
+    "experiments/bird_interact/runtime_common.py": "888241ad0ea9ebb44462c6419b4db5d702a59ce312e33ab5c0b00142d8bc25af",
+    "experiments/bird_interact/probe_cli_step_budget.py": "4013482e3ff7d7698e29674c5f0cd88e5c7cbdb8114206d53358a87370412422",
+    "experiments/windows_memory_guard.py": "6821f1c2aed3fb8d1246910c2f225493471b3cc2d055b33e5e1e16ddd6587756",
+    "experiments/eval_model_windows.py": "91fbfb4a9d75fc7cbada7d1f3a436c7768020715fd880307a5f3c2155288b7cc",
+    "packages/tableflow-bench/extraction/src/extraction/spider2_dbt/runner.py": "72b8b6d00457e53913ad262f0b145ed4119b2c82cfa0d215b1483cafe6c222dc",
+    "packages/tableflow-bench/extraction/src/extraction/spider2_dbt/resources.py": "6e09f517031831e134fcd8fddf6e70b2815226ab3a05bac297317035ba57fc71",
+    "packages/tableflow-bench/extraction/src/extraction/spider2_dbt/score.py": "279957e9964bf45d9a041496844609f248dd037eb11be07492489de4768ac49f",
+    "packages/tableflow-bench/extraction/src/extraction/spider2_dbt/models.py": "57c1421b60bdf3fb9d15363529be0826f549b25a54846cecd79d39bcab1b803b",
+    "packages/tableflow-bench/extraction/src/extraction/spider2_dbt/preflight.py": "2809cb490dcb2cd8af1a0994b09adc31555eca4354663b8bf844eb9caf59b4d2",
+    "packages/tableflow-bench/extraction/src/extraction/bird_interact/step_budget.py": "270ec5dc1fcf4e381a48ed3958ede26fa3ae52f7b61fb2a02208af1d44ebf6cb",
+    "packages/tableflow-bench/extraction/src/extraction/bird_interact/claude_messages_bridge.py": "2113b6f3c6b6b138622b5f88afb08ae0e9cbdc2c72316a57794edfe04380acdf",
+    "packages/tableflow-bench/extraction/src/extraction/bird_interact/codex_responses_bridge.py": "11ab9ff6522518aee55d583859f9d61ffd294f3dcb989df114208e78e34bc159"
+  },
+  "maximum_actual_model_calls_per_task": 20,
+  "automatic_paid_retry": false,
+  "superseded_harness_attempts": [
+    {
+      "job_id": "codex__playbook001",
+      "original_summary_sha256": "e10bc11340a18c470bb04a8e08704576a487ebab5dfd83104bbd6ed8fd1fd3d9",
+      "reason": "Superseded harness configuration with missing workspace tools; not a normal wrong-answer retry."
+    }
+  ],
+  "accounting": {
+    "unit": "numeric station balance units; not verified cash USD",
+    "shared_account_debit": 521.083254,
+    "model_cycle_debit": 316.134996,
+    "foreign_windows_excluded": true,
+    "evidence_sha256": "c1e556a10599b469cf20f502dd35f9724a1d62706ca890ab3cf69031aacd5cca",
+    "scope": "Both benchmarks, diagnostics and failed attempts since the original financial origin; not a per-benchmark invoice or a new allowance."
+  },
+  "accounting_checked_utc": "2026-11-08T10:38:37.431422+00:00",
+  "comparison_limits": [
+    "Independent reconstruction after missing archives, not recovered original R1.",
+    "Current corrected bridges; pinned Claude Code 2.1.226 and Codex 0.147.0.",
+    "Explicit local native-tool model catalog; original Codex automatic-review workspace-write policy retained.",
+    "All actual upstream calls, including CLI approval/reasoning and Our internal repair calls, consume the same 20-call ceiling.",
+    "Legacy CLI edit-and-materialize contract; unchanged initial databases are not auto-submitted.",
+    "Latest Our separately permits declared provided-input reuse; this is not a fully matched causal comparison.",
+    "No web/MCP/desktop plugins; same public project and official scorer; no historical answers.",
+    "CLI workspace restrictions are prompt/CLI policy, not an OS-enforced filesystem sandbox.",
+    "Memory, transport and scorer failures remain unscored; no retry of valid wrong answers."
+  ],
+  "outcomes": [
+    {
+      "backend": "claude-code",
+      "task_id": "playbook001",
+      "state": "closed",
+      "quality_valid": true,
+      "score": {
+        "scorer": "official_eval_utils.duckdb_match_isolated",
+        "submitted": 1,
+        "correct": 1,
+        "accuracy": 1.0,
+        "rows": [
+          {
+            "instance_id": "playbook001",
+            "score": 1,
+            "error": null
+          }
+        ]
+      },
+      "model_calls": 12,
+      "accounting": {
+        "starts": 12,
+        "receipts": 12,
+        "unclosed": 0,
+        "duplicate_ids": 0,
+        "unknown_usage": 0,
+        "completion_errors": 0,
+        "http_errors": 0,
+        "tokens": {
+          "input": 309973,
+          "output": 2355,
+          "cached": 257548
+        }
+      },
+      "reason": null,
+      "error_class": null,
+      "elapsed_seconds": 124.28435770000215,
+      "changed_files": [
+        "models/cpa_and_roas.sql",
+        "playbook.duckdb"
+      ],
+      "retained_previous_valid_result": true,
+      "summary_sha256": "5dafd08c2ebdc61542c261d4947c30b8b3d9eed4a0c62b0cb6d7c0eef896b169",
+      "candidate_sha256": {
+        "playbook.duckdb": "4c3214f97766de1621e59353c1a7d68acef9bd6d7486f5d43b72f5d81ca34b19"
+      },
+      "retained_edit_sha256": [
+        {
+          "path": "models/cpa_and_roas.sql",
+          "sha256": "1bc1f29cc8c8b09a1c9f0cbf0bf990d57ccd5bbe2297f57c77f26e983c25c96a"
+        }
+      ]
+    },
+    {
+      "backend": "codex",
+      "task_id": "playbook001",
+      "state": "closed",
+      "quality_valid": true,
+      "score": {
+        "scorer": "official_eval_utils.duckdb_match_isolated",
+        "submitted": 1,
+        "correct": 1,
+        "accuracy": 1.0,
+        "rows": [
+          {
+            "instance_id": "playbook001",
+            "score": 1,
+            "error": null
+          }
+        ]
+      },
+      "model_calls": 19,
+      "accounting": {
+        "starts": 19,
+        "receipts": 19,
+        "unclosed": 0,
+        "duplicate_ids": 0,
+        "unknown_usage": 0,
+        "completion_errors": 0,
+        "http_errors": 0,
+        "tokens": {
+          "input": 573959,
+          "output": 3390,
+          "cached": 474199
+        }
+      },
+      "reason": null,
+      "error_class": null,
+      "elapsed_seconds": 133.1903174999752,
+      "changed_files": [
+        "models/cpa_and_roas.sql",
+        "playbook.duckdb"
+      ],
+      "retained_previous_valid_result": false,
+      "summary_sha256": "8c299e0b739980bcc39047d31de664c91d4af0327043081e85dd6147b377a446",
+      "candidate_sha256": {
+        "playbook.duckdb": "14b7dd7febaff25104cb8b6c01a45db8b67c3c1e7643479fd2d41858e5f66c6c"
+      },
+      "retained_edit_sha256": [
+        {
+          "path": "models/cpa_and_roas.sql",
+          "sha256": "b5dc29bb63030e54c94c26a974ab53fb7ebad01ab6a09e9ec522acddd33c609d"
+        }
+      ]
+    },
+    {
+      "backend": "claude-code",
+      "task_id": "asana001",
+      "state": "closed",
+      "quality_valid": true,
+      "score": {
+        "scorer": "official_eval_utils.duckdb_match_isolated",
+        "submitted": 0,
+        "correct": 0,
+        "accuracy": 0.0,
+        "rows": []
+      },
+      "model_calls": 9,
+      "accounting": {
+        "starts": 9,
+        "receipts": 9,
+        "unclosed": 0,
+        "duplicate_ids": 0,
+        "unknown_usage": 0,
+        "completion_errors": 0,
+        "http_errors": 0,
+        "tokens": {
+          "input": 245571,
+          "output": 2376,
+          "cached": 189763
+        }
+      },
+      "reason": null,
+      "error_class": "agent_failure",
+      "elapsed_seconds": 106.80918500002008,
+      "changed_files": [
+        "models/asana__team.sql",
+        "package-lock.yml"
+      ],
+      "retained_previous_valid_result": false,
+      "summary_sha256": "85b96590842fa7553a05159caef5b48e0db519ed4d62f4232582fb4f840bdea5",
+      "candidate_sha256": {},
+      "retained_edit_sha256": [
+        {
+          "path": "models/asana__team.sql",
+          "sha256": "1bd6923c355e477e01e761011d2058d34548a55ccaed6f1c49bb84657e453a1c"
+        }
+      ]
+    },
+    {
+      "backend": "codex",
+      "task_id": "provider001",
+      "state": "closed",
+      "quality_valid": true,
+      "score": {
+        "scorer": "official_eval_utils.duckdb_match_isolated",
+        "submitted": 1,
+        "correct": 0,
+        "accuracy": 0.0,
+        "rows": [
+          {
+            "instance_id": "provider001",
+            "score": 0,
+            "error": null
+          }
+        ]
+      },
+      "model_calls": 20,
+      "accounting": {
+        "starts": 20,
+        "receipts": 20,
+        "unclosed": 0,
+        "duplicate_ids": 0,
+        "unknown_usage": 0,
+        "completion_errors": 0,
+        "http_errors": 0,
+        "tokens": {
+          "input": 641076,
+          "output": 4681,
+          "cached": 534291
+        }
+      },
+      "reason": null,
+      "error_class": null,
+      "elapsed_seconds": 158.79678539998713,
+      "changed_files": [
+        "models/intermediate/other_provider_taxonomy.sql",
+        "models/intermediate/specialty_mapping.sql",
+        "provider.duckdb"
+      ],
+      "retained_previous_valid_result": false,
+      "summary_sha256": "0ea275b7f494c10fa1fceb9e02d7e11a0797722b946203a30dbb7a997ed5c45d",
+      "candidate_sha256": {
+        "provider.duckdb": "2d6c3d1564d51591fbc97f4f6fc0cd840a2283600e5884feec04763bf8cc8fbf"
+      },
+      "retained_edit_sha256": [
+        {
+          "path": "models/intermediate/other_provider_taxonomy.sql",
+          "sha256": "c901e589772420cea58fbddb62fafd68ddb54408f19b77ef6839a1017d940b0f"
+        },
+        {
+          "path": "models/intermediate/specialty_mapping.sql",
+          "sha256": "eda9718ec2e48074748b311300a05f5600ce6d10f4d823c22f297321716071ad"
+        }
+      ]
+    },
+    {
+      "backend": "claude-code",
+      "task_id": "provider001",
+      "state": "closed",
+      "quality_valid": true,
+      "score": {
+        "scorer": "official_eval_utils.duckdb_match_isolated",
+        "submitted": 1,
+        "correct": 0,
+        "accuracy": 0.0,
+        "rows": [
+          {
+            "instance_id": "provider001",
+            "score": 0,
+            "error": null
+          }
+        ]
+      },
+      "model_calls": 16,
+      "accounting": {
+        "starts": 16,
+        "receipts": 16,
+        "unclosed": 0,
+        "duplicate_ids": 0,
+        "unknown_usage": 0,
+        "completion_errors": 0,
+        "http_errors": 0,
+        "tokens": {
+          "input": 473702,
+          "output": 4647,
+          "cached": 438702
+        }
+      },
+      "reason": null,
+      "error_class": null,
+      "elapsed_seconds": 180.30629690000205,
+      "changed_files": [
+        "models/intermediate/other_provider_taxonomy.sql",
+        "models/intermediate/specialty_mapping.sql",
+        "models/provider.sql",
+        "provider.duckdb"
+      ],
+      "retained_previous_valid_result": false,
+      "summary_sha256": "5da6f167db425da37939942370fd876b6401dfa42d7838f9ac80c809016d93f0",
+      "candidate_sha256": {
+        "provider.duckdb": "2fa3ca97c15c202d28cb3b4445458a8430370d03ade3d69f554126517d2dc2bb"
+      },
+      "retained_edit_sha256": [
+        {
+          "path": "models/intermediate/other_provider_taxonomy.sql",
+          "sha256": "81882af6e7c8f0cbb599ac73c0ab36f2508857e81198703b69aae5587f1d7e07"
+        },
+        {
+          "path": "models/intermediate/specialty_mapping.sql",
+          "sha256": "d79b6c075bdd41cb63951a9377a7f127e8e23d8252e292b91faf875c6e299988"
+        },
+        {
+          "path": "models/provider.sql",
+          "sha256": "a8a17eabb7192bf7e6b40b50c9fd898fb24a03947aa6812c0817383c4678616b"
+        }
+      ]
+    },
+    {
+      "backend": "codex",
+      "task_id": "asana001",
+      "state": "closed",
+      "quality_valid": true,
+      "score": {
+        "scorer": "official_eval_utils.duckdb_match_isolated",
+        "submitted": 1,
+        "correct": 0,
+        "accuracy": 0.0,
+        "rows": [
+          {
+            "instance_id": "asana001",
+            "score": 0,
+            "error": null
+          }
+        ]
+      },
+      "model_calls": 20,
+      "accounting": {
+        "starts": 20,
+        "receipts": 20,
+        "unclosed": 0,
+        "duplicate_ids": 0,
+        "unknown_usage": 0,
+        "completion_errors": 0,
+        "http_errors": 0,
+        "tokens": {
+          "input": 691228,
+          "output": 4948,
+          "cached": 594970
+        }
+      },
+      "reason": null,
+      "error_class": null,
+      "elapsed_seconds": 202.3879816000117,
+      "changed_files": [
+        "asana.duckdb",
+        "models/asana__team.sql",
+        "models/asana__user.sql"
+      ],
+      "retained_previous_valid_result": false,
+      "summary_sha256": "c581f46b246aa5a592616498168c914991b4f791ae3240ff5a5d5dd28319d777",
+      "candidate_sha256": {
+        "asana.duckdb": "647c18e609b917eb3840329f2de2486c96cd0302f73df70c176b1d2cf85ae730"
+      },
+      "retained_edit_sha256": [
+        {
+          "path": "models/asana__team.sql",
+          "sha256": "fc2f2fb160e76d64e5616dcd0772c1d8c756d307cc785cdec44fe61e2ae79d29"
+        },
+        {
+          "path": "models/asana__user.sql",
+          "sha256": "47321562faf77f009c19b200e2614b65e6cb874c9545cfe2e6e8ff1dbd2732a1"
+        }
+      ]
+    },
+    {
+      "backend": "claude-code",
+      "task_id": "shopify001",
+      "state": "closed",
+      "quality_valid": true,
+      "score": {
+        "scorer": "official_eval_utils.duckdb_match_isolated",
+        "submitted": 1,
+        "correct": 0,
+        "accuracy": 0.0,
+        "rows": [
+          {
+            "instance_id": "shopify001",
+            "score": 0,
+            "error": null
+          }
+        ]
+      },
+      "model_calls": 12,
+      "accounting": {
+        "starts": 12,
+        "receipts": 12,
+        "unclosed": 0,
+        "duplicate_ids": 0,
+        "unknown_usage": 0,
+        "completion_errors": 0,
+        "http_errors": 0,
+        "tokens": {
+          "input": 373402,
+          "output": 3334,
+          "cached": 334139
+        }
+      },
+      "reason": null,
+      "error_class": null,
+      "elapsed_seconds": 125.64681109998492,
+      "changed_files": [
+        "models/shopify__daily_shop.sql",
+        "models/shopify__products.sql",
+        "shopify.duckdb"
+      ],
+      "retained_previous_valid_result": false,
+      "summary_sha256": "cf6e6151c2c87573333271f0883e286a79daac7554d7a693423978c9aa8806bb",
+      "candidate_sha256": {
+        "shopify.duckdb": "8529450b72e449b79405d87c82eb4fb537483ed0ed1c2f19f8b65d79803e97f6"
+      },
+      "retained_edit_sha256": [
+        {
+          "path": "models/shopify__daily_shop.sql",
+          "sha256": "e379589a6e1e2ee92391e8bf2a98db9917cd289fe86367bef2d8afb9be25ac28"
+        },
+        {
+          "path": "models/shopify__products.sql",
+          "sha256": "898eb2cda90bc917f72c3781bc75b58f8cf5574929ccf89074a409aca7fb7469"
+        }
+      ]
+    }
+  ],
+  "interpretation": "Partial fixed-cohort rates are not final scores. Superseded tool-less harness attempts and separate probes stay in cumulative cost, not in this quality cohort."
+}

@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+import pytest
 from argparse import Namespace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -28,11 +29,15 @@ from tableflow_bench.processing.adapters import (
     provider_fatal_reason,
     resolve_cli,
     _apply_model_call_limit,
+    _api_profile,
     _attach_transport_usage,
     _attach_timing,
+    _profiled_extra_body,
+    _profiled_our_runtime_env,
     _run_process,
     _runtime_recovery_facts,
     _write_codex_catalog,
+    _require_cli_prompt,
 )
 from tableflow_bench.processing.contracts import (
     AdapterOutcome,
@@ -45,7 +50,6 @@ from tableflow_bench.processing.contracts import (
 from tableflow_bench.processing.our_worker import (
     _configure_task_timeouts,
     _failure_payload,
-    _interrupted_session_resume_prompt,
     _private_runtime_root,
 )
 
@@ -100,6 +104,50 @@ def request(root: Path) -> AdapterRequest:
         timeout_sec=60,
         context_window=200000,
     )
+
+
+def test_chat_no_reasoning_profile_is_explicit_and_task_local(tmp_path: Path) -> None:
+    req = request(tmp_path)
+    req = AdapterRequest(
+        **{
+            **req.__dict__,
+            "runtime_env": {
+                **req.runtime_env,
+                "TABLEFLOW_BENCH_API_PROFILE": "chat_no_explicit_reasoning",
+            },
+        }
+    )
+
+    assert _api_profile(req) == "chat_no_explicit_reasoning"
+    runtime = _profiled_our_runtime_env(req.runtime_env, _api_profile(req))
+    assert runtime["DF_PROCESSING_SWE_PROVIDER_PROTOCOL"] == "openai_chat"
+    assert "DF_PROCESSING_SDK_PROVIDER_PROTOCOL" not in runtime
+    assert runtime["DF_PROCESSING_SDK_CHAT_REASONING_EFFORT"] == ""
+    assert "DF_PROCESSING_SDK_THINKING" not in runtime
+
+
+def test_chat_no_reasoning_profile_preserves_unrelated_provider_options() -> None:
+    original = {
+        "thinking": {"type": "enabled"},
+        "reasoning": {"effort": "medium"},
+        "reasoning_effort": "medium",
+        "include": ["reasoning.encrypted_content", "message.output_text"],
+        "chat_template_kwargs": {
+            "thinking": True,
+            "reasoning_effort": True,
+            "custom": "keep",
+        },
+        "custom_top_level": 7,
+    }
+
+    profiled = _profiled_extra_body(original, "chat_no_explicit_reasoning")
+
+    assert profiled == {
+        "include": ["message.output_text"],
+        "chat_template_kwargs": {"custom": "keep"},
+        "custom_top_level": 7,
+    }
+    assert original["reasoning_effort"] == "medium"
 
 
 def test_cost_admission_stop_does_not_kill_local_tools(monkeypatch, tmp_path):
@@ -377,12 +425,6 @@ class AdapterTests(unittest.TestCase):
             },
         )
 
-    def test_interrupted_session_resume_prompt_does_not_invent_verification(self) -> None:
-        prompt = _interrupted_session_resume_prompt()
-
-        self.assertIn("do not assume that any candidate is verified", prompt)
-        self.assertIn("normal inspect, execute, revise, or submit flow", prompt)
-        self.assertNotIn("Reuse an already verified exact script", prompt)
 
     def test_our_worker_keeps_private_runtime_out_of_descriptive_result_path(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -392,8 +434,8 @@ class AdapterTests(unittest.TestCase):
                 / "runs"
                 / "spreadsheetbench2"
                 / "claude-sonnet-5"
-                / "processing-vnext-stateful-actions"
-                / "pilot-fixed8-v1"
+                / "processing-comparison"
+                / "run1"
                 / "tasks"
                 / "Financial_Model__02_04"
                 / "our"
@@ -724,6 +766,12 @@ class AdapterTests(unittest.TestCase):
             with patch(
                 "tableflow_bench.processing.adapters._run_process",
                 side_effect=fake_process,
+            ), patch(
+                "tableflow_bench.processing.adapters._load_codex_model_catalog",
+                return_value=(root / "models.json", {"models": [{
+                    "slug": "gpt-5.5",
+                    "model_messages": {"instructions_template": "Offline fixture instructions"},
+                }]}),
             ):
                 OurAdapter().run(req)
                 ClaudeCodeAdapter(executable="claude.cmd").run(req)
@@ -744,7 +792,11 @@ class AdapterTests(unittest.TestCase):
             for key in ("NO_PROXY", "no_proxy"):
                 bypass = set(our_envs[0][key].split(","))
                 self.assertTrue({"127.0.0.1", "localhost", "::1"} <= bypass)
-            self.assertEqual(captured, [None, req.prompt, req.prompt])
+            self.assertEqual(
+                captured,
+                [None, _require_cli_prompt(req), _require_cli_prompt(req)],
+            )
+            self.assertTrue(captured[1].endswith(req.prompt))
             self.assertEqual(len(claude_base_urls), 1)
             claude_proxy = urlsplit(claude_base_urls[0])
             self.assertEqual(claude_proxy.scheme, "http")
@@ -831,6 +883,7 @@ class AdapterTests(unittest.TestCase):
             self.assertNotIn("base_instructions", profile)
             self.assertEqual(metadata["source_model"], "gpt-5.5")
 
+    @pytest.mark.integration
     def test_real_codex_cli_request_keeps_only_bundled_system_skills(self) -> None:
         try:
             executable = resolve_cli("codex")

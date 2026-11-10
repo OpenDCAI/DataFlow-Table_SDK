@@ -144,6 +144,7 @@ def normalize_observe_requests(
     *,
     max_requests: int = 8,
     max_cells: int = 20,
+    default_fields: tuple[str, ...] = ("value", "formula", "calculation", "format"),
 ) -> tuple[list[dict[str, Any]] | None, str | None]:
     """Validate an optional batch of observation requests without I/O.
 
@@ -274,7 +275,7 @@ def normalize_observe_requests(
         if kind in {"cells", "ranges"}:
             fields, fields_error = normalize_observation_fields(
                 raw.get("fields") if "fields" in raw else None,
-                default=("value", "formula", "calculation", "format"),
+                default=default_fields,
             )
             if fields_error:
                 item.update({"status": "invalid_request", "reason": fields_error})

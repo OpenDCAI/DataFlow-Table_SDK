@@ -70,33 +70,9 @@ def _execution_seed_from_wrapper(script: str, name: str = "_EXECUTION_SEED") -> 
         pass
     return None
 
-# Upper bound on the Excel recalculation deadline, in seconds per workbook.
-#
-# Why a cap exists at all. `recalculate_workbook_copies` derives its per-workbook
-# deadline from `self.timeout_sec`, and the Excel worker polls
-# `excel.CalculationState` until that deadline before raising TimeoutError
-# (excel_recalculation.py L1098-1109). A stalled workbook therefore burns the
-# whole deadline and then fails.
-#
-# Evidence that the cap is free. Across 458 observed Excel reservations, 406
-# finished in under 60 s (median 17.3 s) while 36 sat in a razor-thin 370-382 s
-# band - exactly two workbooks x the 180 s deadline plus ~15 s of Excel startup,
-# i.e. a deadline being burned rather than work being done. Nothing landed
-# between 200 and 340 s. And those stalled calls end in
-# `excel_recalculation_failed`, which reaches the model as
-# `excel_recalculation_unknown:<file>:excel_recalculation_failed`
-# (L4088-4091 above); that string occurs 21 times in the affected runs. So the
-# long deadline buys a guaranteed failure, slowly.
-# With the cap, the same failure surfaces at ~195 s, saving ~180 s per stalled
-# call (~1.2 such calls per task).
-#
-# Why a constant here rather than the environment variable. The obvious knob is
-# DF_PROCESSING_SDK_CANDIDATE_PROBE_TIMEOUT_SEC, but that variable is also read
-# as `activity_limit`, the provider *stream idle* timeout
-# (orchestrator.py L3249-3252). Lowering it to 90 would have cut an unrelated
-# network deadline to 90 s, which is the same failure class previously fixed by
-# raising DF_PROCESSING_SDK_PROVIDER_TIMEOUT_SEC to 1500. Capping here touches
-# only the Excel recalculation call and leaves every other deadline alone.
+# Bound each probe recalculation independently from provider and task deadlines.
+# Timeout preserves an unavailable calculation result; it never fabricates caches
+# or changes a failed recalculation into a valid candidate.
 _RECALCULATION_DEADLINE_CAP_SEC = 90
 
 
@@ -309,22 +285,16 @@ def _resolve_sheet_identity(
 class CandidateProbeSession:
     workspace_root: Path
     probe_root: Path
-    # The allowance is intentionally larger than the historical two/three
-    # slots, while still bounded.  Nothing in the runtime requires all five
-    # candidates to be executed.
+    # Candidate execution is bounded by the caller's configured allowance.
     max_executions: int = 5
     timeout_sec: int = 180
     total_timeout_sec: int = 600
     public_task: str = ""
     excel_recalculation_mode: str = "off"
     excel_executable: str = ""
-    # Candidate probes are an observation loop, not the final scoring pass.
-    # ``auto`` performs the same bounded calculation/evidence pass as the
-    # final workbook runtime.  The opt-in defer flag remains only as a
-    # compatibility escape hatch for callers that explicitly accept unknown
-    # calculated values; the orchestrator does not enable it. ``required`` is
-    # always strict. Final benchmark execution is outside this session and
-    # keeps its existing scoring/recalculation policy.
+    # ``auto`` performs a bounded calculation/evidence pass. The opt-in defer
+    # flag lets callers explicitly accept unknown calculated values.
+    # ``required`` always enforces the configured calculation checks.
     defer_candidate_recalculation: bool = False
     executions: list[dict[str, Any]] = field(default_factory=list)
     # Physical invocations include infrastructure-interrupted runs.  Only a
@@ -364,7 +334,7 @@ class CandidateProbeSession:
     # the model to emit another completion JSON or selecting a different one.
     pending_submission_event: dict[str, Any] = field(default_factory=dict, repr=False)
     submission_event: dict[str, Any] = field(default_factory=dict, repr=False)
-    # ``run_python(mode="finish")`` records terminal intent before the
+    # A terminal-intent caller records its intent before the
     # potentially long local program starts.  The provider stream can time
     # out while that program is still running; keeping this tiny intent record
     # lets the owner reconcile the exact candidate later without promoting an
@@ -1369,290 +1339,6 @@ class CandidateProbeSession:
         self.recovery_selected_candidate_id = resolved[1]
         return True
 
-    def apply_cell_patch(
-        self,
-        patches: Any,
-        *,
-        base_candidate_id: str | None = None,
-        revision_reason: str = "",
-        output_name: str = "output.xlsx",
-    ) -> dict[str, Any]:
-        """Apply exact cell edits through stable inspection handles.
-
-        The runtime expands the patch into a complete replayable CLI script;
-        the model never has to retype a worksheet name it already inspected.
-        """
-
-        if not isinstance(patches, list) or not patches:
-            return _non_consuming_rejection(
-                "cell_patch_requires_nonempty_patch_list",
-                remaining_executions=self.remaining_executions,
-            )
-        if len(patches) > 200:
-            return _non_consuming_rejection(
-                "cell_patch_limit_exceeded",
-                patch_limit=200,
-                remaining_executions=self.remaining_executions,
-            )
-        grounded: list[dict[str, Any]] = []
-        versions: set[str] = set()
-        for index, raw in enumerate(patches, start=1):
-            if not isinstance(raw, dict):
-                return _non_consuming_rejection(
-                    "cell_patch_item_not_object",
-                    patch_index=index,
-                    remaining_executions=self.remaining_executions,
-                )
-            handle = str(raw.get("range_handle") or "").strip()
-            record = next(
-                (
-                    item
-                    for item in self.inspection_records
-                    if str(item.get("range_handle") or "") == handle
-                ),
-                None,
-            )
-            if record is None:
-                return _non_consuming_rejection(
-                    "unknown_range_handle",
-                    patch_index=index,
-                    range_handle=handle,
-                    remaining_executions=self.remaining_executions,
-                )
-            coordinate = str(raw.get("cell") or "").strip().replace("$", "").upper()
-            match = _SIMPLE_CELL_REFERENCE_RE.fullmatch(coordinate)
-            if match is None or match.group("quoted") or match.group("plain"):
-                return _non_consuming_rejection(
-                    "cell_patch_requires_bare_a1_cell",
-                    patch_index=index,
-                    cell=coordinate,
-                    remaining_executions=self.remaining_executions,
-                )
-            min_col, min_row, max_col, max_row = range_boundaries(coordinate)
-            if not (
-                int(record.get("min_col") or 0) <= min_col <= int(record.get("max_col") or 0)
-                and int(record.get("min_row") or 0) <= min_row <= int(record.get("max_row") or 0)
-                and min_col == max_col
-                and min_row == max_row
-            ):
-                return _non_consuming_rejection(
-                    "cell_patch_outside_inspected_handle",
-                    patch_index=index,
-                    range_handle=handle,
-                    cell=coordinate,
-                    inspected_range=str(record.get("range") or ""),
-                    remaining_executions=self.remaining_executions,
-                )
-            value = raw.get("value")
-            if not (value is None or isinstance(value, (str, int, float, bool))):
-                return _non_consuming_rejection(
-                    "cell_patch_value_type_not_supported",
-                    patch_index=index,
-                    remaining_executions=self.remaining_executions,
-                )
-            version = str(record.get("workbook_version") or "input")
-            versions.add(version)
-            grounded.append(
-                {
-                    "range_handle": handle,
-                    "sheet": str(record.get("sheet") or ""),
-                    "cell": coordinate,
-                    "value": value,
-                    "reason": _bounded_text(raw.get("reason") or revision_reason, 300),
-                }
-            )
-        if len(versions) != 1:
-            return _non_consuming_rejection(
-                "cell_patch_handles_must_share_one_workbook_version",
-                workbook_versions=sorted(versions),
-                remaining_executions=self.remaining_executions,
-            )
-
-        version = next(iter(versions))
-        latest = self.executions[-1] if self.executions else None
-        root_script = ""
-        prior_patches: list[dict[str, Any]] = []
-        if version == "input":
-            if latest is not None or base_candidate_id:
-                return _non_consuming_rejection(
-                    "input_patch_must_start_candidate_lineage",
-                    expected_base_candidate_id=str((latest or {}).get("candidate_id") or ""),
-                    remaining_executions=self.remaining_executions,
-                )
-            workbook_names = {
-                str(item.get("workbook") or "").casefold()
-                for item in (
-                    next(
-                        record
-                        for record in self.inspection_records
-                        if str(record.get("range_handle") or "") == patch["range_handle"]
-                    )
-                    for patch in grounded
-                )
-            }
-            if len(workbook_names) != 1:
-                return _non_consuming_rejection(
-                    "cell_patch_handles_must_share_one_workbook",
-                    remaining_executions=self.remaining_executions,
-                )
-            source_record = next(
-                record
-                for record in self.inspection_records
-                if str(record.get("range_handle") or "") == grounded[0]["range_handle"]
-            )
-            source_workbook = str(source_record.get("workbook") or "")
-            base_artifact_name = source_workbook
-            base_path = (self.workspace_root / source_workbook).resolve()
-            resolved_output_name = _safe_output_workbook_name(output_name)
-        else:
-            if latest is None or str(latest.get("candidate_id") or "") != version:
-                return _non_consuming_rejection(
-                    "cell_patch_candidate_handle_must_reference_latest_candidate",
-                    expected_base_candidate_id=str((latest or {}).get("candidate_id") or ""),
-                    remaining_executions=self.remaining_executions,
-                )
-            if str(base_candidate_id or "") != version:
-                return _non_consuming_rejection(
-                    "cell_patch_revision_requires_matching_base_candidate_id",
-                    expected_base_candidate_id=version,
-                    remaining_executions=self.remaining_executions,
-                )
-            source_record = next(
-                record
-                for record in self.inspection_records
-                if str(record.get("range_handle") or "") == grounded[0]["range_handle"]
-            )
-            base_artifact_name = str(source_record.get("workbook") or "")
-            base_path, error = self.resolve_candidate_artifact(version, base_artifact_name)
-            if base_path is None:
-                return _non_consuming_rejection(
-                    "cell_patch_candidate_artifact_unavailable",
-                    detail=error,
-                    remaining_executions=self.remaining_executions,
-                )
-            plan = latest.get("native_patch_plan") if isinstance(latest, dict) else None
-            if isinstance(plan, dict):
-                source_workbook = str(plan.get("source_workbook") or "")
-                root_script = str(plan.get("root_script") or "")
-                prior_patches = [
-                    dict(item) for item in plan.get("patches") or [] if isinstance(item, dict)
-                ]
-                base_artifact_name = str(plan.get("base_artifact_name") or base_artifact_name)
-                resolved_output_name = str(plan.get("output_name") or base_artifact_name)
-            else:
-                inputs = _workspace_workbooks(self.workspace_root)
-                if len(inputs) != 1:
-                    return _non_consuming_rejection(
-                        "cell_patch_revision_requires_one_source_workbook",
-                        remaining_executions=self.remaining_executions,
-                    )
-                source_workbook = inputs[0].name
-                replay = self.script_for_candidate(version)
-                if replay is None:
-                    return _non_consuming_rejection(
-                        "cell_patch_parent_script_unavailable",
-                        remaining_executions=self.remaining_executions,
-                    )
-                root_script = replay[0]
-                resolved_output_name = base_artifact_name
-
-        if not base_path.is_file():
-            return _non_consuming_rejection(
-                "cell_patch_base_workbook_missing",
-                remaining_executions=self.remaining_executions,
-            )
-        workbook = load_workbook(base_path, read_only=True, data_only=False, keep_links=False)
-        original_path = (self.workspace_root / source_workbook).resolve()
-        original = (
-            load_workbook(original_path, read_only=True, data_only=False, keep_links=False)
-            if original_path.is_file()
-            else None
-        )
-        write_targets: list[dict[str, Any]] = []
-        try:
-            for patch in grounded:
-                if patch["sheet"] not in workbook.sheetnames:
-                    return _non_consuming_rejection(
-                        "cell_patch_sheet_missing_from_bound_workbook",
-                        sheet=patch["sheet"],
-                        remaining_executions=self.remaining_executions,
-                    )
-                if original is not None and patch["sheet"] in original.sheetnames:
-                    before = original[patch["sheet"]][patch["cell"]].value
-                    change_mode = "fill_blank" if before is None else "replace"
-                else:
-                    change_mode = "create"
-                write_targets.append(
-                    {
-                        "sheet": patch["sheet"],
-                        "range": patch["cell"],
-                        "reason": patch["reason"] or "exact cell selected from inspected range handle",
-                        "status": "explicit",
-                        "change_mode": change_mode,
-                    }
-                )
-        finally:
-            workbook.close()
-            if original is not None:
-                original.close()
-
-        cumulative = _merge_native_cell_patches(prior_patches, grounded)
-        script = _native_cell_patch_script(
-            source_workbook=source_workbook,
-            output_name=resolved_output_name,
-            base_artifact_name=base_artifact_name,
-            root_script=root_script,
-            patches=cumulative,
-        )
-        combined_targets: dict[tuple[str, str], dict[str, Any]] = {
-            (
-                str(item.get("sheet") or "").casefold(),
-                str(item.get("range") or "").casefold(),
-            ): {
-                "sheet": str(item.get("sheet") or ""),
-                "range": str(item.get("range") or ""),
-                "reason": str(item.get("reason") or ""),
-                "status": str(item.get("status") or "candidate"),
-                "change_mode": str(item.get("change_mode") or "replace"),
-            }
-            for item in self.declared_write_targets
-            if str(item.get("sheet") or "") and str(item.get("range") or "")
-        }
-        for target in write_targets:
-            combined_targets[
-                (target["sheet"].casefold(), target["range"].casefold())
-            ] = target
-        self.configure_write_targets(list(combined_targets.values()))
-        observation = self.execute(
-            script,
-            base_candidate_id=base_candidate_id,
-            revision_reason=revision_reason,
-        )
-        if observation.get("accepted"):
-            # The native patch plan derives from this inspected version, even
-            # though its standalone replay script starts from the input workspace.
-            observation["source_candidate_id"] = "" if version == "input" else version
-            observation["native_patch_plan"] = {
-                "source_workbook": source_workbook,
-                "output_name": resolved_output_name,
-                "base_artifact_name": base_artifact_name,
-                "root_script": root_script,
-                "patches": cumulative,
-            }
-            observation["native_patch"] = {
-                "patch_count": len(cumulative),
-                "range_handles": sorted(
-                    {str(item.get("range_handle") or "") for item in cumulative}
-                ),
-                "authority": "model_selected_cells_within_exact_inspection_handles",
-            }
-            probe_dir = Path(str(observation.get("probe_dir") or ""))
-            if probe_dir.is_dir():
-                (probe_dir / "candidate.json").write_text(
-                    json.dumps(observation, ensure_ascii=False, indent=2, default=str),
-                    encoding="utf-8",
-                )
-        return observation
 
     def resolve_candidate_artifact(
         self,
@@ -2172,8 +1858,8 @@ class CandidateProbeSession:
                 "accepted": False,
                 "reason": "candidate_probe_requires_artifact_writer",
                 "message": (
-                    "execute_candidate is for a complete candidate that writes an artifact; "
-                    "use inspection tools for read-only diagnostics"
+                    "A candidate must be a complete program that writes an artifact; "
+                    "use run_python for read-only inspection"
                 ),
                 "execution_budget_consumed": False,
             }
@@ -2214,7 +1900,7 @@ class CandidateProbeSession:
         workspace = self.workspace_root.resolve()
         if workspace == session_root or session_root in workspace.parents:
             raise RuntimeError("candidate probe output must be outside the read-only input workspace")
-        # Benchmark and service workspaces can already be deeply nested on
+        # Caller workspaces can already be deeply nested on
         # Windows. Keep private probe components deliberately short so a
         # correct candidate is not rejected by the legacy MAX_PATH boundary.
         probe_dir = session_root / f"p{probe_index}"
@@ -3170,7 +2856,8 @@ class CandidateProbeSession:
                     and self.excel_recalculation_mode == "auto"
                     else "in_session"
                 ),
-                "explicit_recovery_tool": "recalculate_candidate",
+                "explicit_recovery_tool": "table_native",
+                "explicit_recovery_operation": "calculate",
             },
             "selection_policy": (
                 "model_submission_first: an explicit selected_candidate_id is authoritative after "
@@ -3958,123 +3645,6 @@ def _workspace_workbooks(workspace_root: Path) -> list[Path]:
     )
 
 
-def _safe_output_workbook_name(value: Any) -> str:
-    name = Path(str(value or "output.xlsx")).name
-    if Path(name).suffix.casefold() not in {".xlsx", ".xlsm", ".xltx", ".xltm"}:
-        return "output.xlsx"
-    return name
-
-
-def _merge_native_cell_patches(
-    previous: list[dict[str, Any]],
-    current: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
-    """Keep one last-write-wins edit per exact worksheet cell."""
-
-    merged: dict[tuple[str, str], dict[str, Any]] = {}
-    order: list[tuple[str, str]] = []
-    for raw in [*previous, *current]:
-        if not isinstance(raw, dict):
-            continue
-        sheet = str(raw.get("sheet") or "")
-        cell = str(raw.get("cell") or "").replace("$", "").upper()
-        key = (sheet.casefold(), cell.casefold())
-        if not sheet or not _SIMPLE_CELL_REFERENCE_RE.fullmatch(cell):
-            continue
-        if key not in merged:
-            order.append(key)
-        merged[key] = {
-            "range_handle": str(raw.get("range_handle") or ""),
-            "sheet": sheet,
-            "cell": cell,
-            "value": raw.get("value"),
-            "reason": _bounded_text(raw.get("reason"), 300),
-        }
-    return [merged[key] for key in order]
-
-
-def _native_cell_patch_script(
-    *,
-    source_workbook: str,
-    output_name: str,
-    base_artifact_name: str,
-    root_script: str,
-    patches: list[dict[str, Any]],
-) -> str:
-    """Build a standalone replay script for a model-selected local patch."""
-
-    public_patches = [
-        {
-            "sheet": str(item.get("sheet") or ""),
-            "cell": str(item.get("cell") or ""),
-            "value": item.get("value"),
-        }
-        for item in patches
-    ]
-    patch_json = json.dumps(public_patches, ensure_ascii=False, separators=(",", ":"))
-    return f'''from __future__ import annotations
-
-import argparse
-import json
-import shutil
-import sys
-from pathlib import Path
-
-from openpyxl import load_workbook
-
-SOURCE_WORKBOOK = {json.dumps(Path(source_workbook).name, ensure_ascii=False)}
-OUTPUT_NAME = {json.dumps(_safe_output_workbook_name(output_name), ensure_ascii=False)}
-BASE_ARTIFACT_NAME = {json.dumps(Path(base_artifact_name).name, ensure_ascii=False)}
-ROOT_SCRIPT = {json.dumps(str(root_script or ""), ensure_ascii=False)}
-PATCHES = json.loads({json.dumps(patch_json, ensure_ascii=False)})
-
-
-def _run_root_script(input_dir: Path, output_dir: Path) -> Path:
-    output_dir.mkdir(parents=True, exist_ok=True)
-    old_argv = list(sys.argv)
-    try:
-        sys.argv = ["candidate.py", "--input", str(input_dir), "--output_path_dir", str(output_dir)]
-        namespace = {{"__name__": "__main__", "__file__": "<candidate.py>"}}
-        try:
-            exec(compile(ROOT_SCRIPT, "<candidate.py>", "exec"), namespace)
-        except SystemExit as exc:
-            if exc.code not in (None, 0):
-                raise RuntimeError(f"base candidate exited with code {{exc.code}}") from exc
-    finally:
-        sys.argv = old_argv
-    exact = [path for path in output_dir.rglob("*") if path.is_file() and path.name.casefold() == BASE_ARTIFACT_NAME.casefold()]
-    if len(exact) != 1:
-        raise RuntimeError(f"expected one base artifact named {{BASE_ARTIFACT_NAME}}, found {{len(exact)}}")
-    return exact[0]
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--input", required=True)
-    parser.add_argument("--output_path_dir", required=True)
-    args = parser.parse_args()
-    input_dir = Path(args.input)
-    output_dir = Path(args.output_path_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    base_dir = output_dir / ".base"
-    source = _run_root_script(input_dir, base_dir) if ROOT_SCRIPT else input_dir / SOURCE_WORKBOOK
-    if not source.is_file():
-        raise FileNotFoundError(source)
-    workbook = load_workbook(source, keep_vba=source.suffix.casefold() in {{".xlsm", ".xltm"}})
-    try:
-        for patch in PATCHES:
-            worksheet = workbook[patch["sheet"]]
-            worksheet[patch["cell"]] = patch.get("value")
-        workbook.save(output_dir / OUTPUT_NAME)
-    finally:
-        workbook.close()
-        if base_dir.is_dir():
-            shutil.rmtree(base_dir)
-
-
-if __name__ == "__main__":
-    main()
-'''
 
 
 def _blocking_formula_error_cells(artifact: dict[str, Any]) -> list[str]:

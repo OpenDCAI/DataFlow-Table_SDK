@@ -1,0 +1,3889 @@
+{
+  "format": 1,
+  "source_commit": "65ef1c3189944ad00121ec0a806f54fe8809788c",
+  "working_tree_content_not_commit_only": true,
+  "model_calls": 0,
+  "limitations": [
+    "No dataset, GT, credentials, raw runs or virtual environment.",
+    "Research support is preserved, not certified as turnkey.",
+    "Hashes prove content identity, not model quality or a digital signature."
+  ],
+  "files": [
+    {
+      "path": "LICENSE",
+      "category": "setup-documentation-manifest",
+      "bytes": 11558,
+      "sha256": "1eb85fc97224598dad1852b5d6483bbcf0aa8608790dcc657a5a2a761ae9c8c6"
+    },
+    {
+      "path": "config.py",
+      "category": "setup-documentation-manifest",
+      "bytes": 1453,
+      "sha256": "829312f9ad493f707c7275b9f16420b79156a0e61969e3386585b26455ae4803"
+    },
+    {
+      "path": "docs/extraction_freeze_review.md",
+      "category": "setup-documentation-manifest",
+      "bytes": 10932,
+      "sha256": "706b5af76b8f0b2658adedc2d92a6a8bd58f2bab40b2aa19c43fb2a36756f562"
+    },
+    {
+      "path": "examples/extraction_stable_profile.py",
+      "category": "setup-documentation-manifest",
+      "bytes": 1095,
+      "sha256": "af6a994ac0297e0aadfb4f01543cc6c80ddc570ed7cba86fa63914f3b96ba015"
+    },
+    {
+      "path": "experiments/analyze_bird_regression.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 6948,
+      "sha256": "fcc96710e1d8bcd34c904411dc4a7ffefc53823b4aeb94aa28e55f6b418bf814"
+    },
+    {
+      "path": "experiments/archive_bird_partial.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 6690,
+      "sha256": "e44f5f46d71e0c236da1a842523fe84f395e34cd031999cbd0fadf983c9fafa4"
+    },
+    {
+      "path": "experiments/archive_our_bird_repeat.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 7698,
+      "sha256": "2163ff0869874117456d095066a683b2bb81d796e8432ee8391bcb96d0a06373"
+    },
+    {
+      "path": "experiments/archive_our_spider_repeat.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 18976,
+      "sha256": "ff718751f416b1fc23a68c48f12e7a22f76cf886cc1db3d3cad997f67d74c955"
+    },
+    {
+      "path": "experiments/audit_bird_response_normalization.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 6685,
+      "sha256": "0ad256d3dca9d8fa2ab309b4289ec45279afc70d85a0782cbb8f1eb4ddb812ce"
+    },
+    {
+      "path": "experiments/audit_claude_our_formal.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 9265,
+      "sha256": "05e630f049846e7135f3d43dc9591350465bc091f0b9a189e8d14d0cf9d98e64"
+    },
+    {
+      "path": "experiments/audit_evaluation_spend.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 24431,
+      "sha256": "4b04bfbf35291862633afb423280bc3de5dc5b22fd864b5db0214d58d711a305"
+    },
+    {
+      "path": "experiments/audit_extraction_anomalies.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 20746,
+      "sha256": "5eb97788e430c7c2d07098b292ba26cb99b69a6af16e69227ce3258332826772"
+    },
+    {
+      "path": "experiments/audit_projection_compatibility_recovery.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 10264,
+      "sha256": "502d5b69b5b56cae05f8ea7a3a308ffa8e2644bdaa9ed7143cfa90071c3ed00c"
+    },
+    {
+      "path": "experiments/bird_interact/activate_scorer_compat.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 10781,
+      "sha256": "f63b7c0dd5e79672b36cc8c0e72f48ffe87a4de5eb43dcb0339249742ef0ab47"
+    },
+    {
+      "path": "experiments/bird_interact/agent_job.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 10411,
+      "sha256": "c4e17cc54fd68b337f7651e227a248bd173a38a62e78d16da75516ce539d293b"
+    },
+    {
+      "path": "experiments/bird_interact/audit_public_downloads.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 9032,
+      "sha256": "f03a17d9ab2a415eac3efd1886ebf259cf216badb832613f3dcc1d8294252d16"
+    },
+    {
+      "path": "experiments/bird_interact/audit_scorer_history.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 11852,
+      "sha256": "b36b1503f3d98250fcafe8ce343aa3ac14314e6f9d3a799638f24b4eb623fb77"
+    },
+    {
+      "path": "experiments/bird_interact/check_full300_oracle.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 12163,
+      "sha256": "d2d03b190d5f5f63c68a6cbf516405a79c1e6b9de187611ca427c7b7b81b69b2"
+    },
+    {
+      "path": "experiments/bird_interact/native_simulator_host.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 5494,
+      "sha256": "c498edb2623a95415ba9aaa7b78c380ffb04e737997f78f2efaf6f05d2680e16"
+    },
+    {
+      "path": "experiments/bird_interact/oracle_scorer_compat.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 2245,
+      "sha256": "683334e541ad9a113d3ccfce412b2ad7e04333e8d6c804c0f70e6a21070216ed"
+    },
+    {
+      "path": "experiments/bird_interact/preflight_official.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 3343,
+      "sha256": "422592c16611f1787d78ab8da04551fca95c2145017fdc58705d57b6524eb2f5"
+    },
+    {
+      "path": "experiments/bird_interact/prepare_comparison.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 7104,
+      "sha256": "d46e6b93c1b62489322a800c14149d4323107328a753d6c2ca58316aec2700c7"
+    },
+    {
+      "path": "experiments/bird_interact/probe_cli_step_budget.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 14973,
+      "sha256": "4013482e3ff7d7698e29674c5f0cd88e5c7cbdb8114206d53358a87370412422"
+    },
+    {
+      "path": "experiments/bird_interact/probe_recovered_request.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 4870,
+      "sha256": "02eaa9192fd120960314e2bada15f601234089b24a374bb5a331457a5b11cf82"
+    },
+    {
+      "path": "experiments/bird_interact/probe_simulator_path.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 10140,
+      "sha256": "17ee8fd2ec4b3576e685e15adef98a20397d62e98da3a2a53ed1e8fc4b333d00"
+    },
+    {
+      "path": "experiments/bird_interact/report_comparison.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 8859,
+      "sha256": "56df941519f9a83be310f68c348d6c8fc8cf37225e5931b4fca9f1a70fa14efa"
+    },
+    {
+      "path": "experiments/bird_interact/report_oracle_selfcheck.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 5596,
+      "sha256": "857dfd7d7d9cc63bf24887a3af99c7c672a5b8caf7a6d3136951c556d9a25634"
+    },
+    {
+      "path": "experiments/bird_interact/report_scorer_compat_regression.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 3584,
+      "sha256": "8c2221562260c3e408849de4318b53bf0d25a93a8351427a3951019d90e69eaa"
+    },
+    {
+      "path": "experiments/bird_interact/restore_public_scoring.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 5362,
+      "sha256": "dd8f6f3b10bb54f0595420a9583866d9862f6f0467a15f52efca4569259eb394"
+    },
+    {
+      "path": "experiments/bird_interact/resume_stopped_comparison.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 4945,
+      "sha256": "d7ad0f6aeddc3c268f5f095b849038e2cff5d9e52f378401aee2e0ef145b3bd2"
+    },
+    {
+      "path": "experiments/bird_interact/revise_response_transport.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 12239,
+      "sha256": "f2fed64ba3e6bea4e6f706bb7597fc895ce723b6da7cc2f928ca7399a011e600"
+    },
+    {
+      "path": "experiments/bird_interact/run_comparison.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 21979,
+      "sha256": "52728ed518778037dd2038238d8a2ace1cd719a2a9e9ba1c0323ddaed54ad051"
+    },
+    {
+      "path": "experiments/bird_interact/runtime_common.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 16995,
+      "sha256": "888241ad0ea9ebb44462c6419b4db5d702a59ce312e33ab5c0b00142d8bc25af"
+    },
+    {
+      "path": "experiments/bird_interact/service_host.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 5746,
+      "sha256": "087ef55eee70b7a10bb61e6ccc93f69e07a68dfc965d059535f6d35b256dd1ea"
+    },
+    {
+      "path": "experiments/bird_interact/trace_oracle_mismatches.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 13174,
+      "sha256": "89186acfe26c3f53217a3947a72e4d4b14a91495b9a85ca6eb3d109af06dfc24"
+    },
+    {
+      "path": "experiments/bird_interact/validate_scorer_compat.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 10968,
+      "sha256": "a7b756123ba4929f9bb06b78f4975a13792ad8b0933cae2dc73456515a2161ce"
+    },
+    {
+      "path": "experiments/bird_repair_protocol_candidate.patch",
+      "category": "research-support-not-public-launcher",
+      "bytes": 3797,
+      "sha256": "cef523a710d1fd3edd8babaae7a0077803a1a260168e1b5c70c61dd6d22a3e5f"
+    },
+    {
+      "path": "experiments/bird_repair_protocol_wide.patch",
+      "category": "research-support-not-public-launcher",
+      "bytes": 394,
+      "sha256": "1647811698c511a0c4ad9c156b046df583504cb126e69b44e8a312385e46120e"
+    },
+    {
+      "path": "experiments/bird_sql/diagnose_pair.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 8462,
+      "sha256": "a06c4390a07e019ae3ccf1f2ae329ce8e9c820266acc624bd9a926383f2070df"
+    },
+    {
+      "path": "experiments/bird_sql/report_pair.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 14261,
+      "sha256": "2f70de053b4c43bb6948e8a70172abd953b370e2274a4648a86b6e41f5cef03b"
+    },
+    {
+      "path": "experiments/bird_sql/run_pair.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 18531,
+      "sha256": "afe90be64446210ab98c98a05f22899f662c96e1c183fb07431bbc16e277b0dc"
+    },
+    {
+      "path": "experiments/bird_sql/upgrade_pair.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 14457,
+      "sha256": "5b9b4859cc9104a2d3ef8004962166ba672d0e75ed9716e3128480d9918b5ec7"
+    },
+    {
+      "path": "experiments/bird_sql/value_context.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 2943,
+      "sha256": "2c5d7e8350a7c6a437dad9cf96a82a61fd0567fa28b42c32a5928a9d36a79575"
+    },
+    {
+      "path": "experiments/bird_sql/worker.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 6846,
+      "sha256": "34916daa7486fa9a895454d722118a324c75d9c2e1edaae130a4c0f10eda4ad8"
+    },
+    {
+      "path": "experiments/check_shared_completion_protocol.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 14309,
+      "sha256": "9245f1e00c6ead50de5da5ead4d3f05ebee6462bd8991ced00a36875515f0aa2"
+    },
+    {
+      "path": "experiments/close_foreign_model_window.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 6603,
+      "sha256": "b0cc4929a4a0ffd9580840ee81f36fea93080602a3a974dc9d93d26434c2a481"
+    },
+    {
+      "path": "experiments/continue_known_spider_runtime_blocks.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 7475,
+      "sha256": "bf4cc29c3ad3c0d6f451c710f892031382d7836e3b94d5ab54a504a4ff73f060"
+    },
+    {
+      "path": "experiments/diagnose_bird_protocol_limits.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 4099,
+      "sha256": "02e10c2d3851c942869afbea8bb5089f6971b94ed5176cfaebb0a2b77a13b29e"
+    },
+    {
+      "path": "experiments/eval_file_io.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 1058,
+      "sha256": "df2499c7a9abbf816e47baa9645b80f269c4b724d64b0815592e80ec09381d11"
+    },
+    {
+      "path": "experiments/eval_model_windows.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 8532,
+      "sha256": "91fbfb4a9d75fc7cbada7d1f3a436c7768020715fd880307a5f3c2155288b7cc"
+    },
+    {
+      "path": "experiments/eval_quota.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 588,
+      "sha256": "b09cd9b3344e405ef53929fa762626b82cb75b6725552ed404ef4001c0827f81"
+    },
+    {
+      "path": "experiments/eval_runtime_amendment.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 1889,
+      "sha256": "8b88b02820c6822a685b7813a4d28381d2655cc4b902c537fa41d3edd1983553"
+    },
+    {
+      "path": "experiments/export_extraction_release.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 5756,
+      "sha256": "a676bf1863e63304308bab4ec40dcf8fcc77ff4e7068cc5724bff5d777158113"
+    },
+    {
+      "path": "experiments/export_spider_offline_recovery.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 5830,
+      "sha256": "bcd8645dc26924df2aa46b904d30fa186b9619373233f869b47a71fd8a59113e"
+    },
+    {
+      "path": "experiments/finish_claude_bird_repeats.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 4899,
+      "sha256": "cd170707336d85c8e9cd23aa3387d1e5cdfcb4af2fcc7a9842d2b856daa53d3f"
+    },
+    {
+      "path": "experiments/finish_recovered_claude_repeats.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 6288,
+      "sha256": "8525e8fd67e0bbfe5f52b8cf11341df8a805088cd6e8e8d17363744912335a53"
+    },
+    {
+      "path": "experiments/finish_spider_transport_once.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 4692,
+      "sha256": "95b3d2eb9980f484efb62949062f976f230e7df8541ced7528cf241cc324e6d4"
+    },
+    {
+      "path": "experiments/guard_bird_transport_recovery.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 7919,
+      "sha256": "556a30b5c2568668c3c3221a19c44f721511da48c74ae51b69df83bc7eaf240d"
+    },
+    {
+      "path": "experiments/report_latest_our_campaign.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 17695,
+      "sha256": "2210cd689feb947e50d6897d6c59587591d037f58317ec72735628cda86040a6"
+    },
+    {
+      "path": "experiments/restore_frozen_evaluation_runtime.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 7085,
+      "sha256": "ef9a2dcd463237817c454dc72fc6b4bd1a8cffcf1c648c83a3410be746e721b9"
+    },
+    {
+      "path": "experiments/restore_latest_our_after_crash.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 9619,
+      "sha256": "30af993b05d29fa6a87b72cde858582c3f93ec9f053f874e8ae17c1b129494f0"
+    },
+    {
+      "path": "experiments/restore_spider_reference_inputs.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 7384,
+      "sha256": "dd717fcd078e67c705a618f4acda273c810408ad905506e64e1c3afab9e3c4b5"
+    },
+    {
+      "path": "experiments/resume_bird_formal.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 13426,
+      "sha256": "ede37580246663fd913b5fbe5636ba48396c2457d5544223e79660f15c45035e"
+    },
+    {
+      "path": "experiments/resume_spider_formal.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 14163,
+      "sha256": "84db18ce0493c3e74c72d4e997ee7b4c37c9a84a07c066056abef02f7a61f82b"
+    },
+    {
+      "path": "experiments/run_auto_model_repeats.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 26168,
+      "sha256": "24764ed7e7be068a953e54628828093456b07477de05b3b576211595978f901b"
+    },
+    {
+      "path": "experiments/run_bird_protocol_probe.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 34225,
+      "sha256": "c09dbf9eab115526c217641a3faace0f25163044c08d8dc2c637c87eacca7287"
+    },
+    {
+      "path": "experiments/run_claude_our_formal.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 15297,
+      "sha256": "f967b3b62eccc41f81385567e5a53e27ee0efb5bf23508c678aba6ccf0d276e2"
+    },
+    {
+      "path": "experiments/run_latest_our_claude_repeats.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 6807,
+      "sha256": "a037ed4e6bae27ee9ff8e62443e499a159085e42b936081b315f2477514f8b76"
+    },
+    {
+      "path": "experiments/run_our_model_formal.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 15045,
+      "sha256": "ea447de3e2b759c20236d29646eb84902bb25190b5dbc25c7011ff1b42bd9735"
+    },
+    {
+      "path": "experiments/run_prepared_spider_sequence.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 2177,
+      "sha256": "d7fd3a09f40ab4d09908ceac0df0648cc97bea729d97ccea4168f80a11101457"
+    },
+    {
+      "path": "experiments/run_repair_gap_iteration.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 24208,
+      "sha256": "51b5a0bffc0db2e84035a3863098aaa7c8d96aa671cb9eb749dd8e9a4df93aa5"
+    },
+    {
+      "path": "experiments/run_spider_cli_reconstruction.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 30384,
+      "sha256": "0c81b866791044e329f3076db9d31e9911c1596f961c9b67ca8efb70f4a1ed2e"
+    },
+    {
+      "path": "experiments/run_upgrade_crossbench.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 19483,
+      "sha256": "8290524e63da577de014d670831637f73a437dd576cdec119d074c144a62fbea"
+    },
+    {
+      "path": "experiments/shared_initial_light_worker.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 7355,
+      "sha256": "6f570c7d373a3b33ee7db092e70a58f956fb33ce7403fba19e5f9b139735b810"
+    },
+    {
+      "path": "experiments/spider33/accounted_cpu_recovery.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 8303,
+      "sha256": "b670e181ca2f2ac9517ee98b346a9bf39568cc3559f2b8af3628c6b768079c25"
+    },
+    {
+      "path": "experiments/spider33/accounting.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 3774,
+      "sha256": "565faea4f9cc420362f112033d129dd08f3426f75e1143562c05435b069189e5"
+    },
+    {
+      "path": "experiments/spider33/audit_metric_index_applicability.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 4844,
+      "sha256": "acf0cd0366206b2c29af9915a3e029a79403ff831fb81bf1e34833cbdc3a26b5"
+    },
+    {
+      "path": "experiments/spider33/audit_module_target_bindings.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 3397,
+      "sha256": "1525c439c7eabf4104563b146ccb86999e9bf15abaefa95616524c55c3da9e52"
+    },
+    {
+      "path": "experiments/spider33/build_declared_public_ancestors.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 9992,
+      "sha256": "91399a11b8bb539e2aab6e3c98a5811b6667e7d0a027176b67bfbd2656ffabcb"
+    },
+    {
+      "path": "experiments/spider33/consolidate_public_metadata.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 7166,
+      "sha256": "5bb23b2477cdc6284991cbdfb48b1341a50d9a193bf21ee82afa140303fd115d"
+    },
+    {
+      "path": "experiments/spider33/cpu_overload_recovery_policy.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 2406,
+      "sha256": "e0dabb5fc9c80b460b205b87478560db6122b6f77a0d1e098018e4df6fa39652"
+    },
+    {
+      "path": "experiments/spider33/declared_dependency_hints.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 4662,
+      "sha256": "8c5277f3f9d32b103ddb2cc58a806ad94f0a90b79b86715699d6dbd9f76f57ff"
+    },
+    {
+      "path": "experiments/spider33/finish_ordering_then_probe.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 6732,
+      "sha256": "e0e095327f7aed9086a33ad431c11706a5da2700ce336bbbfbe5f598510c1c4a"
+    },
+    {
+      "path": "experiments/spider33/launch_public_contract_pair.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 5976,
+      "sha256": "7f17db304cfde57938735f19eacd573cb96c07f3da1aec029560d3eaac2274b9"
+    },
+    {
+      "path": "experiments/spider33/launch_worklist_validation.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 10352,
+      "sha256": "9c4836f081c9ea8899e0011a60b21d3bde331f7506fc3136e83f704e26c6bb58"
+    },
+    {
+      "path": "experiments/spider33/ordering_validation.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 10582,
+      "sha256": "5aea3312f7ddfc15a456f6a26a057b7b8fa86bf83c40a0e5948c2f4674fedd38"
+    },
+    {
+      "path": "experiments/spider33/pilot_report.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 4988,
+      "sha256": "cb55406f4343bb8885e723a2eab64cce16996c6069d94b7a91791e2d61cffb29"
+    },
+    {
+      "path": "experiments/spider33/prepare_public_contract_pair.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 7765,
+      "sha256": "7309f314b5596304e464903e5b5cd9321cd41c85d5169c3c7fb6ffa5567e4d10"
+    },
+    {
+      "path": "experiments/spider33/prepare_worklist_validation.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 10774,
+      "sha256": "599942d68e65b482b2b78c33d9cc65b719cb511fa32d550d9dc6bc4262b2c953"
+    },
+    {
+      "path": "experiments/spider33/public_contract_fragments.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 6885,
+      "sha256": "9bb0e7e981c5a506ebfe1dabfa33f297d844fad8dab0f53c5c946b5c502f056e"
+    },
+    {
+      "path": "experiments/spider33/public_model_worklist.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 9261,
+      "sha256": "b06b27a3ed1c9e625f8cf6874f89d375d86442c3b590a18279558f635fdb726d"
+    },
+    {
+      "path": "experiments/spider33/public_output_test_contract.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 4756,
+      "sha256": "8bbf346eb8d389b3773dfa2285ee8eed69491959f1e69d625c8df556550b6cdd"
+    },
+    {
+      "path": "experiments/spider33/quota_read_recovery.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 1758,
+      "sha256": "f5dbf8f5de2208ece3787744b487229d05638d169f1a7a1c5c69d38ae0714057"
+    },
+    {
+      "path": "experiments/spider33/recover_ordering_infra_once.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 11918,
+      "sha256": "3253527a5c8b0f4a705a5c63621170600694e191afcf02b7cd7f3cefb63d27cf"
+    },
+    {
+      "path": "experiments/spider33/replay_metadata_consolidation.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 7685,
+      "sha256": "5cb517f186afdc5a8969c914e61900f3f962f8766ab09e8db5623c1e43bdbfdd"
+    },
+    {
+      "path": "experiments/spider33/report_ordering_progress_audited.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 8145,
+      "sha256": "02b7dda0e519ed77b5d06503ca4b63640a8dbb8cf3e904cbbd5b52d3d92ecf14"
+    },
+    {
+      "path": "experiments/spider33/report_provided_validation.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 6875,
+      "sha256": "ebe66d8a491fe5e86678813f4e303d5d3ddce221dba8d9b9231c560cf6395418"
+    },
+    {
+      "path": "experiments/spider33/resume_ordering_unstarted.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 12146,
+      "sha256": "9b788abb19623b0c9d331bec4d0bb5b5933e55c0d60648bac915871d1f54a56a"
+    },
+    {
+      "path": "experiments/spider33/resume_worklist_unstarted.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 9863,
+      "sha256": "8478c1937b3ea652e57e23a53b1029d24734b92846b37bd8c8f215d85c2ebd29"
+    },
+    {
+      "path": "experiments/spider33/run_calculation_context_trial.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 2216,
+      "sha256": "7cb2880d5998d4ce17cf03c25ade6d9c0ab856065c6d58860eedf097f227b3ff"
+    },
+    {
+      "path": "experiments/spider33/run_cohort.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 14502,
+      "sha256": "d720cc15282fdecfa5e26bfd8c8c42497e3d8b16fb74c8df5b3574d109f0a6cd"
+    },
+    {
+      "path": "experiments/spider33/run_contract_fragments_pair.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 6580,
+      "sha256": "0d412cffd41a5987e576f8193e03738882609d3eb4962ffcf2fd69f079e1ff1c"
+    },
+    {
+      "path": "experiments/spider33/run_contract_fragments_trial.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 1752,
+      "sha256": "8648a0358702608e8d785114b96463eaa3985e3785878622fa8e887988cf25b5"
+    },
+    {
+      "path": "experiments/spider33/run_contract_pair.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 25708,
+      "sha256": "d4430247fe566f2a24899521c7838f82710762f2745932ce6e2b716f9fe92d38"
+    },
+    {
+      "path": "experiments/spider33/run_greenhouse_worklist_probe.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 1167,
+      "sha256": "f58c181584766a8782ffa61ebbddbdf9f665c2dc7ff3009459d640d4dd48d6df"
+    },
+    {
+      "path": "experiments/spider33/run_metric_index_pair.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 6379,
+      "sha256": "0ec5d796b01fec3753cb5df6315905b0bc842ac76c19a355c9a2a88a776dec8b"
+    },
+    {
+      "path": "experiments/spider33/run_metric_index_trial.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 1821,
+      "sha256": "4b832125742695fa2e3b8d7f2aac152efd18aa9513d785f455390150312a594d"
+    },
+    {
+      "path": "experiments/spider33/run_ordering_queue.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 691,
+      "sha256": "f0096f5a84f7fb1161b43b58cd0abc4408ff1cf031efce92011083a43ec69267"
+    },
+    {
+      "path": "experiments/spider33/run_public_contract_trial.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 1762,
+      "sha256": "08c8d76b664da7f0aad7d8a12a63b2e1d583cc76839c8f3c704d84fef16f1c28"
+    },
+    {
+      "path": "experiments/spider33/supplied_metric_slices.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 7424,
+      "sha256": "8f99d5986cf4cebf74d15bd20b2f00b9cc23bcd2f2d1a3928c2dc87ab1b6cc75"
+    },
+    {
+      "path": "experiments/spider33/test_public_contract_pair_preparation.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 2115,
+      "sha256": "4c854d352157a8368f3e4269d8f1de9671fabca1b8f2a4b2dd2c64804d1de74c"
+    },
+    {
+      "path": "experiments/spider33/test_worklist_first_generator.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 6692,
+      "sha256": "63fa6f655f41316030313d10e99d0f6b48b898b32075d64a14656026bb2f76e0"
+    },
+    {
+      "path": "experiments/spider33/test_worklist_probe.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 3055,
+      "sha256": "897fb19bb19f1ae3c42f4d89a21975e1d15bf505c6bf5723e720951b8ef75b96"
+    },
+    {
+      "path": "experiments/spider33/test_worklist_public_output_contracts.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 5903,
+      "sha256": "53112c17e001e1c82ce0250ba23a6d1bb8c20edff06de32e56a1aa0e4935a2ac"
+    },
+    {
+      "path": "experiments/spider33/wait_for_contract_fragments_probe.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 4147,
+      "sha256": "198fa8675c511cb236f72a3a009ea31e3b51363aa38828b096688de60406d57e"
+    },
+    {
+      "path": "experiments/spider33/worklist_calculation_context.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 3812,
+      "sha256": "885b121dea183c454f347fff31f889d931e0d2e8dca47d4a494bcb113cf4d1b8"
+    },
+    {
+      "path": "experiments/spider33/worklist_consolidated_metadata.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 1757,
+      "sha256": "b413c06cddf4854b93491c0e49fbaf7b513c4f522d9a1f54d96f37075ca39847"
+    },
+    {
+      "path": "experiments/spider33/worklist_contract_fragments.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 1430,
+      "sha256": "6f02e740bb5f3aab921f18f93ca334798c7bc3bdf6a21b2dab4bae7e72e0af4d"
+    },
+    {
+      "path": "experiments/spider33/worklist_declared_dependencies.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 2181,
+      "sha256": "be587e7d0ab93bbbcf95bfe77f635ac9ce9d64abfef3f58e560c071b78530851"
+    },
+    {
+      "path": "experiments/spider33/worklist_first_generator.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 4913,
+      "sha256": "bfee1129e8e60ad77a7be881df3618e8a521b5200b0d9a2d629474ab3ed5ba92"
+    },
+    {
+      "path": "experiments/spider33/worklist_materialized_dependencies.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 7748,
+      "sha256": "a3bb62c574ec9fb36feeebd1f1e0f589dfa2e7887bebf46d1901650b28a229d0"
+    },
+    {
+      "path": "experiments/spider33/worklist_metric_index_context.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 4544,
+      "sha256": "ad0d6235802894696680184a39d182c0a9944ceb74c2323dd3c7fce23082e61f"
+    },
+    {
+      "path": "experiments/spider33/worklist_public_output_contracts.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 2953,
+      "sha256": "8d560717268729baa2b9b4910c05e86736728a7180403a182457f74b97f16faa"
+    },
+    {
+      "path": "experiments/stable_development_cohort.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 711,
+      "sha256": "21dca47310c076a7557c858cae2872bc9a687a45bbb253eefc83b0c508a4afe7"
+    },
+    {
+      "path": "experiments/stage_bird_protocol_candidate.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 2770,
+      "sha256": "c3086e602f8915ca63bc4e60e57f4765b75d9cb814bb559f13aa9fe0c10b67f6"
+    },
+    {
+      "path": "experiments/start_independent_spider_r3.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 3973,
+      "sha256": "b9648e8b7710dc0ebddeb8639ebad9ed77d6d3291de2cc1e3df131f01003103f"
+    },
+    {
+      "path": "experiments/windows_memory_guard.py",
+      "category": "research-support-not-public-launcher",
+      "bytes": 7052,
+      "sha256": "6821f1c2aed3fb8d1246910c2f225493471b3cc2d055b33e5e1e16ddd6587756"
+    },
+    {
+      "path": "packages/tableflow-bench/analysis/src/analysis/__init__.py",
+      "category": "setup-documentation-manifest",
+      "bytes": 79,
+      "sha256": "8b8809c75a6eaa087d2a9d8846c50d54b53ade5e6a80ca6247c1abf09515f3b8"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/manifests/bird_interact_lite_a150_seed20260810.json",
+      "category": "setup-documentation-manifest",
+      "bytes": 3578,
+      "sha256": "06e0785389d911fbcfd26628315bd889d01ce9e322c96ae6e0f389d24752520b"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/manifests/bird_interact_lite_c150_seed20260810.json",
+      "category": "setup-documentation-manifest",
+      "bytes": 3578,
+      "sha256": "7051a5277f4b38515dc1c0619ee90c942984de717b4aeed28e59df6248cad0eb"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/manifests/bird_interact_lite_exp_a300_seed20260823.json",
+      "category": "setup-documentation-manifest",
+      "bytes": 6339,
+      "sha256": "aa046562070a640b71b2f84bc6a167d533f6b3608b021a0b8034294d07e22e67"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/manifests/spider2_lite_547_seed20260823.json",
+      "category": "setup-documentation-manifest",
+      "bytes": 8914,
+      "sha256": "30d282ea6bd1d9413719b52afc94d66850b97cf964fda85d3ad49b7d8c8d4dbf"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/analyze_extraction_runtime.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 5219,
+      "sha256": "f221830dbfbeca64336023c861d624ddde10bf49e01fa05955a00c5ea2d8b290"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/audit_extraction_baseline_recovery.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 6281,
+      "sha256": "ebee5fc40e2ed66bc740bb55518deae3275326092b7aa77d50ef06d4945e002c"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/audit_extraction_cases.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 13604,
+      "sha256": "d1fbe9e2134f45c1b32b09ca9b1e4c8e106e8222be9362d25995507220d2600b"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/audit_extraction_join_samples.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 2662,
+      "sha256": "451b6560061bc9ef93e274fa500fe46ebcb853fc5f71fbff94aa2bbede917d10"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/audit_extraction_local_guards.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 2947,
+      "sha256": "425c34c108dc64afe029c8e78ab074800e43a49d88ef329f9bdad274843a5306"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/audit_spider2_context_impact.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 6402,
+      "sha256": "7c2eace72f90fe584b2f6e7d0e0c4eaa5ccde27ce1f93406067f836e883ab9bf"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/audit_spider2_gold_resources.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 5044,
+      "sha256": "daa4cc4995cd8f3e368471893e0a74fe784f2d1f1281a01a6d0813c1c07ab768"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/audit_spider2_module_results.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 7044,
+      "sha256": "56598fb071ec5fc88da8db822f3364f2b5c7dc320a4b1b2b41b5b29b277b45dc"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/compare_extraction_routes.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 12060,
+      "sha256": "88baff940c25eb6fab24805c0d481ac276e34ee79284ab228f9c63fa1ad3a0aa"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/configure_bird_adk_user_simulator.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 2415,
+      "sha256": "a965a42593455ca45bc0afcfc50a2b8dec48c3b2a6eeb763a4f1921528b3d5b1"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/export_extraction_review.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 4798,
+      "sha256": "ecf36ae6b4e0d7555555f1b8c51ce54ed1847fac0fb417dfd1a7860f091d9889"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/finish_spider2_module_comparison.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 10156,
+      "sha256": "98b0bec040ccfdf4cce80c294c9c57fdc4cf62065bfff12a2b281ea0ee355674"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/guard_bird_gpt_r3.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 5346,
+      "sha256": "191277d6f704df4202a7d8ddd64cdeed6c382668a7e15b0e852d64dd0906fb14"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/initialize_bird_eval_environment.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 2144,
+      "sha256": "dbdf87102a0340ec6ff8c16319828f0f7573410d0186242fefca5a6854a1eb78"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/initialize_spider2_dbt_eval_environment.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 1870,
+      "sha256": "625064667bb429b82ff844df59bd4f456ab6b13ee8de3726859dedbbc4fed239"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/initialize_spider2_eval_environment.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 2187,
+      "sha256": "f10121df05af537ac33fb77e0c5ae6ef34824ec73a390a038b0d67aa7de520e9"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/inspect_extraction_local_evidence.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 2165,
+      "sha256": "035f537053768fb4c6307684268a8c15815c12be74c492d03ac87eded931054c"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/inspect_extraction_prompts.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 5006,
+      "sha256": "05334e2264150efa22fd62a591839ae86fb24fa72a55231493adf60222223f42"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/install_extraction_evaluation_queue_autostart.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 1737,
+      "sha256": "067eb9dcf8ed10cdceb5a96e1acc3ba3d76e688ca9c6e47cd664a6eceb6dbfa7"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/merge_bird_result_streams.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 2743,
+      "sha256": "478efeda542ab999891ac01f610801dc91f2444fa48301ce4725bd41b98f5e25"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/merge_spider2_worker_results.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 2998,
+      "sha256": "38bf58acb174be6ee4dadfa4a3d4b26cd662fa3c55f6abf5051cd01400593bb8"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/open_spider2_dbt_progress_monitor.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 1470,
+      "sha256": "316acbc16bfea83c5979d827c64682bcb8640dca22c3544fbb40c12e07664539"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/prepare_hdrbench_smoke.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 3110,
+      "sha256": "8dd283fbd7230908a760b28eefc8afc6e07779ebb75aad597c19847e332c69d8"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/prepare_spider2_dbt_generalization.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 3454,
+      "sha256": "e1da9388a09b6115698332bbd910d0c537f1e251966ce4f4292b0de4f5c08182"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/prepare_spider2_dbt_retry.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 4964,
+      "sha256": "b966ef95cf56fb7727492f2a3fbf1a3ef39df3e361db6307d0abc054910457b5"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/prepare_spider2_large_scale.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 1587,
+      "sha256": "fabed1dbd342daac840692831c1176c4d9c442d86b94387c7c23e8781b5ea569"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/probe_extraction_precision.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 3693,
+      "sha256": "2dc59a5d29e8f6daf8ca9a7afe817f23a21952b68c2809c169a59f9185844026"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/prune_evaluation_artifacts.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 4031,
+      "sha256": "7f72cdbb0995eb1de9c8cb5ddadb5121dc05b322b28129ab63d14a5ab2993b8d"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/rebuild_spider2_submission_metadata.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 2460,
+      "sha256": "b682b33e7d1a83344c27f9824bb724989f2c05fc59f7f0a8ff086b028ef35f11"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/replay_extraction_evidence.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 6531,
+      "sha256": "701ce0541e8dcacb68b849558cde97bf0ddc3f62a9140a64b1a1760c8f59ca2f"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/replay_extraction_role_guard.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 4017,
+      "sha256": "bd55a76f0a2d335642c412976a9be845ec43a8cb0074db38e2e3d851dae01448"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/report_extraction_goal.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 6241,
+      "sha256": "53ccdc4a08c32ddaeb4aac664397598d41ce34c3e4511225c71b3e9f9853f472"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/report_spider2_module_generalization.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 17475,
+      "sha256": "19e372bb27ea765ddc73434ffdccdb5e1721e50fe26d000ec7fdd4711efebc73"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/restore_spider2_module_summary.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 5267,
+      "sha256": "ce53c85923505cea679b767d3c7dbaa56345ec93eeef1db1b2773ac0faaf6f6b"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/resume_claude_spider2_canonical_gaps.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 2325,
+      "sha256": "665cc4ff4b1c73fa28cb7918615e01874c7110483ed5ea47b6349aeebb802437"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/resume_claude_spider2_r3_capacity_gaps.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 3879,
+      "sha256": "dc67aa06efa30eecc746ad98f02f9a8a75cff698ca6d4fe1e236cde1f39bd33e"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/review_extraction_pair.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 5726,
+      "sha256": "46a1ee96f5496e3d1b7ff9b5bb5199c12e5941ed43615f42917a048cd979f091"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_bird_deepseek_fair_formal.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 13977,
+      "sha256": "5439fe4a3ffa8dc4bdf0d2bf932d81be76043d4bedd4b04e58db78f2d28da392"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_bird_deepseek_parallel_resumable.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 13313,
+      "sha256": "c9e82f4cd9f4a880acb43dfc97aaa708682f1054ba26756e0f7bd956c713c1b2"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_bird_deepseek_r3_guarded_recovery.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 3095,
+      "sha256": "6d92117086730c496f1909b5754dda04089efb7bd66d8df7a8af9bf219d8650c"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_bird_deepseek_supervised.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 5664,
+      "sha256": "16b3c20bd43703c070884d98f73248f39e1dd2d5ffa979d2178c5dc5550d0fd4"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_bird_gpt_fair_formal.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 4455,
+      "sha256": "246b719b1032c70109e09c637e3e68505a03bd0836c6fa36ba8ae6d552aeed6f"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_bird_gpt_parallel_resumable.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 1306,
+      "sha256": "5adfcb1b6efe80cd607b651016b11ec1f76d3bd96e5d9237178336c7fe20bd16"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_bird_large_scale_resumable.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 15824,
+      "sha256": "9004bc477c467f954ce0b8c0678800ec4744caa8222b57f1f286a5c579b6a1e3"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_claude_r2_r3_parallel.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 8011,
+      "sha256": "4ca3a4df34faa8d9836dfd390c8999ad9da4748898b9e857f945dc663a28d4af"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_deepseek_completion_r2_r3.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 5128,
+      "sha256": "f67a0a67ae5cead8117ee5b909a7c80ae0b4eb1c988cd535e0b1daf6ae45497f"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_deepseek_r3_bird_spider_parallel.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 4133,
+      "sha256": "5ae5ff9b6977f835954d6f565ba5dd0468bec75806db15fe72e678d560c43f98"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_deepseek_recovery_then_spider2_dbt.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 10334,
+      "sha256": "a5f7e841b200994ae55b47df0d653802049090d01d763342b11c6bec762a57d1"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_deepseek_remaining_guarded.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 4356,
+      "sha256": "552c5db59bd2806a7ccc568db82c63ef32a50c618e52792baa4b6f9afe66582c"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_deepseek_remaining_r2_r3.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 6271,
+      "sha256": "0f5c651f9b6eac90f5e335732a81b03f0872f941eb3d3d151bf6aa624c054c16"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_deepseek_spider_r3_only.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 1576,
+      "sha256": "8ef07f4b71a5e653fd4d65311f46225033902d0ddfb911a4e9b1186cb78655ec"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_extraction_baseline.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 35043,
+      "sha256": "648c0d93b70c6246cd9315f6ea65373bd76869ee8f11e6e66fe982d2bdb8acd4"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_extraction_evaluation_queue.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 12514,
+      "sha256": "69f23c736b195cf80330faaa7da2715ca1960deb14c548608cf5d1c1e3e601ae"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_formal_resumable.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 6973,
+      "sha256": "fe2a05491401423408c0525892a89e071a01b46014bca29c45582cc5d6971962"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_gpt_bird_r2_then_r3.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 4461,
+      "sha256": "f722615398de05a2145f3c1cdedd2697e71202e74e206bddf07e3600190b1023"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_gpt_r2_r3_guarded.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 9376,
+      "sha256": "6f55d0306c9a163130767f895de7375d7e55ef38188728d8c2e6308ada7e88de"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_paired_smoke.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 3863,
+      "sha256": "f4f36699b78ea6881626e5cf5b2bb3579643c3a4c2d949ca80b338fbcc8fcf5c"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_spider2_dbt_parallel_resumable.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 21459,
+      "sha256": "7b24bade16b7727e21bb8e995b0be1664ad895ab4ce9f8f564ef16a47a1a201f"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_spider2_dbt_resumable.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 10791,
+      "sha256": "f01cbdc9056e7239eb093d30c83c9bb0c36c6422df530b56aaf9848c6ae8c37c"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_spider2_dbt_timeout_recovery.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 5300,
+      "sha256": "c1767e55d64aa5d043faa019deecdf1bf1402e4db5b5eaafb3d182a8650c23d7"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_spider2_dbt_timeout_recovery_worker.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 1993,
+      "sha256": "326c73c1d0ed1f928cb6c0191b86cab851c9ca4d0c5e2a778d55c126d949cc52"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_spider2_large_scale_resumable.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 6188,
+      "sha256": "2e0f8d16672e34e1dd54e5cdb2ce323ca87abbb6498744723568bf0b5f9a7191"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_spider2_module_paired.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 34302,
+      "sha256": "eedc128a8b0671bab1d244e2947f8545744a629c1d7d81e2f9b163eeb49f10da"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/run_spider2_module_trial.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 44055,
+      "sha256": "edfa7ad0a3af5573d8dec74bf17a8af67d56fbbeb51eb652797bf34ecf4e75ce"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/score_spider2_dbt_union_isolated.py",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 3707,
+      "sha256": "f20fe525012683a89118ca56ef4bb1a3bda22f3e3dd00842c6ed7ca17c1de083"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/score_spider2_exec_results.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 2740,
+      "sha256": "efef76a0d609dfef8cbba5f71de31c75ee1bfa9fdb24bd6ac4242a5e34e3a57a"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/start_bird_openai_forwarder.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 1087,
+      "sha256": "25b5e7f31c78f4eda1a65a1741aa8f51649e5d2689e60544dd3fd0b795a45923"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/start_bird_protocol_bridges.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 6005,
+      "sha256": "02aecc9a9560fbc67fea178511e6038041c9deaca44112e381305f4e767fe613"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/start_claude_messages_bridge.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 892,
+      "sha256": "17b8fe21078d38d0b0eebcd0d3080e2d45db959f6ebd5a56b49ba7d5be1d659f"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/start_claude_spider2_r3.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 2223,
+      "sha256": "a16879c06e8e673d09fe3a2114a049d1816d7ace61cdd02f07c7182ae4b9c9ee"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/start_codex_gateway_proxy.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 2548,
+      "sha256": "13388aafda85f0788ada9a8c4b169176975a7fa7c65e8946b6d7031f1f589e87"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/start_codex_responses_bridge.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 1452,
+      "sha256": "6d1c6e93351f7c6ca0a4dce32a4a4d6f6e27e3162ea66b705ecbe75575895638"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/start_gpt_spider_r3_12.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 908,
+      "sha256": "876fb065bcb3d1239c4707ce63d4ac9c4d299438004b89d63ad4c22f370658ae"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/start_spider2_dbt_deepseek_when_ready.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 9927,
+      "sha256": "40960781c87a42bb8d31a1dd954d123e810cb1725e0ce92d865b7867ae53c35b"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/start_spider2_dbt_openai_forwarder.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 3183,
+      "sha256": "6f5f6b8f6f27c4e7b31964fac0fe2927668dac60be9bd2b909dd8e93577da2ad"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/start_spider2_dbt_protocol_bridges.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 5571,
+      "sha256": "f020a160aacaee778e3a795625ecb7fb5b07e3fb8a635d1094ba37a25ca9c76d"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/watch_bird_gpt_parallel.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 5677,
+      "sha256": "54fc284289b694b23ff5031673eeea21bf75bb3c10e9af1bab5cd7c75d1a3410"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/watch_bird_gpt_r2.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 2808,
+      "sha256": "75075654ca07dc84a0af953f3b7414029c4c2df8c9f1a10c0f943ece3ea2beb7"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/watch_deepseek_completion_r2_r3.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 4898,
+      "sha256": "9c3cfad3ed115f90385a348346a5f207eb7a05c2b3e2a2ca2d8d4a88742001c0"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/watch_deepseek_remaining_r2_r3.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 4026,
+      "sha256": "9d8bd92b770cc71c38d603c81ce2a55de499a43aade91e28a93f3532cf0b68e6"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/watch_gpt_r2_r3.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 3703,
+      "sha256": "2dfd7c5b177e37d6c5edb9a4f11953caa37ddebb8972dd916668c8dd7d684b4e"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/watch_spider2_dbt_progress.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 28176,
+      "sha256": "36be4667dffe358e0a0adc5dd90acd7c97ea74c572ad7adb8b74d70c2a0827af"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/scripts/watch_spider2_dbt_strict_recovery.ps1",
+      "category": "benchmark-tools-review-before-live-use",
+      "bytes": 5138,
+      "sha256": "d51dc0141579d0648f9deea4b37901a7ee805d059574b7d33505d6f5c09fa2e3"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/__init__.py",
+      "category": "benchmark-adapter",
+      "bytes": 77,
+      "sha256": "e2378cd6157c8b29c295b7c76c124a5e6784d0e28e8e852a2c6dbc198a29a481"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/__main__.py",
+      "category": "benchmark-adapter",
+      "bytes": 1705,
+      "sha256": "d41ade89e2cfc34d525c0d960daf515c448147456163bdcf366049766d7b6dc0"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/bird_interact/__init__.py",
+      "category": "benchmark-adapter",
+      "bytes": 375,
+      "sha256": "abb2c4120771fad4ab2408f09ae7a8ddbe4450f7f06ca5224299462e51ec7117"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/bird_interact/adapters.py",
+      "category": "benchmark-adapter",
+      "bytes": 56289,
+      "sha256": "392928ec8142e423cb7d6907a73c6c14d0ff272e0e1b1d21da6862015073d096"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/bird_interact/claude_messages_bridge.py",
+      "category": "benchmark-adapter",
+      "bytes": 28322,
+      "sha256": "2113b6f3c6b6b138622b5f88afb08ae0e9cbdc2c72316a57794edfe04380acdf"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/bird_interact/cli.py",
+      "category": "benchmark-adapter",
+      "bytes": 11562,
+      "sha256": "6ee3b171b3e03a9b621f7979ee15cbe9ec98c24428e354801953f362131460fb"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/bird_interact/codex_responses_bridge.py",
+      "category": "benchmark-adapter",
+      "bytes": 56950,
+      "sha256": "11ab9ff6522518aee55d583859f9d61ffd294f3dcb989df114208e78e34bc159"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/bird_interact/execution.py",
+      "category": "benchmark-adapter",
+      "bytes": 5487,
+      "sha256": "23c4735519f1fc9eaaf363bb1744ef05d5d997e39ef831e97766e1f7bb20af6f"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/bird_interact/metrics.py",
+      "category": "benchmark-adapter",
+      "bytes": 5477,
+      "sha256": "abbffbd067eb00e1f43d6e118d239632e384eb7d966bb0fac180106de77e295e"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/bird_interact/models.py",
+      "category": "benchmark-adapter",
+      "bytes": 4199,
+      "sha256": "63e26956f1667fb6509b5989c7affaa258325384448a05c05d9178e47638598a"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/bird_interact/native_mcp.py",
+      "category": "benchmark-adapter",
+      "bytes": 13959,
+      "sha256": "cbaf703331e3f4d4e254c945a58ff43ad6f1eaf08142b152cefcaf6c19406f19"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/bird_interact/openai_chat_forwarder.py",
+      "category": "benchmark-adapter",
+      "bytes": 4834,
+      "sha256": "a9b1aa7cde6afb87cceb61b3910ab2b2c652fa66306dc953e03e969d5a35ed73"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/bird_interact/preflight.py",
+      "category": "benchmark-adapter",
+      "bytes": 9841,
+      "sha256": "adbe8767782249b975c5306dc427c7adb6c432a41776dc92f4623a22a4ea882b"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/bird_interact/protocol.py",
+      "category": "benchmark-adapter",
+      "bytes": 5517,
+      "sha256": "128a71591ce0da51fae38230884e02cc3ca9bcfb65e0a7c51fe821c5d6d5917a"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/bird_interact/replicates.py",
+      "category": "benchmark-adapter",
+      "bytes": 8652,
+      "sha256": "56239c7cabdfd9e70edd2ac679a6456d95ee1a048a2f7081b5dfd80fb4436602"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/bird_interact/report.py",
+      "category": "benchmark-adapter",
+      "bytes": 3194,
+      "sha256": "336ecbdfe7c28b7b665263562b4a904aa530e489a0baee1817b2fc3439cb1d59"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/bird_interact/runner.py",
+      "category": "benchmark-adapter",
+      "bytes": 26057,
+      "sha256": "c99cbf8371b271c6dc3d71ff11243044689ca2f69e3ee0db60dc1092ccf8f66d"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/bird_interact/sampling.py",
+      "category": "benchmark-adapter",
+      "bytes": 7379,
+      "sha256": "a3a7206c871daa81700e19c99fa6b4f11df78e4477a9aa102a8416cfaf348cf2"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/bird_interact/services.py",
+      "category": "benchmark-adapter",
+      "bytes": 3622,
+      "sha256": "af93ae3514d3e2f62d02d94cde677ceba7c551b794f703103e71e8801388f08f"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/bird_interact/step_budget.py",
+      "category": "benchmark-adapter",
+      "bytes": 4441,
+      "sha256": "270ec5dc1fcf4e381a48ed3958ede26fa3ae52f7b61fb2a02208af1d44ebf6cb"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/bird_interact/usage_ledger.py",
+      "category": "benchmark-adapter",
+      "bytes": 4392,
+      "sha256": "668282a603dd118ac28d881e73f7ad9b659a62288e1a9bc8544e5fc04fcb1f38"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/bird_sql/__init__.py",
+      "category": "benchmark-adapter",
+      "bytes": 67,
+      "sha256": "43d9219f34108e8dae1185b9b2f5d312ee2cddee366400cd2ce3cc4b818e04ab"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/bird_sql/data.py",
+      "category": "benchmark-adapter",
+      "bytes": 3612,
+      "sha256": "8a2eaacfb3d3a1cd11898bf2fbffb03528f7ea38360d8384ff7d7d445218d19e"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/bird_sql/score.py",
+      "category": "benchmark-adapter",
+      "bytes": 2702,
+      "sha256": "343d87454e98e11703c662a80e584a8376ecabe1759422b4bfdfdf320624e284"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/hdrbench.py",
+      "category": "benchmark-adapter",
+      "bytes": 41107,
+      "sha256": "aba68c49b86388219f70c28c2b9fd6dd4e2b09d3450de8dd84956d7963b09641"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/spider2/__init__.py",
+      "category": "benchmark-adapter",
+      "bytes": 85,
+      "sha256": "1fd9ca05bda1af20e287b9ae6e187db61884ab8ae1a561199c4e1d88f437f135"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/spider2/cli.py",
+      "category": "benchmark-adapter",
+      "bytes": 9164,
+      "sha256": "25d58e46505fd483162d613017ef06ee68aa9a85d705b55b0a126a0171c4a5ef"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/spider2/execution.py",
+      "category": "benchmark-adapter",
+      "bytes": 7629,
+      "sha256": "9eb088f1515007fb1966257b9fdca830b87d095717f5ea2b318d42f341a38e99"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/spider2/models.py",
+      "category": "benchmark-adapter",
+      "bytes": 2060,
+      "sha256": "3160c3d5b79e691128c72dd1d1f4927ff5470287bce2253aa10ae02a4e18b7d9"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/spider2/preflight.py",
+      "category": "benchmark-adapter",
+      "bytes": 8900,
+      "sha256": "0711f20b9a6670a25281cd2f1cf798d693b4e3269ccde80eaefdd1b4ce09f45a"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/spider2/resources.py",
+      "category": "benchmark-adapter",
+      "bytes": 7157,
+      "sha256": "d667e84df36434a43e657764d4d8703195e9d38f72187a25955ed7791b4ddb09"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/spider2/runner.py",
+      "category": "benchmark-adapter",
+      "bytes": 18656,
+      "sha256": "88aae0fb106007f9a0712cb3e27589f9828a5886d9cbdf1428a85c8797465ea3"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/spider2/sampling.py",
+      "category": "benchmark-adapter",
+      "bytes": 4735,
+      "sha256": "213d6d1efe8bcec61c353f88c81de14de3d9ef16f18e2b0e39788084ac0f84d6"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/spider2/summary.py",
+      "category": "benchmark-adapter",
+      "bytes": 6111,
+      "sha256": "1a03220b08a0a14e04875dd469009641d0c89532d1baef83ecda3fae2ca63565"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/spider2_dbt/__init__.py",
+      "category": "benchmark-adapter",
+      "bytes": 133,
+      "sha256": "9d02210333ab678577bd8aa7c1e593bfded2a4fc3d9bf3e0b12da304fb1d724c"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/spider2_dbt/cli.py",
+      "category": "benchmark-adapter",
+      "bytes": 7030,
+      "sha256": "1771b6fe40e70aaed6eda9dc0d93f113eb18f6b60748052eb56b3503c0c694a5"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/spider2_dbt/engine_budget.py",
+      "category": "benchmark-adapter",
+      "bytes": 1303,
+      "sha256": "c3ab1c668d0f1de44f668624a909202c7cf40a87805160ad661a63ca3dabdca7"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/spider2_dbt/models.py",
+      "category": "benchmark-adapter",
+      "bytes": 999,
+      "sha256": "57c1421b60bdf3fb9d15363529be0826f549b25a54846cecd79d39bcab1b803b"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/spider2_dbt/module_adapter.py",
+      "category": "benchmark-adapter",
+      "bytes": 70045,
+      "sha256": "b0f0fbe51c69f79ad7ad7bc91b88eabae4d24bafeb56da40838d29a4b5045d72"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/spider2_dbt/module_context.py",
+      "category": "benchmark-adapter",
+      "bytes": 15779,
+      "sha256": "fd703404d4271804303840e9662cc5a2abe159b131fb809d1695e276cda26d97"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/spider2_dbt/preflight.py",
+      "category": "benchmark-adapter",
+      "bytes": 6978,
+      "sha256": "2809cb490dcb2cd8af1a0994b09adc31555eca4354663b8bf844eb9caf59b4d2"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/spider2_dbt/provided_completion.py",
+      "category": "benchmark-adapter",
+      "bytes": 7784,
+      "sha256": "671b91fc41c3f83e0ab8c918204a47cfec453f8f1fca6432c6767974d40dd3a7"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/spider2_dbt/provided_results.py",
+      "category": "benchmark-adapter",
+      "bytes": 12599,
+      "sha256": "51600109ad5d255e6417289fce2fcc32e956d8e0b428c6389148110ae4fab57c"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/spider2_dbt/public_docs.py",
+      "category": "benchmark-adapter",
+      "bytes": 3556,
+      "sha256": "d3e2fab92697850e883763e5adcd0b152593a7abdae647c8e5222d715c94d198"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/spider2_dbt/public_inputs.py",
+      "category": "benchmark-adapter",
+      "bytes": 13874,
+      "sha256": "2516ce5981dc14f9860142c98de3ee380d510ed70b9ae64035f92eb0b9a4cfb0"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/spider2_dbt/resources.py",
+      "category": "benchmark-adapter",
+      "bytes": 1827,
+      "sha256": "6e09f517031831e134fcd8fddf6e70b2815226ab3a05bac297317035ba57fc71"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/spider2_dbt/runner.py",
+      "category": "benchmark-adapter",
+      "bytes": 89044,
+      "sha256": "72b8b6d00457e53913ad262f0b145ed4119b2c82cfa0d215b1483cafe6c222dc"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/spider2_dbt/score.py",
+      "category": "benchmark-adapter",
+      "bytes": 11118,
+      "sha256": "279957e9964bf45d9a041496844609f248dd037eb11be07492489de4768ac49f"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/src/extraction/spider2_dbt/writeback.py",
+      "category": "benchmark-adapter",
+      "bytes": 2233,
+      "sha256": "ce5fd252ddbbe9bfd3e1e85eeb8d4d02434defe3015fad388c59a05d1f11d519"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_accounted_cpu_recovery.py",
+      "category": "offline-tests",
+      "bytes": 8520,
+      "sha256": "49ec834bd83c12578d65ebb2a678cfd660aae8e553aad7559b592fcefaa7385b"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_adaptive_repair_policy.py",
+      "category": "offline-tests",
+      "bytes": 17144,
+      "sha256": "c58e04ad968acfc16350dc30bb45d64d10de72ca64d473cf4ccfec962eb798e3"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_aggregate_population.py",
+      "category": "offline-tests",
+      "bytes": 7771,
+      "sha256": "77e085e31e0f12eda3747b1c969af39a7e5588fb90e400fcdbe5e5dcbd80ad0b"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_anomaly_audit.py",
+      "category": "offline-tests",
+      "bytes": 3764,
+      "sha256": "a9e8d657c39ab7cafe470af06fd084352cff0d63a4149436533fc3167a265a2d"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_auto_model_repeats.py",
+      "category": "offline-tests",
+      "bytes": 11418,
+      "sha256": "247a3840afa4cf9bc5db3ef59ead27c0cdcc0d3582dcafa24713dcdc371585c9"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_budget_amendment.py",
+      "category": "offline-tests",
+      "bytes": 2519,
+      "sha256": "9443819fb3acf3a4deda3ec4286ff313f46cbd04aa44a47ad88b200bdb4c1038"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_circuit_resume.py",
+      "category": "offline-tests",
+      "bytes": 2354,
+      "sha256": "8f08e95dddc21f63b34acdc87341e802bb74c6f0d1119cdae4d28a335f270da0"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_comparison_report.py",
+      "category": "offline-tests",
+      "bytes": 3942,
+      "sha256": "ce9d12673961e36563053b1e675f18ef53f2e288e0d55368b5028cb4fb6b8fc9"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_comparison_runtime.py",
+      "category": "offline-tests",
+      "bytes": 5934,
+      "sha256": "9b62f241654d34b6760221a15aa07b6198bda534fda818db4bd127c3c7422ca9"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_continuation.py",
+      "category": "offline-tests",
+      "bytes": 5350,
+      "sha256": "a33f97dee053b317c6fc839c6f328fd0f0647bdf04094108f3644eb75933b0da"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_full300_oracle.py",
+      "category": "offline-tests",
+      "bytes": 4529,
+      "sha256": "27aa4675e76abf7d157e73003591195b0762fc10bfaad6604832ddc5c01458cd"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_interact.py",
+      "category": "offline-tests",
+      "bytes": 139156,
+      "sha256": "34625b86193635342cd27d18677bd5dd189d3fc29dbc1f73a21785f7e2929e51"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_interact_comparison_prepare.py",
+      "category": "offline-tests",
+      "bytes": 3968,
+      "sha256": "48313c4ad0ec85b57898d322d3f9fd1cd3db7e1100afd8bd7698d04871edd033"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_interact_public_scoring_restore.py",
+      "category": "offline-tests",
+      "bytes": 2086,
+      "sha256": "c6e6a8a855ddf6fe2e9633f179e34481a76b998d1bc2b7331660bdd61ad0ab1e"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_network_binding.py",
+      "category": "offline-tests",
+      "bytes": 2277,
+      "sha256": "8cecb607487963c0e827d6ccbeb6527de3b9897adab31adfe5db5f9ee9fdff72"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_oracle_trace.py",
+      "category": "offline-tests",
+      "bytes": 3437,
+      "sha256": "618be017d387f14d02aa955cca728ebddf7c85f7539998bb8bbcf55bcf590cef"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_partial_archive.py",
+      "category": "offline-tests",
+      "bytes": 1799,
+      "sha256": "5bd77778c807b718da0420f997d14cce0d0e5982d248709a72e0da1d9fc92371"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_path_probe.py",
+      "category": "offline-tests",
+      "bytes": 780,
+      "sha256": "04758b85a2ae5ab591b06fb642acb71e71b5c7a02cbdfaa6dac5324b62850081"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_product_protocol_options.py",
+      "category": "offline-tests",
+      "bytes": 1776,
+      "sha256": "f7378926d8e66f68a37f41eefc65725d851c4ec1644d457ac86ed70ed91faed4"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_protocol_limits.py",
+      "category": "offline-tests",
+      "bytes": 1206,
+      "sha256": "a691e7a0374632995ab6b4ff86dacc976a57048360741c5f5a9dac52c976bf24"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_protocol_probe.py",
+      "category": "offline-tests",
+      "bytes": 12535,
+      "sha256": "a604800375b94aedc1179a47ad2899bfe1b4f0ce3f467ec8529b401fdb4ec6e1"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_regression_diagnostic.py",
+      "category": "offline-tests",
+      "bytes": 1803,
+      "sha256": "ba4235c4130aa55fcfa5f68bd59f92713bc2a0d50ff433f9bee4c4e783f2d106"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_repair_protocol_candidate.py",
+      "category": "offline-tests",
+      "bytes": 7240,
+      "sha256": "268cb048d21c96c449576d530eaec3adef58ea4105ca690c725751a46acb7e32"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_repeat_archive.py",
+      "category": "offline-tests",
+      "bytes": 5868,
+      "sha256": "d16d6c99772a44d728df8cbc781990b610e5bdd268edc073809059f3b13c61c7"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_repeat_rollover.py",
+      "category": "offline-tests",
+      "bytes": 1376,
+      "sha256": "f0a7dfb708e8b13a4b2559b0dc6b6262e386e8c40f4f834b1893d9b851d985b1"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_response_capture.py",
+      "category": "offline-tests",
+      "bytes": 10062,
+      "sha256": "e65bafd7360598bf6812c31b5abacf561f01efe71aeb12088e924ba2eac02807"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_response_normalization_audit.py",
+      "category": "offline-tests",
+      "bytes": 2258,
+      "sha256": "b3e1aadc5157ecedd73c013eae5a37fd7006f9c3eadb2e3b9b3f726412f875bd"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_response_revision.py",
+      "category": "offline-tests",
+      "bytes": 6318,
+      "sha256": "3c7479af7857e3f9d33eaca132fc05399a180c7d55da690f0cb14f202d9ac2bb"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_scorer_activation.py",
+      "category": "offline-tests",
+      "bytes": 3793,
+      "sha256": "eca59381a6a894fb3137866145ba11e6f8710134b2e4832e69ddec5b004b4314"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_scorer_compat.py",
+      "category": "offline-tests",
+      "bytes": 3367,
+      "sha256": "e8dba37f4a236aa92e08a9d0c8354bcd8d9aad8625dd7639572c4c29dad74831"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_scorer_compat_regression.py",
+      "category": "offline-tests",
+      "bytes": 1663,
+      "sha256": "2e88fb4da72c1a255b35381821e4b198117a82171858eeed9a7e8d21b6914b3f"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_scorer_history.py",
+      "category": "offline-tests",
+      "bytes": 2284,
+      "sha256": "c299cd77947d93ae8dab74295300ca6a4c539904bfaeeeef86d50ecc71205c6b"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_sql.py",
+      "category": "offline-tests",
+      "bytes": 3167,
+      "sha256": "a64b2a9343c4f2ec1a472611d27253f372031bb7103f00f641438254a33c3941"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_sql_controller.py",
+      "category": "offline-tests",
+      "bytes": 4669,
+      "sha256": "58c72761aedb7dfa855691155c0674f12691011cf98e2c35937b3c41163f7ae7"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_sql_diagnostics.py",
+      "category": "offline-tests",
+      "bytes": 2275,
+      "sha256": "f2333768162af2d4522b14acc68c3ca7cd350296a046204e1859d06eecdcab9b"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_sql_report.py",
+      "category": "offline-tests",
+      "bytes": 4902,
+      "sha256": "98dc4fcd37028ad642e7eb84b25f93cf5d90dda9e1ea02c308078deb0bcc626a"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_sql_value_context.py",
+      "category": "offline-tests",
+      "bytes": 4522,
+      "sha256": "a8729f5327fe3a36d334645a85b9723db1f9648339100a5395c78962371968ce"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_sse_done_boundary.py",
+      "category": "offline-tests",
+      "bytes": 1846,
+      "sha256": "dddf2b466041be3006d506678341824cd071e38b62fa84096ad677d7888c5e04"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_transport_guard.py",
+      "category": "offline-tests",
+      "bytes": 4073,
+      "sha256": "d0779f24e6f563330ebb0857b0eb2fa87e920797bbc529e24103d49be5d981fe"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bird_upgrade_pair.py",
+      "category": "offline-tests",
+      "bytes": 2990,
+      "sha256": "741baac6e76a364081eb802654027eede19d31c6638bbb65aae973b86553d85b"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bounded_fast_repair.py",
+      "category": "offline-tests",
+      "bytes": 3172,
+      "sha256": "22cdeee00f78016d582010aa4a3ce267285d03b264bd971f7f0c158177eeb061"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_bridge_engine_budget.py",
+      "category": "offline-tests",
+      "bytes": 3750,
+      "sha256": "bbdd15f24a03fd33ca970558d1a8789052cedf94f292ce618284815953ee3cb1"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_calculation_context.py",
+      "category": "offline-tests",
+      "bytes": 5981,
+      "sha256": "7f2047e07579fc4988131215badd3491a66bdc063ea213d2cc80d47dfabc4a48"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_calculation_trial_ownership.py",
+      "category": "offline-tests",
+      "bytes": 2342,
+      "sha256": "173c8e38f628a871c2c5af23522f31c53dd32c94e99a9a84b98b9c236d0a558a"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_candidate_observations.py",
+      "category": "offline-tests",
+      "bytes": 3784,
+      "sha256": "7d7dade83c29b724d211bc0e3be0aa0edde682a9c9a7d5c8346a4b342c30a47f"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_case_audit.py",
+      "category": "offline-tests",
+      "bytes": 2295,
+      "sha256": "3d555f0d2183ac26f4b72bdfd68468280816f6a8d39ef7f3eda36f20ea0ed304"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_cli_budget_diagnostic.py",
+      "category": "offline-tests",
+      "bytes": 3083,
+      "sha256": "3ee70faae28508e6a6e6b603d28938269d07e1fa569cf9d28887124551b86d54"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_cli_finalization_contract.py",
+      "category": "offline-tests",
+      "bytes": 1656,
+      "sha256": "74ead2debce414d75ba88ddc71a17f91275d3043a0366def5a0bd0c73a8c2bee"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_close_foreign_model_window.py",
+      "category": "offline-tests",
+      "bytes": 3324,
+      "sha256": "ecdd645e15ddc5ac8d5a20738bed31e13fe0bad992d292dfde868cb3f9995771"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_codex_workspace_catalog.py",
+      "category": "offline-tests",
+      "bytes": 2631,
+      "sha256": "ebbb852d215f5c6ebf90726dc4a4168067fab90948af05395522e6da7efff352"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_column_alignment.py",
+      "category": "offline-tests",
+      "bytes": 8945,
+      "sha256": "c0d75ce29556d49f4b3266a335d4363bb1f68b309395166c175e5d5e0f317a96"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_completion_normalization.py",
+      "category": "offline-tests",
+      "bytes": 10716,
+      "sha256": "a52229127b373a1f6080ef194a5c81b559c5087a03c40a304fd0f4cf0d277ef0"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_context_retrieval.py",
+      "category": "offline-tests",
+      "bytes": 10416,
+      "sha256": "6a3ac031269c2e802a4513e838c345d724d038299bc90e34fa02797628e25e37"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_contract_candidates.py",
+      "category": "offline-tests",
+      "bytes": 6778,
+      "sha256": "5f7cecb1f0bc691482178a56ad38c9be6faf82acbbc2df4075a056cd036e1979"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_contract_fragments_pair_guard.py",
+      "category": "offline-tests",
+      "bytes": 2513,
+      "sha256": "cfe6253fb23cef69a9592c520232f4af1caff40168fe6243c44480660487eb3c"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_contract_fragments_sequence.py",
+      "category": "offline-tests",
+      "bytes": 1725,
+      "sha256": "1f113da3552e112d6d15f31981b6e4370feddb280bd7638d4f3561db2290dc56"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_cpu_overload_recovery_policy.py",
+      "category": "offline-tests",
+      "bytes": 3343,
+      "sha256": "b8f3d1e5139afc7925c597fd57d4cbc8997d8343aabab3fece2e18fbec75d93a"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_crash_recovery.py",
+      "category": "offline-tests",
+      "bytes": 1930,
+      "sha256": "b26d4424e8842b4e5a24eb64d431979e3fd4a0d92556682d3409f7fd2b6a74ac"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_declared_entry.py",
+      "category": "offline-tests",
+      "bytes": 3917,
+      "sha256": "bfd4b1fac4d4c2ba1fc84a52aa0c9396c205c617e9d0e0ae91db5a9d00085c01"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_declared_plan.py",
+      "category": "offline-tests",
+      "bytes": 5280,
+      "sha256": "63e6cb01d7b51128f48085ab4560c2a22fdb1b5de79f416a014ae2d1c7f59f02"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_eval_file_io.py",
+      "category": "offline-tests",
+      "bytes": 1826,
+      "sha256": "b317b7c0eba38a6f1ee7e1aa644e2e377b43557549f596473cbf2547265f4ac0"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_evaluation_spend_audit.py",
+      "category": "offline-tests",
+      "bytes": 7147,
+      "sha256": "429d7993e576cd8cad2cb5ae498a539b05fdaa16f0c2494409a77b1ead131a2e"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_evaluation_stream_transport.py",
+      "category": "offline-tests",
+      "bytes": 3924,
+      "sha256": "6c8c6f261683ce0deec3dd13cd681193c8aea89a46c87bd92f7f8b81301b0f61"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_evidence_quality.py",
+      "category": "offline-tests",
+      "bytes": 26600,
+      "sha256": "8ec475cd63ae2c349266b5973c7f8ed6c045baa776b9bf04c133356858444e6e"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_explicit_model_formal.py",
+      "category": "offline-tests",
+      "bytes": 10013,
+      "sha256": "9b10ed2b76b1cb305851aba0e22cd18268c6f0a673f5de28064de5483255f1b8"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_extraction_comparison.py",
+      "category": "offline-tests",
+      "bytes": 7301,
+      "sha256": "14236ee0275930e45e4055d61c47046399c45c834d9b09579a6a84e32ba0a170"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_extraction_generalization.py",
+      "category": "offline-tests",
+      "bytes": 14187,
+      "sha256": "304e359dc2522ae2cbf8f8ac0b95751abe26328283355dc15ebcea85478a79b2"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_extraction_lightweight.py",
+      "category": "offline-tests",
+      "bytes": 5452,
+      "sha256": "663aaa79e8287f198ef9f573fb905cc7f92bccb0359a390298a4be0334b01310"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_extraction_review_export.py",
+      "category": "offline-tests",
+      "bytes": 3022,
+      "sha256": "fa85fd125373a04092b82073f3a2715dc91c651b9bb762f3d932a70dc3d953da"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_extraction_runtime_audit.py",
+      "category": "offline-tests",
+      "bytes": 15827,
+      "sha256": "949be3acdcffc7832d2ca99e1a4996c3db8ded5bc1a1cc1cbff7a38d572241ba"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_extraction_stage_handoff.py",
+      "category": "offline-tests",
+      "bytes": 13465,
+      "sha256": "73aeb6a84565240c2bd6d447490516f6bb0e4b1ea9dc9611321410bc4f2e0e2c"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_failure_evidence.py",
+      "category": "offline-tests",
+      "bytes": 2765,
+      "sha256": "cbe081721634c0d6b498f23866c995028be8326c45023380007ebd5fbb731951"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_fixed_control_reuse.py",
+      "category": "offline-tests",
+      "bytes": 2485,
+      "sha256": "a8487cc7813e55e5f39c1a3670f3616da6b277f78f75e8a8e510efa0a5a14dcd"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_freeze_extraction.py",
+      "category": "offline-tests",
+      "bytes": 2721,
+      "sha256": "5c39c4c5a7c637150ff6a458d230921ae3fc57b5ef05a18a6fe6d79d66bc369b"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_frozen_cohort_report.py",
+      "category": "offline-tests",
+      "bytes": 3713,
+      "sha256": "771a1f564321470c4f6d84ac9cc1e7db7e631e582339deb12f5616769fbcce0d"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_frozen_runtime_restoration.py",
+      "category": "offline-tests",
+      "bytes": 2697,
+      "sha256": "007eab9301b7d1857c5df9061e2f44e3945c1eed4f055b775409041753e75a83"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_independent_spider_admission.py",
+      "category": "offline-tests",
+      "bytes": 881,
+      "sha256": "ef8538a8365a5e42b05abacad5c09323027098569f9c98c2c604f06109cda218"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_input_catalog.py",
+      "category": "offline-tests",
+      "bytes": 5943,
+      "sha256": "7fc1f56b36845a53aba3ee6d67b95f006ea1c786cf09379e7905f89f29b50b89"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_input_context_retrieval.py",
+      "category": "offline-tests",
+      "bytes": 10552,
+      "sha256": "2e5e23cb9b60b5697bd243c7114599595329a97f1c6ff44959af4f95dbff238d"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_join_fanout.py",
+      "category": "offline-tests",
+      "bytes": 9457,
+      "sha256": "5bc3055ee954b0639ba3133b8c1105707fee768cf98f1e4f64084e37801d4cb8"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_json_envelope_closure.py",
+      "category": "offline-tests",
+      "bytes": 4064,
+      "sha256": "52dff18b10162e70db2ba241784afc8d78d4f9bf27949af25e7be30ed7c047f8"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_judge_reply.py",
+      "category": "offline-tests",
+      "bytes": 828,
+      "sha256": "aab78f8241218ef35514d6fc9ca466a140aee5d8643224ba01fec176d2d1796d"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_known_spider_runtime_continuation.py",
+      "category": "offline-tests",
+      "bytes": 5194,
+      "sha256": "7cff017d8bbd48ec534615196d62822f8c0d181bf073191e61628356dbb4242d"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_latest_campaign_report.py",
+      "category": "offline-tests",
+      "bytes": 6058,
+      "sha256": "a40846e8fb71dcf5308b23cd8cfeca452c52b454f6b3267dc733ad0097eb1bdf"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_latest_our_repeats.py",
+      "category": "offline-tests",
+      "bytes": 1994,
+      "sha256": "1d4b077fae7c68d47b766b70e714bf270d87db8d5310c109016715ef2d4385b9"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_logical_inputs.py",
+      "category": "offline-tests",
+      "bytes": 11413,
+      "sha256": "e494536e496691dab935574e9e80172af9f13389e6e9d0f1b962496c42f46bb4"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_materialization_revision.py",
+      "category": "offline-tests",
+      "bytes": 22157,
+      "sha256": "695419d834357ee611349e39c5c9a9cab521f1c1794b7af835ea7495e65eaa67"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_metric_equations.py",
+      "category": "offline-tests",
+      "bytes": 6377,
+      "sha256": "2740d7aba1ca3e975cc4b7aa591c492b558590cbb0a63be6d6ac8d535b2ab70b"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_metric_index_applicability.py",
+      "category": "offline-tests",
+      "bytes": 1160,
+      "sha256": "f88e89839b2be11e85cb9d68729c6acb43c69fe4b23954739034f026581906d1"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_metric_index_context.py",
+      "category": "offline-tests",
+      "bytes": 5732,
+      "sha256": "af0496f83bdf69eece215c8e982852f6038285fe12099738f899054e2e9932c6"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_metric_index_pair.py",
+      "category": "offline-tests",
+      "bytes": 1834,
+      "sha256": "e6a14d5f848a33d058aec5b42ac94176458bf396fa825cd225f10f7afdd5fb92"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_model_account_windows.py",
+      "category": "offline-tests",
+      "bytes": 5485,
+      "sha256": "1591d0165ff5bb5759dda597dc7cda402ac25632d730b89579b1aa51717a49f9"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_module_declared_plan.py",
+      "category": "offline-tests",
+      "bytes": 3226,
+      "sha256": "d8fa546937e09ca1c9f0e67c1bd8d4bbde09239e79da3f838adbb65ab3b95fe1"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_module_input_catalog.py",
+      "category": "offline-tests",
+      "bytes": 5363,
+      "sha256": "5e2b5d31117a94b0adb65631265967836602849f8069b3f03db1243030683559"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_module_logical_inputs.py",
+      "category": "offline-tests",
+      "bytes": 7686,
+      "sha256": "c834e02d9e76de10719f14a4645f31257a4f1adb6d88020c0bb067f3d88cf5e7"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_module_output_contract.py",
+      "category": "offline-tests",
+      "bytes": 6600,
+      "sha256": "3aaa4f9c11297d7d94c06ad4bb8cae751249b74358f86e42146dfa468b24398e"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_module_provided_results.py",
+      "category": "offline-tests",
+      "bytes": 9976,
+      "sha256": "47cd26efbe7aeac5165b47ae0f2ed154f3820059b3745cd3973c98bd1c214488"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_module_request_snapshot.py",
+      "category": "offline-tests",
+      "bytes": 4729,
+      "sha256": "f80c640c957af9be5e6682124ace0b27ddde54cbd5d1be6f96e8e20f9a50e971"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_module_target_bindings_audit.py",
+      "category": "offline-tests",
+      "bytes": 1908,
+      "sha256": "48f294979139224c77afb4315379886f25c3669372d9a2f38727b85888c61e72"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_module_view_writeback.py",
+      "category": "offline-tests",
+      "bytes": 3113,
+      "sha256": "4b5fb9d33b2224714743de905b42d76fe5a73f70037ba1b4f9e9b1f361b9b175"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_native_execution_budget.py",
+      "category": "offline-tests",
+      "bytes": 6032,
+      "sha256": "813a56a5f174c17a62866b0e76dac1fdf30d09c2814979ce2301d2b57544bd76"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_native_execution_scope.py",
+      "category": "offline-tests",
+      "bytes": 4705,
+      "sha256": "061332de207f95347d97524fc61400873239dddb8d5f5300caa09d1875469c6e"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_nullable_boolean_evidence.py",
+      "category": "offline-tests",
+      "bytes": 3084,
+      "sha256": "17885f4405d6c903782f4255afbc69c38feea484d89b04179832577c65d26cd0"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_offline_recovery_export.py",
+      "category": "offline-tests",
+      "bytes": 3033,
+      "sha256": "5aa4fcb9bcee490d4333743e5d03c5f924f8bd78eb735818ab582058ef320d74"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_operational_resume_accounting.py",
+      "category": "offline-tests",
+      "bytes": 4598,
+      "sha256": "d7708fd5a91cffc09890b3d05bfff1cac2c0f521ea27937edb813bb927430596"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_ordering_context.py",
+      "category": "offline-tests",
+      "bytes": 5511,
+      "sha256": "da4907beb6a71312e080c75733a0f4405a4e813c84b84928297b0af8b8072e57"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_ordering_finish_sequence.py",
+      "category": "offline-tests",
+      "bytes": 2042,
+      "sha256": "54282df463fee23f267f0cae92836f81ab33a24128a6ead51ea0f9b7d3d2e4b9"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_ordering_infra_once.py",
+      "category": "offline-tests",
+      "bytes": 2374,
+      "sha256": "011633e6ee420f16e7f33c8263d9ebee11a5ffa952dd65e850d35f5ea8980e1e"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_ordering_recovery.py",
+      "category": "offline-tests",
+      "bytes": 6717,
+      "sha256": "3b0dd9bb649a4e82481c7205683a0e8e5186f96d853d3ea057a1c1b2a0a645f3"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_ordering_validation.py",
+      "category": "offline-tests",
+      "bytes": 2106,
+      "sha256": "03f723c160327e12c1bf12ccc9c44f50f87fdba97ba280fc3a353506e3a22bd1"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_our_only_formal.py",
+      "category": "offline-tests",
+      "bytes": 2196,
+      "sha256": "1610da69207604b78bf79e7f1a22ec89a79459f10880af0f80dc9f0a15e8cc8f"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_output_contract.py",
+      "category": "offline-tests",
+      "bytes": 18552,
+      "sha256": "eb28e56f93bcea5fb8d7748ffa94cf912aa8de1e8afcee1d8387ed7d5caba732"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_paired_progress_publication.py",
+      "category": "offline-tests",
+      "bytes": 2199,
+      "sha256": "96c17a19e4ea0329b075183655aafc877a1013ad9e87d37968b91845c92c583d"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_paper_section_audit.py",
+      "category": "offline-tests",
+      "bytes": 6949,
+      "sha256": "1bf2ae2fdda570cf54087d11848e8d3a0e528017f77e68ac4f88ac5af92fab01"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_parquet_date_preservation.py",
+      "category": "offline-tests",
+      "bytes": 2030,
+      "sha256": "86dd064327f7bd7b2300685af7ea6bb8ddee735bf936f9e3ab5b7b38507fb080"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_partial_join_feedback.py",
+      "category": "offline-tests",
+      "bytes": 7394,
+      "sha256": "251ef5dba5ea42aa781e2cdf1dfe31c1e5cb51f29363320b061d6ee16f58c3ed"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_planning_precision.py",
+      "category": "offline-tests",
+      "bytes": 6667,
+      "sha256": "6e8c726144fd52fcf16d0345c79a6eac98fdc351357858364d6c713af490f57e"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_population_contract.py",
+      "category": "offline-tests",
+      "bytes": 12479,
+      "sha256": "816b7b6b1b1b3eae30861ad9458576b0b8e8362a1bd7977fefb6aa052109e30a"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_portfolio_selection.py",
+      "category": "offline-tests",
+      "bytes": 3896,
+      "sha256": "87c8f2831f8c82cfd1114744198539ce6ab03bcb2151f7b5fc24fd3ba2ae1c06"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_projection_compatibility_recovery.py",
+      "category": "offline-tests",
+      "bytes": 1677,
+      "sha256": "45f1aa310dfe55b66d726d317270482249e214548e0769dcae5dad6763d4f911"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_projection_interface.py",
+      "category": "offline-tests",
+      "bytes": 1879,
+      "sha256": "a5da5af7dabf0c427872750438e6e5c2b38d59b01b3a3c60a73608f1f20ab538"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_property_binding.py",
+      "category": "offline-tests",
+      "bytes": 7816,
+      "sha256": "474141c146583fdc7f2e9d24b81f97eb7b9b1466d43d4c0b36c558a80cc49ca5"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_provided_completion.py",
+      "category": "offline-tests",
+      "bytes": 8283,
+      "sha256": "540b2f800192de9f58c84c489459aacf66f89adf553de485dadfc162ce955bd2"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_provided_relation.py",
+      "category": "offline-tests",
+      "bytes": 7138,
+      "sha256": "d927c8d76d693f69dc474ae4900dc8af7cec9970a0ff895b446ce58a63c6e244"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_public_contract_entry.py",
+      "category": "offline-tests",
+      "bytes": 14642,
+      "sha256": "f19913dd15bb0037e2f5d30d241a172dd4d4d549c9ce990e113d8d36a34c0507"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_public_contract_fragments.py",
+      "category": "offline-tests",
+      "bytes": 7086,
+      "sha256": "afa5e79d07334db385d08a7a4c7e2fa82c4e3a249807165500f0b846445f5864"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_public_inputs.py",
+      "category": "offline-tests",
+      "bytes": 2814,
+      "sha256": "6894e7c9e7253d25d414a23c38136f7062fe83901ed54677146ae8732915786d"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_public_metadata_consolidation.py",
+      "category": "offline-tests",
+      "bytes": 7611,
+      "sha256": "edba21b63368f6e8d54ea9b7f118e423bfc9fca5064d372850934b6e03792021"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_public_relation_variables.py",
+      "category": "offline-tests",
+      "bytes": 10004,
+      "sha256": "9f655ef84f206083816cb11f3d28801dbc5199eec39bb75091d67565f8568072"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_quota_read_recovery.py",
+      "category": "offline-tests",
+      "bytes": 2569,
+      "sha256": "7781a925cf0829db5a578de58a112fbe536468b45048ef652994051e46b97cc0"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_recovered_rollover.py",
+      "category": "offline-tests",
+      "bytes": 2248,
+      "sha256": "562804e70edd3649a5533024812b72bf92730145baa58729c7fd2c75f0b47c70"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_reference_range_restore.py",
+      "category": "offline-tests",
+      "bytes": 2654,
+      "sha256": "6bb3abf16b635b3ca2c77b530baede7abd77d770d90fc81431eef4017d67e16a"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_relationship_context.py",
+      "category": "offline-tests",
+      "bytes": 3048,
+      "sha256": "5249fd856de13c4b1fb8c8af66223fe4e90beee202ea167d1e76358b8f78d3bb"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_release_evidence_export.py",
+      "category": "offline-tests",
+      "bytes": 3078,
+      "sha256": "a74ecf9008054a9727e6fcde3b37df501b244c0db1693b1a50bd55bec6b81818"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_relocated_campaign.py",
+      "category": "offline-tests",
+      "bytes": 2115,
+      "sha256": "4efedc5b6baaa8fbf7742000a5559d0d909a5d498874ac31b2e50c472d70dfaf"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_repair_error_type_audit.py",
+      "category": "offline-tests",
+      "bytes": 11001,
+      "sha256": "1bf259e9eb77c5c0d1974e445bdc40f31d5a229fabe4251b902fd482919c0754"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_repair_gap_observations.py",
+      "category": "offline-tests",
+      "bytes": 8504,
+      "sha256": "b6659a40a92febb32434ad8b2f6bb16b080b17d390ca48adf17d4bc46daa1af8"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_repair_join_safety.py",
+      "category": "offline-tests",
+      "bytes": 4918,
+      "sha256": "23eed0de81bcd7e4190776ce3ecbe9370f1b409cd073da0cd062a9dabd5c48c6"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_required_null_feedback.py",
+      "category": "offline-tests",
+      "bytes": 2748,
+      "sha256": "6376d1e8b6f45c7875db8df5e889dc16dddda2a992492343481a12597f96216c"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_result_grain.py",
+      "category": "offline-tests",
+      "bytes": 7147,
+      "sha256": "3c3e51a4f2233f87f3c3eb3e512711f0f12386dc8be402311bf92c29ce1eaa90"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_role_bridge.py",
+      "category": "offline-tests",
+      "bytes": 14641,
+      "sha256": "2e7463c5589a707be3dd86529a059561aa49fcc46ed89b50ceb17410e9fcda02"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_role_evidence_upgrade.py",
+      "category": "offline-tests",
+      "bytes": 7183,
+      "sha256": "49f5d4195cdd590d9cb8a4984d8a540f09ccfdd08825a5f71830ecf64b6feedb"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_semantic_guard.py",
+      "category": "offline-tests",
+      "bytes": 11008,
+      "sha256": "77eaab2e25d13735a7c91adf96b8909cae46ffab0f0fe096d59f6a9b3fad9c40"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_semantic_observation_upgrade.py",
+      "category": "offline-tests",
+      "bytes": 16824,
+      "sha256": "e8132d142ebf38658f64d900e2a4038bada1b3cba01beb37d5dd198c421774e9"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_semantic_planning.py",
+      "category": "offline-tests",
+      "bytes": 7233,
+      "sha256": "229f887244b366f159624482fef4f208c5421aafe64878b52fa5bc5bffb548aa"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_semantic_review.py",
+      "category": "offline-tests",
+      "bytes": 6820,
+      "sha256": "ba108711cb55b9083ca3834067e4704de02f78143c7c421b32fa0bb42c596fa1"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_shared_initial_ablation.py",
+      "category": "offline-tests",
+      "bytes": 1478,
+      "sha256": "0efe91b84c4a9665b7d8e1f231ca2542c39bbbb8049845f669b5569c6773526e"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_shared_protocol_recovery.py",
+      "category": "offline-tests",
+      "bytes": 10704,
+      "sha256": "16919ed86a84aec5dcb831c0ca0a254e43c2cb26a4e433fed74481ce53fc604c"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_shared_protocol_smoke.py",
+      "category": "offline-tests",
+      "bytes": 6978,
+      "sha256": "84c3667991100d31395922209f0cc2d4b2bdc1482c786769d781d42037f9ac11"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_simulator_visible_completion.py",
+      "category": "offline-tests",
+      "bytes": 2635,
+      "sha256": "9202a2a8fcbf6c99d033221d95d5e07579e3927db490f51cf536be01114fca5a"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_source_isolated_preflight.py",
+      "category": "offline-tests",
+      "bytes": 1841,
+      "sha256": "1ce9c4705e86599b890e0590abb5c5aa92870aec7a26fe696190c427898e10bc"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_spider2.py",
+      "category": "offline-tests",
+      "bytes": 13468,
+      "sha256": "b7cf1fefcfb277be813e377210d6d8dadbf83f2fe87852e4818ce3ca078f247b"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_spider2_dbt.py",
+      "category": "offline-tests",
+      "bytes": 47524,
+      "sha256": "9930530c77655efd9baefcd40832b35f5ec35386aa41a3385d32e256d870da1e"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_spider2_module_adapter.py",
+      "category": "offline-tests",
+      "bytes": 25924,
+      "sha256": "371af20d88b40d0f3db9e54e99d219edb1c8838ccc136f95b5ba82335904444b"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_spider2_module_context.py",
+      "category": "offline-tests",
+      "bytes": 9994,
+      "sha256": "2725ac21071611a6c233f6e72d23c39e0df3eba43b8b46f04f9a711ed80fbb54"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_spider2_module_queue.py",
+      "category": "offline-tests",
+      "bytes": 26599,
+      "sha256": "5dddda5848f630f37be92e94b0259828879b82abcb445c3cd8fd8e4b2c72c261"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_spider2_module_summary_recovery.py",
+      "category": "offline-tests",
+      "bytes": 3759,
+      "sha256": "a2936711fad07c6323ebfd1d75ee1bd5a532cf9c3a3ffaa1e9b573c3dda79f57"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_spider2_public_docs.py",
+      "category": "offline-tests",
+      "bytes": 4682,
+      "sha256": "eec702e6c73ccf06147c0f98b55e2b30dd5b07eacc1748cc61a3a91a61e792d8"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_spider33_pilot_stop.py",
+      "category": "offline-tests",
+      "bytes": 2430,
+      "sha256": "c13394e8af63d89dd4c2756cf09fdbd3ad347a7af4f2b4160fd0549a73d0f84e"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_spider_action_protocol.py",
+      "category": "offline-tests",
+      "bytes": 2920,
+      "sha256": "2c3471aef56cb0401b8ec8aed9cbcc1af41c930b57f98d71741699f57ea29e37"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_spider_cli_reconstruction.py",
+      "category": "offline-tests",
+      "bytes": 6418,
+      "sha256": "7f48109e05ad839114d8c5bca4577c844e13dd2c68886f39e7a94b91117433b4"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_spider_formal_continuation.py",
+      "category": "offline-tests",
+      "bytes": 1416,
+      "sha256": "6f1369a68d114b7cfd9ac95e51c13148cd1d727b1cd1fee4c45d48418a8a3856"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_spider_repeat_archive.py",
+      "category": "offline-tests",
+      "bytes": 12331,
+      "sha256": "0a4f7d4a7ebb4a252507f388c8f31ca75e89d09728dd9be35c5e709a5c27b73e"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_sql_binding_scopes.py",
+      "category": "offline-tests",
+      "bytes": 7803,
+      "sha256": "9bc14ea06db1493d9ce00f997ab5c562972dda5405b51d70baabcfcf9c85fc32"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_sql_candidates.py",
+      "category": "offline-tests",
+      "bytes": 10514,
+      "sha256": "47e67b2ab328b5b59d1f3f8f2ac6377c8db4a2e68dec6ed0b06ebde3ad06c7d5"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_sql_repair_change.py",
+      "category": "offline-tests",
+      "bytes": 4122,
+      "sha256": "3023e8e7523479ee79622ca7b3979a20ffa918c1ba74010acacdb9c004d50e5a"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_streamed_bridge_accounting.py",
+      "category": "offline-tests",
+      "bytes": 5711,
+      "sha256": "d1ab09090b5d60a391ce69055ed8594b77bdd6066e0539203ccc64405e905d92"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_supplied_metric_slices.py",
+      "category": "offline-tests",
+      "bytes": 5486,
+      "sha256": "8242e32128eaf3cd3661543bb8510db4c868498942d0e38d407c9e4779318f78"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_transport_recovery_once.py",
+      "category": "offline-tests",
+      "bytes": 4111,
+      "sha256": "142eebbd0cb789c78800db5d54d20e337ef1d40121813201075cf23f1618d49e"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_view_writeback.py",
+      "category": "offline-tests",
+      "bytes": 5746,
+      "sha256": "9cc732bd211dbe8bc1b0591751f7be011da96b78b2477870f242dc43c95e8208"
+    },
+    {
+      "path": "packages/tableflow-bench/extraction/tests/test_windows_memory_guard.py",
+      "category": "offline-tests",
+      "bytes": 1863,
+      "sha256": "671be2667723fcc584c1485971067f2355f6336c83b5f310f49f25a98c2403db"
+    },
+    {
+      "path": "packages/tableflow-bench/pipeline/src/pipeline/__init__.py",
+      "category": "setup-documentation-manifest",
+      "bytes": 98,
+      "sha256": "278fb20cccbf95e3ad8bfe281411123c3dfab4d607617a94c588997b350891cc"
+    },
+    {
+      "path": "packages/tableflow-bench/processing/src/processing/__init__.py",
+      "category": "setup-documentation-manifest",
+      "bytes": 109,
+      "sha256": "ecfdf850f819ff1f9010913f73bf76e18df45e1251552fd9f1823b6528ef2e78"
+    },
+    {
+      "path": "packages/tableflow-bench/pyproject.toml",
+      "category": "setup-documentation-manifest",
+      "bytes": 1320,
+      "sha256": "b394e96769630d29374f91207146e964df1003e296a2ee906515aa73c88f9b86"
+    },
+    {
+      "path": "packages/tableflow-bench/visualization/src/visualization/__init__.py",
+      "category": "setup-documentation-manifest",
+      "bytes": 54,
+      "sha256": "7480bb4962dfd782db86434cdf2fc92f1214823dc0a8bca1ee66122615fd49f3"
+    },
+    {
+      "path": "pyproject.toml",
+      "category": "setup-documentation-manifest",
+      "bytes": 944,
+      "sha256": "bd784e4030ccaef176a4877e6e8c0711dc5066a56d5718ce01bdaa9738003fcb"
+    },
+    {
+      "path": "requirements-extraction-dev.in",
+      "category": "setup-documentation-manifest",
+      "bytes": 150,
+      "sha256": "b9ea051dbf4bf1dd49ba8d2cc22204bfbb75e51feb13d6c35e6e3cc924b78c8d"
+    },
+    {
+      "path": "requirements-extraction-dev.lock",
+      "category": "setup-documentation-manifest",
+      "bytes": 3893,
+      "sha256": "5fe63e71a44616a4f85a6cda088b2d938d455389c447acb787e6ace96742cb31"
+    },
+    {
+      "path": "scripts/check_extraction_dev.ps1",
+      "category": "setup-documentation-manifest",
+      "bytes": 1920,
+      "sha256": "900a34d66dfcfa8647a16b55c1d83ad77e673be8e39806538b136358df87dbbb"
+    },
+    {
+      "path": "scripts/check_extraction_freeze.py",
+      "category": "setup-documentation-manifest",
+      "bytes": 3852,
+      "sha256": "50bb925aba4f0c87104ec7fd69ef7fb2801f71ca4e1ce4af2dee77bfbbdf0f1a"
+    },
+    {
+      "path": "scripts/freeze_extraction.py",
+      "category": "setup-documentation-manifest",
+      "bytes": 8885,
+      "sha256": "21f99ff9c4ecf6b28124e6e0ac7078f7f7495e37f6b27cdde843af605f484bc3"
+    },
+    {
+      "path": "scripts/setup_extraction_dev.ps1",
+      "category": "setup-documentation-manifest",
+      "bytes": 891,
+      "sha256": "41c8ee987ceb1c4c945b622bc9b601a8ed59bec485afc4e862086b8490fc8fca"
+    },
+    {
+      "path": "src/tableflow/__init__.py",
+      "category": "sdk-support",
+      "bytes": 1816,
+      "sha256": "bc3c909eb442b8f9c3c0d892c6181731c0361655f629a26d180b0b0c06cd7cfe"
+    },
+    {
+      "path": "src/tableflow/analysis/README.md",
+      "category": "sdk-support",
+      "bytes": 7474,
+      "sha256": "75c8543c486e2f9d0220bce55e1bfa9d2820951aceda190e3382c50031a5711d"
+    },
+    {
+      "path": "src/tableflow/analysis/__init__.py",
+      "category": "sdk-support",
+      "bytes": 71,
+      "sha256": "37babd2a3db7a53955e6f33dc2e9af165d5e807647ca827500c91e6ab36b53b6"
+    },
+    {
+      "path": "src/tableflow/analysis/agents/__init__.py",
+      "category": "sdk-support",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "src/tableflow/analysis/agents/orchestrator.py",
+      "category": "sdk-support",
+      "bytes": 58797,
+      "sha256": "52d7184acbd533f0d5781ef7cd4ddb819ce3328ff2c8daded3af902aeae94c9b"
+    },
+    {
+      "path": "src/tableflow/analysis/agents/subagents.py",
+      "category": "sdk-support",
+      "bytes": 2313,
+      "sha256": "1ddd63c5c9059b84dbd7bcd0c96c63db19f2dd231567c22c60c9d22c775a3851"
+    },
+    {
+      "path": "src/tableflow/analysis/config.py",
+      "category": "sdk-support",
+      "bytes": 3157,
+      "sha256": "ae8bedf92d5740a51a046d0686384a9ff13cce6aed33be2f0d461cff5dcb6855"
+    },
+    {
+      "path": "src/tableflow/analysis/insight_entry.py",
+      "category": "sdk-support",
+      "bytes": 47910,
+      "sha256": "b84c78bd14e52258423cb62f91acb3c8b943d88f5067a5bfce33c433bf2c94a2"
+    },
+    {
+      "path": "src/tableflow/analysis/prompts/__init__.py",
+      "category": "sdk-support",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "src/tableflow/analysis/prompts/system_prompts.py",
+      "category": "sdk-support",
+      "bytes": 12428,
+      "sha256": "a75d36ffbb37521f37d975f7bf65f7d40e492370a59e225b016e084b3622458b"
+    },
+    {
+      "path": "src/tableflow/analysis/reports/__init__.py",
+      "category": "sdk-support",
+      "bytes": 138,
+      "sha256": "47dd5aa812d684056434c93b62b22de23b74dd382d47c75c661cddd9eacc7583"
+    },
+    {
+      "path": "src/tableflow/analysis/reports/report_builder.py",
+      "category": "sdk-support",
+      "bytes": 13792,
+      "sha256": "5e106a57e9d08ba124372dbf828c4ab49c66213d55d66c88c5b41d04554eae7a"
+    },
+    {
+      "path": "src/tableflow/analysis/routing.py",
+      "category": "sdk-support",
+      "bytes": 11231,
+      "sha256": "8ec2a8f6e6802e3b881c0ee41f9e45630ea0053ba2c75ee23ce5ba1ab956d567"
+    },
+    {
+      "path": "src/tableflow/analysis/tools/__init__.py",
+      "category": "sdk-support",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "src/tableflow/analysis/tools/chart_tools.py",
+      "category": "sdk-support",
+      "bytes": 26085,
+      "sha256": "d19a0333098c645e030083e4a3fce3ae89914d24aa0f2881fc9f6fb4b24d5063"
+    },
+    {
+      "path": "src/tableflow/analysis/tools/citation.py",
+      "category": "sdk-support",
+      "bytes": 7151,
+      "sha256": "32cc2b59e141bb670ba03510799d1214735a294b2e4980cc6e2c50a93dfd99a0"
+    },
+    {
+      "path": "src/tableflow/analysis/tools/insight_tools.py",
+      "category": "sdk-support",
+      "bytes": 16892,
+      "sha256": "2b3bf05dbc0c56e8756d17fcb2ae8b4d0e779bfee76d71f0a91969fbc2aa56c6"
+    },
+    {
+      "path": "src/tableflow/analysis/tools/vision.py",
+      "category": "sdk-support",
+      "bytes": 226,
+      "sha256": "8d9b890c72b00290138f2130cff9e5da3993557ea28ebdd329cafaa2e6ef4266"
+    },
+    {
+      "path": "src/tableflow/analysis/utils/__init__.py",
+      "category": "sdk-support",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "src/tableflow/analysis/utils/data_reader.py",
+      "category": "sdk-support",
+      "bytes": 3760,
+      "sha256": "427c39ce6121b73773f8aca7de8d31c68fc7a5b04ed36ded9f868be230e3dd9a"
+    },
+    {
+      "path": "src/tableflow/core/__init__.py",
+      "category": "sdk-support",
+      "bytes": 844,
+      "sha256": "bfd5e1118ccc19769ff0c705287ec72acdf855e814208ed427c12ec5236d6d25"
+    },
+    {
+      "path": "src/tableflow/core/config.py",
+      "category": "sdk-support",
+      "bytes": 9308,
+      "sha256": "2bc34eaafbc786d57dbf10f5203338c437c08ea808d5d76a84f0783eb122b5c4"
+    },
+    {
+      "path": "src/tableflow/core/data_loader.py",
+      "category": "sdk-support",
+      "bytes": 3703,
+      "sha256": "dbc56651bd30e4adf70ea597321ce7a2bdded1dd41dd58d864942420274558ff"
+    },
+    {
+      "path": "src/tableflow/core/dataframe_profiler.py",
+      "category": "sdk-support",
+      "bytes": 1578,
+      "sha256": "f0f14ef5cb8b0bc9e4503a2585d6f3b492c89c8e87ab955c0dc2f12318e2f106"
+    },
+    {
+      "path": "src/tableflow/core/logging_setup.py",
+      "category": "sdk-support",
+      "bytes": 1744,
+      "sha256": "20ce7fa8eab819722a7395378c3bd1345ecddad33364f2a098d2b25d03d5566d"
+    },
+    {
+      "path": "src/tableflow/core/naming.py",
+      "category": "sdk-support",
+      "bytes": 2442,
+      "sha256": "47f69d0d4e5c4cd49675273345ec3077fad9dbd1c7850e77fd3224c781d43277"
+    },
+    {
+      "path": "src/tableflow/core/openai_anthropic_proxy.py",
+      "category": "sdk-support",
+      "bytes": 22111,
+      "sha256": "bb42592cbb1214f5c2f987252feb261abe6d1a13d3c19d427ffc76a333403473"
+    },
+    {
+      "path": "src/tableflow/core/path_utils.py",
+      "category": "sdk-support",
+      "bytes": 1637,
+      "sha256": "a9425b4c7d6ae390c59c4b5be189d0105cb0c5d079b5c7672d1b497983035766"
+    },
+    {
+      "path": "src/tableflow/core/table_repr.py",
+      "category": "sdk-support",
+      "bytes": 8608,
+      "sha256": "3386697e868eadee409d76e24e325d6f104e386d7fa4c4b93f31908a9a77adcc"
+    },
+    {
+      "path": "src/tableflow/core/vision.py",
+      "category": "sdk-support",
+      "bytes": 9932,
+      "sha256": "fc0e8d2f6f29a7d8a5e5c302b082f3e00eefffe8dd1f1552f9d581604ff97b41"
+    },
+    {
+      "path": "src/tableflow/extraction/README.md",
+      "category": "product-extraction",
+      "bytes": 12629,
+      "sha256": "e421c7fc2e860cb87ddf98438993ce930860a397a62197d4ae3a7959088f73ce"
+    },
+    {
+      "path": "src/tableflow/extraction/__init__.py",
+      "category": "product-extraction",
+      "bytes": 790,
+      "sha256": "fc6bca28ab865bdbe5b0b6b4b6a1469d2b8853b48ca39bfc8b6db2fe6f50939f"
+    },
+    {
+      "path": "src/tableflow/extraction/agents/__init__.py",
+      "category": "product-extraction",
+      "bytes": 217,
+      "sha256": "3e6d9d268865e87e230dbfd284551db1ae5d80b640097ac8cd8f111e160e0e65"
+    },
+    {
+      "path": "src/tableflow/extraction/agents/hybrid_sql_agent.py",
+      "category": "product-extraction",
+      "bytes": 30224,
+      "sha256": "d16730a7e03620884f9ff0412c6390f87e241ca2b5abd94b43f677506c439250"
+    },
+    {
+      "path": "src/tableflow/extraction/agents/interactive_sql_agent.py",
+      "category": "product-extraction",
+      "bytes": 106291,
+      "sha256": "90a92ade2fcf5be99c0883baa09dc40d081d2c857f0d24ddfdc40b4870ff07da"
+    },
+    {
+      "path": "src/tableflow/extraction/agents/openai_sql_agent.py",
+      "category": "product-extraction",
+      "bytes": 74105,
+      "sha256": "a3b710b0081cae636c1d26dc1987579d9f1280fe0d3c7823311027d5494432ce"
+    },
+    {
+      "path": "src/tableflow/extraction/agents/repair_agent.py",
+      "category": "product-extraction",
+      "bytes": 17929,
+      "sha256": "3e549c21110cbd33a5e18a80c1f93d7b3a446f32fbc08e7fa55e88cc3bd34337"
+    },
+    {
+      "path": "src/tableflow/extraction/agents/sql_agent.py",
+      "category": "product-extraction",
+      "bytes": 31074,
+      "sha256": "eff38ead77230f1cdafc485ff935fc5283eaec26155ae104fa0b7650d9e872a9"
+    },
+    {
+      "path": "src/tableflow/extraction/config.py",
+      "category": "product-extraction",
+      "bytes": 4227,
+      "sha256": "a526c415ce8be4aac3fdba0a166523362d9259efb5662cd6e70d5137edade7c3"
+    },
+    {
+      "path": "src/tableflow/extraction/core/__init__.py",
+      "category": "product-extraction",
+      "bytes": 84,
+      "sha256": "b39a1723b12f4d1c6b3c9dbe36fb32e22043a68dd0ec5d4b14abd2ecfc110ca1"
+    },
+    {
+      "path": "src/tableflow/extraction/core/aggregate_population.py",
+      "category": "product-extraction",
+      "bytes": 11090,
+      "sha256": "fbc20083c909dbf533a9e17e07de27fbae9573b201be7e5199145e422f73b289"
+    },
+    {
+      "path": "src/tableflow/extraction/core/candidate_observations.py",
+      "category": "product-extraction",
+      "bytes": 6697,
+      "sha256": "fa590f9ff5896c786d8c0407f9af8e6bb3c011e58690d388eeaa2a2a23e4a467"
+    },
+    {
+      "path": "src/tableflow/extraction/core/column_alignment.py",
+      "category": "product-extraction",
+      "bytes": 12759,
+      "sha256": "84374cc79e6956ba6dae170e53ab2842800891571c49a48010b9e7349a2857c3"
+    },
+    {
+      "path": "src/tableflow/extraction/core/context_retrieval.py",
+      "category": "product-extraction",
+      "bytes": 19941,
+      "sha256": "c4dda8997f103ba9df6433d7b0819d88782b0e97cd23999418feb73e5b3f4e1c"
+    },
+    {
+      "path": "src/tableflow/extraction/core/contract_candidates.py",
+      "category": "product-extraction",
+      "bytes": 5205,
+      "sha256": "c49c9ed69204cc40d17e95ef3b9105f9a23708c268b2885a674c8c0581792335"
+    },
+    {
+      "path": "src/tableflow/extraction/core/declared_plan.py",
+      "category": "product-extraction",
+      "bytes": 9531,
+      "sha256": "d1cdab5281e2496a120679de8b2d99f40ae3e85d88ca5a519cc23301d4ce5296"
+    },
+    {
+      "path": "src/tableflow/extraction/core/delivery_contract.py",
+      "category": "product-extraction",
+      "bytes": 3821,
+      "sha256": "279fc44ce07c175f12d20df8b76117337d7c8866f18623f81ac995b43fe91747"
+    },
+    {
+      "path": "src/tableflow/extraction/core/error_utils.py",
+      "category": "product-extraction",
+      "bytes": 1367,
+      "sha256": "4045a4030cd2ccffbf507c896473ad7277664ac9be5cea6cd25dea81915b0e6b"
+    },
+    {
+      "path": "src/tableflow/extraction/core/evidence_policy.py",
+      "category": "product-extraction",
+      "bytes": 5546,
+      "sha256": "a777a848608e5e081ce475414a04072ebba8ff9d4726070ce035ae6a008bb741"
+    },
+    {
+      "path": "src/tableflow/extraction/core/evidence_quality.py",
+      "category": "product-extraction",
+      "bytes": 8054,
+      "sha256": "2a7e4f6113763484d9cc03afd10c60adf335b0d200ff816a7ca8a37b297eda85"
+    },
+    {
+      "path": "src/tableflow/extraction/core/examples.py",
+      "category": "product-extraction",
+      "bytes": 1114,
+      "sha256": "d43c008b4f2410baedf6bc81267d57cb36d1021b6b54f9e3f55d645a5aa35ffc"
+    },
+    {
+      "path": "src/tableflow/extraction/core/execution_budget.py",
+      "category": "product-extraction",
+      "bytes": 3418,
+      "sha256": "a1912c1260d962f478c674642ab2aa442dacb7d4850d1c53ab2d00396e7a9a12"
+    },
+    {
+      "path": "src/tableflow/extraction/core/failure_evidence.py",
+      "category": "product-extraction",
+      "bytes": 3136,
+      "sha256": "11c42c41d2e2cb52086d5423a1e24f862c542d126f316d7a171f2ac21950f245"
+    },
+    {
+      "path": "src/tableflow/extraction/core/grounded_evidence.py",
+      "category": "product-extraction",
+      "bytes": 3680,
+      "sha256": "e4098bee91d46c123e700ec7845eb24524db415da6eaefc6d38143ff169766e2"
+    },
+    {
+      "path": "src/tableflow/extraction/core/input_catalog.py",
+      "category": "product-extraction",
+      "bytes": 4595,
+      "sha256": "db9252109dcf20d1a5e2f7aa86764e72d866f6750932d72fe7e8ad82dfd22f61"
+    },
+    {
+      "path": "src/tableflow/extraction/core/join_fanout.py",
+      "category": "product-extraction",
+      "bytes": 12116,
+      "sha256": "8d17372248a2fb0cc394887d1e81a14ea22d3d0397ccfdd810d92d7d19c44adf"
+    },
+    {
+      "path": "src/tableflow/extraction/core/judge_reply.py",
+      "category": "product-extraction",
+      "bytes": 477,
+      "sha256": "746310feeb700023932546b64965ea8ac26175145e2bc5932ac578604bfdc3c6"
+    },
+    {
+      "path": "src/tableflow/extraction/core/logical_inputs.py",
+      "category": "product-extraction",
+      "bytes": 15851,
+      "sha256": "4e95b9dd16e4188248490c34a539e4aa9fad02c65083fc0f9c2ab8423683d4ae"
+    },
+    {
+      "path": "src/tableflow/extraction/core/measured_context.py",
+      "category": "product-extraction",
+      "bytes": 1798,
+      "sha256": "d93ab5d7edd1604dbb7542eb743e6a5062e90e02cfb7ef418c7ed132229d7df5"
+    },
+    {
+      "path": "src/tableflow/extraction/core/metric_equations.py",
+      "category": "product-extraction",
+      "bytes": 6873,
+      "sha256": "94c799d466e55fd8296560e6ed37630aa0f5752bb7a4b2e4e31d6c1f7a7c9016"
+    },
+    {
+      "path": "src/tableflow/extraction/core/model_output.py",
+      "category": "product-extraction",
+      "bytes": 11414,
+      "sha256": "cbcea9ec9b66215867f447cd0a26664933656aa84b408fc57d8d9e7c95090e28"
+    },
+    {
+      "path": "src/tableflow/extraction/core/native_engine.py",
+      "category": "product-extraction",
+      "bytes": 45251,
+      "sha256": "45dd8ebe32609114d2213f1dbfe18a471f341142f80dee609a8d7e021a6bf0ac"
+    },
+    {
+      "path": "src/tableflow/extraction/core/output_contract.py",
+      "category": "product-extraction",
+      "bytes": 13782,
+      "sha256": "45bfa9e45fa1a2b03dbbf857c28f5f26d6ce6661268e81b599e3452a7f7f8184"
+    },
+    {
+      "path": "src/tableflow/extraction/core/planning.py",
+      "category": "product-extraction",
+      "bytes": 3234,
+      "sha256": "6047035d90c78c80715c210c621bd79e5cfbb600022ef82e67932c7fa855859e"
+    },
+    {
+      "path": "src/tableflow/extraction/core/population_contract.py",
+      "category": "product-extraction",
+      "bytes": 16343,
+      "sha256": "9bd96feb64eb4de454225ce878eb013c5ddae4dd91c7e24381b3f40afff1829f"
+    },
+    {
+      "path": "src/tableflow/extraction/core/portfolio_selection.py",
+      "category": "product-extraction",
+      "bytes": 6022,
+      "sha256": "d1580fe148322b7338c9b99474c1cd96e6822e4460f1c6d46c328b82f776aa46"
+    },
+    {
+      "path": "src/tableflow/extraction/core/property_binding.py",
+      "category": "product-extraction",
+      "bytes": 4967,
+      "sha256": "dc8d7e64ee893c2904bdb353c876df818c5c1b1522d40163cb7e1fe2c1e58981"
+    },
+    {
+      "path": "src/tableflow/extraction/core/provided_relation.py",
+      "category": "product-extraction",
+      "bytes": 5769,
+      "sha256": "3f38a506c458bba45e647d98fac587a10cd787ac4fa19dda872e1de43f24b69b"
+    },
+    {
+      "path": "src/tableflow/extraction/core/public_constraints.py",
+      "category": "product-extraction",
+      "bytes": 4012,
+      "sha256": "44bde22da69bc8ebf99e605d21d41f2c5e1542367cc50b11e92ec369b6c08bfc"
+    },
+    {
+      "path": "src/tableflow/extraction/core/query_contract.py",
+      "category": "product-extraction",
+      "bytes": 9144,
+      "sha256": "3c532aa5025c404966fc9c1beb68bcbbfe791e242d7b77ee71e5fdc039d212de"
+    },
+    {
+      "path": "src/tableflow/extraction/core/repair_policy.py",
+      "category": "product-extraction",
+      "bytes": 21455,
+      "sha256": "6edc2216827dd025b894ac8dc1a3ef463ba1985413150d3785809db34406962a"
+    },
+    {
+      "path": "src/tableflow/extraction/core/result_checks.py",
+      "category": "product-extraction",
+      "bytes": 8670,
+      "sha256": "42fb05dc18d3760152c6e7fa718eb21db35f9ed8af06f0deda0e723340579cb6"
+    },
+    {
+      "path": "src/tableflow/extraction/core/result_grain.py",
+      "category": "product-extraction",
+      "bytes": 6471,
+      "sha256": "8afbb9175d7376fc5515fb4e125dc12b4ab4d59d44bc5e0a2a62a33ae7e6059c"
+    },
+    {
+      "path": "src/tableflow/extraction/core/retrieval.py",
+      "category": "product-extraction",
+      "bytes": 2431,
+      "sha256": "49219a14f2a98d5c502d64ac6299545a98f3d1910d642201e18bdd5ba676484a"
+    },
+    {
+      "path": "src/tableflow/extraction/core/role_bridge.py",
+      "category": "product-extraction",
+      "bytes": 17678,
+      "sha256": "7a74f868e7a7d24c810fe4118cbdfa6b840085f28679e6ea88265db6c9d36100"
+    },
+    {
+      "path": "src/tableflow/extraction/core/router_agent.py",
+      "category": "product-extraction",
+      "bytes": 3082,
+      "sha256": "ac06dbd9a17b57a656d3d5b979a0a2bbce9197b3dd5875c4a26028be603632de"
+    },
+    {
+      "path": "src/tableflow/extraction/core/routing.py",
+      "category": "product-extraction",
+      "bytes": 563,
+      "sha256": "d1d9113053e0f9573e9db9ae1ea918545707425c6bcf67a26e1bad18a1376ec7"
+    },
+    {
+      "path": "src/tableflow/extraction/core/sampling.py",
+      "category": "product-extraction",
+      "bytes": 447,
+      "sha256": "19a099dac3ff99c8c680dd076f1f51daf2ecf1ebf1bcb274a6a5d85a3330a72e"
+    },
+    {
+      "path": "src/tableflow/extraction/core/schema.py",
+      "category": "product-extraction",
+      "bytes": 512,
+      "sha256": "8ddd4ae7473d07c95687e8409b4590bcff08b863d8e46089db957b3cc542f140"
+    },
+    {
+      "path": "src/tableflow/extraction/core/semantic_guard.py",
+      "category": "product-extraction",
+      "bytes": 9062,
+      "sha256": "56cfe80cf418c72938c28c88c188074af6417779bab9ddb3413a0999c7a8f24a"
+    },
+    {
+      "path": "src/tableflow/extraction/core/semantic_observations.py",
+      "category": "product-extraction",
+      "bytes": 12097,
+      "sha256": "a6c36b9d8b34f9fe4788887bac662a1adfbdfe499e30c8bbcfacc3db951827ae"
+    },
+    {
+      "path": "src/tableflow/extraction/core/sql_binding.py",
+      "category": "product-extraction",
+      "bytes": 4821,
+      "sha256": "4f0d30b26711c151584e07e9af8d75be781914b07a0575773a06a65404b82773"
+    },
+    {
+      "path": "src/tableflow/extraction/core/sql_repair_change.py",
+      "category": "product-extraction",
+      "bytes": 1313,
+      "sha256": "21f25644fa6868283886e327d762ab3d9a71bf9a786fba241a12bba3bc3995aa"
+    },
+    {
+      "path": "src/tableflow/extraction/core/state.py",
+      "category": "product-extraction",
+      "bytes": 1097,
+      "sha256": "d7a6671ab038a7bea27034c805fafc4d7e1cc26a1334c82b4eb12ab395b07b38"
+    },
+    {
+      "path": "src/tableflow/extraction/core/tooling.py",
+      "category": "product-extraction",
+      "bytes": 1471,
+      "sha256": "d841b7e1c29c3d2ec8c8b40409effa0e664613b65c1777bc011e153bcd8c8f21"
+    },
+    {
+      "path": "src/tableflow/extraction/core/validation.py",
+      "category": "product-extraction",
+      "bytes": 2258,
+      "sha256": "5362145e3cbd9f8362f29aef4ea465303c942eaf51928c93138abb63054f95c2"
+    },
+    {
+      "path": "src/tableflow/extraction/core/view_writeback.py",
+      "category": "product-extraction",
+      "bytes": 8211,
+      "sha256": "ee6eb49829b649a8cea2a0fcfb3f35ef0b5ce2bd93898721ee1117e4f9304cd7"
+    },
+    {
+      "path": "src/tableflow/extraction/extraction_entry.py",
+      "category": "product-extraction",
+      "bytes": 14491,
+      "sha256": "af0b370595cd51c42cd288a31553cf6423a915631fa22c370611876667f9eefb"
+    },
+    {
+      "path": "src/tableflow/extraction/tools/__init__.py",
+      "category": "product-extraction",
+      "bytes": 36,
+      "sha256": "d86435d70f7bdb8e20d41633a0fabbcdc2a8315528007d80ca102e89976aeafa"
+    },
+    {
+      "path": "src/tableflow/extraction/tools/core_tools.py",
+      "category": "product-extraction",
+      "bytes": 125103,
+      "sha256": "714b8574142005e4fad5f27240025be181649fb819b0dc7861ab5b9e14a2a244"
+    },
+    {
+      "path": "src/tableflow/extraction/tools/repair_tools.py",
+      "category": "product-extraction",
+      "bytes": 136387,
+      "sha256": "4090aa137e891a90e7bf685075a67e005e50f602a7798cad91f376067d75997e"
+    },
+    {
+      "path": "src/tableflow/extraction/tools/vision.py",
+      "category": "product-extraction",
+      "bytes": 263,
+      "sha256": "3d921f745af627d12248f1a7ed51cb1c47007a064df9532ce95295abf8cfd561"
+    },
+    {
+      "path": "src/tableflow/processing/README.md",
+      "category": "sdk-support",
+      "bytes": 7976,
+      "sha256": "24a804d3ad8c53abf2f7d7a90247438d1c063b98b424100823740f0efd8337ab"
+    },
+    {
+      "path": "src/tableflow/processing/__init__.py",
+      "category": "sdk-support",
+      "bytes": 295,
+      "sha256": "c30de54d336b13449db9353039793ec840a5f2650e9cd9d9e95b5ed592553c0f"
+    },
+    {
+      "path": "src/tableflow/processing/agents/__init__.py",
+      "category": "sdk-support",
+      "bytes": 293,
+      "sha256": "e076efdc18ef76e6b43c3b71beb19ed8ee87f4112fa869399945208f4064e18e"
+    },
+    {
+      "path": "src/tableflow/processing/agents/orchestrator.py",
+      "category": "sdk-support",
+      "bytes": 92318,
+      "sha256": "ffeb6c52e9a94c30c7251f1773ac9f3228608643076b4ea0df2b80886fad56cc"
+    },
+    {
+      "path": "src/tableflow/processing/agents/subagents.py",
+      "category": "sdk-support",
+      "bytes": 5622,
+      "sha256": "27147541568beb23038f1b0e7d39b92649b508b34261736201cf704e818f3acb"
+    },
+    {
+      "path": "src/tableflow/processing/config.py",
+      "category": "sdk-support",
+      "bytes": 11455,
+      "sha256": "f0c1c5ceb0e634660da8efa3e979d317b89c36c7de8f9b75d6138c14f09c3989"
+    },
+    {
+      "path": "src/tableflow/processing/entry.py",
+      "category": "sdk-support",
+      "bytes": 1935,
+      "sha256": "0365a1ce4a51d8b2e98daa3452aaca939cb366c65508e7511c86ab5d478fe568"
+    },
+    {
+      "path": "src/tableflow/processing/finalizers/__init__.py",
+      "category": "sdk-support",
+      "bytes": 260,
+      "sha256": "b739424da955eb1b471c15c8a5c111d0e419dc681453d1e5896a69a68cee284c"
+    },
+    {
+      "path": "src/tableflow/processing/finalizers/csv/__init__.py",
+      "category": "sdk-support",
+      "bytes": 39,
+      "sha256": "4b172d191ee2986ab1daa9369d4ecb5943bf55e632bf41e5a777ec1cd415129e"
+    },
+    {
+      "path": "src/tableflow/processing/finalizers/csv/api.py",
+      "category": "sdk-support",
+      "bytes": 414,
+      "sha256": "278f361267db49b109af6d0d9008893660017ee7db8617f09059e9d621af6034"
+    },
+    {
+      "path": "src/tableflow/processing/finalizers/csv/loader.py",
+      "category": "sdk-support",
+      "bytes": 808,
+      "sha256": "beb0a18b29ad83e8111a8d86117b4c223f39471fb1d96405a8980ca6cee10f8b"
+    },
+    {
+      "path": "src/tableflow/processing/finalizers/csv/parts/csv_001_importfrom.py",
+      "category": "sdk-support",
+      "bytes": 52951,
+      "sha256": "67bb325d9d8a86c34dbdc84399bc51af31379725bae86d17893badc66af313e9"
+    },
+    {
+      "path": "src/tableflow/processing/finalizers/csv/parts/csv_002_undo_future_composite_family.py",
+      "category": "sdk-support",
+      "bytes": 58546,
+      "sha256": "254ce2550c065a56e58409775ba5a5bbcceb58b3bc74880842ab341b2d5f3c47"
+    },
+    {
+      "path": "src/tableflow/processing/finalizers/csv/parts/csv_003_public_numbered_schema_order.py",
+      "category": "sdk-support",
+      "bytes": 9733,
+      "sha256": "2f1e10da073ed6652de714fec388b66a117254ba083ff41f7e80b206ff98d1b0"
+    },
+    {
+      "path": "src/tableflow/processing/finalizers/csv_finalizer.py",
+      "category": "sdk-support",
+      "bytes": 108,
+      "sha256": "6d505d676ff26afb05e86063e86189f46283689b93e32d89b9419e15a5a3638f"
+    },
+    {
+      "path": "src/tableflow/processing/finalizers/workbook/__init__.py",
+      "category": "sdk-support",
+      "bytes": 39,
+      "sha256": "4b172d191ee2986ab1daa9369d4ecb5943bf55e632bf41e5a777ec1cd415129e"
+    },
+    {
+      "path": "src/tableflow/processing/finalizers/workbook/api.py",
+      "category": "sdk-support",
+      "bytes": 414,
+      "sha256": "278f361267db49b109af6d0d9008893660017ee7db8617f09059e9d621af6034"
+    },
+    {
+      "path": "src/tableflow/processing/finalizers/workbook/loader.py",
+      "category": "sdk-support",
+      "bytes": 816,
+      "sha256": "8d1c4e10e5ebc9f8591d458b0f2d861407e65760b765f9e2801a17b4cf0d0370"
+    },
+    {
+      "path": "src/tableflow/processing/finalizers/workbook/parts/workbook_001_importfrom.py",
+      "category": "sdk-support",
+      "bytes": 57530,
+      "sha256": "210a6e4c26954c20da41b4091040efc43a89e7dfbf172bcb7c6ef810131b1d8e"
+    },
+    {
+      "path": "src/tableflow/processing/finalizers/workbook/parts/workbook_002_mentions_duplicate_lookup_first_value.py",
+      "category": "sdk-support",
+      "bytes": 55773,
+      "sha256": "5ab9ad55917df1d4214bf8d5401ef8bc68067a2002d081b133975d9477c37cb8"
+    },
+    {
+      "path": "src/tableflow/processing/finalizers/workbook/parts/workbook_003_apply_header_driven_lookup.py",
+      "category": "sdk-support",
+      "bytes": 56038,
+      "sha256": "91c2b0405af0a136f5ec01490b1678919fdc62d6b32ea09416c7846ff57b099d"
+    },
+    {
+      "path": "src/tableflow/processing/finalizers/workbook/parts/workbook_004_apply_time_threshold_forecast.py",
+      "category": "sdk-support",
+      "bytes": 55322,
+      "sha256": "65943434b39af10ae83b3fe1f188d3c4b81d6e667a62c0f94b7518a76e86bf45"
+    },
+    {
+      "path": "src/tableflow/processing/finalizers/workbook/parts/workbook_005_apply_matrix_average_by_size_rating.py",
+      "category": "sdk-support",
+      "bytes": 64487,
+      "sha256": "e3b20a57b0a2a0c95f951f4ec49a320fe3511041bfbbd19d01279b4d8fa79e11"
+    },
+    {
+      "path": "src/tableflow/processing/finalizers/workbook/parts/workbook_006_apply_volume_by_port_equipment.py",
+      "category": "sdk-support",
+      "bytes": 51843,
+      "sha256": "455ae80c9c03b0cc3467d94f26c021357ea4f4b7e03b0f4fe0c425cdb0355b74"
+    },
+    {
+      "path": "src/tableflow/processing/finalizers/workbook/parts/workbook_007_write_rectangular_values.py",
+      "category": "sdk-support",
+      "bytes": 5647,
+      "sha256": "011af389558312cc24ef6dafe0b92d0e72e6c2792b8a9824382490cc73290ecf"
+    },
+    {
+      "path": "src/tableflow/processing/finalizers/workbook_finalizer.py",
+      "category": "sdk-support",
+      "bytes": 113,
+      "sha256": "f851275c23d9e0a4cdced286acf9c1ad5d35c62d88275e1d8431e9cb1bbe3a41"
+    },
+    {
+      "path": "src/tableflow/processing/hygiene/__init__.py",
+      "category": "sdk-support",
+      "bytes": 137,
+      "sha256": "351f1676e9d8d13049b23be6774e55c889e992c46b618f3ac3ad990a78fe347d"
+    },
+    {
+      "path": "src/tableflow/processing/hygiene/code/__init__.py",
+      "category": "sdk-support",
+      "bytes": 39,
+      "sha256": "4b172d191ee2986ab1daa9369d4ecb5943bf55e632bf41e5a777ec1cd415129e"
+    },
+    {
+      "path": "src/tableflow/processing/hygiene/code/api.py",
+      "category": "sdk-support",
+      "bytes": 414,
+      "sha256": "278f361267db49b109af6d0d9008893660017ee7db8617f09059e9d621af6034"
+    },
+    {
+      "path": "src/tableflow/processing/hygiene/code/loader.py",
+      "category": "sdk-support",
+      "bytes": 806,
+      "sha256": "d967c8dff56428992aee3b8fc92731861400e6272577e509c16c83481885350b"
+    },
+    {
+      "path": "src/tableflow/processing/hygiene/code/parts/code_001_importfrom.py",
+      "category": "sdk-support",
+      "bytes": 63184,
+      "sha256": "a9069c77a2ce813d72951b97bd09ec91cc79c48eb13776fd0e8f241d1b72fce4"
+    },
+    {
+      "path": "src/tableflow/processing/hygiene/code/parts/code_002_patch_categorical_unknown_fillna.py",
+      "category": "sdk-support",
+      "bytes": 53784,
+      "sha256": "418e69c269d349c664c48c572de16f093a2c9e42eeb2357767ea7b09b21a415c"
+    },
+    {
+      "path": "src/tableflow/processing/hygiene/code/parts/code_003_detect_general_script_hygiene.py",
+      "category": "sdk-support",
+      "bytes": 54351,
+      "sha256": "e153c7416b9d5e92d525143ea8fb40636de7aeded92bf3e07b68f56ae579e613"
+    },
+    {
+      "path": "src/tableflow/processing/hygiene/code/parts/code_004_detect_general_semantic_hygiene.py",
+      "category": "sdk-support",
+      "bytes": 54403,
+      "sha256": "2ac921328f5764cc3a3b6bf33600278a323c8de497b79031d3890af149c5c988"
+    },
+    {
+      "path": "src/tableflow/processing/hygiene/code/parts/code_005_detect_nonunique_duplicate_payload_merge.py",
+      "category": "sdk-support",
+      "bytes": 47431,
+      "sha256": "52e3c5f536a92ca552d90f65ce71aa980e4d4cc6ccadec9a7ca3729c1fbf1057"
+    },
+    {
+      "path": "src/tableflow/processing/hygiene/code/parts/code_006_detect_merge_overlap_base_reference_after_suffixing.py",
+      "category": "sdk-support",
+      "bytes": 64954,
+      "sha256": "b32e874f03f7b1e227b2bbc863536f197f33f2874b1114b961e791aceddcaa1d"
+    },
+    {
+      "path": "src/tableflow/processing/hygiene/code/parts/code_007_patch_column_position_swap_reorders_columns_only.py",
+      "category": "sdk-support",
+      "bytes": 79186,
+      "sha256": "81d915f14ff5ae8a1d6a58e97f2f6b2779c8b6087809c2deafcfc3a37d957d03"
+    },
+    {
+      "path": "src/tableflow/processing/hygiene/code_sanitizer.py",
+      "category": "sdk-support",
+      "bytes": 106,
+      "sha256": "397d32b3f38ce55853672d70724a60c3fcb9e77029b6ef7800fd1bdea4d4087c"
+    },
+    {
+      "path": "src/tableflow/processing/memory/__init__.py",
+      "category": "sdk-support",
+      "bytes": 413,
+      "sha256": "baea9584760c6b03b6598736e2160ad4ab064b8fc97b3ed97bb5a73f1df7ad0a"
+    },
+    {
+      "path": "src/tableflow/processing/memory/experience_replay.py",
+      "category": "sdk-support",
+      "bytes": 108737,
+      "sha256": "ae2290d49567a1c04c2cec4bb6795d397264b4202784a40c3f9a6b16eb581483"
+    },
+    {
+      "path": "src/tableflow/processing/memory/lesson_registry.py",
+      "category": "sdk-support",
+      "bytes": 8615,
+      "sha256": "bd0a611769e7f74975f71e77138ed6a43726561db03fd9f7959227f948a57366"
+    },
+    {
+      "path": "src/tableflow/processing/memory/script_replay.py",
+      "category": "sdk-support",
+      "bytes": 5806,
+      "sha256": "318f7c6a6e3f69f7fac9c1a9926d199768530148cd0c34e24317d1568459d72f"
+    },
+    {
+      "path": "src/tableflow/processing/prompts/__init__.py",
+      "category": "sdk-support",
+      "bytes": 48,
+      "sha256": "e7043956b1de8a57d1b2a2be01e9ff8f046aacf9084e376ffd6f8d51cd232f65"
+    },
+    {
+      "path": "src/tableflow/processing/prompts/system_prompts.py",
+      "category": "sdk-support",
+      "bytes": 87730,
+      "sha256": "cbb405ed860b4ee8ba5324ae6ec5d546522814597314b1b0fe915a154c175bd6"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/__init__.py",
+      "category": "sdk-support",
+      "bytes": 254,
+      "sha256": "eba8746459db3a2c3986ce3bb62a059bb69789b7b8e4afe4a22ed84c20fbe5e7"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/agent_selection.py",
+      "category": "sdk-support",
+      "bytes": 597,
+      "sha256": "4d288fd0fbc9cad51955f3034243100ac2e895528408984916c3ffdccbf1abd7"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/candidate_selector.py",
+      "category": "sdk-support",
+      "bytes": 7739,
+      "sha256": "0e8f1370b66a3480b6210609ed6ba2dce01c62d41531fbbb39ea7257c062fc12"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/config.py",
+      "category": "sdk-support",
+      "bytes": 9396,
+      "sha256": "0e7cffa9b7dd7ed5259c12238befe3b6c8c2a5c66ed69b8ae6159f0c4d34dd3c"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/correctness_refiner.py",
+      "category": "sdk-support",
+      "bytes": 12651,
+      "sha256": "978760f2736606137a38809dbbd22bc2a97a629d30633d3fcf649a834daad901"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/evidence_normalization.py",
+      "category": "sdk-support",
+      "bytes": 6263,
+      "sha256": "9df314d91cd56c2069afd01d391c4f76e0ac3d56a8dc6efbfd7ed84505b804e8"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/execution_router.py",
+      "category": "sdk-support",
+      "bytes": 11883,
+      "sha256": "fd3fc08adfc726fea9225d930141d06944f851e08775e2d57fa5c8e275588f61"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/execution_tracer.py",
+      "category": "sdk-support",
+      "bytes": 21599,
+      "sha256": "2bc5913d32d388c5f27e03bd639d9a3b3acdce639c1ab54c5a1b44beb31cb792"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/guardrail_registry.py",
+      "category": "sdk-support",
+      "bytes": 10501,
+      "sha256": "fc08e40c30434238a89633096ebc308fe62766c14f4f546063c66a13c702258b"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/hygiene_memory.py",
+      "category": "sdk-support",
+      "bytes": 7750,
+      "sha256": "31a865f3d7c6c4a2e02e9fc9e72d021d9897ff99dc53b9682f05d76cb68ad511"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/incremental_execution.py",
+      "category": "sdk-support",
+      "bytes": 87557,
+      "sha256": "6078d164c1158bafe23723a088f023946c72097793026723e336a30844caa412"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/incremental_step_worker.py",
+      "category": "sdk-support",
+      "bytes": 5295,
+      "sha256": "46e1f1e08d9e2f27d60506bfeb189d02a9c10999ecf2ffbc0f0bc913a89462cc"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/internalized_principles.py",
+      "category": "sdk-support",
+      "bytes": 6894,
+      "sha256": "730ced82030c49ddcd517fa42476c8423645d78de9eab501dc49da6fa01fad4c"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/join_coverage.py",
+      "category": "sdk-support",
+      "bytes": 11129,
+      "sha256": "19d88a768486c2cd4e16b030ea00535215e5393b1f50ba3f6e6ce599906a5f68"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/knowledge_inventory.py",
+      "category": "sdk-support",
+      "bytes": 3241,
+      "sha256": "8cb972d8b92a48684a03fa2edbaff76d199de403be666aa9dad27e21589c5da2"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/lesson_bank.py",
+      "category": "sdk-support",
+      "bytes": 24698,
+      "sha256": "90e38a41f94bf5804d98a151cab2767753d2a454b8d05d972e8e70e8d8736431"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/lesson_recall.py",
+      "category": "sdk-support",
+      "bytes": 20792,
+      "sha256": "7e90d60b5dd873a31d4fd6d81bc1930d9869fc196052bfecdc48a47b16ca7ada"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/memory_attribution.py",
+      "category": "sdk-support",
+      "bytes": 5813,
+      "sha256": "7be2a570bc1e190d762283072fa264d379ee798ea232677d8f0ab0e7bd5f3125"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/memory_promotion_policy.py",
+      "category": "sdk-support",
+      "bytes": 9198,
+      "sha256": "790155fe5f847926e6aee6921d9bfeb87cc4496ae840f5f5efd3bacdd6b6c1e8"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/memory_snapshot.py",
+      "category": "sdk-support",
+      "bytes": 5614,
+      "sha256": "07ba849572d973013f6584e3c1a6019e2257b1b672806f96f6ac6f3cb0101f3a"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/model_router.py",
+      "category": "sdk-support",
+      "bytes": 11481,
+      "sha256": "59d31134368269901f1bb0995a16e479cac699c776a6d62d784b4edd93eb9b0c"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/models.py",
+      "category": "sdk-support",
+      "bytes": 705,
+      "sha256": "6222fe4e008a05f1f7d01a81bd27cbf184fe4085bd9832c85b2bf6a4646e19fa"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/plan_guard.py",
+      "category": "sdk-support",
+      "bytes": 94026,
+      "sha256": "22517fdecf6061288ca7f6c11b5b6d5edb38dba95803e0baed30f6059b166ace"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/pre_final_lesson_guard.py",
+      "category": "sdk-support",
+      "bytes": 19522,
+      "sha256": "2dd1de241104ced51c1a8b7ad0547aec1146c941b19c04e4f6ba2142e2742d20"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/public_candidate_selector.py",
+      "category": "sdk-support",
+      "bytes": 20313,
+      "sha256": "15824f25a7543ade100f559b10dc83832ddfe2935097c13e96a2c30151da5e5c"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/public_profile.py",
+      "category": "sdk-support",
+      "bytes": 20335,
+      "sha256": "98db4998c4518ddf7e9b6f6d6cda42d51cd37f0c16f4155c82808374c65a4668"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/query_optimizer.py",
+      "category": "sdk-support",
+      "bytes": 11034,
+      "sha256": "1128fc9103e7dd3ccfd0a57f530973fbd8362240fbaba3146b87b2880d157177"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/reflection_router.py",
+      "category": "sdk-support",
+      "bytes": 27863,
+      "sha256": "6ec47c255f2a1aa2e81776df35d109c4ca4fadc7f4ae9cd7c7b442ecd700a9ba"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/schema_planner.py",
+      "category": "sdk-support",
+      "bytes": 41076,
+      "sha256": "1b169f9f6ff24379275714169dcb74b4fa41b864352f8521804bfa7c51c2a9f9"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/script_output_guard.py",
+      "category": "sdk-support",
+      "bytes": 18109,
+      "sha256": "bf726f8c21599bdffc82dd02e6122c34594a0b674c2844d5b6cfdaf56633d535"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/semantic_merge_checks.py",
+      "category": "sdk-support",
+      "bytes": 35610,
+      "sha256": "43ded889023045b091512e364e942094ed41b20342e6d8f562f4f9c7c310fea1"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/semantic_risk.py",
+      "category": "sdk-support",
+      "bytes": 218559,
+      "sha256": "6a4c305139f74d28988df430b318bfd995b9b178aa7489b985c9b97799888d56"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/skill_registry.py",
+      "category": "sdk-support",
+      "bytes": 12256,
+      "sha256": "75f77d685a1122d4b1798743b882752d2944cd8df257430b096e7a8e6dfbdd9c"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/standalone_runner.py",
+      "category": "sdk-support",
+      "bytes": 98307,
+      "sha256": "07f0fd41903ab9c19e23af41d32199726ab08a1f94336a06b23676512fa83266"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/tabular_ir.py",
+      "category": "sdk-support",
+      "bytes": 51205,
+      "sha256": "f8962d85d52c83e5977df6b51aefc07028e2f38558f844433ad1fcf85b898484"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/tabular_optimizer.py",
+      "category": "sdk-support",
+      "bytes": 49200,
+      "sha256": "567f7155d788a66d58cfa58286bfd79b55e2928637b65b200746e43dd2227f49"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/workbook_evidence.py",
+      "category": "sdk-support",
+      "bytes": 52233,
+      "sha256": "d8d15a21f1887b2db07a8f0a77d8f18d9d2b654b1193d842cb29b2184755e61c"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/workbook_mutation_evidence.py",
+      "category": "sdk-support",
+      "bytes": 28287,
+      "sha256": "6b19c51ee94303b0777d641e9fcf15b511ca24fdf13e45025a01544ee4fb8d0f"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/workbook_public_profile.py",
+      "category": "sdk-support",
+      "bytes": 26827,
+      "sha256": "882c8444dd8322e44104638a09832f4db2c3e8412adcb6b590c8ce90283a3c9b"
+    },
+    {
+      "path": "src/tableflow/processing/runtime/workbook_sheet_roles.py",
+      "category": "sdk-support",
+      "bytes": 17926,
+      "sha256": "c0498a8440d2305b2eb6e0185358439038bf5f3095c8b3b7273e9a96ac34a7e4"
+    },
+    {
+      "path": "src/tableflow/processing/sandbox/__init__.py",
+      "category": "sdk-support",
+      "bytes": 151,
+      "sha256": "ac7b58ea86be938f151a60c36fcccb379cb81e35d8cc5deb011ff7674cff230a"
+    },
+    {
+      "path": "src/tableflow/processing/sandbox/python_runner.py",
+      "category": "sdk-support",
+      "bytes": 4363,
+      "sha256": "145406e7ce041247fe9c16ab6d87999d672da677fbba0f0ece675ecc05b199f5"
+    },
+    {
+      "path": "src/tableflow/processing/tools/__init__.py",
+      "category": "sdk-support",
+      "bytes": 162,
+      "sha256": "5882511b2211bfd2c7af6be75b8b52a2f53c67f32d53327456fb1f6413fe0a05"
+    },
+    {
+      "path": "src/tableflow/processing/tools/processing_tools.py",
+      "category": "sdk-support",
+      "bytes": 17993,
+      "sha256": "fda366eac0fdd8c86e7274be0f3685b59d1099b5903f81b09bfecb076744c8b6"
+    },
+    {
+      "path": "src/tableflow/processing/v2/__init__.py",
+      "category": "sdk-support",
+      "bytes": 691,
+      "sha256": "b379c4fb7e46454e3c39b1d38b7935def6eb82a577ad1cb96878c8635b6a4b31"
+    },
+    {
+      "path": "src/tableflow/processing/v2/contracts.py",
+      "category": "sdk-support",
+      "bytes": 2210,
+      "sha256": "ef7b0b82eec6881aeb9f32e48021e7883fa88652ddfbc68fa4d0f918505a535e"
+    },
+    {
+      "path": "src/tableflow/processing/v2/policy.py",
+      "category": "sdk-support",
+      "bytes": 1569,
+      "sha256": "b420c7d9130eafc37ef2860338a4e7bd66fa23d730d61efe5647799ab5cf080a"
+    },
+    {
+      "path": "src/tableflow/processing/v2/stages/__init__.py",
+      "category": "sdk-support",
+      "bytes": 357,
+      "sha256": "17cb5e6355fdee85190db000cf2b39037a8f20f7d5888521181c67ad930ecd11"
+    },
+    {
+      "path": "src/tableflow/processing/v2/stages/plan.py",
+      "category": "sdk-support",
+      "bytes": 1741,
+      "sha256": "6771a7a785b2bf6693478998b3e4e88cfdb7625ed1c758fb69608c8fd068d7ae"
+    },
+    {
+      "path": "src/tableflow/processing/v2/stages/profile.py",
+      "category": "sdk-support",
+      "bytes": 2393,
+      "sha256": "5666e283703ac30f2ec2f4d7ba93786b4e27986e3e47977bf6fb6e5757f50b72"
+    },
+    {
+      "path": "src/tableflow/processing/v2/stages/validate.py",
+      "category": "sdk-support",
+      "bytes": 3776,
+      "sha256": "8d4baf0ec0a90fc99d4009ccdd2085bd607ef59e3bc181fe0255f58bbed7a6e0"
+    },
+    {
+      "path": "src/tableflow/processing/v2/workflow.py",
+      "category": "sdk-support",
+      "bytes": 1733,
+      "sha256": "1e490dc862940cfbe26ef560052e578887644d4ee4de074922588a72a4ee65f2"
+    },
+    {
+      "path": "src/tableflow/system/__init__.py",
+      "category": "sdk-support",
+      "bytes": 507,
+      "sha256": "d4ad66fde4a7827937aff2af613ecf57ccad2b292d0f53ebe01c2f7422b758bc"
+    },
+    {
+      "path": "src/tableflow/system/orchestrator.py",
+      "category": "sdk-support",
+      "bytes": 8457,
+      "sha256": "1f7ee9348e3c453a5383c81ae50051b11cc97275b1d11f0411d97b0467e10b4a"
+    },
+    {
+      "path": "src/tableflow/system/prompts.py",
+      "category": "sdk-support",
+      "bytes": 7594,
+      "sha256": "82744e96364643789686d0b367c6f06769d21a959a6de9dd2cb5c786132dac2c"
+    },
+    {
+      "path": "src/tableflow/system/registry.py",
+      "category": "sdk-support",
+      "bytes": 2340,
+      "sha256": "425860e60fcf7cb1fc54de4f9987367ddb01cdb0aed8b68af17f2e4f555d60d4"
+    },
+    {
+      "path": "src/tableflow/system/stage_tools.py",
+      "category": "sdk-support",
+      "bytes": 6735,
+      "sha256": "a0e6ebaa2990f28066419f85f369ecde5b83065ce7b126c8ce15fd3f51588fed"
+    },
+    {
+      "path": "src/tableflow/system/stages.py",
+      "category": "sdk-support",
+      "bytes": 31483,
+      "sha256": "a6c6d8346f5e847f0c1d991dc452176d1a8ac32ceb5ac71c09946e15e063e790"
+    },
+    {
+      "path": "src/tableflow/system/system.py",
+      "category": "sdk-support",
+      "bytes": 5957,
+      "sha256": "d013cd423b31555ad262f2b2dfc42deb1c12841a5f2f5aa47cd55d2dd797f6d4"
+    },
+    {
+      "path": "src/tableflow/visualization/README.md",
+      "category": "sdk-support",
+      "bytes": 6215,
+      "sha256": "c410903134dc51d282beb28d795b39b786733a49b61714aa5f456ce58bea14c6"
+    },
+    {
+      "path": "src/tableflow/visualization/__init__.py",
+      "category": "sdk-support",
+      "bytes": 778,
+      "sha256": "fe67ea9df32ffa8d506ed6c6c1499999774428b462aa887564481eecb6da926b"
+    },
+    {
+      "path": "src/tableflow/visualization/advanced.py",
+      "category": "sdk-support",
+      "bytes": 24658,
+      "sha256": "0e22df002136b3dfb09c6d4689706e41b6360880baf75ed46b241ee942795ad8"
+    },
+    {
+      "path": "src/tableflow/visualization/conversation.py",
+      "category": "sdk-support",
+      "bytes": 8254,
+      "sha256": "9d225b3715ddc1682fdb41efaa4c4fbc27f0cfed38417879f2cab3cf6d788753"
+    },
+    {
+      "path": "src/tableflow/visualization/service.py",
+      "category": "sdk-support",
+      "bytes": 18864,
+      "sha256": "ba87256f7ea56f60245197dca7491a739e1ea6b92188d4222e6ff06d497639a3"
+    }
+  ]
+}

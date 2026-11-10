@@ -1,0 +1,13 @@
+{
+  "run_label": "bird_zcloud_gpt_terra_full_interactive_r2_20260905",
+  "start_at": 166,
+  "end_at": 180,
+  "completed_at_utc": "2026-09-12T18:49:20.2706689Z",
+  "pending_infrastructure_failures": [],
+  "our_structured_output_mode": "prompt",
+  "our_timeout_seconds": 600.0,
+  "cli_agent_mode": "action-json",
+  "our_join_evidence_repair": true,
+  "our_direct_debug_repair": true,
+  "our_grounded_query_spec": true
+}

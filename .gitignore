@@ -59,8 +59,16 @@ packages/tableflow-bench/pipeline/data/*
 .claude/
 .deploy/
 
+# Recreated public benchmark checkout and isolated dbt environment
+/external/
+/.venv-spider-dbt/
+
 # Web frontend generated dependencies/build output
 webapp/frontend/node_modules/
 webapp/frontend/.vite/
 # Include dist/ for production deployment (pre-built SPA served by FastAPI)
 # webapp/frontend/dist/
+.qoder/
+experiments/
+/docs/
+/scripts/
