@@ -9,9 +9,10 @@ from types import SimpleNamespace
 
 from tableflow.processing.config import ProcessingClaudeSDKConfig
 from tableflow.processing.agents.swe_controller import (
-    FORMAT_ERROR_TEMPLATE, INSTANCE_TEMPLATE, NEXT_STEP_TEMPLATE, NO_OUTPUT_TEMPLATE,
+    INSTANCE_TEMPLATE, NEXT_STEP_TEMPLATE, NO_OUTPUT_TEMPLATE,
     make_config,
 )
+from tableflow.processing.tools.function_calls import FORMAT_ERROR_TEMPLATE
 
 
 def export(precise: bool = False, locator: bool = False, scripts: bool = False) -> dict:

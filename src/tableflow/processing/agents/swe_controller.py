@@ -1,8 +1,7 @@
-"""TableFlow deployment adapter for the actual SWE-Agent DefaultAgent loop."""
+"""Processing workspace admission, provider accounting and task execution."""
 from __future__ import annotations
 
 import asyncio
-import base64
 import contextvars
 import copy
 import hashlib
@@ -13,37 +12,27 @@ from pathlib import Path
 import sqlite3
 import threading
 import time
-import types
 import uuid
 from dataclasses import asdict, replace
 from concurrent.futures import Future, InvalidStateError, TimeoutError as FutureTimeoutError
 
 os.environ.setdefault('LITELLM_LOCAL_MODEL_COST_MAP', 'True')
-# SWE's import validates these configurable resource directories. Our named
-# tools are generated per task, not installed from an upstream global tools/.
-_RESOURCES = Path(__file__).resolve().parents[1] / 'runtime' / 'swe_resources'
-for _key, _folder in (('CONFIG', 'config'), ('TOOLS', 'tools'), ('TRAJECTORY', 'trajectories')):
-    os.environ.setdefault('SWE_AGENT_' + _key + '_DIR', str(_RESOURCES / _folder))
-
 from ..runtime.swe_workspace import WorkspaceOwner, error, MAX_OBSERVATION_CHARS, STDOUT_WINDOW_CHARS
 from ..runtime.workbook_contract import native_surface_signatures
 from ..runtime.results import ProcessingRunResult
 from ..prompts.workspace import workspace_system_prompt
+from ..tools.function_calls import ARGUMENT_TYPES as _ARGUMENT_TYPES
 
 SYSTEM = workspace_system_prompt()
 INSTANCE_TEMPLATE = 'Task:\n{{problem_statement}}\n\nEnvironment and inputs:\n{{workspace_information}}'
 NEXT_STEP_TEMPLATE = '{{observation}}'
 NO_OUTPUT_TEMPLATE = 'The tool returned an empty response.'
-FORMAT_ERROR_TEMPLATE = ('Tool-call parsing failed: {{exception_message}}. '
-    'Use one or more available function calls with valid JSON arguments. '
-    'Calls execute in the listed order. Submit existing outputs when ready.')
-
 _READBACK_DESCRIPTION = (
     'Optional {path,sheet,address} rectangles read from saved output after execution. '
     'Formula caches may be stale or missing. Typed-empty caches are ambiguous.'
 )
 
-# Generate upstream tool definitions from one table. Nested query/native schemas
+# Generate structured tool definitions from one table. Nested query/native schemas
 # remain in the existing registry/help rather than duplicated here.
 TOOL_SPEC = {
     'view_xlsx': ('Inspect a saved workbook. Omit sheet/address to list sheets; content returns a coordinate-labeled matrix preserving blanks, 0 and False. mode=styles groups saved cell formatting by range, including blanks; conditional formatting is not evaluated. Each rectangle contains up to 50 rows x 20 columns; remaining_ranges lists further ranges. Formulas are shown by default; formulas=false reads saved caches, which may be stale or missing. Large text uses saved-output pagination. Reading uses the saved file and leaves it unchanged.',
@@ -92,19 +81,6 @@ TOOL_SPEC['table_native'] = (
     'All operations are validated before execution.',
     TOOL_SPEC['table_native'][1],
 )
-MARKER = '__TABLEFLOW_SWE_TOOL__'
-
-# The public field declarations and the parser share this primitive contract.
-# bool is not an integer here, even though Python considers it an int subclass.
-_ARGUMENT_TYPES = {
-    'string': lambda value: isinstance(value, str),
-    'integer': lambda value: type(value) is int,
-    'array': lambda value: isinstance(value, list),
-    'object': lambda value: isinstance(value, dict),
-    'boolean': lambda value: type(value) is bool,
-}
-
-
 class _ExitAsyncioProxy:
     """Bound only LiteLLM's exit-time loop construction, not provider loops.
 
@@ -201,9 +177,8 @@ def model_surface(precise_queries=False, *, label_locator=False, named_scripts=F
 
 def make_config(owner, config):
     _install_litellm_exit_guard()
-    import yaml
-    from sweagent.agent.agents import DefaultAgentConfig
-    from sweagent.agent.models import GenericAPIModelConfig
+    from .execution_loop import ExecutionConfig
+    from .model import APIModelConfig
     system, tool_spec = model_surface(config.swe_precise_queries,
         label_locator=config.swe_label_locator, named_scripts=config.swe_named_scripts)
     topics = ['native', 'environment'] + (['query'] if config.swe_precise_queries else [])
@@ -213,9 +188,7 @@ def make_config(owner, config):
         # A bad declaration is a deployment defect, not something the model
         # should discover after a paid request or be asked to repair.
         raise RuntimeError('Unsupported tool argument types: ' + ', '.join(sorted(unsupported)))
-    bundle = owner.private / 'tool-bundle'
-    bundle.mkdir()
-    tools = {}
+    commands = []
     for name, (description, fields) in tool_spec.items():
         if name == 'shell' and not owner.shell.kind:
             continue
@@ -226,10 +199,7 @@ def make_config(owner, config):
                 for n, t, required, doc in fields]
         if name == 'table_help':
             args[0]['enum'] = topics
-        # Upstream renders command docs with str.format; literal JSON examples
-        # are data, not formatting placeholders. Restore public text below.
-        tools[name] = {'docstring': description.replace('{', '{{').replace('}', '}}'), 'arguments': args}
-    (bundle / 'config.yaml').write_text(yaml.safe_dump({'tools': tools}, sort_keys=False), encoding='utf-8')
+        commands.append({'name': name, 'docstring': description, 'arguments': args})
     protocol = config.swe_provider_protocol
     if protocol not in {'openai_chat', 'openai_responses', 'anthropic_messages'}:
         raise ValueError('Unsupported explicit SWE provider protocol')
@@ -245,7 +215,7 @@ def make_config(owner, config):
         completion['reasoning_effort'] = config.chat_reasoning_effort or 'medium'
         # Do not add upstream's unused top_p=1 to reasoning-model requests.
         completion['drop_params'] = True
-    model = GenericAPIModelConfig(name=prefix + config.model_name,
+    model = APIModelConfig(name=prefix + config.model_name,
         api_base=config.base_url or 'http://127.0.0.1:1',
         api_key=config.api_key or 'offline-unused',
         per_instance_call_limit=config.swe_max_calls, per_instance_cost_limit=0,
@@ -255,20 +225,14 @@ def make_config(owner, config):
         # an outer retry would duplicate both requests and accounting.
         retry={'retries': 1, 'min_wait': 0, 'max_wait': 0},
         completion_kwargs=completion)
-    result = DefaultAgentConfig.model_validate({'model': model,
+    result = ExecutionConfig.model_validate({'model': model,
         'templates': {'system_template': system,
             'instance_template': INSTANCE_TEMPLATE,
             'next_step_template': NEXT_STEP_TEMPLATE, 'next_step_no_output_template': NO_OUTPUT_TEMPLATE,
             'max_observation_length': MAX_OBSERVATION_CHARS},
-        'tools': {'bundles': [{'path': str(bundle)}], 'enable_bash_tool': False,
-                  'execution_timeout': config.execution_timeout_sec,
-                  # Only the explicit task deadline limits total elapsed time.
-                  'total_execution_timeout': config.task_total_timeout_sec or 2**31-1,
-                  'env_variables': {}, 'reset_commands': []}, 'max_requeries': 3})
-    # Upstream already caches these definitions and deep-copies them into the
-    # ToolHandler. Align their public constraints with our existing runtime
-    # signature and exclusive-selector checks; leave query contracts in the
-    # authoritative registry, not a second hand-written nested schema.
+        'tools': {'commands': commands, 'execution_timeout': config.execution_timeout_sec,
+                  'total_execution_timeout': config.task_total_timeout_sec or 2**31-1}, 'max_requeries': 3})
+    # Schema refinements use the same runtime admission contracts as dispatch.
     for tool in result.tools.tools:
         name = tool['function']['name']
         tool['function']['description'] = tool_spec[name][0]
@@ -367,212 +331,8 @@ def make_config(owner, config):
 
 
 def make_agent(owner, config):
-    from sweagent.agent.agents import DefaultAgent
-    from sweagent.tools.parsing import FunctionCallingParser, FunctionCallingFormatError
-    from sweagent.tools.tools import ToolHandler
-    from sweagent.environment.swe_env import SWEEnv
-
-    class Parser(FunctionCallingParser):
-        error_message: str = FORMAT_ERROR_TEMPLATE
-
-        def _parse_tool_call(self, call, commands):
-            if (not isinstance(call, dict) or not isinstance(call.get('function'), dict)
-                    or not {'name', 'arguments'} <= call['function'].keys()):
-                raise FunctionCallingFormatError('Tool call requires name and arguments', 'invalid_json')
-            args = call['function']['arguments']
-            if isinstance(args, str):
-                try:
-                    args = json.loads(args)
-                except (ValueError, TypeError) as exc:
-                    raise FunctionCallingFormatError('Tool arguments must be valid JSON', 'invalid_json') from exc
-            if not isinstance(args, dict):
-                raise FunctionCallingFormatError('Tool arguments must be an object', 'invalid_json')
-            command = next((c for c in commands if c.name == call['function']['name']), None)
-            if command is not None:
-                # Commands drive upstream parsing; schemas drive provider generation.
-                # Check the same simple types/enums instead of letting .bind() be
-                # the first place a nominally accepted call fails.
-                for field in command.arguments:
-                    check_type = _ARGUMENT_TYPES.get(field.type)
-                    if check_type is None:
-                        raise FunctionCallingFormatError(
-                            f'Unsupported declared type for {command.name}.{field.name}: {field.type}',
-                            'unsupported_argument_type')
-                    if field.name in args and (not check_type(args[field.name])
-                            or field.enum and args[field.name] not in field.enum):
-                        raise FunctionCallingFormatError(
-                            f'{command.name}.{field.name} requires {field.type}'
-                            + (f' from {field.enum}' if field.enum else ''), 'invalid_argument')
-                choices = {'run_python': ('code', 'script')}
-                if command.name in choices and sum(k in args for k in choices[command.name]) != 1:
-                    raise FunctionCallingFormatError('Provide exactly one of ' + ', '.join(choices[command.name]),
-                                                     'invalid_argument')
-            # Upstream's dict branch leaves `values` uninitialized. Reuse its
-            # command/required/extra validation through the JSON string branch.
-            normalized = dict(call, function=dict(call['function'], arguments=json.dumps(args)))
-            super()._parse_tool_call(normalized, commands)
-            return MARKER + base64.b64encode(json.dumps(
-                {'tool': call['function']['name'], 'arguments': args}).encode()).decode()
-
-        def __call__(self, model_response, commands, strict=False):
-            # Validation must never rewrite the provider's proposed tool calls.
-            # Keep failed arguments available to requery without inventing tools
-            # that have run or changing array/object nesting in history.
-            try:
-                return self._parse_response(model_response, commands, strict)
-            except FunctionCallingFormatError as exc:
-                exc.extra_info = {**getattr(exc, 'extra_info', {}),
-                    'rejected_tool_calls': json.dumps(
-                        model_response.get('tool_calls') if isinstance(model_response, dict) else model_response,
-                        ensure_ascii=False)}
-                raise
-            except (KeyError, TypeError, ValueError) as exc:
-                # This boundary parses proposals only; no tool has executed.
-                # Preserve internal attribution instead of asking the model to
-                # invent new arguments for a valid call after a parser defect.
-                with (owner.private / 'parser_failures.jsonl').open('a', encoding='utf-8') as stream:
-                    stream.write(json.dumps({'origin': 'harness', 'phase': 'tool_parsing',
-                        'exception_type': type(exc).__name__, 'execution_started': False}) + '\n')
-                raise FunctionCallingFormatError(
-                    'Internal tool parser failure; no tool executed. Retry the same intended call; '
-                    'this is not evidence that your arguments were wrong.',
-                    'parser_failure', origin='harness', model_actionable=False,
-                    execution_started=False) from exc
-
-        def _parse_response(self, model_response, commands, strict=False):
-            if not isinstance(model_response, dict):
-                raise FunctionCallingFormatError('Model response must be an object', 'invalid_json')
-            calls = model_response.get('tool_calls')
-            if not isinstance(calls, list) or not calls:
-                raise FunctionCallingFormatError('No function calls were provided', 'missing')
-            ids = [call.get('id') for call in calls if isinstance(call, dict)]
-            if len(ids) != len(calls) or any(not isinstance(i, str) or not i for i in ids) or len(set(ids)) != len(ids):
-                raise FunctionCallingFormatError('Tool call IDs must be nonempty and unique', 'invalid_json')
-            parsed = []
-            for call in calls:
-                if (not isinstance(call, dict) or not isinstance(call.get('function'), dict)
-                        or not {'name', 'arguments'} <= call['function'].keys()):
-                    raise FunctionCallingFormatError('Tool call requires name and arguments', 'invalid_json')
-                if not isinstance(call['function']['name'], str):
-                    raise FunctionCallingFormatError('Tool name must be a string', 'invalid_command')
-                action = self._parse_tool_call(call, commands)
-                parsed.append(dict(json.loads(base64.b64decode(action[len(MARKER):])), id=call['id']))
-            if len(parsed) == 1:
-                return model_response.get('message', ''), action
-            envelope = base64.b64encode(json.dumps({'calls': parsed}).encode()).decode()
-            return model_response.get('message', ''), MARKER + envelope
-
-    class Tools(ToolHandler):
-        def install(self, env):
-            # Named tools are host-dispatched; no hidden Bash reset/install work.
-            self.mock_state = {}
-        def get_state(self, env):
-            return {}
-
-    class Env(SWEEnv):
-        def __init__(self):
-            super().__init__(deployment=types.SimpleNamespace(root=owner.root),
-                             repo=None, post_startup_commands=[], name='tableflow-swe')
-            self.last_tool = None
-        def set_env_variables(self, values):
-            pass  # instruction stays in model context, never credential-bearing child env
-        def communicate(self, input, timeout=25, **kwargs):
-            if not input.startswith(MARKER):
-                raise RuntimeError('Only validated structured tool actions enter this deployment')
-            call = json.loads(base64.b64decode(input[len(MARKER):]))
-            if 'calls' in call:
-                # No concurrent writes/Excel races: ordered dispatch preserves
-                # working files, error receipts and the existing submit owner.
-                results = []
-                for item in call['calls']:
-                    self.last_tool = item['tool']
-                    results.append({'id': item['id'], 'result': owner.model_view(owner.dispatch(item['tool'], item['arguments']))})
-                return json.dumps({'tool_results': results}, ensure_ascii=False, default=str, separators=(',', ':'))
-            self.last_tool = call['tool']
-            return json.dumps(owner.model_view(owner.dispatch(call['tool'], call['arguments'])),
-                              ensure_ascii=False, default=str, separators=(',', ':'))
-        def close(self):
-            pass  # owner is closed once by controller finally
-
-    class Agent(DefaultAgent):
-        def get_model_requery_history(self, error_template, *, output, **kwargs):
-            rejected = kwargs.get('rejected_tool_calls')
-            if rejected and rejected != 'null':
-                output += '\nRejected tool calls (not executed): ' + rejected
-            # Reuse upstream template rendering and message construction, but
-            # commit the rejected proposal and feedback so later decisions do
-            # not forget failures that consumed calls and budget.
-            temporary = super().get_model_requery_history(error_template, output=output, **kwargs)
-            for item in temporary[-2:]:
-                self._append_history(item)
-            return self.messages
-
-        def forward_with_handling(self, history):
-            # Upstream counts the initial attempt in max_requeries. Our config
-            # promises additional requeries; every one still passes ProviderMeter
-            # and the same task/campaign budget. Never edit vendored sources.
-            configured = self.max_requeries
-            self.max_requeries = configured + 1
-            try:
-                return super().forward_with_handling(history)
-            finally:
-                self.max_requeries = configured
-
-        def handle_submission(self, step, *, observation='', force_submission=False):
-            # No stdout marker or force flag can fabricate a durable submission.
-            if owner.submission is not None:
-                step = step.model_copy(deep=True)
-                step.done, step.exit_status = True, 'submitted'
-                step.submission = json.dumps(owner.submission)
-            return step
-        def attempt_autosubmission_after_error(self, step):
-            step = step.model_copy(deep=True)
-            step.done = True
-            step.observation = 'Execution interrupted; workspace retained. Cleanup and configured artifact recovery follow after the loop.'
-            return step
-        def add_step_to_history(self, step):
-            # Only the provider history representation needs JSON strings when
-            # a client returned dict arguments. Preserve already-string payloads
-            # byte-for-byte; do not mutate the model response or trajectory.
-            step = step.model_copy(deep=True)
-            for call in step.tool_calls or []:
-                if isinstance(call['function']['arguments'], dict):
-                    call['function']['arguments'] = json.dumps(call['function']['arguments'], ensure_ascii=False)
-            # Exact SDK pages are already bounded and have explicit continuation.
-            # Ordinary stdout is bounded by the executor; never clip an exact page again.
-            original = self.templates.max_observation_length
-            if step.action.startswith(MARKER):
-                call = json.loads(base64.b64decode(step.action[len(MARKER):]))
-                if 'calls' in call:
-                    results = json.loads(step.observation)['tool_results']
-                    if [r['id'] for r in results] != step.tool_call_ids:
-                        raise RuntimeError('Tool result IDs differ from the assistant batch')
-                    self._append_history({'role': 'assistant', 'content': step.output,
-                        'thought': step.thought, 'action': step.action, 'agent': self.name,
-                        'tool_calls': step.tool_calls, 'message_type': 'action',
-                        **{k: getattr(step, k) for k in ('thinking_blocks', 'reasoning_content',
-                            'reasoning_text', 'reasoning_items', 'reasoning_details')}})
-                    for result in results:
-                        text = json.dumps(result['result'], ensure_ascii=False, default=str, separators=(',', ':'))
-                        self._add_templated_messages_to_history([self.templates.next_step_template],
-                            observation=text, elided_chars=0, max_observation_length=len(text),
-                            tool_call_ids=[result['id']], **step.state)
-                    return
-                # All named tools already own their output bounds. Clipping a
-                # Shell receipt here would cut JSON and hide its continuation.
-                self.templates.max_observation_length = max(original, len(step.observation))
-            try:
-                super().add_step_to_history(step)
-            finally:
-                self.templates.max_observation_length = original
-
-    agent = Agent.from_config(config)
-    agent.tools = Tools(agent.tools.config)
-    agent.tools.config.parse_function = Parser()
-    # ToolConfig cached the old single-call parser's template in model_post_init.
-    # Updating only parse_function leaves repairs telling the model "exactly ONE".
-    agent.tools.config.format_error_template = agent.tools.config.parse_function.format_error_template
-    return agent, Env()
+    from .execution_loop import WorkspaceAgent
+    return WorkspaceAgent(owner, config)
 
 
 class CreditLedger:
@@ -1077,7 +837,7 @@ def run_swe_task(task, config):
             if surface['system']!=model_surface(config.swe_precise_queries,
                     label_locator=config.swe_label_locator, named_scripts=config.swe_named_scripts)[0] or surface['tools']!=agent_config.tools.tools:
                 raise ValueError('Continuation model surface differs; explicit migration required')
-        agent, env = make_agent(owner, agent_config)
+        agent = make_agent(owner, agent_config)
         if continuation is not None:
             restored=json.loads((source/'private/task.traj').read_text(encoding='utf8'))['history']
             if len(restored)>=2 and restored[-1].get('content') in {
@@ -1090,7 +850,7 @@ def run_swe_task(task, config):
                 agent.history=[dict(copy.deepcopy(item),agent=agent.name) for item in restored]
                 agent.model._history_to_messages(agent.messages)
             agent.setup=setup
-        from sweagent.agent.problem_statement import TextProblemStatement
+        from .execution_loop import TaskStatement
         info = {'profile': owner.profile, 'capabilities': owner.model_view(owner.capabilities()),
                 'output_contract': {'kind': task.output_artifact_contract.kind.value,
                 'required_names': task.output_artifact_contract.required_names,
@@ -1098,7 +858,7 @@ def run_swe_task(task, config):
         if owner.preserve_targets:
             info['caller_preserve_targets'] = owner.preserve_targets
             info['caller_output_bindings'] = owner.output_bindings
-        problem = TextProblemStatement(id='task', text=task.task_objective,
+        problem = TaskStatement(id='task', text=task.task_objective,
             extra_fields={'workspace_information': json.dumps(info, ensure_ascii=False)})
         (owner.private / 'MODEL_SURFACE.json').write_text(json.dumps({
             'system': model_surface(config.swe_precise_queries,
@@ -1149,8 +909,7 @@ def run_swe_task(task, config):
                         if ids not in meter.responses.outputs:raise ValueError('Missing retained Responses output/reasoning')
             install_meter()
             token = _CURRENT_METER.set(meter)
-        # One real upstream DefaultAgent loop: no RunSingle retries or old orchestrator.
-        agent.run(env, problem, output_dir=owner.private)
+        agent.run(problem, output_dir=owner.private)
         if meter:
             stop_reason = meter.stop_reason
         if not stop_reason:

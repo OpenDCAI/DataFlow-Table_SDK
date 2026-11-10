@@ -3,20 +3,24 @@
 Processing edits tables and workbooks in a persistent file workspace. A single
 agent inspects inputs, executes Python and spreadsheet operations, and submits
 files. `ProcessingClaudeSDKEntry` is the public API name retained for caller
-compatibility; its execution loop uses the bundled MIT-licensed SWE-agent runtime.
+compatibility. The execution loop is adapted from MIT-licensed SWE-agent and
+integrated with Processing's workspace, tools and provider accounting.
 
 ## Install and run
 
 Use Python 3.11+ and install from the repository root:
 
 ```bash
-pip install -e ".[processing]"
-pip install -e ".[native]"  # Windows desktop Excel support
+pip install -e .
+pip install -r src/tableflow/processing/requirements.txt
 ```
 
 Python file processing works without Excel. Native workbook objects and
 recalculation require Windows, Microsoft Excel and an interactive user session.
-Install in a clean environment without another `sweagent` distribution.
+The loop and provider message conversion live in `agents/`, step/history records
+in `runtime/`, and structured-call parsing in `tools/`. Processing does not require
+the SWE-agent package, SWE-ReX containers or upstream command-line/UI components.
+The [original MIT notice](LICENSE.swe-agent) covers the adapted source portions.
 
 ```python
 from pathlib import Path
@@ -67,12 +71,10 @@ Explicit constructor settings override environment defaults. Messages is the
 default transport; select Chat or Responses for the corresponding endpoint.
 Shared `DF_API_KEY`/`DF_API_URL` settings take priority over legacy `DF_LAB_*`
 fallbacks. An endpoint still needs to support the selected provider protocol.
-`DataFlowSystem(model_name=...)` supplies the Processing model. Provider, budget
-and execution policy remain operator-owned. The Processing adapter accepts caller
-files or upstream `extracted_csv`; caller `output_artifact_contract` and
-`workbook_task_contract` pass through from the original system inputs. Successful
-delivery sets `selected_artifacts`, `selected_output_dir` and `processed_folder`
-for existing downstream consumers. Other stage implementations are unchanged.
+Provider, budget and execution policy remain operator-owned. Direct callers
+pass files and preservation/output contracts through `ProcessingTask`. The
+system adapter supplies the caller's contracts, original request and document
+context, then hands the explicitly selected output folder to downstream stages.
 
 ## Workspace and observations
 
@@ -129,8 +131,9 @@ recorded separately. Calculation copies can retry classified transient COM fault
 only after confirmed cleanup and restoration of their original bytes.
 
 Accepted files are sealed and atomically copied to
-`task.output_dir/output/<run-id>/`. Keep the private run root outside that public
-delivery tree. With `swe_recover_submission=True` (default), a task ending without
+`task.output_dir/output/<run-id>/`. `selected_output_dir` identifies this folder;
+only sealed files enter the downstream handoff. Keep the private run root outside
+that public delivery tree. With `swe_recover_submission=True` (default), a task ending without
 submit may recover its last saved file after the same input, package, preservation,
 cleanup and hash checks. Ambiguous or invalid outputs remain private. Recovery
 makes no model request and is labelled separately from explicit submission.
@@ -146,15 +149,15 @@ token allowance is a local estimate; leave headroom for provider context limits.
 The [system policy](prompts/workspace.py) and [tool definitions](agents/swe_controller.py)
 are the instruction sources. Native methods retain their full runtime validation;
 advanced options are available through `table_help`. Complete generated contracts:
-[default](../../../docs/processing/model-surface.json) and
-[all optional features](../../../docs/processing/model-surface-optional.json).
+[default](../../../packages/tableflow-bench/processing/contracts/model-surface.json) and
+[all optional features](../../../packages/tableflow-bench/processing/contracts/model-surface-optional.json).
 
 From the repository root, offline tests send no paid model requests:
 
 ```bash
-pip install -e ".[processing,test]"
-python -m pytest tests/processing -m "not integration and not dataset" -q
-python packages/tableflow-bench/processing/export_prompts.py --output docs/processing/model-surface.json --check
+pip install -r packages/tableflow-bench/processing/requirements.txt
+python -m pytest packages/tableflow-bench/processing/tests -m "not integration and not dataset" -q
+python packages/tableflow-bench/processing/export_prompts.py --output packages/tableflow-bench/processing/contracts/model-surface.json --check
 ```
 
 [Evaluation source and reproduction commands](../../../packages/tableflow-bench/processing/README.md)

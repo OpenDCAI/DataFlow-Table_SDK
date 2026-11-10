@@ -1,0 +1,11 @@
+# Processing runtime; install after the repository's base SDK.
+# Python 3.11 or later is required by the workspace runtime.
+openai>=2.0
+openpyxl>=3.1
+pydantic>=2
+rich
+tenacity
+litellm
+jinja2
+jsonschema
+pywin32>=311; sys_platform == 'win32'

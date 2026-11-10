@@ -1,0 +1,6 @@
+-r ../../../src/tableflow/processing/requirements.txt
+pytest
+Pillow>=10
+PyYAML>=6
+requests
+httpx
