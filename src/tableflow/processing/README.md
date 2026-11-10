@@ -26,7 +26,6 @@ from tableflow.processing import (
 )
 
 config = ProcessingClaudeSDKConfig(
-    model_name="YOUR_MODEL", api_key="YOUR_KEY", base_url="YOUR_ENDPOINT",
     swe_provider_protocol="openai_responses",  # or openai_chat / anthropic_messages
     chat_reasoning_effort="medium",           # when supported by the provider
     swe_allow_paid=True,
@@ -47,12 +46,15 @@ The ledger cap is cumulative across concurrent tasks. Paid calls require explici
 admission, rates and a ledger; confirmed spending, unknown usage and reservations
 are recorded separately. Retries consume call slots and retain uncertain costs.
 
-For router/Web use, configure the operator environment before starting the server:
+The model, key and endpoint default to the shared `DF_MODEL`, `DF_API_KEY` and
+`DF_API_URL` configuration. Set these once through the environment or the root
+`config.local.py`; see the [global configuration](../../../README.md#configure).
+Processing needs no second credential setup. Optional constructor arguments
+`model_name`, `api_key` and `base_url` override these defaults for a direct caller.
+
+For router/Web use, set Processing's execution policy before starting the server:
 
 ```text
-DF_API_KEY=YOUR_KEY
-DF_API_URL=YOUR_ENDPOINT
-DF_MODEL=YOUR_MODEL
 DF_PROCESSING_ALLOW_PAID=1
 DF_PROCESSING_SWE_PROVIDER_PROTOCOL=anthropic_messages
 DF_PROCESSING_BUDGET_LEDGER=/absolute/private/path/credits.sqlite
@@ -63,6 +65,8 @@ DF_PROCESSING_SDK_RUN_ROOT=/absolute/private/path/processing-runs
 
 Explicit constructor settings override environment defaults. Messages is the
 default transport; select Chat or Responses for the corresponding endpoint.
+Shared `DF_API_KEY`/`DF_API_URL` settings take priority over legacy `DF_LAB_*`
+fallbacks. An endpoint still needs to support the selected provider protocol.
 `DataFlowSystem(model_name=...)` supplies the Processing model. Provider, budget
 and execution policy remain operator-owned. The Processing adapter accepts caller
 files or upstream `extracted_csv`; caller `output_artifact_contract` and

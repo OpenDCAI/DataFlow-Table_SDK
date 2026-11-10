@@ -15,7 +15,7 @@ from __future__ import annotations
 import os
 
 _KEY = ""
-_BASE_URL = "http://123.129.219.111:3000"
+_BASE_URL = ""
 _MODEL = "claude-sonnet-5"
 
 
