@@ -15,7 +15,6 @@ Design choices for the visuals:
 from __future__ import annotations
 
 import json
-import logging
 import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -29,9 +28,6 @@ import seaborn as sns  # noqa: E402
 from claude_agent_sdk import tool
 
 from tableflow.core.naming import new_artifact_name
-
-logger = logging.getLogger(__name__)
-
 
 CHART_DIR_ENV = "INSIGHT_SDK_CHART_DIR"
 DEFAULT_CHART_DIR = "./_charts"
@@ -63,10 +59,6 @@ def _chart_dir() -> Path:
     base = Path(os.environ.get(CHART_DIR_ENV, DEFAULT_CHART_DIR))
     base.mkdir(parents=True, exist_ok=True)
     return base
-
-
-def _new_chart_id(prefix: str) -> str:
-    return new_artifact_name(prefix)
 
 
 def _setup_theme() -> None:
@@ -159,7 +151,7 @@ def render_line(
     second_label: str = "",
 ) -> ChartRecord:
     _setup_theme()
-    chart_id = _new_chart_id("line")
+    chart_id = new_artifact_name("line")
     fig, ax = plt.subplots(figsize=(8, 4.4))
     xs = list(x); ys = list(y)
     ax.plot(xs, ys, marker="o", linewidth=2.4, color=PALETTE_PRIMARY,
@@ -216,7 +208,7 @@ def render_bar(
     show_values: bool = True,
 ) -> ChartRecord:
     _setup_theme()
-    chart_id = _new_chart_id("bar")
+    chart_id = new_artifact_name("bar")
     cats = list(map(str, categories))
     vals = list(values)
     n = len(cats)
@@ -274,7 +266,7 @@ def render_pie(
     highlight_top: int = 1,
 ) -> ChartRecord:
     _setup_theme()
-    chart_id = _new_chart_id("pie")
+    chart_id = new_artifact_name("pie")
     cats = list(map(str, categories))
     vals = list(values)
     fig, ax = plt.subplots(figsize=(6.5, 5.2))
@@ -285,7 +277,7 @@ def render_pie(
             palette[idx] = PALETTE_DANGER if rank == 0 else PALETTE_WARM
     explode = [0.04 if i in sorted(range(len(vals)), key=lambda j: vals[j],
                reverse=True)[:highlight_top] else 0 for i in range(len(vals))]
-    wedges, texts, autotexts = ax.pie(
+    _, _, autotexts = ax.pie(
         vals, labels=cats, colors=palette,
         autopct=lambda p: f"{p:.1f}%" if p >= 3 else "",
         startangle=120, pctdistance=0.78, explode=explode,
@@ -317,7 +309,7 @@ def render_scatter(
     correlation: Optional[float] = None,
 ) -> ChartRecord:
     _setup_theme()
-    chart_id = _new_chart_id("scatter")
+    chart_id = new_artifact_name("scatter")
     fig, ax = plt.subplots(figsize=(6.8, 5))
     xs = list(x); ys = list(y)
     ax.scatter(xs, ys, alpha=0.55, color=PALETTE_VIOLET, s=22,
@@ -358,7 +350,7 @@ def render_hist(
     caption: str = "",
 ) -> ChartRecord:
     _setup_theme()
-    chart_id = _new_chart_id("hist")
+    chart_id = new_artifact_name("hist")
     fig, ax = plt.subplots(figsize=(7, 4))
     sns.histplot(list(values), bins=bins, ax=ax, color=PALETTE_VIOLET,
                  edgecolor="white", kde=True, line_kws=dict(linewidth=1.6))
@@ -379,7 +371,7 @@ def render_heatmap(
     caption: str = "",
 ) -> ChartRecord:
     _setup_theme()
-    chart_id = _new_chart_id("heat")
+    chart_id = new_artifact_name("heat")
     fig, ax = plt.subplots(figsize=(6.5, 5))
     sns.heatmap(matrix, ax=ax, annot=True, fmt=".2f",
                 xticklabels=list(col_labels), yticklabels=list(row_labels),
@@ -407,7 +399,7 @@ def render_grouped_bar(
 ) -> ChartRecord:
     """Side-by-side grouped bars; useful for before/after or A/B comparisons."""
     _setup_theme()
-    chart_id = _new_chart_id("gbar")
+    chart_id = new_artifact_name("gbar")
     fig, ax = plt.subplots(figsize=(8, 4.4))
     cats = list(categories)
     n_groups = len(cats); n_series = len(series)
@@ -452,7 +444,7 @@ def render_stacked_area(
 ) -> ChartRecord:
     """Stacked area for composition over time."""
     _setup_theme()
-    chart_id = _new_chart_id("area")
+    chart_id = new_artifact_name("area")
     fig, ax = plt.subplots(figsize=(8, 4.4))
     xs = list(x)
     labels = list(series.keys())

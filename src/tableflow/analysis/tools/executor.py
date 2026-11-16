@@ -152,10 +152,8 @@ class DockerAnalysisExecutor:
                 for path in inputs.iterdir():
                     path.chmod(0o444)
                 (artifact / "manifest.json").write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
-                created = False
                 try:
                     # Cleanup by our unique name also covers create timeouts.
-                    created = True
                     rc, _, stderr = self._cli(self.create_args(execution_id, inputs), config=staging)
                     if rc:
                         raise SandboxUnavailable("container create failed: " + stderr.decode(errors="replace")[-500:])
@@ -182,15 +180,14 @@ class DockerAnalysisExecutor:
                     (artifact / "failure.json").write_text(json.dumps({"type": type(exc).__name__, "message": str(exc)[:1000]}))
                     raise
                 finally:
-                    if created:
-                        try:
-                            rc, _, _ = self._cli(["rm", "--force", execution_id], config=staging)
-                            if rc:
-                                raise SandboxUnavailable("rm returned nonzero")
-                        except Exception as exc:
-                            self._cleanup_failed = True
-                            (artifact / "cleanup_failure.json").write_text(json.dumps({"container": execution_id}))
-                            raise SandboxUnavailable(f"container cleanup failed for {execution_id}; operator cleanup required") from exc
+                    try:
+                        rc, _, _ = self._cli(["rm", "--force", execution_id], config=staging)
+                        if rc:
+                            raise SandboxUnavailable("rm returned nonzero")
+                    except Exception as exc:
+                        self._cleanup_failed = True
+                        (artifact / "cleanup_failure.json").write_text(json.dumps({"container": execution_id}))
+                        raise SandboxUnavailable(f"container cleanup failed for {execution_id}; operator cleanup required") from exc
             # Persist untrusted output but only expose our controlled response fields.
             (artifact / "outcome.json").write_text(json.dumps(outcome, ensure_ascii=False, indent=2), encoding="utf-8")
             result = {

@@ -19,7 +19,13 @@ import pandas as pd
 from tableflow.core.data_loader import load_table
 from tableflow.core.naming import new_artifact_name
 
-from .service import VisualizationError, _jsonable, _normalize_columns, _resolve_tabular
+from .service import (
+    VisualizationError,
+    _jsonable,
+    _normalize_columns,
+    _numeric_columns,
+    _resolve_tabular,
+)
 
 
 SUPPORTED_ADVANCED_CHART_TYPES = (
@@ -36,6 +42,17 @@ SUPPORTED_ADVANCED_CHART_TYPES = (
     "heatmap",
     "dashboard",
 )
+
+_CHART_TYPE_ALIASES = {
+    "column": "bar",
+    "column_chart": "bar",
+    "ranked_bar": "horizontal_bar",
+    "hbar": "horizontal_bar",
+    "density": "histogram",
+    "violin": "box",
+    "corr": "heatmap",
+    "correlation": "heatmap",
+}
 
 
 def render_echarts_visualization(
@@ -313,7 +330,7 @@ def _histogram_spec(df: pd.DataFrame, col: str, title: str, limit: int) -> dict[
     if values.empty:
         raise VisualizationError(f"{col} 不是可绘制分布的数值字段")
     bins = min(max(8, limit), 30)
-    counts, edges = pd.cut(values, bins=bins, retbins=True, duplicates="drop")
+    counts, _ = pd.cut(values, bins=bins, retbins=True, duplicates="drop")
     grouped = counts.value_counts().sort_index()
     labels = [f"{interval.left:.2g}-{interval.right:.2g}" for interval in grouped.index]
     final_title = title or f"{col} 分布"
@@ -522,17 +539,7 @@ def _safe_chart_type(chart_type: Any) -> str | None:
     if chart_type is None:
         return None
     text = str(chart_type).strip().lower()
-    aliases = {
-        "column": "bar",
-        "column_chart": "bar",
-        "ranked_bar": "horizontal_bar",
-        "hbar": "horizontal_bar",
-        "density": "histogram",
-        "violin": "box",
-        "corr": "heatmap",
-        "correlation": "heatmap",
-    }
-    text = aliases.get(text, text)
+    text = _CHART_TYPE_ALIASES.get(text, text)
     return text if text in SUPPORTED_ADVANCED_CHART_TYPES else None
 
 
@@ -585,10 +592,6 @@ def _safe_limit(value: Any) -> int:
         return max(3, min(int(value), 50))
     except (TypeError, ValueError):
         return 20
-
-
-def _numeric_columns(df: pd.DataFrame) -> list[str]:
-    return [str(c) for c in df.columns if pd.api.types.is_numeric_dtype(df[c])]
 
 
 def _categorical_columns(df: pd.DataFrame) -> list[str]:

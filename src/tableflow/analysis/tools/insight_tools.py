@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import asyncio
-import logging
 import math
 import sqlite3
 from pathlib import Path
@@ -41,7 +40,6 @@ from .executor import DockerAnalysisExecutor, ExecutionLimit, SandboxUnavailable
 from .local_executor import LocalAnalysisExecutor
 from .scope import category_inventory, prepare_scope, require_scoped_inputs
 
-logger = logging.getLogger(__name__)
 _RESULT_BYTES = 32 * 1024
 
 
