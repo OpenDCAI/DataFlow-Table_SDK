@@ -1,39 +1,22 @@
 import { useEffect, useMemo, useState } from "react";
 import type { AnalysisEvent, ClarificationOption } from "../types";
+import {
+  eventBadge,
+  formatElapsed,
+  routeLabels,
+  stageLabels,
+  traceToSteps,
+} from "../lib/activityModel";
 
 interface Props {
+  /** Structured track: analysis_event + stage_event, in arrival order. */
   events: AnalysisEvent[];
+  /** Raw progress-log track, used only as a fallback when no structured
+   *  events have arrived (fast_path / router-only phases). */
+  trace?: string[];
   running: boolean;
   resumeDisabled?: boolean;
   onResume?: (resumeToken: string, option: ClarificationOption) => void;
-}
-
-const routeLabels: Record<string, string> = {
-  direct: "快速分析",
-  focused: "标准分析",
-  deep: "扩展分析",
-  quick: "快速分析",
-  standard: "标准分析",
-  expanded: "扩展分析",
-};
-
-const phaseLabels: Record<string, string> = {
-  route: "分流",
-  prepare: "准备",
-  inspect: "读取",
-  compute: "计算",
-  delegate: "并行",
-  recover: "恢复",
-  synthesize: "回答",
-  needs_input: "确认",
-  complete: "交付",
-};
-
-function formatElapsed(ms: number): string {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
 function compactEvents(events: AnalysisEvent[]): AnalysisEvent[] {
@@ -52,6 +35,18 @@ function compactEvents(events: AnalysisEvent[]): AnalysisEvent[] {
       return false;
     }
     if (event.phase === "prepare" && event.status === "started") return false;
+    // A stage's completion supersedes its start line: collapse the pair so a
+    // finished stage shows one node, like tool_use pairs above.
+    if (
+      event.stage &&
+      event.phase === "start" &&
+      events.some(
+        (other) =>
+          other.analysis_id === event.analysis_id && other.phase === "complete"
+      )
+    ) {
+      return false;
+    }
     const previous = events[index - 1];
     return !(
       previous &&
@@ -80,8 +75,23 @@ function groupAnalyses(events: AnalysisEvent[]): AnalysisEvent[][][] {
   );
 }
 
-export function AnalysisProcess({
+/** Label for one run group: stage name for stage_event groups, else 分析任务 N. */
+function groupLabel(attempts: AnalysisEvent[][], analysisIndex: number): string {
+  const stage = attempts[0]?.[0]?.stage;
+  if (stage) return `${stageLabels[stage] ?? stage}阶段`;
+  return `分析任务 ${analysisIndex + 1}`;
+}
+
+/**
+ * Unified activity timeline for a run (replaces AnalysisProcess + ProgressTrace).
+ *
+ * Structured events are the preferred track; when none have arrived yet, the
+ * regex-translated log track renders in the same visual language so the user
+ * never sees two different progress widgets for one run.
+ */
+export function ActivityTimeline({
   events,
+  trace,
   running,
   resumeDisabled,
   onResume,
@@ -96,6 +106,10 @@ export function AnalysisProcess({
   const userEvents = useMemo(
     () => events.filter((event) => event.visibility !== "debug"),
     [events]
+  );
+  const fallbackSteps = useMemo(
+    () => (userEvents.length === 0 ? traceToSteps(trace ?? [], running) : []),
+    [userEvents.length, trace, running]
   );
   const analyses = useMemo(() => groupAnalyses(userEvents), [userEvents]);
   const attemptCount = analyses.reduce((total, attempts) => total + attempts.length, 0);
@@ -113,13 +127,65 @@ export function AnalysisProcess({
       ),
     0
   );
-  if (userEvents.length === 0) return null;
 
+  // ---- Fallback: raw-log track rendered in the same visual language ----
+  if (userEvents.length === 0) {
+    if (fallbackSteps.length === 0) return null;
+    const latestStep = fallbackSteps[fallbackSteps.length - 1];
+    return (
+      <section className={`analysis-process ${running ? "running" : "done"}`}>
+        <button
+          type="button"
+          className="analysis-process-head"
+          onClick={() => setExpanded((value) => !value)}
+          aria-expanded={expanded}
+        >
+          <span className="analysis-process-pulse" />
+          <span className="analysis-process-summary">
+            <span className="analysis-process-title">
+              {running ? latestStep.title : "执行过程已完成"}
+            </span>
+            <span className="analysis-process-meta">
+              <span>{fallbackSteps.length} 个步骤</span>
+            </span>
+          </span>
+          <span className="analysis-process-toggle">{expanded ? "收起" : "查看过程"}</span>
+        </button>
+        {expanded && (
+          <div className="analysis-process-timeline">
+            {fallbackSteps.map((step) => (
+              <div className={`analysis-process-event ${step.status === "active" ? "started" : "completed"}`} key={step.id}>
+                <span className="analysis-process-node" />
+                <div className="analysis-process-event-body">
+                  <div className="analysis-process-event-line">
+                    <span className="analysis-process-phase">{step.stageLabel}</span>
+                    <strong>{step.title}</strong>
+                  </div>
+                  {step.detail && <p>{step.detail}</p>}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    );
+  }
+
+  // ---- Preferred: structured event track ----
   const latest = userEvents[userEvents.length - 1];
+  const hasAnalysisEvents = userEvents.some((event) => !event.stage);
   const latestRouteEvent = [...userEvents]
     .reverse()
     .find((event) => event.execution_mode || event.route);
   const route = latestRouteEvent?.execution_mode ?? latestRouteEvent?.route;
+  // Distinct pipeline stages seen so far (insertion order), e.g. 取数 → 处理.
+  const stagePath = Array.from(
+    new Set(
+      userEvents
+        .filter((event) => event.stage)
+        .map((event) => stageLabels[event.stage!] ?? event.stage!)
+    )
+  );
   const calculationCount = new Set(
     userEvents
       .filter((event) => event.tool_use_id && event.status === "completed")
@@ -135,6 +201,8 @@ export function AnalysisProcess({
   const terminalFailure =
     latest.phase === "complete" && latest.status === "failed" && !latest.recovered;
   const cardState = needsInput ? "needs-input" : running ? "running" : "done";
+  const doneTitle = hasAnalysisEvents ? "分析过程已完成" : "执行过程已完成";
+  const failedTitle = hasAnalysisEvents ? "分析暂未完成" : "执行暂未完成";
 
   return (
     <section className={`analysis-process ${cardState}`}>
@@ -156,10 +224,11 @@ export function AnalysisProcess({
               : running
                 ? latest.title
                 : terminalFailure
-                  ? "分析暂未完成"
-                  : "分析过程已完成"}
+                  ? failedTitle
+                  : doneTitle}
           </span>
           <span className="analysis-process-meta">
+            {stagePath.length > 0 && <span>{stagePath.join(" → ")}</span>}
             {route && <span>{routeLabels[route] ?? route}</span>}
             {calculationCount > 0 && <span>{calculationCount} 项关键计算</span>}
             {agentCount > 0 && <span>{agentCount} 个并行任务</span>}
@@ -178,7 +247,9 @@ export function AnalysisProcess({
               key={attempts[0]?.[0]?.analysis_id ?? analysisIndex}
             >
               {analyses.length > 1 && (
-                <div className="analysis-run-label">分析任务 {analysisIndex + 1}</div>
+                <div className="analysis-run-label">
+                  {groupLabel(attempts, analysisIndex)}
+                </div>
               )}
               {attempts.map((attempt, attemptIndex) => {
                 const attemptId = attempt[0]?.attempt_id ?? 1;
@@ -207,7 +278,7 @@ export function AnalysisProcess({
                         <div className="analysis-process-event-body">
                           <div className="analysis-process-event-line">
                             <span className="analysis-process-phase">
-                              {phaseLabels[event.phase] ?? event.phase}
+                              {eventBadge(event)}
                             </span>
                             <strong>{event.title}</strong>
                             <time>{formatElapsed(event.elapsed_ms)}</time>

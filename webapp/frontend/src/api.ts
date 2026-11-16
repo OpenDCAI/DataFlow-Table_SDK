@@ -247,6 +247,12 @@ export function streamRun(
   es.addEventListener("analysis_event", (ev) =>
     handlers.onAnalysisEvent?.(JSON.parse((ev as MessageEvent).data))
   );
+  // Structured lifecycle events from the non-analysis stages (extraction/
+  // processing/visualization) share the analysis_event shape plus a `stage`
+  // field, and feed the same unified activity timeline.
+  es.addEventListener("stage_event", (ev) =>
+    handlers.onAnalysisEvent?.(JSON.parse((ev as MessageEvent).data))
+  );
   es.addEventListener("cancelled", () => handlers.onCancelled?.());
   es.addEventListener("result", (ev) =>
     handlers.onResult?.(JSON.parse((ev as MessageEvent).data))

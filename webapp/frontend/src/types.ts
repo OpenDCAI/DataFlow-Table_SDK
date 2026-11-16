@@ -106,7 +106,14 @@ export interface ProgressEvent {
 }
 
 export interface AnalysisEvent {
-  type: "analysis_event";
+  /** Structured lifecycle event. `analysis_event` comes from the analysis
+   *  stage; `stage_event` is the same shape emitted by the other stage
+   *  runners (extraction/processing/visualization) with a `stage` field. */
+  type: "analysis_event" | "stage_event";
+  /** Present on stage_event only: which stage runner emitted it. */
+  stage?: "extraction" | "processing" | "analysis" | "visualization" | string;
+  /** Present on stage_event only: epoch milliseconds of emission. */
+  ts?: number;
   analysis_id: string;
   attempt_id?: number;
   parent_attempt_id?: number | null;
