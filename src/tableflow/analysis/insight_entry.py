@@ -449,7 +449,7 @@ def _needs_input_payload(
         if zh
         else f"### {preliminary_title}\n\n{bullets}\n\n### One clarification is still needed\n\n{prompt}\n\n{reason}"
     )
-    payload = {
+    return {
         "status": "needs_input",
         "response_type": route.response_type,
         "answer": answer,
@@ -482,7 +482,6 @@ def _needs_input_payload(
             },
         },
     }
-    return payload
 
 
 def _default_follow_up_suggestions(

@@ -55,8 +55,7 @@ def build_preview(
     sheets: list[str] = []
     if resolved.suffix.lower() in {".xlsx", ".xls"}:
         try:
-            import pandas as _pd
-            xl = _pd.ExcelFile(resolved)
+            xl = pd.ExcelFile(resolved)
             sheets = xl.sheet_names
             xl.close()
         except Exception:

@@ -30,9 +30,8 @@ from tableflow.core.config import (
 )
 
 from ..config import RunConfig
-from ..prompts.system_prompts import analysis_output_schema
 from ..prompts.system_prompts import (
-    ANALYSIS_OUTPUT_JSON_SCHEMA,
+    analysis_output_schema,
     build_orchestrator_system,
 )
 from ..routing import AnalysisRoute
@@ -437,7 +436,7 @@ def _tool_response_text(response: Any) -> str:
 
 
 def _tool_result_summary(
-    name: str, response: Any, response_language: str = "zh-CN"
+    response: Any, response_language: str = "zh-CN"
 ) -> str:
     text = _tool_response_text(response)
     try:
@@ -576,7 +575,7 @@ def _reproducible_code(name: str, tool_input: Dict[str, Any]) -> str:
         if short == "list_sqlite_tables":
             lines.append("    result = pd.read_sql_query(\"SELECT name FROM sqlite_master WHERE type='table'\", conn)")
         else:
-            lines.append(f"    result = pd.read_sql_query('SELECT * FROM " + table.replace("'", "''") + "', conn)")
+            lines.append("    result = pd.read_sql_query('SELECT * FROM " + table.replace("'", "''") + "', conn)")
         lines.append("print(result.to_string(index=False))")
     elif short == "read_text_file":
         lines = ["from pathlib import Path", f"text = Path({filename!r}).read_text(encoding='utf-8')", "print(text)"]
@@ -789,7 +788,7 @@ def _build_hooks(emitter: _ProgressEmitter, route: AnalysisRoute) -> Dict[str, L
         if name.rsplit("__", 1)[-1] == "StructuredOutput":
             return {}
         summary = _tool_result_summary(
-            name, data.get("tool_response"), route.response_language
+            data.get("tool_response"), route.response_language
         )
         metric = {
             "name": name,

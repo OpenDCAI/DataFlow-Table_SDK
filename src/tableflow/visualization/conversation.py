@@ -19,7 +19,7 @@ from tableflow.core.config import (
     find_claude_settings_path,
 )
 
-from .advanced import SUPPORTED_ADVANCED_CHART_TYPES
+from .advanced import SUPPORTED_ADVANCED_CHART_TYPES, _CHART_TYPE_ALIASES
 
 logger = logging.getLogger(__name__)
 
@@ -186,17 +186,7 @@ def _normalize_plan(plan: dict[str, Any], preview: dict[str, Any]) -> dict[str, 
     chart_type = plan.get("chart_type")
     if chart_type is not None:
         chart_type = str(chart_type).strip().lower()
-    aliases = {
-        "column": "bar",
-        "column_chart": "bar",
-        "ranked_bar": "horizontal_bar",
-        "hbar": "horizontal_bar",
-        "density": "histogram",
-        "violin": "box",
-        "corr": "heatmap",
-        "correlation": "heatmap",
-    }
-    chart_type = aliases.get(chart_type, chart_type)
+    chart_type = _CHART_TYPE_ALIASES.get(chart_type, chart_type)
     output_mode = _output_mode(plan.get("output_mode"))
     if output_mode == "dashboard" and chart_type is None:
         chart_type = "dashboard"
