@@ -4,9 +4,9 @@ import remarkGfm from "remark-gfm";
 import type { AnalysisEvent, ChatMessage, ClarificationOption } from "../types";
 import { Artifacts } from "./Artifacts";
 import { CopyIcon, FileIcon, RotateIcon, TrashIcon } from "./Icons";
-import { ProgressTrace } from "./ProgressTrace";
-import { AnalysisProcess } from "./AnalysisProcess";
+import { ActivityTimeline } from "./ActivityTimeline";
 import { AnalysisEvidence, FollowUpSuggestions } from "./AnalysisEvidence";
+import { latestTraceStatus } from "../lib/activityModel";
 
 interface Props {
   message: ChatMessage;
@@ -23,71 +23,6 @@ interface Props {
 function baseName(path: string): string {
   const parts = path.split("/");
   return parts[parts.length - 1] || path;
-}
-
-/** Map a raw progress log line to a user-friendly Chinese status.
- *  Matches actual SDK log patterns; filters generic stage_tools duplicates. */
-function parseProgress(line: string): string | null {
-  if (!line) return null;
-  const l = line.toLowerCase();
-
-  // --- Router ---
-  if (l.includes("router start")) return "正在分析任务…";
-
-  // --- Extraction ---
-  if (l.includes("extraction start:")) return "正在提取数据…";
-
-  // --- Processing (multi-phase) ---
-  if (l.includes("processing start:")) return "正在启动处理流程…";
-  if (l.includes("processing attempt") && l.includes("generating code")) return "正在编写数据处理逻辑…";
-  if (l.includes("processing attempt") && l.includes("reviewing code")) return "正在验证处理安全性…";
-  if (l.includes("processing attempt") && l.includes("executing script")) return "正在处理数据…";
-  if (l.includes("processing attempt") && l.includes("replaying")) return "正在优化处理方案…";
-  if (l.includes("processing attempt") && l.includes("result:")) return "处理方案准备完成";
-  if (l.includes("processing done:")) return "数据处理完成";
-  if (l.includes("first parse failed") && l.includes("repair")) return "正在优化处理方案…";
-
-  // --- Analysis (multi-phase) ---
-  if (l.includes("analysis start:")) return "正在加载分析数据…";
-  if (l.includes("analysis generating report")) return "正在生成分析报告…";
-  if (l.includes("analysis done:")) return "数据分析完成";
-  if (l.includes("first parse failed") && l.includes("repair_prompt")) return "正在完善分析结果…";
-
-  // --- Visualization (multi-phase) ---
-  if (l.includes("visualization start:")) return "正在启动可视化…";
-  if (l.includes("visualization loading preview")) return "正在加载表格预览…";
-  if (l.includes("visualization preview loaded")) return "表格预览加载完成";
-  if (l.includes("visualization planning chart")) return "正在规划图表方案…";
-  if (l.includes("visualization rendering chart")) return "正在生成图表…";
-  if (l.includes("visualization recommend_only")) return "图表方案已生成";
-  if (l.includes("visualization done:")) return "图表生成完成";
-  if (l.includes("falling back to rule visualization")) return "正在生成图表…";
-
-  // --- Extraction done (after processing to avoid false match) ---
-  if (l.includes("extraction done:")) return "数据提取完成";
-
-  // --- Fast path visualization ---
-  if (l.includes("fast_path visualization start")) return "正在生成图表…";
-  if (l.includes("fast_path visualization done")) return "图表生成完成";
-  if (l.includes("fast_path generating code")) return "正在编写处理逻辑…";
-
-  // --- System ---
-  if (l.includes("cancelled")) return "任务已中断";
-  if (l.includes("started local") && l.includes("proxy")) return "正在连接本地服务…";
-
-  // Skip generic "stage X done" from stage_tools to avoid duplicates
-  if (l.startsWith("stage ") && l.includes("done")) return null;
-
-  return null;
-}
-
-/** Pick the most recent meaningful status from trace lines. */
-function latestStatus(trace: string[]): string {
-  for (let i = trace.length - 1; i >= 0; i--) {
-    const status = parseProgress(trace[i]);
-    if (status) return status;
-  }
-  return "正在思考…";
 }
 
 /** Format elapsed seconds as M:SS or Ss. */
@@ -153,7 +88,7 @@ function MessageItemImpl({
     !waitingForAnalysisInput &&
     !!message.text &&
     (hasReport || hasImage || hasVisualizationSpec || !hasArtifacts);
-  const status = latestStatus(trace);
+  const status = latestTraceStatus(trace);
   const startTime = message.timestamp ?? Date.now();
   const showProcessingIndicator = message.running && analysisEvents.length === 0;
   const [now, setNow] = useState(() => Date.now());
@@ -220,9 +155,12 @@ function MessageItemImpl({
           )}
         </div>
       )}
-      {!isUser && displayAnalysisEvents.length > 0 && (
-        <AnalysisProcess
+      {!isUser &&
+        (displayAnalysisEvents.length > 0 ||
+          (message.running && trace.length > 0)) && (
+        <ActivityTimeline
           events={displayAnalysisEvents}
+          trace={trace}
           running={Boolean(message.running)}
           resumeDisabled={resumeDisabled}
           onResume={
@@ -256,9 +194,6 @@ function MessageItemImpl({
             onSelect={onSuggestedQuestion}
           />
         </>
-      )}
-      {!isUser && message.running && trace.length > 0 && analysisEvents.length === 0 && (
-        <ProgressTrace trace={trace} running={true} />
       )}
       {!isUser && hasArtifacts && (
         <Artifacts

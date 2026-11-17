@@ -16,9 +16,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+import uuid
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import pandas as pd
 
@@ -29,6 +31,62 @@ from tableflow.core.naming import new_run_dir_name
 from .stage_support import _source_row_count
 
 logger = logging.getLogger(__name__)
+
+
+def _stage_emitter(
+    context: dict[str, Any], stage: str
+) -> Callable[..., None]:
+    """Structured lifecycle events for one stage invocation (web UI timeline).
+
+    The analysis stage already streams rich ``analysis_event`` records through
+    ``context["progress_callback"]``; extraction/processing/visualization only
+    emitted log lines the frontend had to regex-translate. This emitter gives
+    those stages the same structured channel: each call produces a
+    ``stage_event`` dict sharing the analysis_event field shape (analysis_id/
+    seq/phase/status/title/detail/elapsed_ms) plus ``stage`` and ``ts``.
+
+    When no progress_callback is present (CLI/SDK use), every emit is a no-op,
+    so stages behave exactly as before outside the web app. The callback must
+    never break a run: failures are swallowed and logged at DEBUG.
+    """
+    callback = context.get("progress_callback")
+    group_id = f"stage-{stage}-{uuid.uuid4().hex[:8]}"
+    started = time.time()
+    state = {"seq": 0}
+
+    def emit(
+        phase: str,
+        status: str,
+        title: str,
+        detail: str | None = None,
+        **extra: Any,
+    ) -> None:
+        if not callable(callback):
+            return
+        state["seq"] += 1
+        event: dict[str, Any] = {
+            "type": "stage_event",
+            "analysis_id": group_id,
+            "stage": stage,
+            "seq": state["seq"],
+            "phase": phase,
+            "status": status,
+            "title": title,
+            "elapsed_ms": int((time.time() - started) * 1000),
+            "ts": int(time.time() * 1000),
+            "visibility": "user",
+        }
+        if detail:
+            event["detail"] = str(detail)[:500]
+        for key, value in extra.items():
+            if value is not None:
+                event[key] = value
+        try:
+            callback(dict(event))
+        except Exception:  # pragma: no cover - UI channel must never break a run
+            logger.debug("stage progress callback failed", exc_info=True)
+
+    return emit
 
 def _specs_from_paths(paths: list[str]) -> list[dict[str, Any]]:
     """Build extraction datasource_specs from raw file paths.
@@ -437,6 +495,40 @@ def _visualization_source(inputs: dict[str, Any], context: dict[str, Any]) -> st
 async def run_extraction_stage(
     inputs: dict[str, Any], context: dict[str, Any]
 ) -> dict[str, Any]:
+    """Extract and publish a table; optional SDK contracts are caller-declared.
+
+    Thin lifecycle wrapper: emits structured start/complete/fail stage events
+    for the web UI timeline around the real implementation. Kept as a wrapper
+    (rather than threading emits through the body) because the implementation
+    has several return paths that would each need a duplicate emit.
+    """
+    emit = _stage_emitter(context, "extraction")
+    question = inputs.get("question") or inputs.get("task") or inputs.get("query") or ""
+    emit("start", "started", "正在提取数据…", detail=str(question)[:120] or None)
+    try:
+        result = await _run_extraction_stage_impl(inputs, context)
+    except Exception as exc:
+        emit("complete", "failed", "数据提取失败", detail=str(exc))
+        raise
+    ok = bool(result.get("success"))
+    detail = None
+    rows = result.get("query_result_data")
+    if ok and isinstance(rows, list):
+        detail = f"提取到 {len(rows)} 行数据"
+    elif not ok:
+        detail = str(result.get("error") or "")[:300] or None
+    emit(
+        "complete",
+        "completed" if ok else "failed",
+        "数据提取完成" if ok else "数据提取失败",
+        detail=detail,
+    )
+    return result
+
+
+async def _run_extraction_stage_impl(
+    inputs: dict[str, Any], context: dict[str, Any]
+) -> dict[str, Any]:
     """Extract and publish a table; optional SDK contracts are caller-declared."""
     from tableflow.extraction import ExtractionEntry
 
@@ -627,6 +719,44 @@ async def run_extraction_stage(
 
 
 async def run_processing_stage(
+    inputs: dict[str, Any], context: dict[str, Any]
+) -> dict[str, Any]:
+    """Run the processing SDK. inputs: task_objective, input_paths? (else uses extracted_csv).
+
+    Thin lifecycle wrapper: emits structured start/complete/fail stage events
+    for the web UI timeline around the real implementation (same pattern as
+    run_extraction_stage).
+    """
+    emit = _stage_emitter(context, "processing")
+    objective = (
+        inputs.get("task_objective")
+        or inputs.get("task")
+        or inputs.get("objective")
+        or inputs.get("instruction")
+        or ""
+    )
+    emit("start", "started", "正在处理数据…", detail=str(objective)[:120] or None)
+    try:
+        result = await _run_processing_stage_impl(inputs, context)
+    except Exception as exc:
+        emit("complete", "failed", "数据处理失败", detail=str(exc))
+        raise
+    ok = bool(result.get("success"))
+    detail = None
+    if ok and result.get("processed_folder"):
+        detail = f"输出目录:{Path(str(result['processed_folder'])).name}"
+    elif not ok:
+        detail = str(result.get("error") or result.get("publication_error") or "")[:300] or None
+    emit(
+        "complete",
+        "completed" if ok else "failed",
+        "数据处理完成" if ok else "数据处理失败",
+        detail=detail,
+    )
+    return result
+
+
+async def _run_processing_stage_impl(
     inputs: dict[str, Any], context: dict[str, Any]
 ) -> dict[str, Any]:
     """Run the processing SDK. inputs: task_objective, input_paths? (else uses extracted_csv)."""
@@ -848,6 +978,49 @@ async def run_analysis_stage(
 
 
 async def run_visualization_stage(
+    inputs: dict[str, Any], context: dict[str, Any]
+) -> dict[str, Any]:
+    """Run the conversation visualization stage.
+
+    Thin lifecycle wrapper: emits structured start/complete/fail stage events
+    for the web UI timeline around the real implementation (same pattern as
+    run_extraction_stage).
+    """
+    emit = _stage_emitter(context, "visualization")
+    task_text = (
+        inputs.get("task")
+        or inputs.get("instruction")
+        or inputs.get("objective")
+        or inputs.get("question")
+        or ""
+    )
+    emit("start", "started", "正在生成图表…", detail=str(task_text)[:120] or None)
+    try:
+        result = await _run_visualization_stage_impl(inputs, context)
+    except Exception as exc:
+        emit("complete", "failed", "图表生成失败", detail=str(exc))
+        raise
+    ok = bool(result.get("success"))
+    if ok and result.get("recommend_only"):
+        emit("complete", "completed", "已返回图表建议", detail="请求不够明确,返回推荐方案待确认")
+    else:
+        detail = None
+        chart = result.get("chart") or {}
+        chart_type = (result.get("llm_plan") or {}).get("chart_type") or chart.get("chart_type")
+        if ok and chart_type:
+            detail = f"图表类型:{chart_type}"
+        elif not ok:
+            detail = str(result.get("error") or "")[:300] or None
+        emit(
+            "complete",
+            "completed" if ok else "failed",
+            "图表生成完成" if ok else "图表生成失败",
+            detail=detail,
+        )
+    return result
+
+
+async def _run_visualization_stage_impl(
     inputs: dict[str, Any], context: dict[str, Any]
 ) -> dict[str, Any]:
     """Run the conversation visualization stage.
