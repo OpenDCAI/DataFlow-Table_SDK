@@ -7,6 +7,9 @@ pipeline belongs — none of which a product deployment needs to install.
 
 ## Module Evaluation
 
+For the DataSpace full-pipeline evaluation (unified system + external baselines
++ system-layer ablations), see [pipeline/README.md](pipeline/README.md).
+
 The analysis and visualization runners are independent of the full pipeline.
 Benchmark payloads stay in the ignored `data/` folders and resumable JSONL
 records and summaries are written under `runs/`.

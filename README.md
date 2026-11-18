@@ -1,18 +1,15 @@
 # DataFlow Table SDK
 
-## Extraction Review Snapshot
+## Repository status
 
-For the frozen Extraction implementation, start with the
-[architecture and benchmark adapter guide](docs/extraction_freeze_review.md),
-[offline acceptance record](docs/extraction_freeze_acceptance_20261109.md), and
-[three-model/two-benchmark results](docs/extraction_latest_3models_2bench_3runs_20261108.md).
-The [explicit stable SDK profile](examples/extraction_stable_profile.py) is not
-the same as all SDK defaults or historical benchmark launcher defaults.
+This repository contains the product SDK and the separate `tableflow-bench`
+evaluation distribution. Benchmark datasets, credentials, and external
+services are not bundled. The DataSpace end-to-end comparison and the
+system-layer ablations live under
+[`packages/tableflow-bench/pipeline`](packages/tableflow-bench/pipeline).
 
 After installing the SDK and `packages/tableflow-bench`, run
 `python -m tableflow_bench.extraction doctor` for an offline environment check.
-Benchmark data, credentials and external services are not bundled; historical
-campaign orchestration is not yet a universal one-command reproduction path.
 
 DataFlow Table SDK is a unified, Claude Agent SDK–based system for end-to-end
 table workflows. It combines four specialized routes behind one natural-language
@@ -78,8 +75,9 @@ the four routes, the router, and the web app depend only on it. It carries no
 benchmark datasets, offline scorers, or ablation tooling. `packages/tableflow-bench`
 depends on the product package and adds everything needed to score a route
 against a benchmark dataset (RITBench, SpreadsheetBench, HDRBench,
-DataCrossBench) or replay a full extraction → processing → analysis pipeline
-for regression testing — code a product deployment never needs to install.
+DataCrossBench, DataSpace) or replay a full extraction → processing → analysis
+pipeline for regression testing — code a product deployment never needs to
+install.
 
 ## Install
 
@@ -263,6 +261,14 @@ per route (`extraction/`, `processing/`, `analysis/`, `visualization/`,
 pip install -e .                          # product SDK first
 pip install -e packages/tableflow-bench    # then the bench tooling
 ```
+
+The `pipeline/` module is the DataSpace end-to-end harness: it runs the unified
+system against external baselines (Claude Code, Codex, MetaGPT, DeepAnalysis,
+Mini-SWE-Agent) on the 60 public-reference tasks, and includes system-layer
+ablations for verification, contracts, and stage composition. See
+[`packages/tableflow-bench/pipeline/README.md`](packages/tableflow-bench/pipeline/README.md)
+for setup, commands, and the current results. Run artifacts stay under the
+gitignored `runs/` tree.
 
 See [packages/tableflow-bench](packages/tableflow-bench) for the layout and
 current status.
