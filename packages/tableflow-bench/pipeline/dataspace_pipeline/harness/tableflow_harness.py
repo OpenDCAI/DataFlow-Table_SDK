@@ -116,6 +116,24 @@ class TableFlowHarness:
             "   Re-count key numbers with an independent method. Fix prediction.csv if any check fails.\n"
             "Do not just describe the answer — the deliverable is the CSV file itself."
         )
+        if os.environ.get("DS_NO_STAGES") == "1":
+            # Composition-plane ablation: the router gets an empty stage
+            # registry, so the prompt must not promise stage tools.
+            prompt = (
+                "Data analysis task. Input files are in the current working directory "
+                "(subdirectories csv/ json/ db/ doc/ may exist; SQLite databases are in db/).\n\n"
+                f"Question: {question}\n\n"
+                "No workflow stage modules are available in this configuration. Solve the "
+                "task directly with Python via Bash and standard local tools.\n"
+                "You MUST produce the file `prediction.csv` in the current working directory:\n"
+                "1. Explore the files first (list them, check schemas).\n"
+                "2. Compute the answer with your own Python code and write the complete table\n"
+                "   to `prediction.csv` (UTF-8, header row first, ALL result rows).\n"
+                "3. Verify with `ls -la prediction.csv && head -3 prediction.csv`.\n"
+                "4. Re-read the question and self-check SOURCE, ROW UNIVERSE and SHAPE against\n"
+                "   the actual data; re-count key numbers independently and fix the file if needed.\n"
+                "Do not just describe the answer — the deliverable is the CSV file itself."
+            )
 
         # Isolate the SDK subprocesses from the user's global ~/.claude/
         # settings.json (whose env block would hijack the endpoint).
@@ -182,6 +200,7 @@ class TableFlowHarness:
                 # explicitly from the harness process environment.
                 "DS_ANSWER_CONTRACT": os.environ.get("DS_ANSWER_CONTRACT", ""),
                 "DS_SELF_CHECK": os.environ.get("DS_SELF_CHECK", "1"),
+                "DS_NO_STAGES": os.environ.get("DS_NO_STAGES", ""),
                 "DS_PIPELINE_ROOT": os.environ.get("DS_PIPELINE_ROOT", str(_PIPELINE_ROOT)),
             }
         )
@@ -219,6 +238,7 @@ class TableFlowHarness:
         infra_markers = (
             "overloaded", "rate limit", "connection error", "econnreset",
             "etimedout", "fetch failed", "ssl", "529", "api_error",
+            "api error", "model_not_found", "no available channel",
             "there's an issue with the selected model",
         )
         # Quota exhaustion is fatal-batch infrastructure, not a task outcome:
@@ -238,7 +258,16 @@ class TableFlowHarness:
             "billing hard limit",
             "invalid token",
             "failed to authenticate",
+            "Failed to authenticate",
             "invalid api key",
+            # Measured 2026-11-16: the gateway exhausts the prepaid balance
+            # mid-run and returns 403 with this wording; without these markers
+            # the error text was written as prediction.csv and finalized as a
+            # normal wrong answer instead of an infrastructure failure.
+            "token quota is not enough",
+            "pre_consume_token_quota_failed",
+            "token remain quota",
+            "quota is not enough",
         )
         if any(m in combined for m in quota_markers):
             raise InfraFailure(f"gateway quota exhausted — recharge before rerunning: {combined[:400]}")
@@ -250,6 +279,13 @@ class TableFlowHarness:
             payload = json.loads(proc.stdout.strip().splitlines()[-1])
         except (json.JSONDecodeError, IndexError, ValueError):
             pass
+
+        # The driver exits 0 even when the SDK result is an error; a gateway
+        # 503 model_not_found (measured 2026-11-16) would otherwise be written
+        # as the fallback prediction and scored as a wrong answer.
+        payload_error = str(payload.get("error") or "")
+        if payload_error and any(m in payload_error.lower() for m in infra_markers):
+            raise InfraFailure(f"tableflow infra failure: {payload_error[:800]}")
 
         usage = payload.get("usage") or {}
         prediction_src = payload.get("prediction_csv") or ""
@@ -322,6 +358,12 @@ _deep = _os.environ.get("DS_DEEP_THINKING") == "1"
 # completions gateway path serializes tool calls (one per turn), so manual
 # Bash/Read exploration burns turns ~2x faster than the native path.
 system = DataFlowSystem(work_dir=str(workspace), max_turns=60 if _deep else 50)
+if _os.environ.get("DS_NO_STAGES") == "1":
+    # Composition-plane ablation: replace the populated registry with an
+    # empty one so the router has no stage tools and must solve directly.
+    from tableflow.system.registry import StageRegistry as _StageRegistry
+
+    system.registry = _StageRegistry()
 if _deep:
     import asyncio as _asyncio
 

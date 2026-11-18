@@ -40,6 +40,9 @@ _charts/
 packages/tableflow-bench/pipeline/runs/*
 !packages/tableflow-bench/pipeline/runs/scripts/
 packages/tableflow-bench/pipeline/tableflow_runs/
+# Harness runtime logs and MetaGPT tool-schema cache
+packages/tableflow-bench/pipeline/logs/
+packages/tableflow-bench/pipeline/metagpt/
 packages/tableflow-bench/pipeline/data/*
 !packages/tableflow-bench/pipeline/data/README.md
 !packages/tableflow-bench/pipeline/data/download_dataspace.py

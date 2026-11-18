@@ -17,6 +17,9 @@ from dataspace_pipeline.config import (
 )
 from dataspace_pipeline.harness.claude_code import ClaudeCodeHarness
 from dataspace_pipeline.harness.codex import CodexHarness
+from dataspace_pipeline.harness.deepanalyze_harness import DeepAnalyzeHarness
+from dataspace_pipeline.harness.metagpt_harness import MetaGPTHarness
+from dataspace_pipeline.harness.miniswe_harness import MiniSweHarness
 from dataspace_pipeline.harness.tableflow_harness import TableFlowHarness
 from dataspace_pipeline.monitor import monitor_loop
 from dataspace_pipeline.runner import run_system, write_system_summary
@@ -26,6 +29,9 @@ HARNESSES = {
     "ours": TableFlowHarness,
     "claude-code": ClaudeCodeHarness,
     "codex": CodexHarness,
+    "metagpt": MetaGPTHarness,
+    "deepanalyze": DeepAnalyzeHarness,
+    "miniswe": MiniSweHarness,
 }
 
 
