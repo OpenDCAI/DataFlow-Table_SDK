@@ -18,6 +18,7 @@ import {
   PackageIcon,
   TableIcon,
 } from "./Icons";
+import { useT } from "../lib/i18n";
 
 interface Props {
   sessionId: string;
@@ -51,6 +52,7 @@ function ArtifactTypeIcon({ kind }: { kind: string }) {
 }
 
 export function Artifacts({ sessionId, artifacts, previews = [] }: Props) {
+  const t = useT();
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
   if (artifacts.length === 0) return null;
@@ -70,7 +72,7 @@ export function Artifacts({ sessionId, artifacts, previews = [] }: Props) {
     <div className="artifacts">
       <div className="artifacts-title">
         <PackageIcon size={14} />
-        <span>处理结果</span>
+        <span>{t("artifacts.title")}</span>
       </div>
       <div className="artifact-grid">
         {artifacts.map((a) => {
@@ -98,17 +100,23 @@ export function Artifacts({ sessionId, artifacts, previews = [] }: Props) {
                 </span>
                 <span className="artifact-meta">
                   <span className="artifact-name">
-                    {a.kind === "report" ? "分析报告 (report.md)" : fileName(a.rel_path)}
+                    {a.kind === "report" ? t("artifacts.report") : fileName(a.rel_path)}
                   </span>
                   <span className="artifact-sub">
                     {a.kind} · {humanSize(a.size_bytes)}
                     {canPreview && preview
-                      ? ` · ${preview.preview.rows} 行 × ${preview.preview.column_count} 列`
+                      ? t("artifacts.dims", {
+                          rows: preview.preview.rows,
+                          cols: preview.preview.column_count,
+                        })
                       : ""}
                   </span>
                 </span>
                 {canPreview ? (
-                  <span className="artifact-action-btn" title={isOpen ? "收起" : "预览"}>
+                  <span
+                    className="artifact-action-btn"
+                    title={isOpen ? t("common.collapse") : t("common.preview")}
+                  >
                     {isOpen ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}
                   </span>
                 ) : (
@@ -123,7 +131,7 @@ export function Artifacts({ sessionId, artifacts, previews = [] }: Props) {
                     download={isImage ? undefined : true}
                     target={isImage ? "_blank" : undefined}
                     rel={isImage ? "noreferrer" : undefined}
-                    title={isImage ? "打开" : "下载"}
+                    title={isImage ? t("common.open") : t("common.download")}
                     onClick={(e) => e.stopPropagation()}
                   >
                     <DownloadIcon size={16} />
@@ -160,7 +168,9 @@ export function Artifacts({ sessionId, artifacts, previews = [] }: Props) {
                           ))
                         ) : (
                           <tr>
-                            <td colSpan={Math.max(preview.preview.column_count, 1)}>空结果</td>
+                            <td colSpan={Math.max(preview.preview.column_count, 1)}>
+                              {t("artifacts.empty")}
+                            </td>
                           </tr>
                         )}
                       </tbody>

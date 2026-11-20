@@ -2,11 +2,14 @@ import { useEffect, useMemo, useState } from "react";
 import type { AnalysisEvent, ClarificationOption } from "../types";
 import {
   eventBadge,
+  eventDetail,
+  eventTitle,
   formatElapsed,
-  routeLabels,
-  stageLabels,
+  routeLabel,
+  stageLabel,
   traceToSteps,
 } from "../lib/activityModel";
+import { useT, type Translate } from "../lib/i18n";
 
 interface Props {
   /** Structured track: analysis_event + stage_event, in arrival order. */
@@ -75,11 +78,15 @@ function groupAnalyses(events: AnalysisEvent[]): AnalysisEvent[][][] {
   );
 }
 
-/** Label for one run group: stage name for stage_event groups, else 分析任务 N. */
-function groupLabel(attempts: AnalysisEvent[][], analysisIndex: number): string {
+/** Label for one run group: stage name for stage_event groups, else task N. */
+function groupLabel(
+  attempts: AnalysisEvent[][],
+  analysisIndex: number,
+  t: Translate
+): string {
   const stage = attempts[0]?.[0]?.stage;
-  if (stage) return `${stageLabels[stage] ?? stage}阶段`;
-  return `分析任务 ${analysisIndex + 1}`;
+  if (stage) return t("timeline.stageGroup", { stage: stageLabel(stage, t) });
+  return t("timeline.analysisTask", { index: analysisIndex + 1 });
 }
 
 /**
@@ -96,6 +103,7 @@ export function ActivityTimeline({
   resumeDisabled,
   onResume,
 }: Props) {
+  const t = useT();
   const hasNeedsInput = events.some(
     (event) => event.status === "needs_input" && event.needs_input
   );
@@ -143,13 +151,15 @@ export function ActivityTimeline({
           <span className="analysis-process-pulse" />
           <span className="analysis-process-summary">
             <span className="analysis-process-title">
-              {running ? latestStep.title : "执行过程已完成"}
+              {running ? t(latestStep.titleKey) : t("timeline.runDone")}
             </span>
             <span className="analysis-process-meta">
-              <span>{fallbackSteps.length} 个步骤</span>
+              <span>{t("timeline.stepCount", { count: fallbackSteps.length })}</span>
             </span>
           </span>
-          <span className="analysis-process-toggle">{expanded ? "收起" : "查看过程"}</span>
+          <span className="analysis-process-toggle">
+            {expanded ? t("common.collapse") : t("timeline.viewProcess")}
+          </span>
         </button>
         {expanded && (
           <div className="analysis-process-timeline">
@@ -158,8 +168,8 @@ export function ActivityTimeline({
                 <span className="analysis-process-node" />
                 <div className="analysis-process-event-body">
                   <div className="analysis-process-event-line">
-                    <span className="analysis-process-phase">{step.stageLabel}</span>
-                    <strong>{step.title}</strong>
+                    <span className="analysis-process-phase">{t(step.stageLabelKey)}</span>
+                    <strong>{t(step.titleKey)}</strong>
                   </div>
                   {step.detail && <p>{step.detail}</p>}
                 </div>
@@ -178,12 +188,12 @@ export function ActivityTimeline({
     .reverse()
     .find((event) => event.execution_mode || event.route);
   const route = latestRouteEvent?.execution_mode ?? latestRouteEvent?.route;
-  // Distinct pipeline stages seen so far (insertion order), e.g. 取数 → 处理.
+  // Distinct pipeline stages seen so far (insertion order), e.g. Extract → Process.
   const stagePath = Array.from(
     new Set(
       userEvents
         .filter((event) => event.stage)
-        .map((event) => stageLabels[event.stage!] ?? event.stage!)
+        .map((event) => stageLabel(event.stage, t))
     )
   );
   const calculationCount = new Set(
@@ -201,8 +211,10 @@ export function ActivityTimeline({
   const terminalFailure =
     latest.phase === "complete" && latest.status === "failed" && !latest.recovered;
   const cardState = needsInput ? "needs-input" : running ? "running" : "done";
-  const doneTitle = hasAnalysisEvents ? "分析过程已完成" : "执行过程已完成";
-  const failedTitle = hasAnalysisEvents ? "分析暂未完成" : "执行暂未完成";
+  const doneTitle = t(hasAnalysisEvents ? "timeline.analysisDone" : "timeline.runDone");
+  const failedTitle = t(
+    hasAnalysisEvents ? "timeline.analysisIncomplete" : "timeline.runIncomplete"
+  );
 
   return (
     <section className={`analysis-process ${cardState}`}>
@@ -220,23 +232,31 @@ export function ActivityTimeline({
         <span className="analysis-process-summary">
           <span className="analysis-process-title">
             {needsInput
-              ? "需要你确认一个分析口径"
+              ? t("timeline.needsInput")
               : running
-                ? latest.title
+                ? eventTitle(latest, t)
                 : terminalFailure
                   ? failedTitle
                   : doneTitle}
           </span>
           <span className="analysis-process-meta">
             {stagePath.length > 0 && <span>{stagePath.join(" → ")}</span>}
-            {route && <span>{routeLabels[route] ?? route}</span>}
-            {calculationCount > 0 && <span>{calculationCount} 项关键计算</span>}
-            {agentCount > 0 && <span>{agentCount} 个并行任务</span>}
-            {attemptCount > analyses.length && <span>{attemptCount} 次内部尝试</span>}
+            {route && <span>{routeLabel(route, t)}</span>}
+            {calculationCount > 0 && (
+              <span>{t("timeline.calcCount", { count: calculationCount })}</span>
+            )}
+            {agentCount > 0 && (
+              <span>{t("timeline.agentCount", { count: agentCount })}</span>
+            )}
+            {attemptCount > analyses.length && (
+              <span>{t("timeline.attemptCount", { count: attemptCount })}</span>
+            )}
             <span>{formatElapsed(totalElapsedMs)}</span>
           </span>
         </span>
-        <span className="analysis-process-toggle">{expanded ? "收起" : "查看过程"}</span>
+        <span className="analysis-process-toggle">
+          {expanded ? t("common.collapse") : t("timeline.viewProcess")}
+        </span>
       </button>
 
       {expanded && (
@@ -248,7 +268,7 @@ export function ActivityTimeline({
             >
               {analyses.length > 1 && (
                 <div className="analysis-run-label">
-                  {groupLabel(attempts, analysisIndex)}
+                  {groupLabel(attempts, analysisIndex, t)}
                 </div>
               )}
               {attempts.map((attempt, attemptIndex) => {
@@ -262,33 +282,34 @@ export function ActivityTimeline({
                   >
                     {attempts.length > 1 && (
                       <div className="analysis-attempt-label">
-                        第 {attemptIndex + 1} 次处理
-                        {attemptRoute ? ` · ${routeLabels[attemptRoute] ?? attemptRoute}` : ""}
-                        {attemptIndex > 0 ? " · 已恢复" : ""}
+                        {t("timeline.attemptLabel", { index: attemptIndex + 1 })}
+                        {attemptRoute ? ` · ${routeLabel(attemptRoute, t)}` : ""}
+                        {attemptIndex > 0 ? t("timeline.recovered") : ""}
                       </div>
                     )}
-                    {visibleEvents.map((event) => (
-                      <div
-                        className={`analysis-process-event ${event.status} ${
-                          event.recovered ? "recovered" : ""
-                        }`}
-                        key={`${event.analysis_id}-${event.attempt_id ?? 1}-${event.seq}-${event.status}-${event.tool_use_id ?? event.phase}`}
-                      >
-                        <span className="analysis-process-node" />
-                        <div className="analysis-process-event-body">
-                          <div className="analysis-process-event-line">
-                            <span className="analysis-process-phase">
-                              {eventBadge(event)}
-                            </span>
-                            <strong>{event.title}</strong>
-                            <time>{formatElapsed(event.elapsed_ms)}</time>
+                    {visibleEvents.map((event) => {
+                      const body = eventDetail(event, t);
+                      return (
+                        <div
+                          className={`analysis-process-event ${event.status} ${
+                            event.recovered ? "recovered" : ""
+                          }`}
+                          key={`${event.analysis_id}-${event.attempt_id ?? 1}-${event.seq}-${event.status}-${event.tool_use_id ?? event.phase}`}
+                        >
+                          <span className="analysis-process-node" />
+                          <div className="analysis-process-event-body">
+                            <div className="analysis-process-event-line">
+                              <span className="analysis-process-phase">
+                                {eventBadge(event, t)}
+                              </span>
+                              <strong>{eventTitle(event, t)}</strong>
+                              <time>{formatElapsed(event.elapsed_ms)}</time>
+                            </div>
+                            {body && <p>{body}</p>}
                           </div>
-                          {(event.result_preview || event.detail) && (
-                            <p>{event.result_preview || event.detail}</p>
-                          )}
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 );
               })}
@@ -326,7 +347,7 @@ export function ActivityTimeline({
           </div>
           {needsInput.allow_free_text && (
             <small className="analysis-free-text-hint">
-              也可以直接在输入框里补充你希望采用的指标或口径。
+              {t("timeline.freeTextHint")}
             </small>
           )}
         </div>

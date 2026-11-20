@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import ReactECharts from "echarts-for-react";
 import { downloadUrl } from "../api";
+import { useT } from "../lib/i18n";
 import type { ArtifactInfo } from "../types";
 import { DownloadIcon } from "./Icons";
 
@@ -18,6 +19,7 @@ interface EChartsArtifact {
 }
 
 export function ChartArtifactPreview({ sessionId, artifact }: Props) {
+  const t = useT();
   const [spec, setSpec] = useState<EChartsArtifact | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const chartRef = useRef<any>(null);
@@ -73,8 +75,8 @@ export function ChartArtifactPreview({ sessionId, artifact }: Props) {
           type="button"
           className="artifact-chart-download-btn"
           onClick={downloadAsImage}
-          title="下载为图片"
-          aria-label="下载为图片"
+          title={t("chart.downloadImage")}
+          aria-label={t("chart.downloadImage")}
         >
           <DownloadIcon size={15} />
         </button>

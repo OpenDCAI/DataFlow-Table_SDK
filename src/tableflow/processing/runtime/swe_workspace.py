@@ -967,11 +967,22 @@ class WorkspaceOwner:
             if digest(name) != expected:
                 raise WorkspacePolicyError('Original input changed')
 
-    def record(self, tool, result, started):
+    def record(self, tool, result, started, arguments=None):
         item = {'tool': tool, 'seconds': time.monotonic() - started, 'result': result}
         self.events.append(item)
         with (self.private / 'tool_events.jsonl').open('a', encoding='utf-8') as stream:
             stream.write(json.dumps(item, ensure_ascii=False, default=str) + '\n')
+        # Optional progress observer (e.g. the web timeline). Observation can
+        # never affect execution: failures are swallowed entirely. Arguments
+        # are passed so observers can surface the generated source itself;
+        # they are NOT written to tool_events.jsonl, whose shape is relied on
+        # by existing readers.
+        listener = getattr(self, 'tool_listener', None)
+        if callable(listener):
+            try:
+                listener(str(tool), float(item['seconds']), result, arguments)
+            except Exception:
+                pass
 
     def dispatch(self, tool, arguments):
         started = time.monotonic()
@@ -1011,7 +1022,7 @@ class WorkspaceOwner:
                 (self.private / (identifier + '.traceback')).write_text(traceback.format_exc(), encoding='utf-8')
                 result = error('harness_failure', f'{type(exc).__name__}: {exc}', origin='harness',
                                actionable=False, diagnostic_id=identifier)
-            self.record(tool, result, started)
+            self.record(tool, result, started, arguments)
             # Compose transactions using full results, then page at the public
             # boundary. Never hide commit/failure status behind a data preview.
             if tool == 'table_native' and not result.get('handle'):

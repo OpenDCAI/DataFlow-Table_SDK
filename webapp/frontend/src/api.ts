@@ -9,6 +9,7 @@ import type {
   ClarificationOption,
   DataPreview,
   FileInfo,
+  PlanEvent,
   ProgressEvent,
   ResultEvent,
   SessionInfo,
@@ -224,6 +225,7 @@ export async function resumeAnalysis(
 export interface StreamHandlers {
   onProgress?: (e: ProgressEvent) => void;
   onAnalysisEvent?: (e: AnalysisEvent) => void;
+  onPlan?: (e: PlanEvent) => void;
   onResult?: (e: ResultEvent) => void;
   onError?: (message: string) => void;
   onCancelled?: () => void;
@@ -252,6 +254,10 @@ export function streamRun(
   // field, and feed the same unified activity timeline.
   es.addEventListener("stage_event", (ev) =>
     handlers.onAnalysisEvent?.(JSON.parse((ev as MessageEvent).data))
+  );
+  // Router decomposition plan (PLAN protocol) → PlanCard.
+  es.addEventListener("plan", (ev) =>
+    handlers.onPlan?.(JSON.parse((ev as MessageEvent).data))
   );
   es.addEventListener("cancelled", () => handlers.onCancelled?.());
   es.addEventListener("result", (ev) =>

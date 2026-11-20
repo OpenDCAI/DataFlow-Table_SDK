@@ -248,6 +248,11 @@ class ProcessingClaudeSDKConfig:
     swe_retry_max_seconds: float = 120.0
     swe_recover_submission: bool = True
     swe_resume_from: Path | None = None
+    # Optional observer for per-tool workspace activity: called as
+    # listener(tool_name, seconds, result) after every dispatched tool.
+    # Pure observation for progress UIs — it must never raise (the caller
+    # guards it) and has no effect on execution, accounting, or results.
+    tool_listener: Any | None = None
     model_name: str = field(default_factory=_get_model)
     chat_max_output_tokens: int | None = field(default_factory=lambda: (
         _env_int("DF_PROCESSING_SDK_CHAT_MAX_OUTPUT_TOKENS", "16000")

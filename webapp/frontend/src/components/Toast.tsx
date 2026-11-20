@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useT } from "../lib/i18n";
 import { CheckCircleIcon, ErrorIcon, InfoIcon, UndoIcon, XIcon } from "./Icons";
 
 export interface ToastAction {
@@ -40,6 +41,7 @@ export function useToast(): ToastContextValue {
 }
 
 export function ToastProvider({ children }: { children: ReactNode }) {
+  const t = useT();
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const idRef = useRef(0);
 
@@ -62,7 +64,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={{ showToast, dismiss }}>
       {children}
-      <div className="toast-stack" role="region" aria-label="通知">
+      <div className="toast-stack" role="region" aria-label={t("toast.aria")}>
         {toasts.map((t) => (
           <ToastCard key={t.id} toast={t} onClose={() => dismiss(t.id)} />
         ))}
@@ -72,6 +74,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 }
 
 function ToastCard({ toast, onClose }: { toast: ToastItem; onClose: () => void }) {
+  const t = useT();
   const [leaving, setLeaving] = useState(false);
   const timerRef = useRef<number | null>(null);
 
@@ -121,7 +124,7 @@ function ToastCard({ toast, onClose }: { toast: ToastItem; onClose: () => void }
         type="button"
         className="toast-close"
         onClick={handleClose}
-        aria-label="关闭"
+        aria-label={t("common.close")}
       >
         <XIcon size={14} />
       </button>

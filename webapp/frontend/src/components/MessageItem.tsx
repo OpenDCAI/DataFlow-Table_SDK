@@ -5,8 +5,10 @@ import type { AnalysisEvent, ChatMessage, ClarificationOption } from "../types";
 import { Artifacts } from "./Artifacts";
 import { CopyIcon, FileIcon, RotateIcon, TrashIcon } from "./Icons";
 import { ActivityTimeline } from "./ActivityTimeline";
+import { PlanCard } from "./PlanCard";
 import { AnalysisEvidence, FollowUpSuggestions } from "./AnalysisEvidence";
-import { latestTraceStatus } from "../lib/activityModel";
+import { latestTraceStatusKey } from "../lib/activityModel";
+import { useT } from "../lib/i18n";
 
 interface Props {
   message: ChatMessage;
@@ -45,6 +47,7 @@ function MessageItemImpl({
   onCopyAssistant,
   onSuggestedQuestion,
 }: Props) {
+  const t = useT();
   const isUser = message.role === "user";
   const artifacts = message.artifacts ?? [];
   const artifactPreviews = message.artifactPreviews ?? [];
@@ -88,7 +91,7 @@ function MessageItemImpl({
     !waitingForAnalysisInput &&
     !!message.text &&
     (hasReport || hasImage || hasVisualizationSpec || !hasArtifacts);
-  const status = latestTraceStatus(trace);
+  const status = t(latestTraceStatusKey(trace));
   const startTime = message.timestamp ?? Date.now();
   const showProcessingIndicator = message.running && analysisEvents.length === 0;
   const [now, setNow] = useState(() => Date.now());
@@ -121,8 +124,8 @@ function MessageItemImpl({
               className="retry-icon-btn"
               onClick={onRetry}
               disabled={resumeDisabled}
-              title="重新生成回复"
-              aria-label="重试"
+              title={t("message.retryTip")}
+              aria-label={t("message.retry")}
             >
               <RotateIcon size={14} />
             </button>
@@ -131,15 +134,15 @@ function MessageItemImpl({
             <button
               className="retry-icon-btn danger"
               onClick={onDeleteRound}
-              title="删除这一轮对话"
-              aria-label="删除"
+              title={t("message.deleteRoundTip")}
+              aria-label={t("common.delete")}
             >
               <TrashIcon size={14} />
             </button>
           )}
         </div>
       )}
-      <div className="message-role">{isUser ? "你" : "TableFlow"}</div>
+      <div className="message-role">{isUser ? t("message.you") : "TableFlow"}</div>
       {isUser && filePaths.length > 0 && (
         <div className="message-files">
           {filePaths.slice(0, 2).map((p) => (
@@ -154,6 +157,13 @@ function MessageItemImpl({
             </span>
           )}
         </div>
+      )}
+      {!isUser && message.plan && (message.plan.steps?.length ?? 0) > 0 && (
+        <PlanCard
+          plan={message.plan}
+          events={analysisEvents}
+          running={Boolean(message.running)}
+        />
       )}
       {!isUser &&
         (displayAnalysisEvents.length > 0 ||
@@ -171,15 +181,21 @@ function MessageItemImpl({
         />
       )}
       {message.error ? (
-        <div className="error">出错了：{message.error}</div>
+        <div className="error">{t("message.error", { error: message.error })}</div>
       ) : message.cancelled ? (
-        <div className="cancelled-line">已中断</div>
+        <div className="cancelled-line">{t("message.cancelled")}</div>
       ) : showText ? (
         markdown
       ) : hasArtifacts ? (
-        <div className="done-line">已完成，结果文件如下：</div>
+        <div className="done-line">{t("message.doneWithFiles")}</div>
       ) : showProcessingIndicator ? (
-        <div className="processing-indicator" title={`状态：${status}　耗时：${formatElapsed(elapsed)}　点击下方查看详细日志`}>
+        <div
+          className="processing-indicator"
+          title={t("message.processingTip", {
+            status,
+            elapsed: formatElapsed(elapsed),
+          })}
+        >
           <span className="processing-dot" />
           <span className="processing-text" key={status}>{status}</span>
           <span className="processing-elapsed">{formatElapsed(elapsed)}</span>
@@ -208,8 +224,8 @@ function MessageItemImpl({
             <button
               className="assistant-action-btn"
               onClick={() => { onCopyAssistant(); setCopied(true); setTimeout(() => setCopied(false), 1500); }}
-              title={copied ? "已复制" : "复制"}
-              aria-label="复制"
+              title={copied ? t("common.copied") : t("common.copy")}
+              aria-label={t("common.copy")}
             >
               <CopyIcon size={14} />
             </button>
@@ -218,8 +234,8 @@ function MessageItemImpl({
             <button
               className="assistant-action-btn danger"
               onClick={onDeleteAssistant}
-              title="删除回答"
-              aria-label="删除回答"
+              title={t("message.deleteAnswer")}
+              aria-label={t("message.deleteAnswer")}
             >
               <TrashIcon size={14} />
             </button>

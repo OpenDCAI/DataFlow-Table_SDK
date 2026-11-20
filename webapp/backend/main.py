@@ -953,6 +953,14 @@ async def _try_fast_chat(session: Session, req: ChatRequest, run: RunState) -> d
         return None
 
     source = selected[0]
+    # The fast paths below (and _read_table) only understand flat tabular
+    # files. Anything else — sqlite/parquet/images/documents — must go to the
+    # router, whose stages handle them natively. Measured failure: a .sqlite
+    # selection plus the word 排序/sort hit the sort fast path, pd.read_csv
+    # choked on the binary ("Error tokenizing data... line 56, saw 8"), and
+    # the error was returned as the final answer instead of falling back.
+    if source.suffix.lower() not in {".csv", ".tsv", ".xlsx", ".xls"}:
+        return None
     wants_head = (
         "前" in task and "行" in task
     ) or "first" in lowered or "head" in lowered or "preview" in lowered

@@ -10,6 +10,7 @@ import {
   SendIcon,
   SquareIcon,
 } from "./Icons";
+import { useT } from "../lib/i18n";
 
 interface Props {
   sessionId: string;
@@ -43,6 +44,7 @@ export function ChatPanel({
   onAnalysisResume,
   onAttachFiles,
 }: Props) {
+  const t = useT();
   const [draft, setDraft] = useState("");
   const [cancelling, setCancelling] = useState(false);
   const [deepThinking, setDeepThinking] = useState(false);
@@ -272,10 +274,8 @@ export function ChatPanel({
               <div className="empty-hero-icon">
                 <LogoIcon size={32} />
               </div>
-              <h2 className="empty-hero-title">用自然语言处理你的数据</h2>
-              <p className="empty-hero-sub">
-                上传文件后，描述你想做的事。TableFlow 会自动清洗、分析、可视化并生成报告。
-              </p>
+              <h2 className="empty-hero-title">{t("chat.heroTitle")}</h2>
+              <p className="empty-hero-sub">{t("chat.heroSub")}</p>
             </div>
           )}
           {messages.filter((m) => !m.deleted).map((m, _idx, visible) => {
@@ -309,8 +309,8 @@ export function ChatPanel({
               setShowJump(false);
               scrollToLatest(true, 360);
             }}
-            title="回到底部"
-            aria-label="回到底部"
+            title={t("chat.backToBottom")}
+            aria-label={t("chat.backToBottom")}
           >
             <ChevronDownIcon size={18} />
           </button>
@@ -334,11 +334,11 @@ export function ChatPanel({
             onAttachFiles(e.dataTransfer.files);
           }}
         >
-          {dragging && <div className="composer-drop-hint">松开以附加文件</div>}
+          {dragging && <div className="composer-drop-hint">{t("chat.dropHint")}</div>}
           <textarea
             ref={textareaRef}
             value={draft}
-            placeholder="描述你的数据处理任务…（Enter 发送，Shift+Enter 换行）"
+            placeholder={t("chat.placeholder")}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={onKeyDown}
             rows={1}
@@ -370,19 +370,19 @@ export function ChatPanel({
               onClick={toggleEnterMode}
               title={
                 enterMode === "enter-send"
-                  ? "当前：Enter 发送。点击切换为 Cmd+Enter 发送"
-                  : "当前：Cmd+Enter 发送。点击切换为 Enter 发送"
+                  ? t("chat.enterModeTipEnter")
+                  : t("chat.enterModeTipCmd")
               }
             >
               <CornerDownLeftIcon size={12} />
-              {enterMode === "enter-send" ? "Enter 发送" : "⌘↵ 发送"}
+              {enterMode === "enter-send" ? t("chat.enterSend") : t("chat.cmdSend")}
             </button>
           </div>
           <button
             className={`composer-deep-btn${deepThinking ? " active" : ""}`}
             onClick={() => setDeepThinking(!deepThinking)}
-            title="深度思考：强制使用专业处理流程（不直接用简单脚本处理），适合复杂任务"
-            aria-label="深度思考"
+            title={t("chat.deepThinkingTip")}
+            aria-label={t("chat.deepThinking")}
           >
             <BrainIcon size={16} />
           </button>
@@ -391,8 +391,8 @@ export function ChatPanel({
               className="icon-btn stop-btn composer-btn"
               onClick={handleStop}
               disabled={cancelling}
-              title="停止当前任务"
-              aria-label="停止"
+              title={t("chat.stopTip")}
+              aria-label={t("chat.stop")}
             >
               <SquareIcon size={13} />
             </button>
@@ -401,8 +401,8 @@ export function ChatPanel({
               className="icon-btn send-btn composer-btn"
               onClick={submit}
               disabled={!draft.trim()}
-              title={enterMode === "enter-send" ? "发送（Enter）" : "发送（⌘Enter）"}
-              aria-label="发送"
+              title={enterMode === "enter-send" ? t("chat.sendEnter") : t("chat.sendCmd")}
+              aria-label={t("chat.send")}
             >
               <SendIcon size={15} />
             </button>

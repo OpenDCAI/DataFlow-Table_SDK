@@ -4004,3 +4004,489 @@ th.num {
 
 
 
+/* ----------------------------------------------------------------------
+ * PlanCard — the router's decomposition plan as a live checklist
+ * (Manus todo.md pattern; steps tick off as stage events complete)
+ * ---------------------------------------------------------------------- */
+
+.plan-card {
+  margin: 4px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--panel) 94%, var(--bg));
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.035);
+  overflow: hidden;
+}
+
+.plan-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px 6px;
+}
+
+.plan-card-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.plan-card-revised {
+  font-size: var(--fs-xs);
+  color: #b45309;
+  background: #fef3c7;
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+
+.plan-card-progress {
+  margin-left: auto;
+  font-size: var(--fs-xs);
+  font-family: var(--font-mono);
+  color: var(--muted);
+}
+
+.plan-card-steps {
+  list-style: none;
+  margin: 0;
+  padding: 2px 14px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.plan-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  line-height: 1.45;
+}
+
+.plan-step.done .plan-step-title {
+  color: var(--muted);
+}
+
+.plan-step.failed .plan-step-title {
+  color: var(--err);
+}
+
+.plan-step-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.plan-step-executor {
+  flex: none;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  background: color-mix(in srgb, var(--panel) 70%, var(--bg));
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 8px;
+}
+
+.plan-step-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+svg.plan-step-icon.done {
+  color: var(--ok);
+}
+
+svg.plan-step-icon.failed {
+  color: var(--err);
+}
+
+span.plan-step-icon.pending,
+span.plan-step-icon.active {
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 1.5px solid var(--border);
+}
+
+span.plan-step-icon.active {
+  border-color: var(--accent);
+  background: radial-gradient(circle at center, var(--accent) 0 4px, transparent 5px);
+  animation: planStepPulse 1.5s ease-in-out infinite;
+}
+
+@keyframes planStepPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(79, 70, 229, 0.25); }
+  50% { box-shadow: 0 0 0 5px rgba(79, 70, 229, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  span.plan-step-icon.active {
+    animation: none;
+  }
+}
+
+/* ----------------------------------------------------------------------
+ * Language toggle (header) — 中 / EN segmented switch
+ * ---------------------------------------------------------------------- */
+
+.header-btn.lang-toggle {
+  gap: 3px;
+  padding-left: 10px;
+  padding-right: 10px;
+  font-size: var(--fs-sm);
+  letter-spacing: 0.01em;
+}
+
+.lang-toggle .lang-opt {
+  color: var(--muted);
+  transition: color var(--t-fast, 150ms ease-out);
+}
+
+.lang-toggle .lang-opt.active {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.lang-toggle .lang-sep {
+  color: var(--border);
+}
+
+/* ----------------------------------------------------------------------
+ * Workbench — right-hand "TableFlow Computer" (data / code / files)
+ * ---------------------------------------------------------------------- */
+
+/* The workbench shows code, so it needs more room than the old file list. */
+.sidebar-right:not(.collapsed) {
+  width: 460px;
+  padding: 14px 0 0 0;
+}
+
+.workbench {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+
+.workbench-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+  flex: none;
+}
+
+.workbench-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 10px 9px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  transition: color 150ms ease-out, border-color 150ms ease-out;
+}
+
+.workbench-tab:hover {
+  color: var(--text);
+}
+
+.workbench-tab.active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+
+.workbench-badge {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-xs);
+  line-height: 16px;
+  text-align: center;
+}
+
+.workbench-live {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.workbench-live:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.workbench-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-running, #3b82f6);
+  animation: workbenchPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes workbenchPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.workbench-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.workbench-pane {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+}
+
+.workbench-pane[hidden] {
+  display: none;
+}
+
+.workbench-empty {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--muted);
+  text-align: center;
+  padding: 24px;
+}
+
+.workbench-empty p {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  max-width: 280px;
+}
+
+/* ---- Code panel ---- */
+
+.code-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.code-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.code-step-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.code-step-chip.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.code-step-chip.failed .code-step-index {
+  background: var(--err);
+}
+
+.code-step-index {
+  display: inline-block;
+  min-width: 15px;
+  height: 15px;
+  line-height: 15px;
+  border-radius: 50%;
+  background: var(--muted);
+  color: #fff;
+  text-align: center;
+  font-size: 10px;
+}
+
+.code-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.code-lang {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.code-stage {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 7px;
+}
+
+.code-copy {
+  margin-left: auto;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  border-radius: 7px;
+  padding: 3px 6px;
+  color: var(--muted);
+  cursor: pointer;
+  display: inline-flex;
+}
+
+.code-copy:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.code-body {
+  margin: 0;
+  padding: 10px 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #1e2128;
+  overflow: auto;
+  max-height: 52vh;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.code-body code {
+  display: block;
+  font-family: inherit;
+}
+
+.code-line {
+  display: flex;
+  gap: 10px;
+  padding: 0 12px;
+  /* Wrap long generated lines instead of forcing a horizontal scroll: the
+     workbench is a reading surface, and agent-written pandas lines are long. */
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.code-gutter {
+  flex: none;
+  width: 22px;
+  text-align: right;
+  color: #5a6172;
+  user-select: none;
+  /* Keep the number on the first visual row of a wrapped line. */
+  align-self: flex-start;
+}
+
+.code-text {
+  flex: 1;
+  min-width: 0;
+  color: #dfe3ea;
+}
+
+/* Syntax colours tuned for the dark code surface (not theme tokens: this
+   block keeps its own palette regardless of the app's light chrome). */
+.tok-comment { color: #6b7488; font-style: italic; }
+.tok-string  { color: #9ece6a; }
+.tok-number  { color: #ff9e64; }
+.tok-keyword { color: #bb9af7; }
+.tok-builtin { color: #7dcfff; }
+.tok-operator{ color: #89ddff; }
+.tok-plain   { color: #dfe3ea; }
+
+.code-caret {
+  display: inline-block;
+  width: 7px;
+  height: 13px;
+  background: var(--accent-running, #3b82f6);
+  vertical-align: text-bottom;
+  animation: codeCaretBlink 900ms steps(2, start) infinite;
+}
+
+@keyframes codeCaretBlink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
+.code-ref {
+  padding: 10px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-family: var(--font-mono);
+}
+
+.code-output {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.code-output.failed {
+  border-color: color-mix(in srgb, var(--err) 45%, var(--border));
+}
+
+.code-output-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  background: color-mix(in srgb, var(--panel) 92%, var(--bg));
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.code-output.failed .code-output-head {
+  color: var(--err);
+}
+
+.code-output pre {
+  margin: 0;
+  padding: 9px 12px;
+  max-height: 26vh;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workbench-live-dot,
+  .code-caret {
+    animation: none;
+  }
+}

@@ -10,8 +10,15 @@
  * This module is now the single home for both: structured events are the
  * preferred source, and the log translation lives here only as a fallback for
  * runs/phases that predate structured emission (e.g. fast_path, router).
+ *
+ * Localization: nothing here returns display text. Every label resolves to an
+ * i18n *key*, and callers render it with `t()` from lib/i18n, so the timeline
+ * follows the user's language choice. Backend events carry their own
+ * `message_key`; when it is missing or unknown we fall back to the literal
+ * (Chinese) title the backend also sends.
  */
 import type { AnalysisEvent } from "../types";
+import { hasKey, type Translate } from "./i18n";
 
 // ----------------------------------------------------------------------
 // Unified step model
@@ -32,53 +39,86 @@ export type ActivityStatus = "pending" | "active" | "done" | "failed" | "waiting
 export interface ActivityStep {
   id: string;
   kind: ActivityKind;
-  /** User-facing one-liner, e.g. "正在编写数据处理逻辑…" */
-  title: string;
+  /** i18n key for the user-facing one-liner, e.g. "log.processingExecuting". */
+  titleKey: string;
   detail?: string;
   status: ActivityStatus;
-  /** User-facing stage label, e.g. "取数" / "处理" / "分析". */
-  stageLabel: string;
+  /** i18n key for the stage label, e.g. "stage.extraction". */
+  stageLabelKey: string;
   elapsedMs?: number;
 }
 
 // ----------------------------------------------------------------------
-// Shared label maps (used by the timeline component)
+// Label keys (resolved by the caller through `t`)
 // ----------------------------------------------------------------------
 
-export const routeLabels: Record<string, string> = {
-  direct: "快速分析",
-  focused: "标准分析",
-  deep: "扩展分析",
-  quick: "快速分析",
-  standard: "标准分析",
-  expanded: "扩展分析",
+const ROUTE_KEYS: Record<string, string> = {
+  direct: "route.direct",
+  focused: "route.focused",
+  deep: "route.deep",
+  quick: "route.quick",
+  standard: "route.standard",
+  expanded: "route.expanded",
 };
 
-export const phaseLabels: Record<string, string> = {
-  route: "分流",
-  prepare: "准备",
-  inspect: "读取",
-  compute: "计算",
-  delegate: "并行",
-  recover: "恢复",
-  synthesize: "回答",
-  needs_input: "确认",
-  start: "启动",
-  complete: "交付",
+const PHASE_KEYS: Record<string, string> = {
+  route: "phase.route",
+  prepare: "phase.prepare",
+  inspect: "phase.inspect",
+  compute: "phase.compute",
+  delegate: "phase.delegate",
+  recover: "phase.recover",
+  synthesize: "phase.synthesize",
+  needs_input: "phase.needs_input",
+  start: "phase.start",
+  complete: "phase.complete",
+  progress: "phase.progress",
 };
 
-/** Stage identifiers carried by `stage_event` → user-facing labels. */
-export const stageLabels: Record<string, string> = {
-  extraction: "取数",
-  processing: "处理",
-  analysis: "分析",
-  visualization: "可视化",
+const STAGE_KEYS: Record<string, string> = {
+  router: "stage.router",
+  extraction: "stage.extraction",
+  processing: "stage.processing",
+  analysis: "stage.analysis",
+  visualization: "stage.visualization",
 };
+
+/** Translated route label, or the raw value when it is not a known route. */
+export function routeLabel(route: string | undefined, t: Translate): string {
+  if (!route) return "";
+  const key = ROUTE_KEYS[route];
+  return key ? t(key) : route;
+}
+
+/** Translated stage label, or the raw stage id when unknown. */
+export function stageLabel(stage: string | undefined, t: Translate): string {
+  if (!stage) return "";
+  const key = STAGE_KEYS[stage];
+  return key ? t(key) : stage;
+}
 
 /** Badge text for one structured event: stage name wins over phase name. */
-export function eventBadge(event: AnalysisEvent): string {
-  if (event.stage) return stageLabels[event.stage] ?? event.stage;
-  return phaseLabels[event.phase] ?? event.phase;
+export function eventBadge(event: AnalysisEvent, t: Translate): string {
+  if (event.stage) return stageLabel(event.stage, t);
+  const key = PHASE_KEYS[event.phase];
+  return key ? t(key) : event.phase;
+}
+
+/** Event title: prefer the backend's stable key, fall back to its literal. */
+export function eventTitle(event: AnalysisEvent, t: Translate): string {
+  if (event.message_key && hasKey(event.message_key)) return t(event.message_key);
+  return event.title;
+}
+
+/** Event body line: a keyed detail translates, everything else passes through. */
+export function eventDetail(
+  event: AnalysisEvent,
+  t: Translate
+): string | undefined {
+  if (event.detail_key && hasKey(event.detail_key)) {
+    return t(event.detail_key, event.detail_params);
+  }
+  return event.result_preview || event.detail;
 }
 
 /** Icon-kind classification for a structured event. */
@@ -103,6 +143,21 @@ export function eventKind(event: AnalysisEvent): ActivityKind {
   }
 }
 
+/** Map a PLAN step's executor text (e.g. "run_processing", "direct(Bash/Read)")
+ *  to the stage key whose events drive that step's status, or null when the
+ *  step has no event-producing stage (e.g. a deliver line). */
+export function stageKeyFromExecutor(executor: string | undefined): string | null {
+  const text = (executor ?? "").toLowerCase();
+  if (!text) return null;
+  for (const key of ["extraction", "processing", "analysis", "visualization"]) {
+    if (text.includes(key)) return key;
+  }
+  if (text.includes("direct") || text.includes("bash") || text.includes("read")) {
+    return "router";
+  }
+  return null;
+}
+
 export function formatElapsed(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000));
   if (seconds < 60) return `${seconds}s`;
@@ -114,7 +169,7 @@ export function formatElapsed(ms: number): string {
 // Fallback track: translate raw progress-log lines
 // ----------------------------------------------------------------------
 
-/** Map a raw progress log line to a user-friendly Chinese status.
+/** Map a raw progress log line to an i18n key for a user-friendly status.
  *
  * Matches actual SDK log patterns; lines that don't match return null and are
  * filtered out. Generic "stage X done" lines from stage_tools are skipped to
@@ -125,52 +180,52 @@ export function parseProgressLine(line: string): string | null {
   const l = line.toLowerCase();
 
   // --- Fast path (lightweight model-generated quick operations) ---
-  if (l.includes("fast_path start")) return "正在快速处理…";
-  if (l.includes("fast_path visualization start")) return "正在生成图表…";
-  if (l.includes("fast_path visualization done")) return "图表生成完成";
-  if (l.includes("fast_path generating code")) return "正在生成处理脚本…";
-  if (l.includes("fast_path executing script")) return "正在执行处理…";
-  if (l.includes("fast_path done")) return "快速处理完成";
-  if (l.includes("fast_path fell back to router")) return "已转交路由处理";
+  if (l.includes("fast_path start")) return "log.fastPathStart";
+  if (l.includes("fast_path visualization start")) return "log.fastPathVizStart";
+  if (l.includes("fast_path visualization done")) return "log.fastPathVizDone";
+  if (l.includes("fast_path generating code")) return "log.fastPathGenerating";
+  if (l.includes("fast_path executing script")) return "log.fastPathExecuting";
+  if (l.includes("fast_path done")) return "log.fastPathDone";
+  if (l.includes("fast_path fell back to router")) return "log.fastPathFellBack";
 
   // --- Router ---
-  if (l.includes("router start")) return "正在分析任务…";
+  if (l.includes("router start")) return "log.routerStart";
 
   // --- Extraction ---
-  if (l.includes("extraction start:")) return "正在提取数据…";
+  if (l.includes("extraction start:")) return "log.extractionStart";
 
   // --- Processing (multi-phase) ---
-  if (l.includes("processing start:")) return "正在启动处理流程…";
-  if (l.includes("processing attempt") && l.includes("generating code")) return "正在编写数据处理逻辑…";
-  if (l.includes("processing attempt") && l.includes("reviewing code")) return "正在验证处理安全性…";
-  if (l.includes("processing attempt") && l.includes("executing script")) return "正在处理数据…";
-  if (l.includes("processing attempt") && l.includes("replaying")) return "正在优化处理方案…";
-  if (l.includes("processing attempt") && l.includes("result:")) return "处理方案准备完成";
-  if (l.includes("processing done:")) return "数据处理完成";
-  if (l.includes("first parse failed") && l.includes("repair_prompt")) return "正在完善分析结果…";
-  if (l.includes("first parse failed") && l.includes("repair")) return "正在优化处理方案…";
+  if (l.includes("processing start:")) return "log.processingStart";
+  if (l.includes("processing attempt") && l.includes("generating code")) return "log.processingGenerating";
+  if (l.includes("processing attempt") && l.includes("reviewing code")) return "log.processingReviewing";
+  if (l.includes("processing attempt") && l.includes("executing script")) return "log.processingExecuting";
+  if (l.includes("processing attempt") && l.includes("replaying")) return "log.processingReplaying";
+  if (l.includes("processing attempt") && l.includes("result:")) return "log.processingResult";
+  if (l.includes("processing done:")) return "log.processingDone";
+  if (l.includes("first parse failed") && l.includes("repair_prompt")) return "log.analysisRepair";
+  if (l.includes("first parse failed") && l.includes("repair")) return "log.processingReplaying";
 
   // --- Analysis (multi-phase) ---
-  if (l.includes("analysis start:")) return "正在加载分析数据…";
-  if (l.includes("analysis generating report")) return "正在生成分析报告…";
-  if (l.includes("analysis done:")) return "数据分析完成";
+  if (l.includes("analysis start:")) return "log.analysisStart";
+  if (l.includes("analysis generating report")) return "log.analysisReport";
+  if (l.includes("analysis done:")) return "log.analysisDone";
 
   // --- Visualization (multi-phase) ---
-  if (l.includes("visualization start:")) return "正在启动可视化…";
-  if (l.includes("visualization loading preview")) return "正在加载表格预览…";
-  if (l.includes("visualization preview loaded")) return "表格预览加载完成";
-  if (l.includes("visualization planning chart")) return "正在规划图表方案…";
-  if (l.includes("visualization rendering chart")) return "正在生成图表…";
-  if (l.includes("visualization recommend_only")) return "图表方案已生成";
-  if (l.includes("visualization done:")) return "图表生成完成";
-  if (l.includes("falling back to rule visualization")) return "正在生成图表…";
+  if (l.includes("visualization start:")) return "log.vizStart";
+  if (l.includes("visualization loading preview")) return "log.vizLoadingPreview";
+  if (l.includes("visualization preview loaded")) return "log.vizPreviewLoaded";
+  if (l.includes("visualization planning chart")) return "log.vizPlanning";
+  if (l.includes("visualization rendering chart")) return "log.vizRendering";
+  if (l.includes("visualization recommend_only")) return "log.vizRecommendOnly";
+  if (l.includes("visualization done:")) return "log.vizDone";
+  if (l.includes("falling back to rule visualization")) return "log.vizRendering";
 
   // --- Extraction done (keep after processing rules to avoid false match) ---
-  if (l.includes("extraction done:")) return "数据提取完成";
+  if (l.includes("extraction done:")) return "log.extractionDone";
 
   // --- System events ---
-  if (l.includes("cancelled")) return "任务已中断";
-  if (l.includes("started local") && l.includes("proxy")) return "正在连接本地服务…";
+  if (l.includes("cancelled")) return "log.cancelled";
+  if (l.includes("started local") && l.includes("proxy")) return "log.proxyStart";
 
   // Skip generic stage_tools logs to avoid duplicates
   if (l.startsWith("stage ") && l.includes("done")) return null;
@@ -178,16 +233,16 @@ export function parseProgressLine(line: string): string | null {
   return null;
 }
 
-/** Derive the user-facing stage label from a raw log line. */
-function stageLabelFromLine(line: string): string {
+/** Derive the stage label key from a raw log line. */
+function stageKeyFromLine(line: string): string {
   const l = line.toLowerCase();
-  if (l.includes("fast_path")) return "快处理";
-  if (l.includes("router")) return "路由";
-  if (l.includes("extraction")) return "取数";
-  if (l.includes("processing")) return "处理";
-  if (l.includes("analysis")) return "分析";
-  if (l.includes("visualization")) return "可视化";
-  return "系统";
+  if (l.includes("fast_path")) return "stage.fastPath";
+  if (l.includes("router")) return "stage.router";
+  if (l.includes("extraction")) return "stage.extraction";
+  if (l.includes("processing")) return "stage.processing";
+  if (l.includes("analysis")) return "stage.analysis";
+  if (l.includes("visualization")) return "stage.visualization";
+  return "stage.system";
 }
 
 function kindFromLine(line: string): ActivityKind {
@@ -211,16 +266,16 @@ function kindFromLine(line: string): ActivityKind {
 export function traceToSteps(trace: string[], running: boolean): ActivityStep[] {
   const steps: ActivityStep[] = [];
   trace.forEach((line, index) => {
-    const title = parseProgressLine(line);
-    if (!title) return;
+    const titleKey = parseProgressLine(line);
+    if (!titleKey) return;
     const previous = steps[steps.length - 1];
-    if (previous && previous.title === title) return;
+    if (previous && previous.titleKey === titleKey) return;
     steps.push({
       id: `trace-${index}`,
       kind: kindFromLine(line),
-      title,
+      titleKey,
       status: "done",
-      stageLabel: stageLabelFromLine(line),
+      stageLabelKey: stageKeyFromLine(line),
     });
   });
   if (running && steps.length > 0) {
@@ -229,11 +284,11 @@ export function traceToSteps(trace: string[], running: boolean): ActivityStep[] 
   return steps;
 }
 
-/** Pick the most recent meaningful status text from raw trace lines. */
-export function latestTraceStatus(trace: string[]): string {
+/** i18n key of the most recent meaningful status from raw trace lines. */
+export function latestTraceStatusKey(trace: string[]): string {
   for (let i = trace.length - 1; i >= 0; i--) {
-    const status = parseProgressLine(trace[i]);
-    if (status) return status;
+    const key = parseProgressLine(trace[i]);
+    if (key) return key;
   }
-  return "正在思考…";
+  return "log.thinking";
 }

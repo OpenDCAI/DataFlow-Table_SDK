@@ -7,6 +7,7 @@ import {
   TrashIcon,
 } from "./Icons";
 import { useToast } from "./Toast";
+import { useT } from "../lib/i18n";
 
 interface Props {
   sessionId: string;
@@ -55,6 +56,7 @@ export function FileUpload({
   onPreview,
 }: Props) {
   const { showToast } = useToast();
+  const t = useT();
 
   // Optimistic removal with a 5s undo window: the item disappears from the UI
   // immediately, the backend delete is deferred, and "撤销" restores it.
@@ -67,16 +69,16 @@ export function FileUpload({
     const timer = window.setTimeout(() => {
       if (!undone) {
         deleteFile(sessionId, relPath).catch(() =>
-          showToast({ message: "删除失败，请重试", kind: "error" })
+          showToast({ message: t("files.deleteFailed"), kind: "error" })
         );
       }
     }, 5000);
     showToast({
-      message: `已删除 ${file.name}`,
+      message: t("files.deleted", { name: file.name }),
       kind: "info",
       duration: 5500,
       action: {
-        label: "撤销",
+        label: t("common.undo"),
         onClick: () => {
           undone = true;
           window.clearTimeout(timer);
@@ -95,17 +97,17 @@ export function FileUpload({
     const timer = window.setTimeout(() => {
       if (!undone) {
         deleteArtifact(sessionId, relPath).catch(() =>
-          showToast({ message: "删除失败，请重试", kind: "error" })
+          showToast({ message: t("files.deleteFailed"), kind: "error" })
         );
       }
     }, 5000);
     const baseName = relPath.split("/").pop() || relPath;
     showToast({
-      message: `已删除 ${baseName}`,
+      message: t("files.deleted", { name: baseName }),
       kind: "info",
       duration: 5500,
       action: {
-        label: "撤销",
+        label: t("common.undo"),
         onClick: () => {
           undone = true;
           window.clearTimeout(timer);
@@ -126,11 +128,11 @@ export function FileUpload({
   return (
     <div className="panel">
       <div className="section-header">
-        <h3>上传文件</h3>
+        <h3>{t("files.uploadTitle")}</h3>
         <button
           className="icon-action-btn"
           onClick={onToggleFilesCollapse}
-          title={filesCollapsed ? "展开" : "折叠"}
+          title={filesCollapsed ? t("common.expand") : t("common.collapse")}
         >
           {filesCollapsed ? <ChevronRightIcon size={14} /> : <ChevronDownIcon size={14} />}
         </button>
@@ -138,7 +140,7 @@ export function FileUpload({
 
       {files.length > 0 && selected.size > 0 && (
         <div className="muted hint-small">
-          已选 {selected.size} 个文件参与处理
+          {t("files.selectedCount", { count: selected.size })}
         </div>
       )}
 
@@ -151,12 +153,12 @@ export function FileUpload({
                 checked={allChecked}
                 onChange={(e) => onToggleAll(e.target.checked)}
               />
-              全选（用于本次处理）
+              {t("files.selectAll")}
             </label>
           )}
 
           <ul className="file-list">
-            {files.length === 0 && <li className="muted">暂无文件</li>}
+            {files.length === 0 && <li className="muted">{t("files.empty")}</li>}
             {files.map((f) => (
               <li key={f.rel_path}>
                 <label className="file-row">
@@ -172,14 +174,14 @@ export function FileUpload({
                 <div className="file-actions">
                   <button
                     className="icon-action-btn"
-                    title="预览"
+                    title={t("common.preview")}
                     onClick={() => onPreview(f.rel_path)}
                   >
                     <EyeIcon size={13} />
                   </button>
                   <button
                     className="delete-btn"
-                    title="删除"
+                    title={t("common.delete")}
                     onClick={() => handleDelete(f.rel_path)}
                   >
                     <TrashIcon size={13} />
@@ -194,11 +196,11 @@ export function FileUpload({
       {visibleResults.length > 0 && (
         <>
           <div className="section-header">
-            <h3 className="results-heading">结果文件（可继续处理）</h3>
+            <h3 className="results-heading">{t("files.resultsTitle")}</h3>
             <button
               className="icon-action-btn"
               onClick={onToggleResultsCollapse}
-              title={resultsCollapsed ? "展开" : "折叠"}
+              title={resultsCollapsed ? t("common.expand") : t("common.collapse")}
             >
               {resultsCollapsed ? <ChevronRightIcon size={14} /> : <ChevronDownIcon size={14} />}
             </button>
@@ -221,14 +223,14 @@ export function FileUpload({
                   <div className="file-actions">
                     <button
                       className="icon-action-btn"
-                      title="预览"
+                      title={t("common.preview")}
                       onClick={() => onPreview(r.rel_path)}
                     >
                       <EyeIcon size={13} />
                     </button>
                     <button
                       className="delete-btn"
-                      title="删除"
+                      title={t("common.delete")}
                       onClick={() => handleDeleteResult(r.rel_path)}
                     >
                       <TrashIcon size={13} />

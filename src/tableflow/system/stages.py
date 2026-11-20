@@ -48,6 +48,13 @@ def _stage_emitter(
     When no progress_callback is present (CLI/SDK use), every emit is a no-op,
     so stages behave exactly as before outside the web app. The callback must
     never break a run: failures are swallowed and logged at DEBUG.
+
+    Localization: ``title``/``detail`` stay Chinese (the historical wire
+    format, and the fallback for any client that does not translate), while
+    callers additionally pass a stable ``message_key`` — and, where the text
+    carries data, a ``detail_key`` plus ``detail_params``. The web UI looks
+    those keys up in its own catalog so the timeline follows the user's
+    language choice; unknown keys fall back to the literal title/detail.
     """
     callback = context.get("progress_callback")
     group_id = f"stage-{stage}-{uuid.uuid4().hex[:8]}"
@@ -87,6 +94,87 @@ def _stage_emitter(
             logger.debug("stage progress callback failed", exc_info=True)
 
     return emit
+
+
+def _noop_emit(*args: Any, **kwargs: Any) -> None:
+    """Default stage emitter: used when a runner impl is called directly."""
+
+
+# Display payload caps for code/stdout riding on live SSE events. Generous
+# enough for a real transform script, small enough that a runaway dump cannot
+# flood the event stream (the full record stays in tool_events.jsonl).
+_MAX_CODE_CHARS = 20000
+_MAX_OUTPUT_CHARS = 8000
+
+# Workspace tool → user-facing step title for the processing timeline.
+# table_help is deliberately absent (pure documentation lookups are noise).
+_PROCESSING_TOOL_TITLES = {
+    "run_python": "正在运行 Python 处理数据…",
+    "shell": "正在执行命令…",
+    "view_xlsx": "正在查看工作簿…",
+    "table_native": "正在操作工作簿…",
+    "table_observe": "正在检查表格数据…",
+    "submit": "正在提交处理结果…",
+}
+
+
+def _processing_tool_listener(
+    emit: Callable[..., None]
+) -> Callable[..., None]:
+    """Bridge the processing workspace's per-tool dispatch records to the
+    stage event channel (plan §3.7 layer 2: execution-event bridging).
+
+    WorkspaceOwner.record() calls this for every dispatched tool with the
+    tool name, duration, the tool's result, and the arguments it was called
+    with. Only user-meaningful tools are forwarded; failures carry the
+    result's error code in the detail.
+
+    For run_python the generated source and its stdout ride along on the same
+    event (``code``/``code_language``/``output``) so the web workbench can
+    render what the agent wrote without a second event channel. Both are
+    truncated: this is a display payload on a live SSE stream, not a log.
+    """
+
+    def listener(
+        tool: str,
+        seconds: float,
+        result: Any,
+        arguments: Any = None,
+    ) -> None:
+        title = _PROCESSING_TOOL_TITLES.get(str(tool))
+        if not title:
+            return
+        detail = f"{tool} · {seconds:.1f}s"
+        if isinstance(result, dict):
+            err = result.get("error")
+            if isinstance(err, dict) and err.get("code"):
+                detail += f" · {err['code']}"
+        extra: dict[str, Any] = {}
+        if str(tool) == "run_python" and isinstance(arguments, dict):
+            source = arguments.get("code")
+            if isinstance(source, str) and source.strip():
+                extra["code"] = source[:_MAX_CODE_CHARS]
+                extra["code_language"] = "python"
+            elif arguments.get("script"):
+                # A saved script was re-run; name it rather than inlining it.
+                extra["code_ref"] = str(arguments["script"])[:200]
+            execution = result.get("execution") if isinstance(result, dict) else None
+            if isinstance(execution, dict):
+                out = execution.get("stdout") or ""
+                err_out = execution.get("stderr") or ""
+                combined = (str(out) + ("\n" + str(err_out) if err_out else "")).strip()
+                if combined:
+                    extra["output"] = combined[:_MAX_OUTPUT_CHARS]
+                if execution.get("ok") is False:
+                    extra["output_failed"] = True
+        emit(
+            "progress", "running", title,
+            detail=detail,
+            message_key=f"event.tool.{tool}",
+            **extra,
+        )
+
+    return listener
 
 def _specs_from_paths(paths: list[str]) -> list[dict[str, Any]]:
     """Build extraction datasource_specs from raw file paths.
@@ -156,6 +244,12 @@ def _collect_document_context(paths: list[str], *, max_chars: int = 12000) -> st
         chunks.append(f"[{p.name}]\n{text}")
         remaining -= len(text)
     return "\n\n".join(chunks)
+
+
+# Datasource types the extraction SDK can query directly. Mirrors the spec
+# shapes _specs_from_paths produces; _normalize_datasource_specs repairs any
+# router-supplied spec whose type is not in this set.
+_EXTRACTION_DATASOURCE_TYPES = {"csv", "sqlite", "parquet", "image"}
 
 
 # File types extraction cannot query. Surfacing them explicitly (instead of
@@ -504,24 +598,46 @@ async def run_extraction_stage(
     """
     emit = _stage_emitter(context, "extraction")
     question = inputs.get("question") or inputs.get("task") or inputs.get("query") or ""
-    emit("start", "started", "正在提取数据…", detail=str(question)[:120] or None)
+    emit(
+        "start", "started", "正在提取数据…",
+        detail=str(question)[:120] or None,
+        message_key="event.extraction.start",
+    )
     try:
         result = await _run_extraction_stage_impl(inputs, context)
     except Exception as exc:
-        emit("complete", "failed", "数据提取失败", detail=str(exc))
+        emit(
+            "complete", "failed", "数据提取失败",
+            detail=str(exc), message_key="event.extraction.failed",
+        )
         raise
     ok = bool(result.get("success"))
     detail = None
+    detail_key = None
+    detail_params = None
     rows = result.get("query_result_data")
+    if isinstance(rows, dict):
+        rows = rows.get("data")
     if ok and isinstance(rows, list):
         detail = f"提取到 {len(rows)} 行数据"
+        detail_key = "eventDetail.rows"
+        detail_params = {"rows": len(rows)}
     elif not ok:
         detail = str(result.get("error") or "")[:300] or None
+    # The generated SQL is the extraction stage's "source code": surface it on
+    # the same event so the workbench can show what was actually run.
+    sql = result.get("last_sql")
+    code = str(sql)[:_MAX_CODE_CHARS] if isinstance(sql, str) and sql.strip() else None
     emit(
         "complete",
         "completed" if ok else "failed",
         "数据提取完成" if ok else "数据提取失败",
         detail=detail,
+        message_key="event.extraction.done" if ok else "event.extraction.failed",
+        detail_key=detail_key,
+        detail_params=detail_params,
+        code=code,
+        code_language="sql" if code else None,
     )
     return result
 
@@ -585,10 +701,14 @@ async def _run_extraction_stage_impl(
             f"{question}\n\n[Original user question (verbatim)]\n{original_question}"
         )
 
+    # semantic_context is deliberately NOT forwarded through optional_extract:
+    # it is already passed explicitly below (inputs win inside the explicit
+    # value), and forwarding it twice raises "got multiple values" (measured
+    # in the live router run: every context-carrying call wasted one retry).
     optional_extract = {key: inputs[key] for key in (
-        "semantic_context", "output_contract", "output_contract_mode"
+        "output_contract", "output_contract_mode"
     ) if key in inputs}
-    if "semantic_context" in optional_extract and not isinstance(optional_extract["semantic_context"], str):
+    if "semantic_context" in inputs and not isinstance(inputs["semantic_context"], str):
         raise ValueError("extraction semantic_context must be a string")
     optional_entry = {}
     for key in ("repair_policy_mode", "repair_max_evidence_calls", "repair_max_submissions"):
@@ -735,16 +855,24 @@ async def run_processing_stage(
         or inputs.get("instruction")
         or ""
     )
-    emit("start", "started", "正在处理数据…", detail=str(objective)[:120] or None)
+    emit("start", "started", "正在处理数据…",
+         detail=str(objective)[:120] or None,
+         message_key="event.processing.start")
     try:
-        result = await _run_processing_stage_impl(inputs, context)
+        result = await _run_processing_stage_impl(inputs, context, emit=emit)
     except Exception as exc:
-        emit("complete", "failed", "数据处理失败", detail=str(exc))
+        emit("complete", "failed", "数据处理失败",
+             detail=str(exc), message_key="event.processing.failed")
         raise
     ok = bool(result.get("success"))
     detail = None
+    detail_key = None
+    detail_params = None
     if ok and result.get("processed_folder"):
-        detail = f"输出目录:{Path(str(result['processed_folder'])).name}"
+        folder_name = Path(str(result["processed_folder"])).name
+        detail = f"输出目录:{folder_name}"
+        detail_key = "eventDetail.outputDir"
+        detail_params = {"name": folder_name}
     elif not ok:
         detail = str(result.get("error") or result.get("publication_error") or "")[:300] or None
     emit(
@@ -752,12 +880,15 @@ async def run_processing_stage(
         "completed" if ok else "failed",
         "数据处理完成" if ok else "数据处理失败",
         detail=detail,
+        message_key="event.processing.done" if ok else "event.processing.failed",
+        detail_key=detail_key,
+        detail_params=detail_params,
     )
     return result
 
 
 async def _run_processing_stage_impl(
-    inputs: dict[str, Any], context: dict[str, Any]
+    inputs: dict[str, Any], context: dict[str, Any], emit: Callable[..., None] = _noop_emit
 ) -> dict[str, Any]:
     """Run the processing SDK. inputs: task_objective, input_paths? (else uses extracted_csv)."""
     from tableflow.processing import (
@@ -846,6 +977,12 @@ async def _run_processing_stage_impl(
         model = inputs.get("model_name") or context.get("model_name")
         if model:
             entry.config = replace(entry.config, model_name=str(model))
+        # Surface the workspace's per-tool activity on the web timeline.
+        # The listener fires inside the SDK's worker thread; emit() already
+        # marshals/swallows safely, so a UI failure can never break the run.
+        entry.config = replace(
+            entry.config, tool_listener=_processing_tool_listener(emit)
+        )
         return entry.run_task(task).to_dict()
 
     result = await asyncio.to_thread(_call)
@@ -994,21 +1131,31 @@ async def run_visualization_stage(
         or inputs.get("question")
         or ""
     )
-    emit("start", "started", "正在生成图表…", detail=str(task_text)[:120] or None)
+    emit("start", "started", "正在生成图表…",
+         detail=str(task_text)[:120] or None,
+         message_key="event.visualization.start")
     try:
-        result = await _run_visualization_stage_impl(inputs, context)
+        result = await _run_visualization_stage_impl(inputs, context, emit=emit)
     except Exception as exc:
-        emit("complete", "failed", "图表生成失败", detail=str(exc))
+        emit("complete", "failed", "图表生成失败",
+             detail=str(exc), message_key="event.visualization.failed")
         raise
     ok = bool(result.get("success"))
     if ok and result.get("recommend_only"):
-        emit("complete", "completed", "已返回图表建议", detail="请求不够明确,返回推荐方案待确认")
+        emit("complete", "completed", "已返回图表建议",
+             detail="请求不够明确,返回推荐方案待确认",
+             message_key="event.visualization.recommendOnly",
+             detail_key="eventDetail.ambiguous")
     else:
         detail = None
+        detail_key = None
+        detail_params = None
         chart = result.get("chart") or {}
         chart_type = (result.get("llm_plan") or {}).get("chart_type") or chart.get("chart_type")
         if ok and chart_type:
             detail = f"图表类型:{chart_type}"
+            detail_key = "eventDetail.chartType"
+            detail_params = {"type": str(chart_type)}
         elif not ok:
             detail = str(result.get("error") or "")[:300] or None
         emit(
@@ -1016,12 +1163,15 @@ async def run_visualization_stage(
             "completed" if ok else "failed",
             "图表生成完成" if ok else "图表生成失败",
             detail=detail,
+            message_key="event.visualization.done" if ok else "event.visualization.failed",
+            detail_key=detail_key,
+            detail_params=detail_params,
         )
     return result
 
 
 async def _run_visualization_stage_impl(
-    inputs: dict[str, Any], context: dict[str, Any]
+    inputs: dict[str, Any], context: dict[str, Any], emit: Callable[..., None] = _noop_emit
 ) -> dict[str, Any]:
     """Run the conversation visualization stage.
 
@@ -1075,6 +1225,9 @@ async def _run_visualization_stage_impl(
         )
 
     logger.info("visualization loading preview: %s", source)
+    emit("progress", "running", "正在加载表格预览…",
+         detail=Path(source).name,
+         message_key="event.visualization.loadingPreview")
     preview, recommendations = await asyncio.to_thread(_load_context)
     logger.info("visualization preview loaded: rows=%s, cols=%s, recommendations=%d",
                 preview.get("rows"), preview.get("column_count"), len(recommendations))
@@ -1082,6 +1235,8 @@ async def _run_visualization_stage_impl(
     llm_plan: dict[str, Any] | None = None
     if use_llm:
         logger.info("visualization planning chart with LLM: task=%r", (task_text or "")[:80])
+        emit("progress", "running", "正在规划图表方案…",
+             message_key="event.visualization.planning")
         llm_plan = await plan_chart_with_llm(
             str(task_text),
             preview,
@@ -1125,6 +1280,15 @@ async def _run_visualization_stage_impl(
         return result
 
     logger.info("visualization rendering chart: type=%s, x=%s, y=%s", chart_type, x, y)
+    emit(
+        "progress",
+        "running",
+        "正在渲染图表…",
+        detail=f"类型:{chart_type}" if chart_type else None,
+        message_key="event.visualization.rendering",
+        detail_key="eventDetail.chartType" if chart_type else None,
+        detail_params={"type": str(chart_type)} if chart_type else None,
+    )
     def _render() -> dict[str, Any]:
         if mode == "quick":
             return render_chart(
