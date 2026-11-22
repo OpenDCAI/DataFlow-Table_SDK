@@ -109,7 +109,12 @@ class Session:
             self.conversation_history = self.conversation_history[-max_messages:]
 
     def derive_title(self) -> str:
-        """Title shown in the session list: the first user message, truncated."""
+        """Title shown in the session list: the first user message, truncated.
+
+        Returns "" when the session has no user message yet. The placeholder
+        wording is deliberately NOT baked in here: the web UI is bilingual and
+        renders its own localized "New session" label for an empty title.
+        """
         if self.title:
             return self.title
         for message in self.messages:
@@ -121,7 +126,7 @@ class Session:
             if len(text) > _TITLE_MAX_CHARS:
                 return text[:_TITLE_MAX_CHARS].rstrip() + "…"
             return text
-        return "新会话"
+        return ""
 
     def to_meta(self) -> dict[str, Any]:
         return {

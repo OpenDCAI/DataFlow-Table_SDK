@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { downloadUrl } from "../api";
+import { useT } from "../lib/i18n";
 import type {
   ChartRequest,
   ChartResponse,
@@ -29,10 +30,10 @@ interface Props {
 }
 
 const CHART_TYPES = [
-  { value: "bar", label: "柱状图" },
-  { value: "line", label: "折线图" },
-  { value: "scatter", label: "散点图" },
-  { value: "histogram", label: "直方图" },
+  { value: "bar", labelKey: "chartType.bar" },
+  { value: "line", labelKey: "chartType.line" },
+  { value: "scatter", labelKey: "chartType.scatter" },
+  { value: "histogram", labelKey: "chartType.histogram" },
 ];
 
 function valueText(value: unknown): string {
@@ -52,6 +53,7 @@ export function VisualizationPanel({
   onCreateChart,
   onCollapse,
 }: Props) {
+  const t = useT();
   const [chartType, setChartType] = useState("bar");
   const [x, setX] = useState("");
   const [y, setY] = useState("");
@@ -150,12 +152,12 @@ export function VisualizationPanel({
           type="button"
           className="icon-action-btn viz-collapse-btn"
           onClick={onCollapse}
-          title="收起"
+          title={t("common.collapse")}
         >
           <ChevronUpIcon size={16} />
         </button>
         <div className="visual-header-text">
-          <h2><TableIcon size={15} /> 数据预览</h2>
+          <h2><TableIcon size={15} /> {t("viz.previewTitle")}</h2>
         </div>
       </div>
 
@@ -163,7 +165,7 @@ export function VisualizationPanel({
 
       {!preview && !error && (
         <div className="preview-empty">
-          点击左侧文件或结果文件旁边的预览按钮查看内容。
+          {t("viz.previewHint")}
         </div>
       )}
 
@@ -172,14 +174,14 @@ export function VisualizationPanel({
           <div className="preview-meta">
             <strong>{preview.name}</strong>
             <span>{preview.kind ?? preview.preview_type ?? "file"}</span>
-            {preview.is_tabular && <span>{preview.rows} 行</span>}
-            {preview.is_tabular && <span>{preview.column_count} 列</span>}
+            {preview.is_tabular && <span>{t("viz.rows", { count: preview.rows })}</span>}
+            {preview.is_tabular && <span>{t("viz.cols", { count: preview.column_count })}</span>}
           </div>
           <button
             type="button"
             className="icon-action-btn"
             onClick={() => setCollapsed(false)}
-            title="展开"
+            title={t("common.expand")}
           >
             <EyeIcon size={16} />
           </button>
@@ -192,15 +194,15 @@ export function VisualizationPanel({
             <div className="preview-meta">
               <strong>{preview.name}</strong>
               <span>{preview.kind ?? preview.preview_type ?? "file"}</span>
-              {preview.is_tabular && <span>{preview.rows} 行</span>}
-              {preview.is_tabular && <span>{preview.column_count} 列</span>}
-              {preview.truncated && <span>仅显示前 {preview.head.length} 行</span>}
+              {preview.is_tabular && <span>{t("viz.rows", { count: preview.rows })}</span>}
+              {preview.is_tabular && <span>{t("viz.cols", { count: preview.column_count })}</span>}
+              {preview.truncated && <span>{t("viz.truncated", { count: preview.head.length })}</span>}
             </div>
             <button
               type="button"
               className="icon-action-btn"
               onClick={() => setCollapsed(true)}
-              title="收起"
+              title={t("common.collapse")}
             >
               <EyeOffIcon size={16} />
             </button>
@@ -246,14 +248,14 @@ export function VisualizationPanel({
           {previewType === "json" && (
             <div className="json-preview-grid">
               <div className="json-structure">
-                <h3>JSON 结构</h3>
+                <h3>{t("viz.jsonStructure")}</h3>
                 <div className="preview-table-wrap">
                   <table className="preview-table">
                     <thead>
                       <tr>
-                        <th>路径</th>
-                        <th>类型</th>
-                        <th>大小/示例</th>
+                        <th>{t("viz.path")}</th>
+                        <th>{t("viz.type")}</th>
+                        <th>{t("viz.sizeSample")}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -269,12 +271,12 @@ export function VisualizationPanel({
                 </div>
               </div>
               <div className="json-sample">
-                <h3>样例</h3>
+                <h3>{t("viz.sample")}</h3>
                 <pre>{JSON.stringify(preview.json_sample, null, 2)}</pre>
               </div>
               {preview.head.length > 0 && tableColumns.length > 0 && (
                 <div className="json-sample-rows">
-                  <h3>样例行</h3>
+                  <h3>{t("viz.sampleRows")}</h3>
                   <div className="preview-table-wrap">
                     <table className="preview-table">
                       <thead>
@@ -324,7 +326,7 @@ export function VisualizationPanel({
                   </tbody>
                 </table>
               ) : (
-                <div className="preview-empty">没有可展示的表格样例。</div>
+                <div className="preview-empty">{t("viz.noSample")}</div>
               )}
             </div>
           )}
@@ -335,23 +337,23 @@ export function VisualizationPanel({
         <div className="viz-controls">
           <div className="viz-section-title">
             <BarChartIcon size={14} />
-            <span>初步可视化</span>
+            <span>{t("viz.quickChart")}</span>
           </div>
           <div className="viz-control-row">
             <label>
-              图表类型
+              {t("viz.chartType")}
               <select value={chartType} onChange={(e) => setChartType(e.target.value)}>
-                {CHART_TYPES.map((t) => (
-                  <option key={t.value} value={t.value}>
-                    {t.label}
+                {CHART_TYPES.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {t(opt.labelKey)}
                   </option>
                 ))}
               </select>
             </label>
             <label>
-              X 轴 / 分类
+              {t("viz.xAxis")}
               <select value={x} onChange={(e) => setX(e.target.value)}>
-                <option value="">自动</option>
+                <option value="">{t("viz.auto")}</option>
                 {xOptions.map((col) => (
                   <option key={col} value={col}>
                     {col}
@@ -360,9 +362,9 @@ export function VisualizationPanel({
               </select>
             </label>
             <label>
-              Y 轴 / 数值
+              {t("viz.yAxis")}
               <select value={y} onChange={(e) => setY(e.target.value)}>
-                <option value="">自动</option>
+                <option value="">{t("viz.auto")}</option>
                 {yOptions.map((col) => (
                   <option key={col} value={col}>
                     {col}
@@ -373,15 +375,15 @@ export function VisualizationPanel({
           </div>
           <div className="viz-control-row">
             <label className="viz-title-field">
-              标题
+              {t("viz.chartTitle")}
               <input
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="留空则自动生成"
+                placeholder={t("viz.titlePlaceholder")}
               />
             </label>
             <label className="viz-limit-field">
-              条数
+              {t("viz.limit")}
               <input
                 type="number"
                 min={1}
@@ -395,10 +397,10 @@ export function VisualizationPanel({
               className="viz-generate-btn"
               onClick={generateChart}
               disabled={loading}
-              title="生成图表"
+              title={t("viz.generate")}
             >
               <BarChartIcon size={15} />
-              生成图表
+              {t("viz.generate")}
             </button>
           </div>
         </div>
@@ -407,12 +409,12 @@ export function VisualizationPanel({
       {!collapsed && charts.length > 0 && (
         <div className="chart-section">
           <div className="chart-header">
-            <h3>图表预览</h3>
+            <h3>{t("viz.chartPreview")}</h3>
             <button
               type="button"
               className="icon-action-btn"
               onClick={() => setChartCollapsed(!chartCollapsed)}
-              title={chartCollapsed ? "展开" : "收起"}
+              title={chartCollapsed ? t("common.expand") : t("common.collapse")}
             >
               {chartCollapsed ? <EyeIcon size={14} /> : <EyeOffIcon size={14} />}
             </button>
@@ -457,8 +459,8 @@ export function VisualizationPanel({
                 type="button"
                 className="lightbox-btn"
                 onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))}
-                title="缩小"
-                aria-label="缩小"
+                title={t("common.zoomOut")}
+                aria-label={t("common.zoomOut")}
               >
                 <ZoomInIcon size={16} style={{ transform: "scaleX(-1)" }} />
               </button>
@@ -467,8 +469,8 @@ export function VisualizationPanel({
                 type="button"
                 className="lightbox-btn"
                 onClick={() => setZoom((z) => Math.min(4, z + 0.25))}
-                title="放大"
-                aria-label="放大"
+                title={t("common.zoomIn")}
+                aria-label={t("common.zoomIn")}
               >
                 <ZoomInIcon size={16} />
               </button>
@@ -476,8 +478,8 @@ export function VisualizationPanel({
                 type="button"
                 className="lightbox-btn"
                 onClick={() => setZoom(1)}
-                title="重置缩放"
-                aria-label="重置缩放"
+                title={t("common.resetZoom")}
+                aria-label={t("common.resetZoom")}
               >
                 1:1
               </button>
@@ -485,8 +487,8 @@ export function VisualizationPanel({
                 className="lightbox-btn"
                 href={downloadUrl(sessionId, lightbox.image.rel_path)}
                 download
-                title="下载图片"
-                aria-label="下载图片"
+                title={t("common.downloadImage")}
+                aria-label={t("common.downloadImage")}
               >
                 <DownloadIcon size={16} />
               </a>
@@ -494,8 +496,8 @@ export function VisualizationPanel({
                 type="button"
                 className="lightbox-btn"
                 onClick={() => setLightbox(null)}
-                title="关闭"
-                aria-label="关闭"
+                title={t("common.close")}
+                aria-label={t("common.close")}
               >
                 <XIcon size={16} />
               </button>

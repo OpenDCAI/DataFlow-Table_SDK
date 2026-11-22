@@ -114,6 +114,22 @@ export interface AnalysisEvent {
   stage?: "extraction" | "processing" | "analysis" | "visualization" | string;
   /** Present on stage_event only: epoch milliseconds of emission. */
   ts?: number;
+  /** Stable i18n key for `title` (backend-emitted events). When absent or
+   *  unknown to the catalog, the literal `title` is displayed as-is. */
+  message_key?: string;
+  /** Stable i18n key for `detail`, with its interpolation params. */
+  detail_key?: string;
+  detail_params?: Record<string, string | number>;
+  /** Generated source this step ran (Python from the processing workspace,
+   *  SQL from extraction). Truncated by the backend for live streaming. */
+  code?: string;
+  code_language?: "python" | "sql" | string;
+  /** Path of a saved script that was re-run instead of inline source. */
+  code_ref?: string;
+  /** Combined stdout/stderr of the step, when it produced any. */
+  output?: string;
+  /** True when the execution reported failure (styles the output as an error). */
+  output_failed?: boolean;
   analysis_id: string;
   attempt_id?: number;
   parent_attempt_id?: number | null;
@@ -128,7 +144,6 @@ export interface AnalysisEvent {
   execution_mode?: "quick" | "standard" | "expanded";
   delivery_mode?: "chat" | "report";
   response_language?: "zh-CN" | "en";
-  message_key?: string;
   visibility?: "user" | "debug";
   recovered?: boolean;
   reason_code?: string;
@@ -233,12 +248,30 @@ export interface AnalysisLogic {
   }[];
 }
 
+export interface PlanStep {
+  id: string;
+  title: string;
+  /** Raw executor text from the PLAN line, e.g. "run_processing" or "direct(Bash/Read)". */
+  executor?: string;
+  kind?: "subtask" | "deliver" | string;
+}
+
+/** The router's decomposition plan (PLAN protocol), parsed by the backend. */
+export interface PlanEvent {
+  type: "plan";
+  plan_text: string;
+  steps: PlanStep[];
+  revised?: boolean;
+  ts?: number;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   text: string;
   trace?: string[];
   analysisEvents?: AnalysisEvent[];
+  plan?: PlanEvent | null;
   artifacts?: ArtifactInfo[];
   artifactPreviews?: ArtifactPreview[];
   analysisDetails?: AnalysisDetails | null;

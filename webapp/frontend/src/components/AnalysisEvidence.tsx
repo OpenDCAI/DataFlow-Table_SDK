@@ -5,6 +5,7 @@ import type {
   FollowUpSuggestion,
 } from "../types";
 import { ArrowRightIcon, CompassIcon } from "./Icons";
+import { useT } from "../lib/i18n";
 
 interface EvidenceProps {
   details: AnalysisDetails;
@@ -26,6 +27,7 @@ function formatResult(result: unknown): string {
 }
 
 function TraceDetail({ trace }: { trace: EvidenceTrace }) {
+  const t = useT();
   const [tab, setTab] = useState<"code" | "result">("result");
   const [copied, setCopied] = useState(false);
   const content = tab === "code" ? trace.code : formatResult(trace.result);
@@ -46,47 +48,46 @@ function TraceDetail({ trace }: { trace: EvidenceTrace }) {
         <div>
           <strong>{trace.title}</strong>
           <span>
-            {trace.source || "当前数据"}
+            {trace.source || t("evidence.currentData")}
             {trace.duration_ms ? ` · ${trace.duration_ms} ms` : ""}
           </span>
         </div>
         <button type="button" onClick={copyContent}>
-          {copied ? "已复制" : "复制"}
+          {copied ? t("common.copied") : t("common.copy")}
         </button>
       </div>
       {trace.explanation && (
         <div className="evidence-code-explanation">
-          <strong>这段计算在做什么</strong>
+          <strong>{t("evidence.whatItDoes")}</strong>
           <p>{trace.explanation}</p>
         </div>
       )}
-      <div className="evidence-tabs" role="tablist" aria-label="证据详情">
+      <div className="evidence-tabs" role="tablist" aria-label={t("evidence.detailsAria")}>
         <button
           type="button"
           className={tab === "result" ? "active" : ""}
           onClick={() => setTab("result")}
         >
-          运行结果
+          {t("evidence.result")}
         </button>
         <button
           type="button"
           className={tab === "code" ? "active" : ""}
           onClick={() => setTab("code")}
         >
-          复现代码
+          {t("evidence.code")}
         </button>
       </div>
       <pre>
         <code>{content}</code>
       </pre>
-      <p className="evidence-reproduce-note">
-        代码使用相同字段、筛选和聚合口径；将文件放到代码所在目录即可复核。
-      </p>
+      <p className="evidence-reproduce-note">{t("evidence.reproHint")}</p>
     </div>
   );
 }
 
 export function AnalysisEvidence({ details }: EvidenceProps) {
+  const t = useT();
   const [expanded, setExpanded] = useState(false);
   const [openTrace, setOpenTrace] = useState<string | null>(null);
   const traceMap = useMemo(
@@ -118,26 +119,28 @@ export function AnalysisEvidence({ details }: EvidenceProps) {
         onClick={() => setExpanded((value) => !value)}
       >
         <div>
-          <strong>可核验依据</strong>
-          <span>默认收起 · 展开后查看分析逻辑、代码和运行结果</span>
+          <strong>{t("evidence.verifiable")}</strong>
+          <span>{t("evidence.verifiableSub")}</span>
         </div>
         <span className="analysis-evidence-heading-side">
           <span className="analysis-evidence-count">
-            {details.evidence_traces.length} 条计算轨迹
+            {t("evidence.traceCount", { count: details.evidence_traces.length })}
           </span>
-          <span className="analysis-evidence-toggle">{expanded ? "收起" : "展开"}</span>
+          <span className="analysis-evidence-toggle">
+            {expanded ? t("common.collapse") : t("common.expand")}
+          </span>
         </span>
       </button>
       {expanded && (
         <div className="analysis-evidence-content">
           {details.analysis_logic && (
             <div className="analysis-logic-overview">
-              <strong>整体分析逻辑</strong>
+              <strong>{t("evidence.overallLogic")}</strong>
               <p>{details.analysis_logic.summary}</p>
               {(details.analysis_logic.planned_steps.length > 0 ||
                 details.analysis_logic.actual_steps.length > 0) && (
                 <details>
-                  <summary>查看完整分析路径</summary>
+                  <summary>{t("evidence.viewFullPath")}</summary>
                   {details.analysis_logic.planned_steps.length > 0 && (
                     <ol>
                       {details.analysis_logic.planned_steps.map((step) => (
@@ -172,7 +175,9 @@ export function AnalysisEvidence({ details }: EvidenceProps) {
                       <strong>{item.title}</strong>
                       <span>{item.statement}</span>
                     </span>
-                    <span className="analysis-evidence-item-toggle">展开依据</span>
+                    <span className="analysis-evidence-item-toggle">
+                      {t("evidence.expandEvidence")}
+                    </span>
                   </summary>
                   <div className="analysis-evidence-body">
                     {item.evidence.length > 0 && (
@@ -199,7 +204,11 @@ export function AnalysisEvidence({ details }: EvidenceProps) {
                               <strong>{trace.summary || trace.title}</strong>
                               {trace.explanation && <small>{trace.explanation}</small>}
                             </span>
-                            <span>{openTrace === trace.evidence_id ? "收起" : "代码与结果"}</span>
+                            <span>
+                              {openTrace === trace.evidence_id
+                                ? t("common.collapse")
+                                : t("evidence.codeAndResult")}
+                            </span>
                           </button>
                         ))}
                       </div>
@@ -223,12 +232,13 @@ export function FollowUpSuggestions({
   disabled,
   onSelect,
 }: FollowUpProps) {
+  const t = useT();
   if (suggestions.length === 0) return null;
   return (
     <section className="follow-up-suggestions">
       <div className="follow-up-heading">
         <CompassIcon size={15} />
-        <strong>继续探索</strong>
+        <strong>{t("evidence.followUp")}</strong>
       </div>
       <div className="follow-up-chips">
         {suggestions.map((suggestion) => (

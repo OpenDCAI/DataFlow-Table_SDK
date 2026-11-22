@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ArtifactInfo,
   ChartRequest,
@@ -15,7 +15,10 @@ import { FileUpload } from "./components/FileUpload";
 import { SessionPanel } from "./components/SessionPanel";
 import { ChatPanel } from "./components/ChatPanel";
 import { VisualizationPanel } from "./components/VisualizationPanel";
+import { Workbench } from "./components/Workbench";
+import { codeStepsFromEvents } from "./components/CodePanel";
 import { ToastProvider } from "./components/Toast";
+import { useI18n } from "./lib/i18n";
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -50,8 +53,8 @@ function loadCollapsed(key: string): boolean {
 }
 
 export default function App() {
-  const [sessionId, setSessionId] = useState<string | null>(null);
-  const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const { lang, setLang, t } = useI18n();
+  const [sessionId, setSessionId] = useState<string | null>(null);  const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [files, setFiles] = useState<FileInfo[]>([]);
   const [results, setResults] = useState<ArtifactInfo[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -76,6 +79,18 @@ export default function App() {
     loadCollapsed(LS_RIGHT_COLLAPSED)
   );
   const [vizCollapsed, setVizCollapsed] = useState(false);
+  // Code the agent generated during the most recent exchange. The workbench's
+  // code tab shows the current task, so this deliberately tracks the latest
+  // assistant message rather than accumulating across the whole session.
+  const codeSteps = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m.role === "assistant" && !m.deleted) {
+        return codeStepsFromEvents(m.analysisEvents ?? []);
+      }
+    }
+    return [];
+  }, [messages]);
   const cleanupRef = useRef<(() => void) | null>(null);
   // Guards the mount-time init against React StrictMode's double-invoke in dev,
   // which would otherwise race two concurrent init() calls and mint duplicate
@@ -208,6 +223,8 @@ export default function App() {
                   }
           )
         ),
+      // The router's PLAN (or REVISED PLAN) replaces the message's plan card.
+      onPlan: (plan) => patchMessage(assistantId, { plan }),
       onResult: (e) =>
         patchMessage(assistantId, {
           text: e.final_text,
@@ -751,9 +768,9 @@ export default function App() {
   if (initError) {
     return (
       <div className="init-error">
-        无法连接后端：{initError}
+        {t("app.backendUnreachable", { error: initError })}
         <br />
-        请确认已启动 <code>uvicorn webapp.backend.main:app</code>。
+        {t("app.backendHint")} <code>uvicorn webapp.backend.main:app</code>
       </div>
     );
   }
@@ -769,7 +786,7 @@ export default function App() {
         <div className="layout">
           <aside className="sidebar sidebar-left" />
           <main className="main">
-            <div className="loading">正在初始化会话…</div>
+            <div className="loading">{t("app.initializing")}</div>
           </main>
           <aside className="sidebar sidebar-right" />
         </div>
@@ -778,22 +795,27 @@ export default function App() {
   }
 
   function handleExportMarkdown() {
-    const lines: string[] = ["# TableFlow 对话记录", ""];
+    const lines: string[] = [t("export.title"), ""];
     for (const m of messages.filter((x) => !x.deleted)) {
-      const ts = m.timestamp ? new Date(m.timestamp).toLocaleString("zh-CN") : "";
+      const ts = m.timestamp
+        ? new Date(m.timestamp).toLocaleString(lang === "zh" ? "zh-CN" : "en-US")
+        : "";
       if (m.role === "user") {
-        lines.push(`## 用户${ts ? ` · ${ts}` : ""}`, "");
+        lines.push(`## ${t("export.user")}${ts ? ` · ${ts}` : ""}`, "");
         if (m.filePaths?.length) {
-          lines.push(`> 附件: ${m.filePaths.map((p) => p.split("/").pop()).join(", ")}`, "");
+          lines.push(
+            `> ${t("export.attachments")}: ${m.filePaths.map((p) => p.split("/").pop()).join(", ")}`,
+            ""
+          );
         }
         lines.push(m.text, "");
       } else {
-        lines.push(`## 助手${ts ? ` · ${ts}` : ""}`, "");
-        if (m.error) lines.push(`> 错误: ${m.error}`, "");
-        else if (m.cancelled) lines.push("> 已取消", "");
-        lines.push(m.text || "_(无文本输出)_", "");
+        lines.push(`## ${t("export.assistant")}${ts ? ` · ${ts}` : ""}`, "");
+        if (m.error) lines.push(`> ${t("export.error")}: ${m.error}`, "");
+        else if (m.cancelled) lines.push(`> ${t("export.cancelled")}`, "");
+        lines.push(m.text || t("export.noText"), "");
         if (m.artifacts?.length) {
-          lines.push("**产物:**", "");
+          lines.push(t("export.artifacts"), "");
           for (const a of m.artifacts) lines.push(`- ${a.rel_path} (${a.kind})`);
           lines.push("");
         }
@@ -816,15 +838,26 @@ export default function App() {
       <header className="header">
         <h1><span className="logo-icon"><LogoIcon size={16} /></span> TableFlow Chat</h1>
         <div className="header-actions">
+          <button
+            type="button"
+            className="header-btn lang-toggle"
+            onClick={() => setLang(lang === "zh" ? "en" : "zh")}
+            data-tip={lang === "zh" ? t("app.switchToEnglish") : t("app.switchToChinese")}
+            aria-label={t("app.language")}
+          >
+            <span className={lang === "zh" ? "lang-opt active" : "lang-opt"}>中</span>
+            <span className="lang-sep">/</span>
+            <span className={lang === "en" ? "lang-opt active" : "lang-opt"}>EN</span>
+          </button>
           {messages.length > 0 && (
             <button
               type="button"
               className="header-btn"
               onClick={handleExportMarkdown}
-              data-tip="将当前对话导出为 Markdown 文件"
+              data-tip={t("app.exportChatTip")}
             >
               <FileTextIcon size={15} />
-              <span>导出对话</span>
+              <span>{t("app.exportChat")}</span>
             </button>
           )}
           {results.length > 0 && (
@@ -832,10 +865,10 @@ export default function App() {
               className="header-btn"
               href={api.exportZipUrl(sessionId)}
               download
-              data-tip="打包下载所有结果文件 (ZIP)"
+              data-tip={t("app.exportResultsTip")}
             >
               <PackageIcon size={15} />
-              <span>导出结果</span>
+              <span>{t("app.exportResults")}</span>
             </a>
           )}
         </div>
@@ -857,7 +890,7 @@ export default function App() {
               <button
                 className="sidebar-collapse-btn"
                 onClick={toggleLeftCollapsed}
-                title="折叠会话栏"
+                title={t("app.collapseSessions")}
               >
                 <ChevronLeftIcon size={14} />
               </button>
@@ -868,33 +901,12 @@ export default function App() {
           <button
             className="sidebar-expand-btn"
             onClick={toggleLeftCollapsed}
-            title="展开会话栏"
+            title={t("app.expandSessions")}
           >
             <ChevronRightIcon size={14} />
           </button>
         )}
         <main className="main">
-          {vizCollapsed ? (
-            <button
-              className="viz-expand-btn"
-              onClick={() => setVizCollapsed(false)}
-              title="展开数据预览"
-            >
-              <ChevronDownIcon size={16} />
-            </button>
-          ) : (
-            <VisualizationPanel
-              sessionId={sessionId}
-              preview={preview}
-              previewPath={previewPath}
-              charts={charts}
-              loading={vizLoading}
-              error={vizError}
-              onPreview={loadPreview}
-              onCreateChart={createChart}
-              onCollapse={() => setVizCollapsed(true)}
-            />
-          )}
           <ChatPanel
             sessionId={sessionId}
             messages={messages}
@@ -913,68 +925,98 @@ export default function App() {
         <aside className={`sidebar sidebar-right ${rightCollapsed ? "collapsed" : ""}`}>
           {!rightCollapsed && (
             <>
-              <div className="sidebar-scroll">
-                <div
-                  className="dropzone"
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    handleUploadFiles(e.dataTransfer.files);
-                  }}
-                  onClick={() => uploadInputRef?.current?.click()}
-                >
-                  {uploadBusy ? "上传中…" : (<><UploadIcon size={15} /> 拖拽文件到此处，或点击选择</>)}
-                  <input
-                    ref={uploadInputRef}
-                    type="file"
-                    multiple
-                    hidden
-                    onChange={(e) => handleUploadFiles(e.target.files)}
-                  />
-                </div>
-                {uploadError && <div className="error">{uploadError}</div>}
-                <FileUpload
-                  sessionId={sessionId}
-                  files={files}
-                  results={results}
-                  selected={selected}
-                  filesCollapsed={filesCollapsed}
-                  resultsCollapsed={resultsCollapsed}
-                  onToggle={toggleFile}
-                  onToggleAll={toggleAll}
-                  onToggleFilesCollapse={toggleFilesCollapsed}
-                  onToggleResultsCollapse={toggleResultsCollapsed}
-                  onPreview={loadPreview}
-                  onDeleted={(relPath) => {
-                    setFiles((prev) => prev.filter((f) => f.rel_path !== relPath));
-                    setSelected((prev) => { const n = new Set(prev); n.delete(relPath); return n; });
-                    if (previewPath === relPath) {
-                      setPreview(null);
-                      setPreviewPath(null);
-                    }
-                  }}
-                  onResultDeleted={(relPath) => {
-                    setResults((prev) => prev.filter((r) => r.rel_path !== relPath));
-                    setSelected((prev) => { const n = new Set(prev); n.delete(relPath); return n; });
-                    if (previewPath === relPath) {
-                      setPreview(null);
-                      setPreviewPath(null);
-                    }
-                  }}
-                  onRestoreFile={(file, wasSelected) => {
-                    setFiles((prev) => [...prev, file]);
-                    if (wasSelected) setSelected((prev) => new Set(prev).add(file.rel_path));
-                  }}
-                  onRestoreResult={(artifact, wasSelected) => {
-                    setResults((prev) => [...prev, artifact]);
-                    if (wasSelected) setSelected((prev) => new Set(prev).add(artifact.rel_path));
-                  }}
-                />
-              </div>
+              <Workbench
+                codeSteps={codeSteps}
+                running={busy}
+                fileCount={files.length + results.length}
+                dataPanel={
+                  vizCollapsed ? (
+                    <button
+                      className="viz-expand-btn"
+                      onClick={() => setVizCollapsed(false)}
+                      title={t("app.expandPreview")}
+                    >
+                      <ChevronDownIcon size={16} />
+                    </button>
+                  ) : (
+                    <VisualizationPanel
+                      sessionId={sessionId}
+                      preview={preview}
+                      previewPath={previewPath}
+                      charts={charts}
+                      loading={vizLoading}
+                      error={vizError}
+                      onPreview={loadPreview}
+                      onCreateChart={createChart}
+                      onCollapse={() => setVizCollapsed(true)}
+                    />
+                  )
+                }
+                filesPanel={
+                  <div className="sidebar-scroll">
+                    <div
+                      className="dropzone"
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        handleUploadFiles(e.dataTransfer.files);
+                      }}
+                      onClick={() => uploadInputRef?.current?.click()}
+                    >
+                      {uploadBusy ? t("app.uploading") : (<><UploadIcon size={15} /> {t("app.dropHint")}</>)}
+                      <input
+                        ref={uploadInputRef}
+                        type="file"
+                        multiple
+                        hidden
+                        onChange={(e) => handleUploadFiles(e.target.files)}
+                      />
+                    </div>
+                    {uploadError && <div className="error">{uploadError}</div>}
+                    <FileUpload
+                      sessionId={sessionId}
+                      files={files}
+                      results={results}
+                      selected={selected}
+                      filesCollapsed={filesCollapsed}
+                      resultsCollapsed={resultsCollapsed}
+                      onToggle={toggleFile}
+                      onToggleAll={toggleAll}
+                      onToggleFilesCollapse={toggleFilesCollapsed}
+                      onToggleResultsCollapse={toggleResultsCollapsed}
+                      onPreview={loadPreview}
+                      onDeleted={(relPath) => {
+                        setFiles((prev) => prev.filter((f) => f.rel_path !== relPath));
+                        setSelected((prev) => { const n = new Set(prev); n.delete(relPath); return n; });
+                        if (previewPath === relPath) {
+                          setPreview(null);
+                          setPreviewPath(null);
+                        }
+                      }}
+                      onResultDeleted={(relPath) => {
+                        setResults((prev) => prev.filter((r) => r.rel_path !== relPath));
+                        setSelected((prev) => { const n = new Set(prev); n.delete(relPath); return n; });
+                        if (previewPath === relPath) {
+                          setPreview(null);
+                          setPreviewPath(null);
+                        }
+                      }}
+                      onRestoreFile={(file, wasSelected) => {
+                        setFiles((prev) => [...prev, file]);
+                        if (wasSelected) setSelected((prev) => new Set(prev).add(file.rel_path));
+                      }}
+                      onRestoreResult={(artifact, wasSelected) => {
+                        setResults((prev) => [...prev, artifact]);
+                        if (wasSelected) setSelected((prev) => new Set(prev).add(artifact.rel_path));
+                      }}
+                    />
+                  </div>
+                }
+              />
               <button
                 className="sidebar-collapse-btn sidebar-collapse-btn-right"
                 onClick={toggleRightCollapsed}
-                title="折叠文件栏"
+                title={t("app.collapseFiles")}
               >
                 <ChevronRightIcon size={14} />
               </button>
@@ -985,7 +1027,7 @@ export default function App() {
           <button
             className="sidebar-expand-btn sidebar-expand-btn-right"
             onClick={toggleRightCollapsed}
-            title="展开文件栏"
+            title={t("app.expandFiles")}
           >
             <ChevronLeftIcon size={14} />
           </button>

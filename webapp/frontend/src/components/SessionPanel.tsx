@@ -5,6 +5,7 @@ import {
   PlusIcon,
   TrashIcon,
 } from "./Icons";
+import { useT, type Translate } from "../lib/i18n";
 
 interface Props {
   sessions: SessionSummary[];
@@ -15,6 +16,16 @@ interface Props {
   onDeleteSession: (sid: string) => void;
 }
 
+/** A session with no user message yet has no derived title: show a localized
+ *  placeholder. Older backends (and session.json files written by them) sent
+ *  the Chinese literal, so that is treated as "untitled" too rather than
+ *  leaving a stray Chinese row in the English UI. */
+function sessionTitle(title: string | undefined, t: Translate): string {
+  const text = (title ?? "").trim();
+  if (!text || text === "新会话") return t("session.untitled");
+  return text;
+}
+
 export function SessionPanel({
   sessions,
   activeSessionId,
@@ -23,21 +34,22 @@ export function SessionPanel({
   onSelectSession,
   onDeleteSession,
 }: Props) {
+  const t = useT();
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
 
   return (
     <div className="panel">
       <div className="section-header">
         <h3>
-          <MessageSquareIcon size={13} /> 会话
+          <MessageSquareIcon size={13} /> {t("session.title")}
         </h3>
         <div className="section-header-actions">
           <button
             className="icon-action-btn"
             onClick={onNewSession}
             disabled={busy}
-            title={busy ? "请等待当前任务完成" : "新建会话"}
-            aria-label="新建会话"
+            title={busy ? t("session.waitBusy") : t("session.new")}
+            aria-label={t("session.new")}
           >
             <PlusIcon size={14} />
           </button>
@@ -45,7 +57,7 @@ export function SessionPanel({
       </div>
 
       <ul className="session-list">
-        {sessions.length === 0 && <li className="muted">暂无会话</li>}
+        {sessions.length === 0 && <li className="muted">{t("session.empty")}</li>}
         {sessions.map((s) => {
           const isActive = s.session_id === activeSessionId;
           const isConfirming = confirmingId === s.session_id;
@@ -58,9 +70,11 @@ export function SessionPanel({
                 className="session-main"
                 onClick={() => !isActive && onSelectSession(s.session_id)}
                 disabled={busy || isActive}
-                title={isActive ? "当前会话" : "切换到此会话"}
+                title={isActive ? t("session.current") : t("session.switch")}
               >
-                <span className="session-title">{s.title}</span>
+                <span className="session-title">
+                  {sessionTitle(s.title, t)}
+                </span>
               </button>
               {isConfirming ? (
                 <div className="session-confirm">
@@ -71,19 +85,19 @@ export function SessionPanel({
                       onDeleteSession(s.session_id);
                     }}
                   >
-                    删除
+                    {t("common.delete")}
                   </button>
                   <button
                     className="session-confirm-no"
                     onClick={() => setConfirmingId(null)}
                   >
-                    取消
+                    {t("common.cancel")}
                   </button>
                 </div>
               ) : (
                 <button
                   className="delete-btn"
-                  title="删除会话（含其文件与结果）"
+                  title={t("session.deleteTip")}
                   onClick={() => setConfirmingId(s.session_id)}
                   disabled={busy}
                 >

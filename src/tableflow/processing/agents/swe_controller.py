@@ -802,6 +802,9 @@ def run_swe_task(task, config):
                            native_enabled=config.swe_native_excel, precise_queries=config.swe_precise_queries,
                            label_locator=config.swe_label_locator, named_scripts=config.swe_named_scripts,
                            formula_patterns=config.swe_formula_patterns)
+    # Progress observation only: record() consults this attribute defensively,
+    # so attaching it post-construction keeps the owner contract unchanged.
+    owner.tool_listener = config.tool_listener
     calls, failure, token, agent = [], None, None, None
     meter, stop_reason, recovery, cleanup_complete, ledger = None, None, None, False, None
     previous_calls, continuation = 0, None

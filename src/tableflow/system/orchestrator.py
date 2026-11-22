@@ -11,6 +11,7 @@ claude_agent_sdk is imported lazily so the rest of the package imports without i
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass, field
 from pathlib import Path as _Path
 from typing import Any
@@ -26,6 +27,7 @@ from tableflow.core.config import (
 from .prompts import build_router_system
 from .registry import StageRegistry
 from .stage_tools import build_stage_server
+from .stages import _stage_emitter
 
 logger = logging.getLogger(__name__)
 
@@ -241,9 +243,19 @@ async def run_router(
     artifacts = RouterArtifacts()
     prompt = _build_user_prompt(task, inputs)
 
+    # Live progress for the web timeline: the router's own direct actions
+    # (Bash/Read/Write/Edit) and its PLAN block. Stage tool calls are NOT
+    # forwarded here — each stage runner already emits its own lifecycle
+    # events, and duplicating them would double every stage on the timeline.
+    emit_router = _stage_emitter(context, "router")
+    router_progress_state: dict[str, Any] = {"plan": ""}
+
     try:
         async for message in query(prompt=prompt, options=options):
             _capture(message, artifacts)
+            _notify_router_progress(
+                message, artifacts, emit_router, router_progress_state, context
+            )
     except Exception as exc:  # pragma: no cover - runtime/SDK dependent
         captured_error = artifacts.final_text.strip()
         raw_error = str(exc)
@@ -290,6 +302,114 @@ def _routing_digest(context: dict[str, Any]) -> dict[str, Any]:
     from .artifacts import routing_digest
 
     return routing_digest(context)
+
+
+# Router direct-action tools worth showing on the timeline, mapped to a
+# user-facing title, the input field that best describes the action, and the
+# stable message key the web UI translates (see webapp/frontend/src/lib/i18n).
+_ROUTER_TOOL_TITLES: dict[str, tuple[str, str, str]] = {
+    "Bash": ("正在执行命令…", "command", "event.router.bash"),
+    "Read": ("正在读取文件…", "file_path", "event.router.read"),
+    "Write": ("正在写入文件…", "file_path", "event.router.write"),
+    "Edit": ("正在编辑文件…", "file_path", "event.router.edit"),
+}
+
+
+def _parse_plan_steps(plan_text: str) -> list[dict[str, str]]:
+    """Parse the router's PLAN block into structured steps for the PlanCard.
+
+    The PLAN protocol (see prompts.py) emits lines of the form
+    ``- subtask: <sentence> → <executor>`` and ``- deliver: <sentence>``.
+    Parsing is forgiving: any dash line becomes a step, the arrow-suffix (if
+    present) becomes the executor, and unknown shapes degrade to plain titles.
+    """
+    steps: list[dict[str, str]] = []
+    for raw_line in (plan_text or "").splitlines():
+        line = raw_line.strip()
+        # The captured plan text may glue the protocol marker to the first
+        # step ("PLAN:- subtask: …"), because the capture strips the text
+        # after the marker. Drop the marker so that step is not lost.
+        for marker in ("REVISED PLAN:", "PLAN:"):
+            if line.upper().startswith(marker):
+                line = line[len(marker):].strip()
+                break
+        if not line.startswith("-"):
+            continue
+        body = line.lstrip("-").strip()
+        if not body:
+            continue
+        title, _, executor = body.rpartition("→")
+        if not title:
+            title, _, executor = body.rpartition("->")
+        if not title:
+            title, executor = body, ""
+        title = title.strip()
+        kind = "subtask"
+        for prefix in ("subtask:", "deliver:"):
+            if title.lower().startswith(prefix):
+                kind = prefix.rstrip(":")
+                title = title[len(prefix):].strip()
+                break
+        if not title:
+            continue
+        steps.append({
+            "id": f"step-{len(steps) + 1}",
+            "title": title[:200],
+            "executor": executor.strip()[:60],
+            "kind": kind,
+        })
+    return steps
+
+
+def _notify_router_progress(
+    message: Any,
+    artifacts: RouterArtifacts,
+    emit: Any,
+    state: dict[str, Any],
+    context: dict[str, Any],
+) -> None:
+    """Forward router-level activity to the web timeline (best-effort).
+
+    Two signals per streamed SDK message:
+    1. The PLAN block (first appearance or a REVISED PLAN) becomes a ``plan``
+       event with parsed steps — the PlanCard's data source.
+    2. Direct-action tool_use blocks (Bash/Read/Write/Edit) become router
+       stage_events, so "the router handled it directly" is no longer a
+       silent gap on the timeline. Stage tools are excluded (their runners
+       emit richer lifecycle events themselves).
+    """
+    if artifacts.plan and artifacts.plan != state.get("plan"):
+        revised = bool(state.get("plan"))
+        state["plan"] = artifacts.plan
+        callback = context.get("progress_callback")
+        if callable(callback):
+            try:
+                callback({
+                    "type": "plan",
+                    "plan_text": artifacts.plan,
+                    "steps": _parse_plan_steps(artifacts.plan),
+                    "revised": revised,
+                    "ts": int(time.time() * 1000),
+                })
+            except Exception:  # pragma: no cover - UI must never break a run
+                logger.debug("plan progress callback failed", exc_info=True)
+
+    content = getattr(message, "content", None)
+    if not isinstance(content, list):
+        return
+    for block in content:
+        name = getattr(block, "name", None)
+        if name not in _ROUTER_TOOL_TITLES:
+            continue
+        title, arg_key, message_key = _ROUTER_TOOL_TITLES[name]
+        block_input = getattr(block, "input", None)
+        raw = ""
+        if isinstance(block_input, dict):
+            raw = str(block_input.get(arg_key) or "")
+        if name != "Bash" and raw:
+            raw = _Path(raw).name
+        emit("progress", "running", title,
+             detail=raw[:160] or None, message_key=message_key)
 
 
 def _capture(message: Any, artifacts: RouterArtifacts) -> None:
