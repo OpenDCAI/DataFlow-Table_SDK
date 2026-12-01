@@ -170,10 +170,16 @@ and a working local Docker daemon with resource controls. A configured but
 unavailable backend fails before the agent query; no host execution fallback
 is available. Call count, execution time and returned output are bounded.
 
-Setup, acceptance checks and limitations are documented in
-[`packages/tableflow-bench/sandbox/README.md`](../../../packages/tableflow-bench/sandbox/README.md).
-Real container acceptance is still pending on the evaluation host; offline
-unit tests do not establish isolation or model accuracy improvements.
+To build the optional image, run the commands below from the repository root
+using the [analysis Dockerfile](../../../docker/analysis/Dockerfile). Replace
+`<reviewed-digest>` with the digest of the Python 3.13 base image you use.
+
+```bash
+docker build \
+  --build-arg BASE_IMAGE='python:3.13-slim@sha256:<reviewed-digest>' \
+  -t tableflow-analysis:reviewed docker/analysis
+export INSIGHT_SANDBOX_IMAGE="$(docker image inspect --format '{{.Id}}' tableflow-analysis:reviewed)"
+```
 
 ### Table Snapshots And Read Options
 
@@ -234,8 +240,7 @@ Generated Python execution is opt-in. Use `InsightEntry(execution_backend="local
 or `INSIGHT_EXECUTION_BACKEND=local` only for explicitly authorized host execution.
 This backend does not isolate host files or networking; it is not a security
 sandbox. `execution_backend="disabled"` overrides environment configuration.
-Docker remains available via a pinned `sandbox_image`. See the
-[execution setup](../../../packages/tableflow-bench/sandbox/README.md) for limits.
+See [Optional Python Execution](#optional-python-execution) for the Docker setup.
 
 For multi-step analysis, `execution_budget="extended"` explicitly raises bounded
 tool/Python budgets; pass `max_turns=40` to allow the larger route turn limits.
@@ -254,9 +259,8 @@ Compact mode defaults row previews to 10 and selected aggregate previews to 30;
 explicit limits and complete dataset handles remain unchanged. An execution's
 stdout is suppressed only if it is an exact structured JSON duplicate of result;
 the full stdout stays in the execution artifact. Extra observations, errors and
-normalization warnings are retained. Tool/turn and Python resource budgets are
-not changed by this mode. This branch is based on `a688667` and does not include
-the later effect-round coverage/claim checks or synthesis-only quality repair.
+normalization warnings are retained. The same tool, turn and Python resource
+budgets apply in compact mode.
 
 `scope_mode="declared"` (or `INSIGHT_SCOPE_MODE=declared`) optionally adds
 `prepare_analysis` when Python execution is enabled. Open tables first, then

@@ -1,6 +1,0 @@
-{"instance_id": "asset001", "answer_or_path": "asset.duckdb", "answer_type": "file"}
-{"instance_id": "pendo001", "answer_or_path": "pendo.duckdb", "answer_type": "file"}
-{"instance_id": "retail001", "answer_or_path": "retail.duckdb", "answer_type": "file"}
-{"instance_id": "scd001", "answer_or_path": "scd.duckdb", "answer_type": "file"}
-{"instance_id": "tickit001", "answer_or_path": "tickit.duckdb", "answer_type": "file"}
-{"instance_id": "zuora001", "answer_or_path": "zuora.duckdb", "answer_type": "file"}

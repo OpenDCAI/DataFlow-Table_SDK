@@ -31,32 +31,8 @@ _charts/
 .tableflow_proxy.*.log
 .tableflow_backend.*.log
 
-# External benchmark datasets live under packages/tableflow-bench/<module>/data/,
-# one per module. Keep each module's placeholder README tracked.
-/packages/tableflow-bench/*/data/*
-!/packages/tableflow-bench/*/data/README.md
-
-# Evaluation pipeline: code is tracked; run artifacts and datasets are not.
-packages/tableflow-bench/pipeline/runs/*
-!packages/tableflow-bench/pipeline/runs/scripts/
-packages/tableflow-bench/pipeline/tableflow_runs/
-# Harness runtime logs and MetaGPT tool-schema cache
-packages/tableflow-bench/pipeline/logs/
-packages/tableflow-bench/pipeline/metagpt/
-packages/tableflow-bench/pipeline/data/*
-!packages/tableflow-bench/pipeline/data/README.md
-!packages/tableflow-bench/pipeline/data/download_dataspace.py
-
-# Raw benchmark trajectories can contain task text, model output, and user-simulator
-# exchanges. Commit only data-free manifests and aggregated reports deliberately.
-/packages/tableflow-bench/*/results/
-/packages/tableflow-bench/*/preflight/
-# Local Processing research snapshots and paid-evaluation workspaces are not
-# part of the publishable benchmark package.
-/packages/tableflow-bench/processing/_experiment/
-/packages/tableflow-bench/processing/_research/
-/packages/tableflow-bench/processing/_versions/
-/packages/tableflow-bench/processing/_workbench/
+# Keep local copies of the archived evaluation package out of Git.
+/packages/tableflow-bench/
 
 # Tool-specific local state
 .claude/
@@ -69,6 +45,7 @@ packages/tableflow-bench/pipeline/data/*
 # Web frontend generated dependencies/build output
 webapp/frontend/node_modules/
 webapp/frontend/.vite/
+webapp/frontend/tsconfig.tsbuildinfo
 # Include dist/ for production deployment (pre-built SPA served by FastAPI)
 # webapp/frontend/dist/
 .qoder/

@@ -1,5 +1,0 @@
-{"instance_id": "chinook001", "answer_or_path": "chinook.duckdb", "answer_type": "file"}
-{"instance_id": "google_ads001", "answer_or_path": "google_ads.duckdb", "answer_type": "file"}
-{"instance_id": "mrr001", "answer_or_path": "mrr.duckdb", "answer_type": "file"}
-{"instance_id": "playbook001", "answer_or_path": "playbook.duckdb", "answer_type": "file"}
-{"instance_id": "shopify_holistic_reporting001", "answer_or_path": "shopify_holistic_reporting.duckdb", "answer_type": "file"}

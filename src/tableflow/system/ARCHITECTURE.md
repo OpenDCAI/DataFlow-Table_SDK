@@ -4,27 +4,22 @@ Multi-module data-analysis orchestration: a thin LLM router composes four
 specialist modules (extraction, processing, analysis, visualization) over a
 typed artifact bus with boundary verification.
 
-## Design drivers (measured)
+## Design drivers
 
-All design decisions below are backed by failures measured on the DataSpace
-end-to-end benchmark (60 scored table-delivery tasks):
-
-| Failure archetype (measured case) | Design response |
+| Failure mode | Design response |
 |---|---|
-| Router hand-writes solutions for 65% of tasks; combo paths at 0% (main-v3) | PLAN FIRST protocol; module-strength executor assignment |
-| Blanket module-first flips 12 solvable tasks into lossy chains (main-v4) | Plan is per-task and revocable; chains justified per subtask |
-| Wrong-universe extract "verified" by every downstream stage (task_33: 989/12962) | Publish-time coverage check; SUSPECT verdicts in summaries |
-| Correct chain answer overwritten by a self-check re-parse (task_337) | Auditor-role self-check: report, never re-derive |
-| Error text shipped as data during gateway outages (5 tasks, main-v4 tail) | Junk-cell boundary check + fail-fast quota guard |
-| Shape errors (extra/missing columns, missing aggregation) reach grading | Delivery contract check (hard at \|Δcol\| ≥ 2, soft at ±1) |
+| The router duplicates work that a specialized stage can do | Assign an executor to each subtask in the router plan. |
+| Unnecessary stage handoffs lose details from the request | Choose stages per task and revise the plan as evidence changes. |
+| An extraction silently drops much of the input population | Report coverage concerns in the artifact summary when a source row count is available. |
+| An execution error is written into a table | Check preview cells for error text when publishing the artifact. |
+| A delivered table has the wrong shape | Report structural issues and check declared columns and granularity when a contract is supplied. |
 
 ## Layers
 
 ```
 ┌────────────────────────────────────────────────────────────┐
 │ DataFlowSystem (system.py)                                  │
-│   run / run_async / run_batch — public entry; attaches      │
-│   delivery_verification to every result                     │
+│   run / run_async / run_batch are the public entry points.  │
 ├────────────────────────────────────────────────────────────┤
 │ Router (orchestrator.py + prompts.py)                       │
 │   PLAN FIRST: decompose → assign executors by strength →    │
@@ -38,10 +33,8 @@ end-to-end benchmark (60 scored table-delivery tasks):
 │   preview + semantic risk + boundary verdict                │
 ├────────────────────────────────────────────────────────────┤
 │ Stage runners (stages.py, stage_support.py)                 │
-│   Module boundary adapters: verbatim-question injection,    │
-│   document-knowledge passthrough, artifact publication.     │
-│   The boundary is lossy by default; these adapters are the   │
-│   measured fix for paraphrase-induced semantic loss.        │
+│   Adapters carry the original question, share document      │
+│   context, and publish artifacts.                           │
 ├────────────────────────────────────────────────────────────┤
 │ Artifact bus (artifacts.py)  ── single source of truth      │
 │   Artifact = kind · path · schema · provenance ·            │
@@ -50,9 +43,8 @@ end-to-end benchmark (60 scored table-delivery tasks):
 │   ragged rows, coverage vs source population, NULL padding  │
 ├────────────────────────────────────────────────────────────┤
 │ Delivery verification (verification.py)                     │
-│   delivery_report(path, contract?) → hard_issues / soft_    │
-│   notes / status. Deliberately one notch looser than any    │
-│   grader; ±1 column questions are soft, |Δ| ≥ 2 are hard.   │
+│   delivery_report(path, contract?) returns hard issues,     │
+│   soft notes, and a status.                                 │
 └────────────────────────────────────────────────────────────┘
 ```
 
@@ -77,29 +69,17 @@ newest artifact without the agent shuttling payloads through prompts.
 
 ## Verification model
 
-Three enforcement points, all cheaper than the failure they prevent:
+1. **Publish time.** CSV and TSV table artifacts carry the structural check
+   results in their stage summaries.
+2. **Delivery time.** `DataFlowSystem` attaches a report when it can verify
+   the latest table artifact. Callers can supply an explicit contract to
+   `delivery_report` to check the file's shape and granularity.
 
-1. **Publish time** (deterministic, no LLM): every table artifact is
-   checked at the boundary. The verdict (VERIFIED/SUSPECT) is visible in
-   the stage summary before anything is built on top of the artifact.
-2. **Delivery time** (deterministic): `delivery_report` compares the final
-   table against the question's contract (columns, granularity) and the
-   artifact-level checks.
-3. **Content audit** (LLM, auditor-role): a resumed-session round that must
-   run code and show EVIDENCE; it reports issues and is forbidden from
-   re-deriving the answer (measured: auditors that rewrite cause more
-   regressions than they fix). Reported issues route through a repair
-   round on the same session (resume economics: −80% input cost vs fresh).
+## Run metadata
 
-Calibration rule: every check must be strictly looser than the downstream
-grader. A verifier that rejects correct answers is worse than no verifier.
-
-## Evaluation hooks (auditable routing)
-
-`result.plan` (the decomposition the router actually followed),
-`result.routing` (every artifact with provenance and verdict), and
-`result.delivery_verification` ship with every run — routing statistics
-are computed from results, not reconstructed from transcripts.
+`result.plan` records the router's plan when it produced one.
+`result.routing` includes the artifacts, their provenance, and verification
+status. `result.delivery_verification` contains the delivery report when available.
 
 ## Module boundaries and dependency direction
 
@@ -108,4 +88,3 @@ are computed from results, not reconstructed from transcripts.
   import module Entries lazily inside runners).
 - The four business modules stay independently usable via their own
   Entries; the system layer only composes them.
-- Evaluation harnesses depend on the public entry (`DataFlowSystem`) only.

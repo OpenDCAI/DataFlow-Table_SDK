@@ -144,21 +144,8 @@ surface, accounting and checkpoint hashes plus confirmed cleanup; calls and cost
 are cumulative. Responses checkpoints retain the reasoning/tool chain. Input
 token allowance is a local estimate; leave headroom for provider context limits.
 
-## Contracts and tests
+## Tool contracts
 
 The [system policy](prompts/workspace.py) and [tool definitions](agents/swe_controller.py)
-are the instruction sources. Native methods retain their full runtime validation;
-advanced options are available through `table_help`. Complete generated contracts:
-[default](../../../packages/tableflow-bench/processing/contracts/model-surface.json) and
-[all optional features](../../../packages/tableflow-bench/processing/contracts/model-surface-optional.json).
-
-From the repository root, offline tests send no paid model requests:
-
-```bash
-pip install -r packages/tableflow-bench/processing/requirements.txt
-python -m pytest packages/tableflow-bench/processing/tests -m "not integration and not dataset" -q
-python packages/tableflow-bench/processing/export_prompts.py --output packages/tableflow-bench/processing/contracts/model-surface.json --check
-```
-
-[Evaluation source and reproduction commands](../../../packages/tableflow-bench/processing/README.md)
-live separately from the product runtime.
+are the instruction sources. Native methods retain their full runtime validation.
+Use `table_help` to discover advanced options.

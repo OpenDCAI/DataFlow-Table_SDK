@@ -1,7 +1,0 @@
-{"instance_id": "asana001", "answer_or_path": "asana.duckdb", "answer_type": "file"}
-{"instance_id": "movie_recomm001", "answer_or_path": "movie_recomm.duckdb", "answer_type": "file"}
-{"instance_id": "netflix001", "answer_or_path": "netflix.duckdb", "answer_type": "file"}
-{"instance_id": "quickbooks001", "answer_or_path": "quickbooks.duckdb", "answer_type": "file"}
-{"instance_id": "tickit002", "answer_or_path": "tickit.duckdb", "answer_type": "file"}
-{"instance_id": "tpch001", "answer_or_path": "tpch.duckdb", "answer_type": "file"}
-{"instance_id": "twilio001", "answer_or_path": "twilio.duckdb", "answer_type": "file"}

@@ -1,3 +1,0 @@
-{"instance_id": "asana001", "answer_or_path": "asana.duckdb", "answer_type": "file"}
-{"instance_id": "quickbooks001", "answer_or_path": "quickbooks.duckdb", "answer_type": "file"}
-{"instance_id": "tpch001", "answer_or_path": "tpch.duckdb", "answer_type": "file"}

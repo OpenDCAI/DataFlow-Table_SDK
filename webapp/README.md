@@ -36,40 +36,40 @@ Per session, files live under `tableflow_runs/webapp/<session_id>/`:
   root README.
 - Python deps: `pip install -e ".[web]"` (adds fastapi, uvicorn,
   python-multipart, sse-starlette).
-- Node.js 18+ for the frontend.
+- Node.js 18+ to develop or rebuild the frontend.
 
 ## Run
 
-**Backend** (from the repo root):
+Start the backend from the repository root.
 
 ```bash
-uvicorn webapp.backend.main:app --host 0.0.0.0 --reload --reload-dir webapp/backend --port 8001
+python -m uvicorn webapp.backend.main:app --host 127.0.0.1 --port 8001
 ```
 
-For long-running table tasks where you are not editing backend code, omit
-`--reload` for the most stable run:
+Open <http://127.0.0.1:8001> to use the prebuilt frontend.
 
-```bash
-uvicorn webapp.backend.main:app --host 0.0.0.0 --port 8001
-```
+### Frontend development
 
-**Frontend** (in a second terminal):
+Start Vite in a second terminal.
 
 ```bash
 cd webapp/frontend
-npm install      # first time only
+npm ci
 npm run dev
 ```
 
 Open http://localhost:5173. The Vite dev server proxies `/api` to the backend
 on `:8001`.
 
-## Production (optional)
+### Rebuild the frontend
 
-Build the SPA and serve it however you like (the backend does not bundle it):
+Rebuild from the repository root, then restart the backend to serve the files
+in `webapp/frontend/dist/`.
 
 ```bash
-cd webapp/frontend && npm run build   # outputs dist/
+cd webapp/frontend
+npm ci
+npm run build
 ```
 
 ## API summary

@@ -1,30 +1,15 @@
-# DataFlow Table SDK
+# TableFlow
 
-## Repository status
-
-This repository contains the product SDK and the separate `tableflow-bench`
-evaluation distribution. Benchmark datasets, credentials, and external
-services are not bundled. The DataSpace end-to-end comparison and the
-system-layer ablations live under
-[`packages/tableflow-bench/pipeline`](packages/tableflow-bench/pipeline).
-
-After installing the SDK and `packages/tableflow-bench`, run
-`python -m tableflow_bench.extraction doctor` for an offline environment check.
-
-DataFlow Table SDK is a unified, Claude Agent SDK–based system for end-to-end
-table workflows. It combines four specialized routes behind one natural-language
+TableFlow is a data-centric agentic system for verifiable end-to-end tabular workflows. It combines four specialized routes behind one natural-language
 entry point:
 
-- **extraction** — query structured data out of datasources (CSV / SQLite / Parquet) with SQL
+- **extraction** — query structured data out of datasources with SQL and tools
 - **processing** — inspect and transform tables/workbooks in a persistent Python/native workspace
-- **analysis** — answer analytical questions over heterogeneous data with adaptive direct, focused, or deep routes
+- **analysis** — answer analytical questions over heterogeneous data with quick, standard, or expanded execution modes
 - **visualization** — render charts (bar / line / scatter / histogram) from tabular data with an LLM planner
 
-Each route is a self-contained pipeline with its own orchestrator agent,
-sub-agents, and tools, and can be used independently. A thin **router agent**
-sits on top: it reads the task, decides which routes to run and in what order,
-then chains them automatically. The router also handles simple tasks and
-out-of-scope questions directly without invoking any stage.
+Each route can be used independently. The router selects and chains stages as
+needed. It can also handle simple tasks and out-of-scope questions directly.
 
 ## System Architecture
 
@@ -33,7 +18,7 @@ User task (natural language)
   └─ DataFlowSystem  →  router agent (complexity assessment)
        │  ├─ out-of-scope / simple → handle directly with Bash or text reply
        │  └─ complex data task → route to stages:
-       ├─ run_extraction     → ExtractionEntry             (single agent + SQL tools)
+       ├─ run_extraction     → ExtractionEntry             (SQL and image tools)
        ├─ run_processing     → ProcessingClaudeSDKEntry    (workspace + Python/native tools + validated submission)
        ├─ run_analysis       → InsightEntry                (direct / focused / deep adaptive routes)
        └─ run_visualization  → render_chart / ECharts      (LLM planner + deterministic renderer)
@@ -48,8 +33,9 @@ The router classifies tasks into three categories:
 2. **Simple data tasks** — head, dedup, sort, filter → handled with Bash + pandas directly
 3. **Complex data tasks** — multi-step transforms, extraction, analysis, visualization → routed to stages
 
-A **deep thinking** mode (`deep_thinking=True`) forces all data tasks to route
-through stages, while still allowing direct answers for out-of-scope questions.
+A **deep thinking** mode (`deep_thinking=True` in `DataFlowSystem.run_async()`)
+forces all data tasks to route through stages, while still allowing direct
+answers for out-of-scope questions.
 
 ### Layout
 
@@ -65,23 +51,14 @@ through stages, while still allowing direct answers for out-of-scope questions.
 │       └── visualization/   # chart rendering route (matplotlib + ECharts)
 ├── webapp/                  # chat-style web UI (FastAPI backend + React frontend)
 ├── examples/                # quickstart, end-to-end smoke check
-└── packages/
-    └── tableflow-bench/     # separate distribution: benchmark/experiment tooling (see below)
+└── docker/analysis/         # optional Docker image for analysis code execution
 ```
 
-This repository holds two independently installable distributions. The root
-package (`dataflow-table-sdk`, importable as `tableflow`) is the product SDK —
-the four routes, the router, and the web app depend only on it. It carries no
-benchmark datasets, offline scorers, or ablation tooling. `packages/tableflow-bench`
-depends on the product package and adds everything needed to score a route
-against a benchmark dataset (RITBench, SpreadsheetBench, HDRBench,
-DataCrossBench, DataSpace) or replay a full extraction → processing → analysis
-pipeline for regression testing — code a product deployment never needs to
-install.
+The Python distribution is `dataflow-table-sdk`. Import it as `tableflow`.
 
 ## Install
 
-Create a Python 3.10+ environment (conda or venv), then install in editable mode.
+Create a Python 3.11+ environment (conda or venv), then install in editable mode.
 Core and optional dependencies are declared in `pyproject.toml`.
 
 ```bash
@@ -96,93 +73,123 @@ pip install -e ".[vision]"         # optional: image extraction / image analysis
 
 ## Configure
 
-Provide an Anthropic-compatible endpoint via environment variables:
+Set the URL and key for your Anthropic-compatible endpoint.
 
 ```bash
-export DF_API_URL="http://127.0.0.1:18080"
+export DF_API_URL="https://your-gateway.example"
 export DF_API_KEY="<YOUR_API_KEY>"
 ```
 
-Optionally, set the model. `DF_MODEL` is the single recommended entry point —
-it propagates to every route and to the router unless overridden:
+Use `DF_MODEL` to select a model supported by your provider. Set `DF_ROUTER_MODEL`
+if you want a separate model for the router.
 
 ```bash
-export DF_MODEL="claude-sonnet-4-6"
-export DF_ROUTER_MODEL="claude-haiku-4-5"   # optional: cheaper/faster router model
+export DF_MODEL="<your-model-id>"
+# export DF_ROUTER_MODEL="<your-router-model-id>"
 ```
 
-Per-route overrides (`DF_PROCESSING_SDK_MODEL`, `EXTRACTION_SDK_MODEL`,
-`INSIGHT_SDK_MODEL`) are still respected for backwards compatibility but are no
-longer required.
-
-Credential resolution order: `DF_API_KEY` → `ANTHROPIC_API_KEY` →
-`ANTHROPIC_AUTH_TOKEN`; base URL `DF_API_URL` → `ANTHROPIC_BASE_URL`. The SDK
-also exports the resolved `DF_API_*` values to the `ANTHROPIC_*` aliases used by
-Claude Agent SDK. If you prefer a private file, create `config.local.py` at the
-repo root and set `os.environ` there; it is gitignored and loaded automatically
-after the tracked `config.py` template on `import tableflow`.
+You can also set these variables in a private `config.local.py` at the
+repository root. Git ignores this file, and `import tableflow` loads it after
+the tracked `config.py` template.
 
 ```python
 # config.local.py
 import os
 
-os.environ["DF_API_URL"] = "http://127.0.0.1:18080"
+os.environ["DF_API_URL"] = "https://your-gateway.example"
 os.environ["DF_API_KEY"] = "<YOUR_API_KEY>"
 ```
 
+For SQL extraction with only an Anthropic-compatible endpoint, set
+`EXTRACTION_PIPELINE_MODE=claude`. The default `hybrid` mode also needs an
+OpenAI-compatible endpoint and key, configured through `EXTRACTION_FAST_API_BASE`
+and `EXTRACTION_FAST_API_KEY`.
+
 ## Verify the install
 
+From the repository root, run this query on the included CSV to check the SDK
+locally without model credentials.
+
 ```bash
-python examples/smoke_all.py        # end-to-end self-check (needs a real key)
+python - <<'PY'
+from tempfile import TemporaryDirectory
+
+from tableflow.extraction import ExtractionEntry
+
+with TemporaryDirectory() as work_dir:
+    result = ExtractionEntry(base_savedir=work_dir).extract(
+        question="List names and scores of users who scored at least 5.",
+        datasource_specs=[{
+            "name": "input",
+            "type": "csv",
+            "connection_config": {"file_path": "examples/minimal/input.csv"},
+        }],
+        declared_sql="SELECT name, score FROM input WHERE score >= 5 ORDER BY score DESC",
+        declared_fallback=False,
+    )
+    assert result["success"], result.get("error")
+    assert result["query_result_data"]["row_count"] == 3
+    print("TableFlow extracted 3 rows locally.")
+PY
+```
+
+The smoke test makes API calls. Complete [Configure](#configure) and
+[Processing setup](#processing-setup) before running it.
+
+```bash
+python examples/smoke_all.py
 ```
 
 ## Quickstart (unified system)
 
+Run from the repository root after configuring a model endpoint. The multi-stage
+example also uses [Processing setup](#processing-setup).
+
 ```python
+from pathlib import Path
+
 from tableflow import DataFlowSystem
 
+sample = Path("examples/minimal/input.csv").resolve(strict=True)
 system = DataFlowSystem()
 
-# The router decides which routes to run. Analysis-only here:
 result = system.run(
-    "Analyze the trends in this folder and summarize the key drivers.",
-    {"data_folder": "./examples/minimal"},
+    "Summarize the scores and identify the highest-scoring person.",
+    {"data_folder": str(sample.parent)},
 )
 print(result["final_text"])
 
-# Full chain: extract → process → analyze
+# Ask the router to combine extraction, processing, and analysis.
 result = system.run(
     "Pull names and scores from the CSV, keep score >= 5, then summarize the result.",
     {
         "question": "name and score for each row",
         "datasource_specs": [
             {
-                "name": "scores",
+                "name": "input",
                 "type": "csv",
-                "connection_config": {"file_path": "examples/minimal/input.csv"},
+                "connection_config": {"file_path": str(sample)},
             }
         ],
     },
 )
 
-# Deep thinking mode: force routing to stages for data tasks
-result = await system.run_async(
-    "保留前五行",
-    {"input_paths": ["./data/example.csv"], "output_dir": "./output"},
-    deep_thinking=True,
-)
+print(result["final_text"])
 ```
 
 ### Batch (parallel) tasks
 
 ```python
 import asyncio
+from pathlib import Path
+
 from tableflow import DataFlowSystem
 
+data_folder = str(Path("examples/minimal").resolve(strict=True))
 system = DataFlowSystem()
 tasks = [
-    {"task": "Analyze folder A", "inputs": {"data_folder": "./a"}},
-    {"task": "Analyze folder B", "inputs": {"data_folder": "./b"}},
+    {"task": "Find the highest score.", "inputs": {"data_folder": data_folder}},
+    {"task": "Calculate the average score.", "inputs": {"data_folder": data_folder}},
 ]
 results = asyncio.run(system.run_batch(tasks, max_concurrency=4))
 ```
@@ -217,13 +224,14 @@ from tableflow.processing import ProcessingClaudeSDKEntry, ProcessingTask
 from tableflow.analysis import InsightEntry
 ```
 
-### Processing setup and evaluation
+### Processing setup
 
-Processing requires Python 3.11+ and `pip install -e ".[processing]"` (add `.[native]`
-for desktop Excel). Its [guide](src/tableflow/processing/README.md) covers the
-public API, provider protocols and caller-owned budget configuration.
-[Processing evaluation source and commands](packages/tableflow-bench/processing/README.md)
-are included separately under `packages/tableflow-bench/processing`.
+Processing requires Python 3.11+ and `pip install -e ".[processing]"`. Use
+`pip install -e ".[processing,native]"` for native operations on Windows with
+desktop Excel. Model-backed Processing also requires explicit opt-in, a budget
+ledger, a positive credit cap, and provider rates. See the
+[Processing guide](src/tableflow/processing/README.md#install-and-run) for the
+required settings.
 
 ## Web UI (chat)
 
@@ -232,46 +240,24 @@ describing tasks in natural language, and downloading results.
 
 ```bash
 pip install -e ".[web]"
-uvicorn webapp.backend.main:app --host 0.0.0.0 --port 8001
-
-cd webapp/frontend && npm install && npm run dev  # :5173
+python -m uvicorn webapp.backend.main:app --host 127.0.0.1 --port 8001
 ```
 
-Local single-user tool, no auth — do not expose to the public internet.
+Open <http://127.0.0.1:8001> to use the prebuilt frontend. The Web UI is a local
+single-user tool without authentication. See
+[Frontend development](webapp/README.md#frontend-development) to run Vite in a
+separate terminal.
 
 ## Routes
 
 Each route has its own README with pipeline details, agent/tool breakdowns,
 and configuration knobs:
 
-- [`src/tableflow/extraction/README.md`](src/tableflow/extraction/README.md) — SQL extraction (NL→SQL, single agent)
+- [`src/tableflow/extraction/README.md`](src/tableflow/extraction/README.md) — SQL and image extraction
 - [`src/tableflow/processing/README.md`](src/tableflow/processing/README.md) — persistent table/workbook workspace, Python/native tools and validated delivery
 - [`src/tableflow/analysis/README.md`](src/tableflow/analysis/README.md) — heterogeneous-data insight (quick / standard / expanded routes)
 - [`src/tableflow/visualization/README.md`](src/tableflow/visualization/README.md) — chart rendering (fast preview lane + LLM-planned conversation lane)
 - [`webapp/README.md`](webapp/README.md) — chat web UI architecture
-
-## Benchmark & Experiment Tooling
-
-Per-route benchmark runners, offline scorers, and a full-pipeline end-to-end
-benchmark live in the separate `tableflow-bench` distribution, one directory
-per route (`extraction/`, `processing/`, `analysis/`, `visualization/`,
-`pipeline/`), each importable as `tableflow_bench.<route>`:
-
-```bash
-pip install -e .                          # product SDK first
-pip install -e packages/tableflow-bench    # then the bench tooling
-```
-
-The `pipeline/` module is the DataSpace end-to-end harness: it runs the unified
-system against external baselines (Claude Code, Codex, MetaGPT, DeepAnalysis,
-Mini-SWE-Agent) on the 60 public-reference tasks, and includes system-layer
-ablations for verification, contracts, and stage composition. See
-[`packages/tableflow-bench/pipeline/README.md`](packages/tableflow-bench/pipeline/README.md)
-for setup, commands, and the current results. Run artifacts stay under the
-gitignored `runs/` tree.
-
-See [packages/tableflow-bench](packages/tableflow-bench) for the layout and
-current status.
 
 ## Contributing
 
